@@ -913,20 +913,21 @@ export class Dashboards {
      * unit, or their data no longer the person's to read, a new use (not among
      * `shown`) is refused.
      * Such a refusal is then a problem of the definition, which `check` says; undefined
-     * for one that isn't any more. `write` throws to take everything back.
+     * for one that isn't any more. What `before` and `write` throw takes everything back.
      */
     private async withMetrics<T>(
         userId: string,
         metrics: readonly SavedMetric[] = [],
         shown: readonly SavedMetric[],
-        { write, check }: { write(): Promise<T>; check(): Promise<unknown> },
+        { write, check, before }: { write(): Promise<T>; check(): Promise<unknown>; before?: () => Promise<unknown> },
     ): Promise<T | undefined> {
         if (!metrics.length) {
+            await before?.();
             return write();
         }
         const pins = metrics.map((one) => ({ ...one, inUse: isAmong(shown, one) }));
         try {
-            return await this.ports.metrics!.publishWith(userId, pins, write);
+            return await this.ports.metrics!.publishWith(userId, pins, write, before);
         } catch (error) {
             if (!isMetricRefusal(error)) {
                 throw error;
@@ -1411,24 +1412,28 @@ export class Dashboards {
             };
             await asReviewed();
             await this.mustPass(userId, id, definition as DashboardDefinition);
-            const write = async () => {
-                // Once more, now that nothing can change any more. What throws here takes the metrics back too.
+            /** Once more, now that nothing else can change: Erden's check may have taken seconds. */
+            const before = async () => {
+                await this.editable(userId, id);
                 await asReviewed();
+            };
+            const write = async () => {
                 if (!(await this.ports.repo.publish(id, userId, this.now(), d.version))) {
                     throw new NotWritten();
                 }
                 return true;
             };
             const parts = drafts.filter((one) => !isAmong(metrics ?? [], one));
-            const written = await this.withMetrics(userId, metrics && [...metrics, ...parts], [], {
-                write,
-                check,
-            }).catch((error: unknown) => {
-                if (error instanceof NotWritten) {
-                    return false;
-                }
-                throw error;
-            });
+            const all = metrics && [...metrics, ...parts];
+            const written = await this.withMetrics(userId, all, [], { write, check, before }).catch(
+                async (error: unknown) => {
+                    // Another press may have published it meanwhile, whatever stopped this one: that is the answer.
+                    if (error instanceof NotWritten || (await this.ports.repo.get(id))?.status === 'published') {
+                        return false;
+                    }
+                    throw error;
+                },
+            );
             if (!written) {
                 const now = await this.ports.repo.get(id);
                 if (!now || !this.sees(userId, now)) {

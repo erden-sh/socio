@@ -21,6 +21,7 @@ import { dataReads } from '../src/server/dashboards/agent-read.js';
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
 import { Dashboards } from '../src/server/dashboards/service.js';
 import type { DataReader, DataWriter } from '../src/server/dataspace/contract.js';
+import type { MetricsAnswer } from '../src/server/erden/contract.js';
 
 import { V0_78_0 } from './helpers/dashboard-releases.js';
 import {
@@ -841,7 +842,53 @@ describe('where others see it', () => {
                     code: expect.stringMatching(/^dashboards\./),
                 });
                 expect(await statuses()).toEqual(all('draft'));
-                expect((await review()).problems).not.toEqual([]);
+                expect((await review()).problems).toMatchObject([
+                    { code: expect.any(String), path: expect.stringMatching(/^\$\.metrics\.refund/) },
+                ]);
+            }
+        });
+
+        /** Something that happens while Erden checks, once, and what Erden then says. */
+        const whileChecked = (f: World, work: () => Promise<unknown>, answer: MetricsAnswer = { status: 'passed' }) => {
+            f.erden.metrics = async () => {
+                f.erden.metrics = async () => ({ status: 'passed' });
+                await work();
+                return answer;
+            };
+        };
+
+        it('publishes nothing for someone who lost the Space while Erden checked', async () => {
+            const f = await fixture();
+            await make(f, flow(f.sales));
+            const { dashboard: d } = await f.dashboards.create('alice', { definition: sales(), spaceId: 'team' });
+            const { review: seen } = await f.dashboards.review('alice', d.id);
+            whileChecked(f, async () => void f.editors.delete('alice'));
+            await expect(f.dashboards.publish('alice', d.id, { review: seen })).rejects.toMatchObject({
+                code: expect.stringMatching(/^dashboards\.(forbidden|not_found)$/),
+            });
+            f.editors.add('alice');
+            expect((await f.dashboards.read('alice', d.id)).answer.dashboard.status).toBe('draft');
+            expect((await f.service.read('alice', 'gross_sales')).metric.status).toBe('draft');
+        });
+
+        it('says that a draft changed while Erden checked it', async () => {
+            const { f, review, publish, statuses } = await drafted();
+            const seen = await review();
+            whileChecked(f, () => reword(f));
+            await expect(publish(seen.review)).rejects.toMatchObject({ code: 'dashboards.review_changed' });
+            expect(await statuses()).toEqual(all('draft'));
+        });
+
+        it('answers as published when another press got there first, whatever Erden says of this one', async () => {
+            for (const answer of [
+                { status: 'busy' },
+                { status: 'failed', problems: [{ metric: 'refunds', path: '$', code: 'erden_x', message: 'Not so.' }] },
+            ] as MetricsAnswer[]) {
+                const { f, review, publish, statuses } = await drafted();
+                const seen = await review();
+                whileChecked(f, () => publish(seen.review), answer);
+                expect((await publish(seen.review)).dashboard).toMatchObject({ status: 'published', version: 2 });
+                expect(await statuses()).toEqual(all('published'));
             }
         });
 
@@ -890,8 +937,12 @@ describe('where others see it', () => {
                 definition: flow(f.sales, 'gross_sales', { exclude: undefined }),
             });
             const draft = await create(f, sales());
-            expect((await f.dashboards.review('alice', draft.dashboard.id)).metrics![0]).not.toHaveProperty('newer');
-            await f.service.publish('alice', 'gross_sales', { version: 2, baseRevision: 3 });
+            const before = await f.dashboards.review('alice', draft.dashboard.id);
+            expect(before.metrics![0]).not.toHaveProperty('newer');
+            meanwhile(f, () => f.service.publish('alice', 'gross_sales', { version: 2, baseRevision: 3 }));
+            await expect(
+                f.dashboards.publish('alice', draft.dashboard.id, { review: before.review }),
+            ).rejects.toMatchObject({ code: 'dashboards.review_changed' });
             const seen = await f.dashboards.review('alice', draft.dashboard.id);
             expect(seen.metrics).toMatchObject([{ version: 1, newer: 2 }]);
             expect(seen).not.toHaveProperty('problems');

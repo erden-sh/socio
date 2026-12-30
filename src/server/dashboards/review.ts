@@ -47,7 +47,8 @@ export function reviewed(used: readonly UsedMetric[]): ReviewedMetric[] {
 
 /**
  * The dashboard's version and Space, and each metric as it would go live: which
- * version it is, what it says, its unit and whose it is, a ratio's parts too.
+ * version it is, what it says, its unit, whose it is and whether there is a newer
+ * one, a ratio's parts too: everything the person was shown of them.
  * Not whether it is a draft: one published meanwhile as it was is the same. Nor
  * who will see it or what the checks found, which change by themselves.
  */
@@ -56,8 +57,9 @@ export function fingerprint(
     used: readonly UsedMetric[],
 ): string {
     const metrics = used
-        .map(({ standing, metric, parts }) => ({
+        .map(({ standing, metric, parts, newer }) => ({
             metric,
+            newer: newer ?? null,
             of: [standing, ...parts].map(({ versionId, ownerUserId }) => [versionId, ownerUserId]),
         }))
         .sort((a, b) => (a.of[0]![0]! < b.of[0]![0]! ? -1 : 1));

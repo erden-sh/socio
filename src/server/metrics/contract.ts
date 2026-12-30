@@ -109,12 +109,14 @@ export interface MetricUsesShape {
      * published in one unit of work with whatever `write` does in it. Everything
      * is written or nothing is. The check runs Erden, for seconds, so it is
      * done before that unit of work: never call this inside one. `write` gets the
-     * drafts just published.
+     * drafts just published. `before` runs in that unit of work ahead of all
+     * else, while they are still drafts: what it throws refuses the whole.
      */
     publishWith<T>(
         userId: string,
         pins: readonly PublishPin[],
         write: (drafts: readonly MetricPin[]) => Promise<T>,
+        before?: () => Promise<unknown>,
     ): Promise<T>;
 }
 
