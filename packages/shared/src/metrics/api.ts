@@ -223,14 +223,11 @@ export interface MetricWords extends MetricPin {
 /**
  * A version as someone sees it who can't read its data but can open a published
  * dashboard that uses it. The rest of a definition says things of the data: the
- * names of its tables and columns, and the values it filters by.
+ * names of its tables and columns, the values it filters by, and what a ratio divides.
  */
 export interface MetricOutline {
     schema: typeof METRICS_SCHEMA;
-    outline: MetricWords & {
-        /** What a ratio divides, and by what. */
-        parts?: [MetricWords, MetricWords];
-    };
+    outline: MetricWords;
 }
 
 /** A new metric. */
