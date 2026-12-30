@@ -306,6 +306,8 @@ interface Asked {
     past?: string;
     /** The request: when it is abandoned, what is read for it stops. */
     signal?: AbortSignal;
+    /** The zone its days are in; the workspace's when absent. */
+    timeZone?: string;
 }
 /** A definition that reads a table, and the pin of a ratio that names it. */
 interface Reading {
@@ -1041,12 +1043,15 @@ export class Metrics implements MetricUsesShape {
             throw unitChanged();
         }
         const at = this.now();
-        const timeZone = this.ports.workspaceTimeZone();
+        const workspace = this.ports.workspaceTimeZone();
+        const zone = body.timeZone ?? workspace;
         const how = { ...this.asked(body, at), ...(signal ? { signal } : {}) };
         const reads = await this.reading(access, def, shown.parts, isPublished(shown) ? shown.id : null);
+        const holdsNow = (day: string) => containsDay(windowRange(how.window, day), day);
+        const past = hasLevel(reads) && (!!body.bucket || !holdsNow(todayIn(zone, at)));
+        const timeZone = past ? workspace : zone;
         const today = hasLevel(reads) ? todayIn(timeZone, at) : undefined;
-        const isNow = today && containsDay(windowRange(how.window, today), today);
-        const past = !!today && (!!body.bucket || !isNow);
+        const isNow = today && holdsNow(today);
         if (past && reads.some(({ definition, versionId }) => definition.kind === 'balance' && !versionId)) {
             throw new MetricError(
                 'This metric has a level in it, such as open orders, that isn’t published, and only its value now is known. Ask for it without steps, and for a range that includes today or none.',
@@ -1056,7 +1061,8 @@ export class Metrics implements MetricUsesShape {
         }
         const { parts: _, ...figures } = await this.figures(reader, reads, {
             ...how,
-            ...(past ? { past: today } : {}),
+            timeZone,
+            ...(past ? { past: today! } : {}),
         });
         // The check a dashboard makes after its reads: one that changed or went meanwhile isn't what was read.
         const use = { metric: name, version: shown.version, ...(shown.id ? { versionId: shown.id } : {}) };
@@ -1246,7 +1252,7 @@ export class Metrics implements MetricUsesShape {
 
     /** One flow, distinct count or balance: its figure, its measures and its steps, from one query. */
     private async figure(reader: DataReader, def: MetricDefinition, how: Asked): Promise<Counted> {
-        const { window, bucket, at, signal } = how;
+        const { window, bucket, at, signal, timeZone } = how;
         const { query, measures, counts, counted } = countedQuery(def);
         const stepped = !!query.time && !!bucket;
         const figure = (row: SpecRow['values'] | undefined) =>
@@ -1263,6 +1269,7 @@ export class Metrics implements MetricUsesShape {
             at,
             figureMeasures(def, counted),
             signal,
+            timeZone,
         );
         if (stepped && result.truncated) {
             throw tooManySteps();
@@ -1312,8 +1319,9 @@ export class Metrics implements MetricUsesShape {
         at: number,
         figure?: FigureMeasures,
         signal?: AbortSignal,
+        timeZone = this.ports.workspaceTimeZone(),
     ): Promise<SpecResult> {
-        const body = { spec: { ...spec, timeZone: this.ports.workspaceTimeZone() } };
+        const body = { spec: { ...spec, timeZone } };
         const answer = await this.ports.specs
             .run(reader, body, 'dashboard', at, undefined, figure, signal)
             .catch((error: unknown) => {
