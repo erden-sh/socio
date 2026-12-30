@@ -123,27 +123,40 @@ const button = (name: string) =>
         | HTMLButtonElement
         | undefined;
 const press = (name: string) => act(async () => button(name)!.click());
-const write = (text: string) =>
+const write = (box: 'textarea' | 'input', text: string) =>
     act(async () => {
-        const field = host.querySelector('textarea')!;
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, text);
+        const field = host.querySelector<HTMLTextAreaElement>(box)!;
+        const type = box === 'input' ? HTMLInputElement : HTMLTextAreaElement;
+        Object.getOwnPropertyDescriptor(type.prototype, 'value')!.set!.call(field, text);
         field.dispatchEvent(new Event('input', { bubbles: true }));
     });
 const text = () => host.querySelector('textarea')?.value;
 const part = (slot: string) => host.querySelector(`[data-slot="${slot}"]`)?.textContent;
 const changes = () => [...host.querySelectorAll('[data-slot="erden-changes"] li')].map((line) => line.textContent);
 
-it('saves the changed files together', async () => {
+it('saves changed, new and removed files together', async () => {
     await show('/erden/p1');
     await press('Edit');
     expect(text()).toBe('a');
     expect(button('Save')!.disabled).toBe(true);
-    await write('A');
+    await write('textarea', 'A');
     await press('b.ttl');
-    await write('B');
-    expect(changes()).toEqual(['a.ttlChangedUndo', 'b.ttlChangedUndo']);
+    await press('Remove file');
+    await press('Add file');
+    await write('input', 'New things!');
+    await press('Add');
+    expect(host.querySelector('[role="alert"]')!.textContent).toContain('a to z');
+    await write('input', 'c');
+    await press('Add');
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('There is a c.ttl already.');
+    await write('input', 'New things');
+    await press('Add');
+    expect(text()).toContain('@prefix : <https://example.com/words#> .');
+    expect(changes()).toEqual(['a.ttlChangedUndo', 'b.ttlRemovedUndo', 'new-things.ttlNewUndo']);
     await press('Save');
-    expect(sent).toEqual([{ baseRevision: 1, files: { 'a.ttl': 'A', 'b.ttl': 'B' } }]);
+    expect(sent).toEqual([
+        { baseRevision: 1, files: { 'a.ttl': 'A', 'b.ttl': null, 'new-things.ttl': expect.any(String) } },
+    ]);
     expect(part('erden-saved')?.trim()).toBe('Saved.');
     expect(changes()).toEqual([]);
     await press('Done');
@@ -153,7 +166,7 @@ it('saves the changed files together', async () => {
 
 it('saves on top of somebody who changed other files, and says so', async () => {
     await show();
-    await write('A');
+    await write('textarea', 'A');
     store('Bob', { 'b.ttl': 'Bob’s', 'd.ttl': 'd' });
     // Again, while the first try is under way.
     arrives = () => {
@@ -169,7 +182,7 @@ it('saves on top of somebody who changed other files, and says so', async () => 
 
 it('lets someone choose for a file that both changed, and loses neither text', async () => {
     await show();
-    await write('mine');
+    await write('textarea', 'mine');
     store('Bob', { 'a.ttl': 'Bob’s', 'b.ttl': 'b2' });
     await press('Save');
     expect(saves).toHaveLength(2);
@@ -194,16 +207,20 @@ it('lets someone choose for a file that both changed, and loses neither text', a
     expect(saves.at(-1)).toEqual({ by: 'Alice', files: { 'a.ttl': 'mine', 'b.ttl': 'b2', 'c.ttl': 'c' } });
 });
 
-it('keeps mine, also when somebody took the file out', async () => {
+it('keeps mine, also when one of us took the file out', async () => {
     await show();
-    await write('mine');
+    await write('textarea', 'mine');
+    await press('b.ttl');
+    await press('Remove file');
     store('Bob', { 'a.ttl': null });
     store(null, { 'b.ttl': 'theirs' });
     await press('Save');
     // Two people: no one name.
     expect(part('erden-both')).toContain('Someone removed a.ttl, which you changed.');
+    expect(part('erden-both')).toContain('Someone changed b.ttl, which you removed.');
     await press('Keep mine');
-    expect(part('erden-both')).toBeUndefined();
+    expect(part('erden-both')).not.toContain('a.ttl');
+    await press('Take theirs');
     expect(changes()).toEqual(['a.ttlNewUndo']);
     await press('Save');
     expect(saves.at(-1)!.files).toEqual({ 'a.ttl': 'mine', 'b.ttl': 'theirs', 'c.ttl': 'c' });
@@ -222,7 +239,7 @@ const hold = () => {
 it('shows somebody’s new text in a file that was opened while the save ran', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     await show();
-    await write('A');
+    await write('textarea', 'A');
     store('Bob', { 'b.ttl': 'Bob’s' });
     const release = hold();
     await press('Save');
@@ -233,13 +250,26 @@ it('shows somebody’s new text in a file that was opened while the save ran', a
     expect(text()).toBe('Bob’s');
 });
 
+it('adds no file while a save runs, so that none is lost', async () => {
+    await show();
+    await write('textarea', 'A');
+    await press('Add file');
+    await write('input', 'New things');
+    const release = hold();
+    await press('Save');
+    expect(button('Add')!.disabled).toBe(true);
+    await release();
+    await press('Add');
+    expect(changes()).toEqual(['new-things.ttlNewUndo']);
+});
+
 it('keeps the editor and its text when an earlier look at the page is answered late', async () => {
     await show('/erden/p1');
     archivedAt = 5;
     const release = hold();
     await act(() => refreshShown());
     await press('Edit');
-    await write('A');
+    await write('textarea', 'A');
     await release();
     expect(text()).toBe('A');
 });
@@ -253,7 +283,7 @@ it('shows the newest once someone is done, whatever changed while they edited', 
     expect(part('erden-file')).toContain('Bob’s');
     // Theirs, taken: the same.
     await press('Edit');
-    await write('mine');
+    await write('textarea', 'mine');
     store('Alice', { 'a.ttl': 'Alice’s' });
     await press('Save');
     store('Bob', { 'a.ttl': 'later' });
@@ -268,7 +298,7 @@ it('shows the newest once someone is done, whatever changed while they edited', 
 
 it('keeps what was typed when a save is refused, and says where it can’t be read', async () => {
     await show();
-    await write('A');
+    await write('textarea', 'A');
     await press('b.ttl');
     const problem = { path: '$', message: 'x', code: 'turtle_syntax', params: { file: 'a.ttl', line: 7 } };
     refuse = Response.json({ error: 'Problems.', code: 'erden.invalid', problems: [problem] }, { status: 400 });
@@ -287,19 +317,19 @@ it('keeps what was typed when a save is refused, and says where it can’t be re
 it('gives the code editor one list of problems, however much is typed, so that its marks move along', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
     await show();
-    await write('A');
+    await write('textarea', 'A');
     const problem = { path: '$', message: 'x', code: 'turtle_syntax', params: { file: 'a.ttl', line: 7 } };
     refuse = Response.json({ error: 'Problems.', code: 'erden.invalid', problems: [problem] }, { status: 400 });
     await press('Save');
     const placed = code.problems.at(-1);
     expect(placed).toEqual([problem]);
-    await write('A, and more');
+    await write('textarea', 'A, and more');
     expect(code.problems.at(-1)).toBe(placed);
 });
 
 it('asks before someone leaves with changes, and not without', async () => {
     await show();
-    await write('A');
+    await write('textarea', 'A');
     const dialog = () => all('[role="alertdialog"]')[0]?.textContent;
     for (const leave of [() => press('Cancel'), () => act(() => router.navigate('/erden'))]) {
         await leave();
@@ -322,7 +352,7 @@ it('asks before someone leaves with changes, and not without', async () => {
 
 it('keeps the text while the page is looked at again, and offers only admins an editor', async () => {
     await show();
-    await write('A');
+    await write('textarea', 'A');
     archivedAt = 5;
     await act(() => refreshShown());
     expect(text()).toBe('A');
