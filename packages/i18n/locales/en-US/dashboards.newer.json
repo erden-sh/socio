@@ -47,6 +47,7 @@
         "meaning": "It’s now described as “{{to}}” It was “{{from}}”",
         "kind": "It’s now {{to}}. It was {{from}}.",
         "unit": "Its unit is now {{to}}. It was {{from}}.",
+        "unit-scale": "Its unit is still {{to}}, but its amounts are now read in another scale: in cents or in whole amounts.",
         "table": "It now reads {{to}}. It read {{from}}.",
         "date": "It’s now dated by {{to}}. It was dated by {{from}}.",
         "fields": "{{names, list}}",
