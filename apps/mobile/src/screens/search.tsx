@@ -21,6 +21,7 @@ import {
 } from '../navigation/tabs';
 import { chatList } from '../shell/chat-list';
 import { chatListItem } from '../shell/chat-marks';
+import { erdenOn } from '../shell/erden';
 import { defaultSocioId } from '../shell/first-run';
 import { homeSocios } from '../shell/home';
 import { issuesQuery, shellQuery, shellRows, sociosQuery, spacesQuery } from '../shell/queries';
@@ -153,6 +154,7 @@ function ScopedSearch() {
         server: serverState,
         isFolder: (spaceId, pageId) => heldFolder(scope.cache, spaceId, pageId, scope.outbox),
         role: workspace?.user.role ?? null,
+        erden: erdenOn(workspace),
         say,
     });
     const go = (target: SearchTarget) => {

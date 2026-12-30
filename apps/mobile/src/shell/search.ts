@@ -202,6 +202,8 @@ export interface SearchInput {
      */
     readonly isFolder?: (spaceId: string, pageId: string) => boolean;
     readonly role: Role | null | undefined;
+    /** The workspace has Erden projects (`erdenOn`): their page is among the modules. */
+    readonly erden?: boolean;
     /** For the pages' freshness; the device's clock by default. */
     readonly now?: number;
     /** Says a line in the app's language (`useSay`'s, a test's `t`): the rows are ranked by what it says. */
@@ -318,7 +320,7 @@ function pageLink(
     );
 }
 
-function moduleLinks(say: Say, role: Role | null | undefined): SearchLink[] {
+function moduleLinks(say: Say, { role, erden = false }: Pick<SearchInput, 'role' | 'erden'>): SearchLink[] {
     return [
         link({
             key: 'spaces',
@@ -336,7 +338,7 @@ function moduleLinks(say: Say, role: Role | null | undefined): SearchLink[] {
             target: { kind: 'page', name: 'Board' },
             testID: 'search-board',
         }),
-        ...moreRows(role).map((row) => {
+        ...moreRows(role, { erden }).map((row) => {
             const label = say(row.line);
             return link({
                 key: row.id,
@@ -431,7 +433,7 @@ function idleView(input: SearchInput): SearchView {
     }
     const sections: SearchSection[] = [
         { id: 'actions', title: say(SECTION_TITLE.actions), items: actions(input).map((action) => action.item) },
-        { id: 'modules', title: say(SECTION_TITLE.modules), items: moduleLinks(say, input.role) },
+        { id: 'modules', title: say(SECTION_TITLE.modules), items: moduleLinks(say, input) },
         {
             id: 'socios',
             title: say(SECTION_TITLE.socios),
@@ -518,7 +520,7 @@ export function searchView(input: SearchInput): SearchView {
                       },
                   ];
         }),
-        ...moduleLinks(say, input.role).map((item): Entry => ({ label: item.label, group: 'modules', item })),
+        ...moduleLinks(say, input).map((item): Entry => ({ label: item.label, group: 'modules', item })),
     ];
 
     const groups = new Map<SearchSectionId, SearchItem[]>();

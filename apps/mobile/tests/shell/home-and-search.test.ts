@@ -192,8 +192,11 @@ describe('the Search tab’s view', () => {
         expect(keys(view, 'modules')).toEqual([
             'spaces',
             'board',
-            ...MORE_ITEMS.filter((id) => id !== MODULE_IDS.dashboards),
+            ...MORE_ITEMS.filter((id) => id !== MODULE_IDS.dashboards && id !== MODULE_IDS.erden),
         ]);
+        // Erden with its flag.
+        expect(keys(searchView({ ...input, erden: true }), 'modules')).toContain(MODULE_IDS.erden);
+        expect(keys(searchView({ ...input, erden: true, query: 'erden' }), 'modules')).toEqual([MODULE_IDS.erden]);
         expect(searchView(BASE).sections.map((s) => s.id)).toEqual(['actions', 'modules']);
         // No socio to start with, no New chat.
         expect(keys(searchView(input), 'actions')).toEqual(['add-memory', 'file-issue']);
