@@ -45,7 +45,7 @@ const ROWS = [
 ];
 const DECEMBER = { between: ['2025-12-01', '2025-12-31'] };
 
-async function world(rows: Json[] = ROWS, extra: Json = {}) {
+async function world(rows: Json[] = ROWS, extra: Json | ((sales: string) => Json) = {}) {
     const f = await metricsWorld(cleanup, rows);
     const dashboards = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
@@ -61,7 +61,7 @@ async function world(rows: Json[] = ROWS, extra: Json = {}) {
         },
         workspaceTimeZone: () => 'UTC',
     });
-    await published(f, flowMetric(f.sales, 'gross_sales', extra));
+    await published(f, flowMetric(f.sales, 'gross_sales', typeof extra === 'function' ? extra(f.sales) : extra));
     await published(f, refundsMetric(f.ledger));
     await make(f, ratioMetric());
     await publishMetric(f, 'refund_rate', 1, 1);
@@ -136,6 +136,26 @@ it('looks only at the rows of the measures the figure is made of', async () => {
     // The refund of December 3 is in no figure of this one's.
     const january = { metric: 'gross_sales', window: { between: ['2026-01-01', '2026-01-31'] } };
     expect(newest(await f.run(['gross_sales'], january))).toEqual({ gross_sales: '2025-11-28' });
+});
+
+// The charge of November 28 is of the south, and the one of November 1 of the north.
+const verified = { field: 'region', op: 'is', value: 'north' };
+it.each([
+    ['its table', (dataset: string) => ({ source: { dataset, table: 'payments', verified } })],
+    ['its measure', () => ({ measures: [{ ...flowMetric('any').measures[0], verified }] })],
+])('looks only at verified rows where %s says which those are', async (_, extra) => {
+    const f = await world(ROWS, extra);
+    expect(newest(await f.run(['gross_sales'], { metric: 'gross_sales', window: DECEMBER }))).toEqual({
+        gross_sales: '2025-11-01',
+    });
+    // A ratio over it as well: its refunds have no row until then.
+    const rate = { metric: 'refund_rate', window: { between: ['2025-11-29', '2025-11-30'] } };
+    expect(newest(await f.run(['refund_rate'], rate))).toEqual({ refund_rate: '2025-11-01' });
+    // Without a verified one there is none.
+    const g = await world([ROWS[1]!], extra);
+    expect(newest(await g.run(['gross_sales'], { metric: 'gross_sales', window: DECEMBER }))).toEqual({
+        gross_sales: null,
+    });
 });
 
 it('counts a row on the first of its dates that it has, and says no day when one isn’t a date', async () => {

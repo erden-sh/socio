@@ -70,6 +70,8 @@ export function newestRowQuery({ query, value }: MetricRead, to: string): Source
               measures,
               time: { field: time.field },
               ...(query.filter ? { filter: query.filter } : {}),
+              // Only these leave out what isn't verified, as the figure does.
+              totals: true,
           }
         : undefined;
 }
@@ -77,10 +79,12 @@ export function newestRowQuery({ query, value }: MetricRead, to: string): Source
 const EARLIEST = '1000-01-01';
 
 /** The day that query found, in the answer's zone; null for no row at all, undefined when it can't be told. */
-export function newestDay({ rows, timeZone }: Pick<SpecResult, 'rows' | 'timeZone'>): string | null | undefined {
-    const values = rows[0]?.values ?? {};
+export function newestDay({ totals, timeZone }: Pick<SpecResult, 'totals' | 'timeZone'>): string | null | undefined {
+    if (!totals) {
+        return undefined;
+    }
     const of = (kind: string) =>
-        Object.entries(values).flatMap(([name, value]) => (name.startsWith(`${kind}_`) ? [value] : []));
+        Object.entries(totals).flatMap(([name, value]) => (name.startsWith(`${kind}_`) ? [value] : []));
     const dated = of('dated');
     if (of('held').some((count, i) => count !== dated[i])) {
         return undefined;
