@@ -181,15 +181,21 @@ export async function checkMetricPage(
     const shown = expandMetricDashboard(def, known);
     const whole = checkDashboardDefinition(expanded.definition);
     // The stand-ins' table isn't one of the page's.
-    const tooMany = Object.keys(shown.definition.sources).length > DASHBOARD_LIMITS.sources;
+    const tables = Object.values(expanded.definition.sources).filter((source) => source !== UNKNOWN_TABLE);
+    const tooMany = tables.length > DASHBOARD_LIMITS.sources;
     const wrong = whole.ok ? [] : whole.problems.filter(({ code }) => tooMany || code !== 'sources_max');
     // What a block shows of a query is checked with the query where that is; here, for those left out of it.
     const columns = new Map<string, QueryAnswer[]>(
-        [...expanded.plans].flatMap(([block, { query }]) => {
-            const left = !!query && 'reads' in query && 'missing' in shown.plans.get(block)!.query!;
-            const answer = left && { values: {}, columns: new Set(planColumns(query)), time: !!query.bucket };
-            return answer ? [[`blocks.${block}.query`, [answer]] as const] : [];
-        }),
+        [...expanded.plans].flatMap(([block, plans]) =>
+            (['query', 'detail'] as const).flatMap((part) => {
+                const [plan, left] = [plans[part], shown.plans.get(block)?.[part]];
+                if (!plan || !('reads' in plan) || !left || 'reads' in left) {
+                    return [];
+                }
+                const answer = { values: {}, columns: new Set(planColumns(plan)), time: !!plan.bucket };
+                return [[`blocks.${block}.${part === 'detail' ? 'detail.query' : part}`, [answer]] as const];
+            }),
+        ),
     );
     const problems = [
         ...metricUseProblems(def, known),
@@ -200,6 +206,7 @@ export async function checkMetricPage(
         : { ok: true, definition: def, metrics: pinsOf(found), expanded: shown };
 }
 
+const UNKNOWN_TABLE = { dataset: 'unknown', table: 'unknown' };
 /** A metric nothing is known of, for the checks of what is around it: the layout, the block's own parts, its parameters. */
 const standIn = ({ metric, version }: MetricUse): DashboardMetric => ({
     version,
@@ -210,7 +217,7 @@ const standIn = ({ metric, version }: MetricUse): DashboardMetric => ({
         label: metric,
         meaning: metric,
         kind: 'flow',
-        source: { dataset: 'unknown', table: 'unknown' },
+        source: UNKNOWN_TABLE,
         time: { field: 'day' },
         measures: [{ name: 'n', op: 'count' }],
         value: 'n',

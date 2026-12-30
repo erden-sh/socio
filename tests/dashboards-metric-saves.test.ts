@@ -415,6 +415,9 @@ describe('an unsaved dashboard, tried', () => {
                 }),
                 page({ a: { ...table('gross_sales'), columns: [{ column: 'nothing', label: 'N' }] } }, ['gross_sales']),
                 page({ a: tiles(query, 'nothing', { label: 'N' }) }, ['gross_sales']),
+                page({ a: { ...table('gross_sales'), detail: { query, label: { column: 'nothing', label: 'N' } } } }, [
+                    'gross_sales',
+                ]),
                 {
                     ...page({ a: good }, ['gross_sales']),
                     sources: Object.fromEntries(
@@ -437,6 +440,14 @@ describe('an unsaved dashboard, tried', () => {
             const full = { ...page({ a: good }, ['gross_sales']), sources: Object.fromEntries(ten) };
             const { blocks } = await f.dashboards.preview('bob', full, undefined, onPage);
             expect(blocks).toEqual({ a: { status: 'no_access', source: 'gross_sales' } });
+            // The table of one he can use is the eleventh, also in a query that has the other as well.
+            await published(f, { ...refunds(f.sales), dimensions: [] });
+            const mixed = { metrics: ['refunds', 'gross_sales'], window };
+            for (const more of [{ a: tiles(mixed, 'refunds') }, { a: { ...table('refunds'), query: mixed } }]) {
+                const eleven = { ...page(more, ['refunds', 'gross_sales']), sources: Object.fromEntries(ten) };
+                const problems = await refused(f.dashboards.preview('bob', eleven, undefined, onPage));
+                expect(problems).toContainEqual(expect.objectContaining({ code: 'sources_max' }));
+            }
         });
 
         it('still refuses what is wrong for everyone, and goes on with an archived metric', async () => {
