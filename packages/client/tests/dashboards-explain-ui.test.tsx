@@ -1208,10 +1208,12 @@ it('says that a balance on the screen is another than the one recorded that nigh
     const level = { ...base, kind: 'balance' as const, measures: [], leftOut: [] };
     const night = { day: '2025-11-30', takenAt: Date.parse('2025-11-30T23:12:00Z'), timeZone: zone };
     const note = async (answer: Partial<ExplainedFigure>) => {
-        server.explain = () => explained(figure({ recordedZone: zone, ...answer }));
+        // Dates that still went on when the page was loaded.
+        const range = { from: '2025-11-01', to: '2025-11-30', partial: true as const };
+        server.explain = () => explained(figure({ recordedZone: zone, range, ...answer }));
         await open();
         await until(() => !!panel()?.querySelector('.explain-figure, .explain-empty'), 'the figure');
-        const said = panel()!.querySelector('.explain-note')?.textContent;
+        const said = panel()!.querySelector('.explain-note, .explain-empty')?.textContent;
         expect(panel()!.textContent).not.toMatch(/This (?:is now|has changed)/);
         await escape();
         await until(() => !panel(), 'the panel closed');
@@ -1226,13 +1228,32 @@ it('says that a balance on the screen is another than the one recorded that nigh
     expect(await note({ value: 0.02, reads: [base, { ...recorded, value: 119_000 }] })).toBe(
         `${SHOWED} This one uses what was recorded that night.`,
     );
-    // The same figure, or none: nothing to add.
+    // The same figure: nothing to add.
     expect(await note({ value: 125_050, reads: [{ ...recorded, value: 125_050 }] })).toBeUndefined();
     const none = { value: null, empty: 'not_sampled' as const };
-    expect(await note({ ...none, reads: [{ ...level, ...none, recorded: { notSampled: {} } }] })).toBeUndefined();
+    const unrecorded = { ...none, reads: [{ ...level, ...none, recorded: { notSampled: {} } }] };
+    const NOTHING = `${SHOWED} Nothing was recorded that night, so it can’t be worked out any more.`;
+    expect(await note(unrecorded)).toBe(NOTHING);
     // Sales beside a balance that wasn't recorded: whether they were 0 or nothing isn't known.
-    expect(await note({ ...none, reads: [{ ...base, value: null, empty: 'no_rows' }] })).toBeUndefined();
+    expect(await note({ ...none, reads: [{ ...base, value: null, empty: 'no_rows' }] })).toBe(NOTHING);
+    // A night that was recorded without it says so itself.
+    const without = { value: null, empty: 'no_level' as const };
+    expect(await note({ ...without, reads: [{ ...recorded, ...without }] })).toBe(
+        'No figure: nothing says how much there was.',
+    );
     expect(asked.filter(({ path, body }) => path.endsWith('/run') && body.blocks)).toEqual([]);
+    // Where the page has a dash too, there is only the reason.
+    act(() => root.render(null));
+    server.run = run(null as never);
+    await page();
+    expect(await note(unrecorded)).toBe('No figure: not recorded at the end of November 2025.');
+    // Dates that were over when the page was loaded: its figure was a record's too, and is another now.
+    act(() => root.render(null));
+    server.run = run(125_050);
+    server.explain = () => explained(figure({ value: 119_000, reads: [{ ...recorded, value: 119_000 }] }));
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('This is now $1,190.'), 'the note');
 });
 
 it('says to reload a page that was loaded too long ago', async () => {

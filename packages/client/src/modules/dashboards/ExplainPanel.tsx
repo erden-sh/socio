@@ -413,7 +413,7 @@ function Figure({
     return (
         <>
             {value === null ? (
-                <p className="explain-empty">{said(noFigureText(figure, split))}</p>
+                <p className="explain-empty">{said(noFigureText(figure, split, changed))}</p>
             ) : (
                 <p className="explain-figure">{text}</p>
             )}

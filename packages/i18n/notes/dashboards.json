@@ -298,6 +298,7 @@
     "explain.recorded.gap": "After explain.recorded.on, when the figure is from before its period's last day: the days in between, for which there is none. {{days}} is \"November 30\", \"November 29 and 30\" or \"November 27 – 30\"; {{count}} is how many.",
     "explain.recorded.not-shown": "Under a balance's past figure in the panel. The page was loaded on an earlier day and still shows the balance as it was then; the panel shows the one recorded at the end of that day, which differs.",
     "explain.recorded.not-shown-ratio": "As explain.recorded.not-shown, for a figure that is one amount divided by another, of which one is a recorded balance.",
+    "explain.recorded.none-shown": "As explain.recorded.not-shown, in place of the figure, when nothing was recorded at the end of that day.",
     "explain.recorded.no-rows": "In the panel's Rows tab, in place of the rows, for a figure written down on a past day (explain.recorded.on) or one of the two a ratio divides: why there are none.",
     "explain.recorded.no-figure": "As explain.recorded.no-rows, when no figure was written down for that day either: explain.recorded.none-end stands in its place.",
     "explain.recorded.no-query": "In the panel's Query tab, in place of the database query, for a figure written down on a past day (explain.recorded.on): it is shown as it was written down, not worked out.",

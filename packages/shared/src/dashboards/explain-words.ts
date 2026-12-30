@@ -96,8 +96,18 @@ const whyOf = (
     });
 };
 
-/** Why there is no figure. */
-export function noFigureText(figure: ExplainedFigure, split?: string): ExplainText {
+/**
+ * Whether it is the figure by now. Not one with a level that was today's when an earlier answer was drawn,
+ * in dates that still went on: that night's record says it, or nothing does.
+ */
+export const isOfNow = ({ range, reads, empty }: ExplainedFigure): boolean =>
+    !range?.partial || (empty !== 'not_sampled' && !reads.some(({ recorded }) => recorded));
+
+/** Why there is no figure. `shown`: the screen has one, from when it was drawn. */
+export function noFigureText(figure: ExplainedFigure, split?: string, shown = false): ExplainText {
+    if (shown && figure.empty === 'not_sampled' && !isOfNow(figure)) {
+        return say('recorded.none-shown');
+    }
     const missing = figure.reads.find(({ recorded }) => recorded && 'notSampled' in recorded)?.recorded;
     return figure.empty === 'not_sampled' && missing && 'notSampled' in missing
         ? aloneText(whyOf(missing, figure, split))
@@ -128,13 +138,9 @@ export function recordedTexts(figure: ExplainedFigure): ExplainText[] {
 export const isSoFar = ({ range, timeZone }: ExplainedFigure, now: number): boolean =>
     !!range?.partial && range.to.slice(0, 10) >= todayIn(timeZone, now);
 
-/** Whether it is the figure by now: not one with a level that was recorded, or that no record says any more. */
-export const isOfNow = ({ reads, empty }: ExplainedFigure): boolean =>
-    empty !== 'not_sampled' && !reads.some(({ recorded }) => recorded);
-
 /**
  * Under a figure that isn't the one on the screen, why. `shownToo`: the screen has it by now. Nothing where
- * there is no figure of that night: why there is none says all.
+ * there is no figure of that night: `noFigureText` says all.
  */
 export function changedText(figure: ExplainedFigure, value: string, shownToo: boolean): ExplainText | undefined {
     const { reads, value: is } = figure;
