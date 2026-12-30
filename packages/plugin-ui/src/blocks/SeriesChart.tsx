@@ -1,8 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { ChartModel } from '@socio/shared/dashboards/blocks';
+import { axisLabels, type AxisLabel, chartCell, type ChartModel, figure, sumOf } from '@socio/shared/dashboards/blocks';
 import { BLOCK_STEPS, barPath, niceTicks, PAGE_STEPS } from '@socio/shared/dashboards/scale';
+import type { SpecCell } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 import type { OpsBucket } from '@socio/shared/operations/operations';
 
@@ -72,7 +73,7 @@ export interface TooltipWords {
     partial: string;
     unverified: string;
     /** "+6.3% vs last year", for a column's total against its comparison. */
-    versus: (current: number, previous: number) => string | null;
+    versus: (current: SpecCell, previous: SpecCell) => string | null;
 }
 
 export interface ExplainWords {
@@ -202,6 +203,7 @@ export function SeriesChart(props: PointsProps | ModelProps) {
     const series = block ? props.model.series : [{ label: props.yName, values: props.points.map((p) => p.value) }];
     const comparison = block ? props.model.comparison : undefined;
     const labels = block ? props.model.labels : props.points.map((point) => point.label);
+    const dated = block && props.model.years !== undefined;
     const partial = block ? props.model.partial : [];
     const others = block ? props.model.others : undefined;
     /** What a line goes through: several values together are no next point of it, but a dot of their own. */
@@ -314,6 +316,21 @@ export function SeriesChart(props: PointsProps | ModelProps) {
         ? Math.max(44, Math.max(0, ...labels.map((text) => shorten(text).length + 1)) * 6.5 + 12)
         : 72;
     const every = Math.max(1, Math.ceil(count / Math.floor(inner.w / labelRoom)));
+    /** Where a label goes. A line's end points sit on the plot's edges: their labels stay inside it. */
+    const labelAt = ({ i, text }: AxisLabel) => {
+        const room = (text.length + 1) * 6.5;
+        const ends = kind === 'line' && count > 1;
+        const anchor = ends && i === 0 ? 'start' : ends && i === count - 1 ? 'end' : 'middle';
+        // One that says its year is longer than its column: it stays inside the chart.
+        const x = anchor !== 'middle' || !dated ? cx(i) : Math.max(room / 2, Math.min(cx(i), drawn - room / 2));
+        const left = anchor === 'start' ? x : anchor === 'end' ? x - room : x - room / 2;
+        return { x, anchor, left, right: left + room } as const;
+    };
+    const xLabels = block
+        ? axisLabels(props.model, every, (shown) =>
+              shown.every((label, n) => n === 0 || labelAt(shown[n - 1]!).right <= labelAt(label).left),
+          )
+        : labels.flatMap((text, i) => (i % every ? [] : [{ i, text }]));
     const zero = sy(0);
 
     /**
@@ -485,26 +502,14 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                 ))}
             </g>
             <g className="x-labels">
-                {labels.map((text, i) =>
-                    i % every ? null : (
-                        <text
-                            key={i}
-                            x={cx(i)}
-                            y={height - 10}
-                            // A line's end points sit on the plot's edges: keep their
-                            // labels inside it.
-                            textAnchor={
-                                kind === 'line' && count > 1 && i === 0
-                                    ? 'start'
-                                    : kind === 'line' && count > 1 && i === count - 1
-                                      ? 'end'
-                                      : 'middle'
-                            }
-                        >
-                            {shorten(text) + (partial[i] ? '*' : '')}
+                {xLabels.map((label) => {
+                    const { x, anchor } = labelAt(label);
+                    return (
+                        <text key={label.i} x={x} y={height - 10} textAnchor={anchor}>
+                            {(dated ? label.text : shorten(label.text)) + (partial[label.i] ? '*' : '')}
                         </text>
-                    ),
-                )}
+                    );
+                })}
             </g>
             {kind === 'bar' ? (
                 <g className="marks">
@@ -843,16 +848,15 @@ function tooltipRows(
     for (const { s, si } of stacked ? order.reverse() : order) {
         rows.push({ key: `s${si}`, label: s.label, value: shown(s), slot: si });
     }
-    const previous = model.comparison?.values[index] ?? null;
     if (model.comparison) {
         rows.push({ key: 'c', label: model.comparison.label, value: shown(model.comparison), slot: 'comparison' });
     }
-    const present = model.series.map((s) => s.values[index]).filter((v): v is number => v !== null && v !== undefined);
-    const total = present.length ? present.reduce((sum, v) => sum + v, 0) : null;
-    if (model.series.length > 1 && total !== null) {
-        rows.push({ key: 't', label: words.total, value: format(total), slot: 'total' });
+    const total = sumOf(model.series.map((s) => chartCell(s, index)));
+    const shownTotal = figure(total);
+    if (model.series.length > 1 && shownTotal !== null) {
+        rows.push({ key: 't', label: words.total, value: format(shownTotal), slot: 'total' });
     }
-    const versus = total !== null && previous !== null ? words.versus(total, previous) : null;
+    const versus = model.comparison ? words.versus(total, chartCell(model.comparison, index)) : null;
     return { rows, versus };
 }
 

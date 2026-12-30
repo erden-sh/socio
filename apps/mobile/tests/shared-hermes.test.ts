@@ -6,7 +6,7 @@ import type { ErdenWord } from '@socio/shared/erden/api';
 import { calledTheSame } from '@socio/shared/erden/called';
 import { compareBoardOrder, filterIssues, NO_FILTERS } from '@socio/shared/issues/issue-board';
 import type { IssueSummary } from '@socio/shared/issues/issue-types';
-import { APP_LOCALE, daysText, setActiveLocale } from '@socio/shared/locale';
+import { APP_LOCALE, daysText, quarterText, setActiveLocale } from '@socio/shared/locale';
 import { personTones } from '@socio/shared/rooms/room-speakers';
 import { answeringSocios, messageTargets, problemText, targetsLine } from '@socio/shared/rooms/room-view';
 import type { RoomSocioView } from '@socio/shared/rooms/rooms';
@@ -189,6 +189,15 @@ describe('shared’s two dates without formatRange, as on Hermes', () => {
         expect(said('2026-11-30', '2026-12-29')).toBe('30 nov – 29 dic 2026');
         setActiveLocale('pt-BR');
         expect(said('2026-11-30', '2026-12-29')).toBe('30 de nov. – 29 de dez. de 2026');
+    });
+
+    it('names a quarter by its months in each language', () => {
+        const said = () => [true, false].map((year) => quarterText('2026-04-01', year).replaceAll(/\s/g, ' '));
+        expect(said()).toEqual(['Apr – Jun 2026', 'Apr – Jun']);
+        setActiveLocale('es-419');
+        expect(said()).toEqual(['abr – jun 2026', 'abr – jun']);
+        setActiveLocale('pt-BR');
+        expect(said()).toEqual(['abr. – jun. de 2026', 'abr. – jun.']);
     });
 
     it('names the days a figure wasn’t recorded on, with what they share said once', () => {

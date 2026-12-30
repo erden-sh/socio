@@ -28,6 +28,8 @@ A chart on any dashboard
 - Where a balance's past figure was recorded before its month's last day, a tap says which day: "412 (Nov 28)". Where it wasn't recorded, a tap says why. Under the chart, only the first few of those days are listed.
 - Try it at the largest text size and in dark mode.
 - Find a chart by names, such as regions or customers, with long ones: no name under it is cut off at the chart's edge, and no two run into each other. A name over 14 letters is shortened with "…", and where there isn't room for all of them, some are left out, and a tap on the bar says its whole name.
+- Find a chart that runs over New Year: the first name under it for each year says the year, for example "Nov 2025", "Dec", "Jan 2026". No two names read the same.
+- Find a chart or a table by quarter: each is named by its months, for example "Apr – Jun 2026", not only "Apr 2026".
 - With VoiceOver or TalkBack, select the chart and swipe up or down: it says each month with its figures.
 
 A table on any dashboard
@@ -43,6 +45,7 @@ Dashboard settings with two dates
 - They are named From and To and read like "Nov 30, 2026", and there is no ✕ beside them any more (it did nothing). Pick a From after To: a line says why it isn't used, until you put it right.
 - At the largest text size, the sheet's title stays small enough to leave room for the settings under it. Other sheets with a title do the same, and Done beside it is no larger than the title.
 - Still at the largest text size, invite someone to a room: Member and Admin are two rows in your text size, with a check on the chosen one.
+- Still at the largest text size, find a button whose words take two or three lines, such as "Add and make a password link" when you invite someone to the workspace: every word is whole inside it.
 
 ## 0.2.23 (build pending)
 

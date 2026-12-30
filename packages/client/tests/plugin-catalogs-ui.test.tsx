@@ -515,10 +515,10 @@ it('shows a Socio Secrets refusal of the token in the reader’s language, by it
     const i18n = getI18n();
     const before = i18n.language;
     const previousLocale = activeLocale();
-    for (const ns of ['plugins', 'plugins.catalog', 'errors.plugins', 'errors.workspace-secrets', 'errors.common']) {
+    for (const ns of ['plugins', 'plugins.catalog', 'errors.plugins', 'errors.workspace-vault', 'errors.common']) {
         i18n.addResourceBundle('en-XA', ns, pseudoDictionary(read(ns)), true, true);
     }
-    const words = pseudoDictionary(read('errors.workspace-secrets')) as Record<string, string>;
+    const words = pseudoDictionary(read('errors.workspace-vault')) as Record<string, string>;
     refuseAdd = {
         status: 409,
         body: { error: 'At most 500 secrets.', code: 'workspace-secrets.limit', params: { max: 500 } },
@@ -534,7 +534,7 @@ it('shows a Socio Secrets refusal of the token in the reader’s language, by it
         type(part('plugin-catalog-add-token') as HTMLInputElement, 'fake-token-value');
         act(() => part('plugin-catalog-add-submit')!.click());
         await until(() => !!slot('plugin-catalog-add-problem'), 'the refusal');
-        const expected = i18n.t('errors.workspace-secrets:limit', { max: 500 });
+        const expected = i18n.t('errors.workspace-vault:limit', { max: 500 });
         expect(expected).not.toBe('At most 500 secrets.');
         expect(words.limit).toBeTruthy();
         expect(slot('plugin-catalog-add-problem')?.textContent).toBe(expected);

@@ -561,6 +561,34 @@ describe('charts', () => {
         expect(view.querySelector('.tip-versus')!.textContent).toBe('+5 pts vs Last year');
     });
 
+    it('keeps each date under its column in a chart that scrolls, the year on the first of each', () => {
+        const days = Array.from({ length: 120 }, (_, i) =>
+            new Date(Date.UTC(2025, 10, 15 + i)).toISOString().slice(0, 10),
+        );
+        const view = render(
+            <LineChart
+                title="Net sales by day"
+                x="day"
+                xLabel="Day"
+                bucket="day"
+                series={[{ column: 'net', label: 'Net' }]}
+                result={result(
+                    [
+                        { name: 'day', kind: 'date', role: 'time' },
+                        { name: 'net', kind: 'number', role: 'measure' },
+                    ],
+                    days.map((day) => ({ values: { day, net: 5 } })),
+                )}
+            />,
+        );
+        const labels = [...view.querySelectorAll('.x-labels text')];
+        const at = labels.map((label) => Number(label.getAttribute('x')));
+        const gaps = at.slice(1).map((x, i) => x - at[i]!);
+        expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(0.01);
+        const dated = labels.map((label) => label.textContent!).filter((text) => /, \d{4}$/.test(text));
+        expect(dated).toEqual(['Nov 15, 2025', expect.stringMatching(/^Jan \d+, 2026$/)]);
+    });
+
     it('fits a year of months in a narrow card, and scrolls only when columns get too narrow', () => {
         // The box reports its width through ResizeObserver, as in a browser.
         let box = 244;
@@ -1005,6 +1033,56 @@ describe('tiles', () => {
             <StatTile label="Refunds" result={salesTiles} measure="net" comparison="net:previous_year" better="down" />,
         );
         expect(host.querySelector('.tile-delta')!.getAttribute('data-tone')).toBe('bad');
+    });
+
+    it('shows a whole number past 2^53, which comes as its digits, and how it changed', () => {
+        const columns = [{ name: 'net', role: 'measure' as const, kind: 'number' as const }];
+        const totals = { net: '9907199254740993', before: 9_007_199_254_740_991 };
+        const view = render(
+            <StatTile label="Rows" result={result(columns, [], { totals })} measure="net" comparison="before" />,
+        );
+        expect(view.querySelector('.tile-value')!.textContent).toBe('9910T');
+        expect(view.querySelector('.tile-line')!.textContent).toBe('Up10.0%');
+    });
+
+    it('adds and compares a chart’s figures past 2^53 by their digits', async () => {
+        const column = (name: string) => ({ name, role: 'measure' as const, kind: 'percent' as const });
+        const columns = [
+            { name: 'who', role: 'group' as const, kind: 'text' as const },
+            ...['a', 'b', 'c'].map(column),
+        ];
+        const values = { who: 'Ada', a: '9007199254740993', b: 1, c: '9007199254740993' };
+        const totals = { a: '9007199254740993', b: '-9007199254740992', c: 0 };
+        const view = render(
+            <BarChart
+                title="Rates"
+                result={result(columns, [{ values }], { totals })}
+                x="who"
+                xLabel="Who"
+                series={[
+                    { column: 'a', label: 'A' },
+                    { column: 'b', label: 'B' },
+                ]}
+                comparison={{ column: 'c', label: 'Before' }}
+            />,
+        );
+        key(view.querySelector('svg[data-chart="bar"]')!, 'Home');
+        // 1 apart, a hundred points; as numbers they are the same.
+        expect(view.querySelector('.tip-versus')!.textContent).toBe('+100 pts vs Before');
+        const table = [...view.querySelectorAll('button')].find((button) => /table/i.test(button.textContent ?? ''));
+        act(() => table!.click());
+        // What the columns' totals add up to is 1: 100%.
+        expect(view.querySelector('tr[data-total] td:last-child')!.textContent).toBe('100%');
+    });
+
+    it('shows no change in points where its digits would be rounded', () => {
+        const columns = ['net', 'before'].map((name) => ({ name, role: 'measure' as const, kind: 'percent' as const }));
+        const totals = { net: '9007199254740993', before: 0 };
+        const view = render(
+            <StatTile label="Rate" result={result(columns, [], { totals })} measure="net" comparison="before" />,
+        );
+        expect(view.querySelector('.tile-value')).not.toBeNull();
+        expect(view.querySelector('.tile-delta')).toBeNull();
     });
 
     it('reads a percent’s change in points, and marks partial, unverified and checked figures with words', () => {
