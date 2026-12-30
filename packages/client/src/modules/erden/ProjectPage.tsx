@@ -110,7 +110,8 @@ export function ProjectPage({ id }: { id: string }) {
         }
     };
     const files = project ? erdenFilesInOrder(project.files) : [];
-    const asked = search.get('file') ?? '';
+    // The first word shows as one, also where the address still names a file that was there.
+    const asked = first?.key === key ? '' : (search.get('file') ?? '');
     const file = files.includes(asked) ? asked : files[0];
     /** The same page with another file or save, the rest of the address as it is. */
     const to = (change: { file?: string; save?: string; edit?: string; line?: string }) => {

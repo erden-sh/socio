@@ -103,6 +103,8 @@ function Meaning({ of }: { of: ErdenText }) {
 interface Reading extends Partial<ErdenProjectWords> {
     error?: unknown;
     saved?: ReadonlyMap<string, number>;
+    /** Those that got a new text here: what language it was saved in, only reading them again says. */
+    unread?: ReadonlySet<string>;
 }
 
 /**
@@ -192,6 +194,7 @@ export function ProjectWords({
                 write && {
                     project: id,
                     readIn: (iri) => now.saved?.get(iri) ?? now.revision!,
+                    unread: (iri) => !!now.unread?.has(iri),
                     onWriting: (writing) => {
                         setHeld(writing ? now : undefined);
                         write.onWriting(writing);
@@ -201,7 +204,10 @@ export function ProjectWords({
                         // Shown at once; what else they change, such as who a word is a kind of, is read again.
                         const changed = words.words.map((word) => (word.iri === iri ? { ...word, ...texts } : word));
                         const saved = new Map(now.saved).set(iri, savedIn);
-                        setRead({ ...now, words: { ...words, words: changed }, saved });
+                        const before = words.words.find((word) => word.iri === iri);
+                        const isNew = (['label', 'meaning'] as const).some((part) => texts[part] && !before?.[part]);
+                        const unread = project && isNew ? new Set(now.unread).add(iri) : now.unread;
+                        setRead({ ...now, words: { ...words, words: changed }, saved, ...(unread && { unread }) });
                         if (project) {
                             write.onSaved(project);
                         }
@@ -209,7 +215,8 @@ export function ProjectWords({
                     onAdded: (word, project) => {
                         // Last, so that the others keep their places.
                         const saved = new Map(now.saved).set(word.iri!, project.revision);
-                        setRead({ ...now, words: { ...words, words: [...words.words, word] }, saved });
+                        const unread = new Set(now.unread).add(word.iri!);
+                        setRead({ ...now, words: { ...words, words: [...words.words, word] }, saved, unread });
                         write.onSaved(project);
                     },
                 }
@@ -232,6 +239,8 @@ function WordList({
               project: string;
               /** The save this word was read in. */
               readIn: (iri: string) => number;
+              /** Whether it has to be read again before it can be changed: for a moment, after it got a new text. */
+              unread: (iri: string) => boolean;
               onWriting: (writing: boolean) => void;
               onSaved: (
                   iri: string,
@@ -365,7 +374,9 @@ function WordList({
                                 className="-my-1.5 -mr-2 shrink-0 text-muted-foreground max-[700px]:-my-2.5 max-[700px]:size-11 print:hidden"
                                 aria-label={t('erden:write.change', { word: calledOf(word).text })}
                                 disabled={open !== undefined}
-                                onClick={() => change(word.iri)}
+                                // Not `disabled`: the focus comes back to it.
+                                aria-disabled={write.unread(word.iri) || undefined}
+                                onClick={() => write.unread(word.iri!) || change(word.iri)}
                             >
                                 <Pencil />
                             </Button>

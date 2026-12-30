@@ -109,6 +109,7 @@ beforeEach(() => {
         if (init?.method === 'POST') {
             const body = JSON.parse(String(init.body)) as AddErdenWordBody;
             added.push(body);
+            arrives();
             if (refuse) {
                 const { status, body: why } = refuse;
                 refuse = undefined;
@@ -136,10 +137,14 @@ beforeEach(() => {
             }
             const one = words.find(({ iri }) => iri === body.iri);
             const parts = (['label', 'meaning'] as const).filter((part) => body[part]);
-            if (!one || parts.some((part) => (one[part]?.text ?? null) !== (body[part]!.was?.text ?? null))) {
+            const as = (text: { text: string; lang?: string | undefined } | null | undefined) =>
+                text ? `${text.lang ?? ''} ${text.text}` : '';
+            if (!one || parts.some((part) => as(one[part]) !== as(body[part]!.was))) {
                 return Response.json({ error: 'Changed.', code: 'erden.word_changed' }, { status: 409 });
             }
-            const texts = parts.map((part) => [part, { ...one[part], text: body[part]!.now }]);
+            // As the server has it: a new text is in the language of the other one, or in the reader's.
+            const lang = (one.label ?? one.meaning ?? en('')).lang;
+            const texts = parts.map((part) => [part, { ...(lang && { lang }), ...one[part], text: body[part]!.now }]);
             meanwhile('Alice', one.name, Object.fromEntries(texts) as Partial<ErdenWord>);
         } else if (url.pathname.endsWith('/words')) {
             const read = odd && { words, rules: [{ text: 'Has a name.' }], moreWords: 0, rest: false, ...odd };
@@ -551,5 +556,84 @@ it('keeps a project’s first word while it is written, though somebody else was
     await release();
     expect(field('input')?.value).toBe('customer');
     await press('Cancel');
+    expect(said()).toHaveLength(1);
+});
+
+it('lets a word with a new text be changed once it was read again, and keeps the focus on it till then', async () => {
+    await show();
+    let release = async () => {};
+    const holdNext = () => {
+        arrives = () => {
+            arrives = () => {};
+            release = hold();
+        };
+    };
+    for (const [open, form, saveAs, name] of [
+        ['Add a word', 'input', 'Add', 'loyal member'],
+        ['Change “Member”', 'input', 'Save', 'member'],
+    ] as const) {
+        await press(open);
+        await type(form, name);
+        await type('textarea', 'Joined.');
+        holdNext();
+        await press(saveAs);
+        const pencil = button(`Change “${name}”`)!;
+        // What language it is in now, only the server knows.
+        expect(pencil.getAttribute('aria-disabled')).toBe('true');
+        expect(pencil.disabled).toBe(false);
+        await press(`Change “${name}”`);
+        expect(field('textarea')).toBeNull();
+        await release();
+        expect(button(`Change “${name}”`)!.getAttribute('aria-disabled')).toBeNull();
+        await press(`Change “${name}”`);
+        await type('textarea', `Joined, as ${name}.`);
+        await press('Save');
+        expect(sent.at(-1)).toMatchObject({ meaning: { was: en('Joined.') } });
+        expect(host.textContent).toContain(`Joined, as ${name}.`);
+        expect(field('textarea')).toBeNull();
+    }
+});
+
+it('knows a word by each of its names, and the server’s word for one that doesn’t show', async () => {
+    Element.prototype.scrollIntoView = () => {};
+    words[0] = { ...words[0]!, also: [{ file: 'shops.ttl', labels: [en('Buyer')], meanings: [] }] };
+    await show();
+    await press('Add a word');
+    await type('textarea', 'Anyone.');
+    await type('input', 'buyer');
+    expect(host.querySelector('form')!.textContent).toContain('“Buyer” is in this project already.');
+    expect(button('Add')!.disabled).toBe(true);
+    await press('Go to it');
+    expect(document.activeElement).toBe(host.querySelector('[data-slot="erden-word"]'));
+
+    await type('input', 'cliente');
+    expect(button('Add')!.disabled).toBe(false);
+    const taken = { error: 'This word is in the project already.', code: 'erden.word_taken' };
+    refuse = { status: 409, body: { ...taken, params: { iri: words[0].iri } } };
+    await press('Add');
+    expect(host.querySelector('form')!.textContent).toContain('“customer” is in this project already.');
+    expect(button('Go to it')).toBeDefined();
+    expect(button('Add')!.disabled).toBe(true);
+    await type('input', 'clientes');
+    expect(host.querySelector('form')!.textContent).not.toContain('already');
+    // One that isn't among those that show: said, without a way to it.
+    refuse = { status: 409, body: { ...taken, params: { iri: 'https://example.com/words#Far' } } };
+    await press('Add');
+    expect(host.querySelector('form [role="alert"]')!.textContent).toBe('This word is in the project already.');
+});
+
+it('shows a first word as one, also where the address still names a file that was there', async () => {
+    words = [];
+    await show('/erden/p1?file=words.ttl');
+    await press('Add the first word');
+    await type('input', 'customer');
+    await type('textarea', 'Anyone with an account.');
+    await press('Add');
+    expect(said()).toEqual(['customerAnyone with an account.']);
+    expect(host.textContent).toContain('Added customer.');
+    expect(document.activeElement).toBe(button('Add a word'));
+    await press('Files');
+    expect(host.querySelector('[data-slot="erden-files"]')).not.toBeNull();
+    await press('Words');
     expect(said()).toHaveLength(1);
 });

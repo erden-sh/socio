@@ -55,8 +55,23 @@ export function AddWord({
         return () => setDirty(false);
     }, [dirty, setDirty]);
 
+    /** What the server knows as a word already, under a name that doesn't show here. */
+    const [taken, setTaken] = useState<{ wanted: string; iri: string }>();
     const wanted = readsAs(label);
-    const twin = wanted ? words.findIndex((word) => readsAs(calledOf(word).text) === wanted) : -1;
+    /** Whatever a word is called, in any file: the server adds none of them twice. */
+    const namesOf = (word: ErdenWord) => [calledOf(word), ...word.also.flatMap(({ labels }) => labels)];
+    const twin = wanted
+        ? words.findIndex(
+              (word) =>
+                  namesOf(word).some(({ text }) => readsAs(text) === wanted) ||
+                  (taken?.wanted === wanted && taken.iri === word.iri),
+          )
+        : -1;
+    /** The name of it that reads the same or, when that one doesn't show here, the one that does. */
+    const twinName =
+        twin < 0
+            ? ''
+            : (namesOf(words[twin]!).find(({ text }) => readsAs(text) === wanted) ?? calledOf(words[twin]!)).text;
     const ready = !busy && !seconds && twin < 0 && !!label.trim() && !!meaning.trim();
     const add = async () => {
         if (!ready) {
@@ -70,8 +85,11 @@ export function AddWord({
             return;
         } catch (failure) {
             const { code, params } = failure instanceof ApiError ? failure : {};
+            const there = params?.iri;
             if (code === ERDEN_PROJECT_CODES.saveLimit && typeof params?.seconds === 'number') {
                 wait(params.seconds);
+            } else if (code === ERDEN_PROJECT_CODES.wordTaken && words.some(({ iri }) => iri === there)) {
+                setTaken({ wanted, iri: String(there) });
             } else {
                 setError(errorText(failure, t('erden:write.failed')));
             }
@@ -109,8 +127,7 @@ export function AddWord({
                 <p id={`${id}-twin`} role="status" className="text-xs wrap-anywhere text-muted-foreground empty:hidden">
                     {twin >= 0 && (
                         <>
-                            {t('erden:write.twin', { word: calledOf(words[twin]!).text })}{' '}
-                            {leadTo?.(twin, t('erden:write.go'))}
+                            {t('erden:write.twin', { word: twinName })} {leadTo?.(twin, t('erden:write.go'))}
                         </>
                     )}
                 </p>
