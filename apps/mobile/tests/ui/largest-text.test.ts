@@ -34,7 +34,9 @@ vi.mock('../../src/ui/app-symbol', () => ({ AppSymbol: 'AppSymbol' }));
 vi.mock('../../src/ui/text', () => ({ Text: 'Text' }));
 
 const { Button } = await import('../../src/ui/button');
+const { ChoicePill } = await import('../../src/ui/choice-pill');
 const { ButtonTextLimit } = await import('../../src/ui/in-sheet');
+const { pillRadius } = await import('../../src/ui/pill');
 const { SegmentedControl } = await import('../../src/ui/segmented-control');
 
 let tree: ReactTestRenderer | undefined;
@@ -101,4 +103,85 @@ it('stays the platform’s own control at the other text sizes, and where it isn
     expect(draw(choice(true)).findAllByType('NativeSegments' as never)).toHaveLength(1);
     phone.fontScale = 3.1;
     expect(draw(choice(false)).findAllByType('NativeSegments' as never)).toHaveLength(1);
+});
+
+it('the check beside a stacked choice grows with its words', () => {
+    const size = () => draw(choice(true)).findByType('AppSymbol' as never).props.size as number;
+    phone.fontScale = 1.5;
+    const small = size();
+    phone.fontScale = 3;
+    expect(size()).toBeCloseTo(small * 2, -1);
+    expect(size()).toBe(51);
+});
+
+const buttonShape = (props: object = {}, Shown = Button) => {
+    const { style, className } = draw(h(Shown, { label: 'Add', onPress: () => {}, ...props })).findByType(
+        'Pressable' as never,
+    ).props as { style: (state: object) => (object | null)[]; className: string };
+    return { radius: Object.assign({}, ...style({ pressed: false })).borderRadius as unknown, className };
+};
+
+it.each([
+    ['ios', 'px-5', ''],
+    ['android', 'px-6', ' border border-border'],
+])('a button’s shape is the capsule it always was below the largest text sizes on %s', async (os, padding, outline) => {
+    phone.os = os;
+    // It picks its platform's look as it is loaded.
+    vi.resetModules();
+    const { Button: Own } = await import('../../src/ui/button');
+    const boxes = {
+        primary: ' disabled:bg-primary-disabled',
+        tinted: ' bg-primary/10',
+        secondary: outline,
+        ghost: '',
+        destructive: ' bg-destructive dark:bg-destructive/60',
+    };
+    for (const [variant, box] of Object.entries(boxes)) {
+        for (const fontScale of [0.8, 1, 1.35]) {
+            phone.fontScale = fontScale;
+            const { radius, className } = buttonShape({ variant }, Own);
+            // No corners of its own: the class alone draws them.
+            expect(radius).toBeUndefined();
+            const inside = variant === 'ghost' ? 'px-3' : padding;
+            expect(className).toBe(
+                `min-h-11 flex-row items-center justify-center gap-2 overflow-hidden rounded-full ${inside} py-2${box}`,
+            );
+        }
+    }
+});
+
+it.each(['ios', 'android'])('a choice’s pill changes only at the largest text sizes on %s', (os) => {
+    phone.os = os;
+    const shape = (props: object = {}) => {
+        const root = draw(
+            h(ChoicePill, { role: 'radio', label: 'Bug', on: false, onPress: () => {}, testID: 'x', ...props }),
+        );
+        const { className, style } = root.findByType('Pressable' as never).props as Record<string, unknown>;
+        return { className, style, words: root.findAllByType('Text' as never)[0]!.props.className as unknown };
+    };
+    const box = 'min-h-11 flex-row items-center gap-2 rounded-full border px-4';
+    const off = 'border-border active:bg-accent/50';
+    for (const fontScale of [0.8, 1, 1.35]) {
+        phone.fontScale = fontScale;
+        expect(shape()).toEqual({ className: `${box} ${off}`, style: null, words: undefined });
+        expect(shape({ on: true, disabled: true }).className).toBe(`${box} border-primary bg-primary/10 opacity-50`);
+    }
+    // Its words wrap inside it there, and it inside its row.
+    phone.fontScale = 3.1;
+    expect(shape()).toEqual({
+        className: `${box} ${off} max-w-full py-1.5`,
+        style: pillRadius('subheadline', 7, 3.1, os),
+        words: 'shrink',
+    });
+});
+
+it('a button keeps the corners of one line at the largest text sizes, however many its words take', () => {
+    expect(pillRadius('button', 9, 3.1, 'ios')).toEqual({ borderRadius: Math.ceil((20 * 3.1 + 18) / 2) });
+    expect(pillRadius('button', 9, 2, 'android')).toEqual({ borderRadius: 29 });
+    // Words that stop growing before are as at the other sizes.
+    expect(pillRadius('button', 9, 3.1, 'ios', 1.35)).toBeNull();
+    phone.fontScale = 3.1;
+    expect(buttonShape().radius).toBe(40);
+    // An icon alone has no words to cut.
+    expect(buttonShape({ icon: 'check', iconOnly: true }).radius).toBeUndefined();
 });
