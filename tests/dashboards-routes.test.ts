@@ -6,6 +6,7 @@
  * against the sources' live fields as the person saving; and (12c)
  * running it as the viewer, a table row's detail included.
  */
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1203,6 +1204,60 @@ it('says nothing of the side of a check someone reads when they can’t read the
             reasonCode: 'no_access',
             reasonParams: { source: check.label },
         });
+    }
+});
+
+it('answers anew to a copy kept from before a server left out what someone can’t read', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    // One an older server sent as it is stored, and one it sent in the form for readers.
+    const marked = definitionOf(f.dataset.id, {
+        checks: [
+            {
+                ...{ name: 'some', label: 'There are some', onFail: 'mark' },
+                count: { source: 'payments', where: { field: 'kind', op: 'is_empty' }, expect: 'zero' },
+            },
+        ],
+    });
+    for (const [definition, form] of [
+        [definitionOf(f.dataset.id), ''],
+        [marked, '.read'],
+    ] as const) {
+        const id = await shared(f, definition);
+        const { version } = (await json<DashboardResponse>(f.bob(`/dashboards/${id}`))).dashboard;
+        let kept = '';
+        for (const saves of [false, true]) {
+            if (saves) {
+                await json(f.bob(`/dashboards/${id}/state`, 'PUT', { open: { by_kind: ['["card"]'] } }));
+            }
+            // Its tag as that server wrote it: the dashboard, the version, the status, the state and his rights.
+            const { params, open: rows } = JSON.parse(
+                JSON.stringify(
+                    f.db
+                        .prepare(
+                            'SELECT parameters AS params, open FROM dashboard_state WHERE dashboardId=? AND userId=?',
+                        )
+                        .get(id, 'bob') ?? {},
+                ),
+            ) as { params?: string; open?: string };
+            const state = params
+                ? createHash('sha256')
+                      .update(JSON.stringify([JSON.parse(params), JSON.parse(rows!)]))
+                      .digest('base64url')
+                      .slice(0, 16)
+                : '-';
+            kept = `W/"${id}.${version}.published.${state}.0000${form}"`;
+            const answer = await f.bob(`/dashboards/${id}`, 'GET', undefined, { 'If-None-Match': kept });
+            const { dashboard } = await json<DashboardResponse>(answer);
+            expect(dashboard.locked).toContain('kpis');
+            expect(JSON.stringify(dashboard)).not.toContain(f.dataset.id);
+        }
+        // It is that server's tag: to who reads the data, a copy sent as it is stored is still the same.
+        f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(f.spaceId, f.dataset.id);
+        const again = await f.bob(`/dashboards/${id}`, 'GET', undefined, { 'If-None-Match': kept });
+        expect(again.status).toBe(form ? 200 : 304);
+        expect(again.headers.get('etag')!.startsWith(kept.replace(/(\.read)?"$/, ''))).toBe(true);
+        f.db.prepare('UPDATE data_datasets SET sharedSpaceId=NULL WHERE id=?').run(f.dataset.id);
     }
 });
 
