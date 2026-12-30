@@ -228,3 +228,24 @@ it('keeps a list short, whatever people wrote, and marks it as theirs', async ()
     expect(names(rest)).toEqual(['m_20']);
     expect(rest).not.toHaveProperty('next');
 });
+
+it('writes a metric’s block for a dashboard, and says what it can’t be shown by', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const reads = metricReads(f.service);
+    const block = async (input: { block: string; opensOn?: string }, who = ALICE) =>
+        (await reads.read(who, { metric: 'gross_sales', ...input })) as Record<string, unknown>;
+    expect((await block({ block: 'time', opensOn: 'last 7 days' })).dashboardBlock).toMatchObject({
+        metrics: { gross_sales: { version: 1 } },
+        parameters: [{ name: 'range', default: { last_n: { count: 7, unit: 'day' } } }],
+        blocks: { gross_sales: { type: 'bar', query: { window: { $param: 'range' }, bucket: 'day' } } },
+    });
+    expect((await block({ block: 'region' }, f.socioFor('alice'))).dashboardBlock).toMatchObject({
+        blocks: { gross_sales: { type: 'table', query: { groupBy: ['region'] } } },
+    });
+    const refused = await block({ block: 'customer' });
+    expect(refused).not.toHaveProperty('dashboardBlock');
+    expect(refused.blockRefused).toContain('Use one of: figure, time, region.');
+    expect(await block({ block: 'time', opensOn: 'someday' })).toMatchObject({ outcome: 'error' });
+    expect(await f.read(ALICE, 'gross_sales')).not.toHaveProperty('dashboardBlock');
+});

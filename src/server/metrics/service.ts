@@ -1050,11 +1050,11 @@ export class Metrics implements MetricUsesShape {
      * draft, when they name none. Only for who reads its data, as the fields it
      * is split by are the data's.
      */
-    async choices(userId: string, name: string, version?: number): Promise<MetricChoicesResponse> {
-        const access = this.access(userId);
+    async choices(who: string | DataReader, name: string, version?: number): Promise<MetricChoicesResponse> {
+        const access = this.access(who);
         const metric = await this.readable(access, name);
         const shown = version ?? (metric.versions.find(isPublished) ?? metric.versions[0]!).version;
-        const [found] = await this.used(userId, [{ metric: name, version: shown }], 'data');
+        const [found] = await this.used(who, [{ metric: name, version: shown }], 'data');
         if (!found) {
             throw notFound();
         }
@@ -1077,6 +1077,11 @@ export class Metrics implements MetricUsesShape {
                 : undefined;
         });
         return { schema: METRICS_SCHEMA, choices };
+    }
+
+    /** The workspace's zone, whose days a metric counts. */
+    timeZone() {
+        return this.ports.workspaceTimeZone();
     }
 
     /** The range and steps asked for; the last 90 days when none is. */
