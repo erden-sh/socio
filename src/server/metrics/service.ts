@@ -1788,12 +1788,13 @@ export class Metrics implements MetricUsesShape {
 
     /** Why nothing new may use a published version. */
     private async unfit(access: Access, { name, archivedAt }: StoredMetric, version: StoredMetricVersion) {
+        const label = definitionOf(version)?.label ?? name;
         if (archivedAt !== null) {
-            return coded('$', 'metric_archived', `"${name}" is archived: use another metric.`, { name });
+            return coded('$', 'metric_archived', `"${name}" is archived: use another metric.`, { name, label });
         }
         if (await this.unitChange(access, version)) {
             const message = `The unit of "${name}" changed since version ${version.version}: its owner has to confirm a new version.`;
-            return coded('$', 'metric_unit_changed', message, { name, version: version.version });
+            return coded('$', 'metric_unit_changed', message, { name, label, version: version.version });
         }
         return undefined;
     }

@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
+import dashboardWords from '@socio/i18n/locales/en-US/dashboards.json' with { type: 'json' };
 import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
 import {
     checkDashboardDefinition,
@@ -34,6 +35,7 @@ import {
     stored,
 } from './helpers/metrics-world.js';
 
+const WORDS: Record<string, string> = dashboardWords.problems;
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
     for (const fn of cleanup.splice(0).reverse()) {
@@ -104,6 +106,12 @@ const refused = async (work: Promise<unknown>) => {
         (e: unknown) => e,
     )) as { code?: string; extra?: { problems?: Array<{ path: string; code?: string; message: string }> } };
     expect(error.code).toBe('dashboards.invalid');
+    for (const { code, params = {} } of error.extra!.problems! as Array<{ code?: string; params?: Json }>) {
+        // A sentence without its name or number would show the placeholder.
+        for (const [, name] of (WORDS[code!] ?? '').matchAll(/\{\{(\w+)/g)) {
+            expect(params, code).toHaveProperty(name!);
+        }
+    }
     return error.extra!.problems!;
 };
 const codes = async (work: Promise<unknown>) => (await refused(work)).map((p) => `${p.path} ${p.code}`);

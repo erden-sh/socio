@@ -112,17 +112,18 @@ export async function checkMetricSave(
     /** Takes one for the save, or says why it can't be: one that is `fresh` is a new use. */
     const take = (use: MetricUse, at: string, is: UsedMetric, fresh: boolean) => {
         const { metric, version } = use;
+        const named = { ...params(use), label: is.metric.definition.label };
         if (fresh && is.archived) {
             const message = `"${metric}" is archived: use another metric.`;
-            problems.push(coded(at, 'metric_archived', message, params(use)));
+            problems.push(coded(at, 'metric_archived', message, named));
         } else if (fresh && is.unitChanged) {
             const message = is.standing.published
                 ? `The unit of "${metric}" changed since version ${version}: its owner has to confirm a new version.`
                 : `The unit of "${metric}" changed since it was saved: save the draft again.`;
-            problems.push(coded(at, 'metric_unit_changed', message, params(use)));
+            problems.push(coded(at, 'metric_unit_changed', message, named));
         } else if (live && !live.drafts && !is.standing.published) {
             const message = `"${metric}" is still a draft, and others see this dashboard. Publish the metric first, or return the dashboard to draft.`;
-            problems.push(coded(at, 'metric_draft', message, params(use)));
+            problems.push(coded(at, 'metric_draft', message, named));
         } else {
             found.set(metric, is);
         }
@@ -136,12 +137,10 @@ export async function checkMetricSave(
             take(use, at, is, !!live && !isAmong(live.shown, is.standing));
         } else if (is) {
             problems.push(
-                coded(
-                    at,
-                    'metric_unread',
-                    `You can’t read the data of "${metric}", so its blocks can’t be checked.`,
-                    params(use),
-                ),
+                coded(at, 'metric_unread', `You can’t read the data of "${metric}", so its blocks can’t be checked.`, {
+                    ...params(use),
+                    label: is.metric.definition.label,
+                }),
             );
         } else if (repick.includes(metric)) {
             again.add(metric);
