@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     chartX,
+    axisLabels,
     besideLimit,
     chartCell,
     bucketLabel,
@@ -227,6 +228,55 @@ describe('figures', () => {
         expect(bucketLabel('2026-11-01', 'month', 'full')).toBe('Nov 2026');
         expect(bucketLabel('2026-11-15', 'week', 'full')).toBe('Nov 15, 2026');
         expect(bucketLabel('West', undefined, 'full')).toBe('West');
+    });
+
+    it('names a quarter by its months, not by the first of them', () => {
+        const said = (size: 'short' | 'full') => bucketLabel('2026-04-01', 'quarter', size).replaceAll(/\s/g, ' ');
+        expect(said('short')).toBe('Apr – Jun');
+        expect(said('full')).toBe('Apr – Jun 2026');
+    });
+});
+
+describe('the labels under a chart', () => {
+    const months = (from: string, count: number) =>
+        Array.from({ length: count }, (_, i) => {
+            const start = new Date(`${from}-01T00:00:00Z`);
+            start.setUTCMonth(start.getUTCMonth() + i);
+            return start.toISOString().slice(0, 10);
+        });
+    const over = (starts: (string | null)[], bucket: 'day' | 'month' | 'year' = 'month') =>
+        chartModel(
+            {
+                columns: [
+                    { name: 'time', role: 'time', kind: 'date', label: 'Month' },
+                    { name: 'net', role: 'measure', kind: 'number', label: 'Net' },
+                ],
+                rows: starts.map((time) => ({ values: { time, net: 1 } })),
+            } as unknown as Parameters<typeof chartModel>[0],
+            { x: 'time', bucket, series: [{ column: 'net', label: 'Net' }] },
+        );
+    const drawn = (model: ReturnType<typeof over>, every = 1, most = Infinity) =>
+        axisLabels(model, every, (labels) => labels.length <= most).map(({ text }) => text);
+
+    it('say the year once for each year, where there is more than one', () => {
+        expect(drawn(over(months('2025-11', 4)))).toEqual(['Nov 2025', 'Dec', 'Jan 2026', 'Feb']);
+        expect(drawn(over(['2025-12-31', '2026-01-01', '2026-01-02'], 'day'))).toEqual([
+            'Dec 31, 2025',
+            'Jan 1, 2026',
+            'Jan 2',
+        ]);
+        expect(drawn(over(months('2026-01', 3)))).toEqual(['Jan', 'Feb', 'Mar']);
+        expect(drawn(over(['2025-01-01', '2026-01-01'], 'year'))).toEqual(['2025', '2026']);
+        expect(drawn(over([null, '2025-12-01', '2026-01-01']))).toEqual(['—', 'Dec 2025', 'Jan 2026']);
+    });
+
+    it('say it on the first one drawn, when January’s is left out for room', () => {
+        expect(drawn(over(months('2025-02', 24)), 4)).toEqual(['Feb 2025', 'Jun', 'Oct', 'Feb 2026', 'Jun', 'Oct']);
+    });
+
+    it('are fewer when the ones with a year don’t fit', () => {
+        expect(drawn(over(months('2025-01', 24)), 2, 4)).toEqual(['Jan 2025', 'Jul', 'Jan 2026', 'Jul']);
+        expect(drawn(over(months('2025-01', 24)), 2, 0)).toEqual(['Jan 2025']);
     });
 });
 
