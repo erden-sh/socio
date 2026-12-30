@@ -1502,9 +1502,26 @@ export class Metrics implements MetricUsesShape {
                     archived: found.metric.archivedAt !== null,
                     reads,
                     ...(reads && (await this.unitChange(access, version)) ? { unitChanged: true as const } : {}),
+                    ...(reads ? await this.newerThan(access, found) : {}),
                 };
             }),
         );
+    }
+
+    /** The newest version published since one, of those whose data the reader reads. */
+    private async newerThan(
+        access: Access,
+        { metric, version }: { metric: StoredMetricWithVersions; version: StoredMetricVersion },
+    ) {
+        const since = metric.versions
+            .filter((one) => isPublished(one) && one.version > version.version)
+            .sort((a, b) => b.version - a.version);
+        for (const one of since) {
+            if (await this.sees(access, metric, one)) {
+                return { newer: one.version };
+            }
+        }
+        return {};
     }
 
     /** `MetricUsesShape.kept`. */
@@ -1599,6 +1616,7 @@ export class Metrics implements MetricUsesShape {
         userId: string,
         pins: readonly PublishPin[],
         write: (drafts: readonly MetricPin[]) => Promise<T>,
+        before?: () => Promise<unknown>,
     ): Promise<T> {
         let first: MetricPublish[] | undefined;
         for (let again = false; ; again = true) {
@@ -1607,6 +1625,7 @@ export class Metrics implements MetricUsesShape {
             const checked = await this.passesErden(userId, going, parts);
             const published = await this.ports.repo
                 .together(async () => {
+                    await before?.();
                     const now = await this.toPublish(userId, pins);
                     const moved = first!.find(
                         (draft, i) => canonicalJson(draft) !== canonicalJson(now.drafts[i] ?? null),
@@ -1629,6 +1648,19 @@ export class Metrics implements MetricUsesShape {
             if (again) {
                 throw this.tryAgain();
             }
+        }
+    }
+
+    /** `MetricUsesShape.publishProblems`. */
+    async publishProblems(userId: string, pins: readonly PublishPin[]): Promise<MetricProblem[]> {
+        try {
+            await this.toPublish(userId, pins);
+            return [];
+        } catch (error) {
+            if (error instanceof MetricError && error.code === METRIC_ROUTE_CODES.invalid) {
+                return error.extra.problems as MetricProblem[];
+            }
+            throw error;
         }
     }
 

@@ -18,5 +18,7 @@
     "row_not_found": "Dashboards: a person opened a table row's detail, but the row is no longer in the table (the data changed since the dashboard loaded).",
     "source_unavailable": "Dashboards: a block reads a plugin's data source, which this server version can't run yet; shown in place of the block.",
     "too_large": "Dashboards: a dashboard definition over the size limit (256 KB) was sent; usually made by an agent or an app.",
-    "unknown_block": "Dashboards: an app asked to run a block the dashboard doesn't have, usually because the dashboard changed since it was opened."
+    "unknown_block": "Dashboards: an app asked to run a block the dashboard doesn't have, usually because the dashboard changed since it was opened.",
+    "check_again": "Dashboards: a person pressed Publish, and the check of what goes live with the dashboard was too busy to run. Nothing was published; the same press may work in a moment.",
+    "review_changed": "Dashboards: a person pressed Publish on the review page, but something on that page was changed by someone else, or in another tab, since it was loaded. Nothing was published; the page shows it as it is now."
 }

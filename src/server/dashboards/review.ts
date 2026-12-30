@@ -1,0 +1,74 @@
+/**
+ * What someone looks at before they publish a dashboard, and what says that
+ * it is still what they looked at (`DashboardReview.review`).
+ */
+import { createHash } from 'node:crypto';
+
+import type { ReviewedMetric, ReviewedPart } from '@socio/shared/dashboards/api';
+import type { SpecProblem } from '@socio/shared/dataset-query/spec';
+import type { MetricProblem } from '@socio/shared/metrics/api';
+import { canonicalJson } from '@socio/shared/metrics/definition';
+
+import type { MetricStanding, UsedMetric } from '../metrics/contract.js';
+
+import type { StoredDashboard } from './domain/repositories.js';
+
+const isDraft = ({ published }: MetricStanding) => !published;
+
+/** The drafts that go live with a dashboard over `used`: its own, and those its ratios divide. */
+export const goingLive = (used: readonly UsedMetric[]): MetricStanding[] => [
+    ...new Map(
+        used
+            .flatMap(({ standing, parts }) => [standing, ...parts])
+            .filter(isDraft)
+            .map((standing) => [standing.versionId, standing]),
+    ).values(),
+];
+
+/** The metrics in the order the dashboard names them, for who may change it. */
+export function reviewed(used: readonly UsedMetric[]): ReviewedMetric[] {
+    return used.map(({ standing, metric, parts, reads, newer }) => {
+        const said = (
+            { definition: { label, meaning }, unit }: Pick<UsedMetric['metric'], 'definition' | 'unit'>,
+            of: MetricStanding,
+        ): ReviewedPart => ({
+            ...{ metric: of.metric, version: of.version, label, meaning, ownerUserId: of.ownerUserId },
+            ...(reads ? { unit } : {}),
+            ...(isDraft(of) ? { draft: true as const } : {}),
+        });
+        const divided = metric.parts ? [metric.parts.numerator, metric.parts.denominator] : [];
+        return {
+            ...said(metric, standing),
+            ...(divided.length ? { parts: divided.map((part, i) => said(part, parts[i]!)) } : {}),
+            ...(newer ? { newer } : {}),
+        };
+    });
+}
+
+/**
+ * The dashboard's version and Space, and each metric as it would go live: which
+ * version it is, what it says, its unit, whose it is and whether there is a newer
+ * one, a ratio's parts too: everything the person was shown of them.
+ * Not whether it is a draft: one published meanwhile as it was is the same. Nor
+ * who will see it or what the checks found, which change by themselves.
+ */
+export function fingerprint(
+    { id, version, spaceId }: Pick<StoredDashboard, 'id' | 'version' | 'spaceId'>,
+    used: readonly UsedMetric[],
+): string {
+    const metrics = used
+        .map(({ standing, metric, parts, newer }) => ({
+            metric,
+            newer: newer ?? null,
+            of: [standing, ...parts].map(({ versionId, ownerUserId }) => [versionId, ownerUserId]),
+        }))
+        .sort((a, b) => (a.of[0]![0]! < b.of[0]![0]! ? -1 : 1));
+    return createHash('sha256').update(canonicalJson({ id, version, spaceId, metrics })).digest('base64url');
+}
+
+/** What is wrong with a dashboard's metrics, where the dashboard names them. */
+export const onDashboard = (problems: readonly MetricProblem[]): SpecProblem[] =>
+    problems.map(({ metric, ...problem }) => ({
+        ...problem,
+        path: metric === undefined ? '$.metrics' : `$.metrics.${metric}`,
+    }));

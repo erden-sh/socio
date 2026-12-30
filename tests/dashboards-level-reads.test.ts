@@ -73,6 +73,7 @@ async function world(
             unrecorded: async () => [],
             kept: (...asked) => f.service.kept(...asked),
             publishWith: (...asked) => f.service.publishWith(...asked),
+            publishProblems: (...asked) => f.service.publishProblems(...asked),
         },
         workspaceTimeZone: () => workspaceTimeZone,
     });
