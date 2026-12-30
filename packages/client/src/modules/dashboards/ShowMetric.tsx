@@ -202,7 +202,14 @@ function WordedShowMetric({
                         {t('dashboards.add:preview.too-many', { max: MOST_ROWS })}
                     </p>
                 ) : ran ? (
-                    <DashboardBlocks def={ran.def} run={ran.run} />
+                    <DashboardBlocks
+                        def={ran.def}
+                        run={ran.run}
+                        // None of these blocks has rows that open.
+                        open={{}}
+                        onOpen={() => undefined}
+                        loadDetail={() => Promise.reject(new Error('Nothing opens in a preview.'))}
+                    />
                 ) : (
                     <Skeleton className="h-36" />
                 )}
