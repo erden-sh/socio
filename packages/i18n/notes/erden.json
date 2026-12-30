@@ -71,5 +71,7 @@
     "words.properties": "Heading over the second list of words: properties, such as “price” or “days since the last order”, after the things they are said of.",
     "words.rest": "The last line under the words. <files>…</files> is a link to the project's files.",
     "words.rules": "Read aloud for the list of what has to be true of a word.",
+    "words.show-all": "Button under the first lines of what a word means, when it is long: shows the rest.",
+    "words.show-less": "The same button once all of it shows: back to the first lines.",
     "words.too-long": "Shown over the files when the project is too complicated to show as words."
 }

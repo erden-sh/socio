@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, type To } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
@@ -15,10 +15,57 @@ const linkClass = 'underline underline-offset-4 hover:text-foreground';
 /** Text of a project, marked with the language it is in. */
 const Said = ({ of: { text, lang } }: { of: ErdenText }) => <span lang={lang}>{text}</span>;
 
+/** The lines of a meaning that show before someone asks for the rest (`line-clamp-6`). */
+const FIRST_LINES = 6;
+
+/**
+ * What a word means: its first lines, when it has many. The rest is only out of
+ * sight, so the browser's own search finds it, and shows it by scrolling to it.
+ */
+function Meaning({ of }: { of: ErdenText }) {
+    const { t } = useTranslation(['erden']);
+    const [all, setAll] = useState(false);
+    const [long, setLong] = useState(false);
+    const id = useId();
+    const box = useRef<HTMLParagraphElement>(null);
+    useLayoutEffect(() => {
+        const text = box.current!;
+        // One more line than the first few isn't worth a button.
+        const measure = () =>
+            setLong(text.scrollHeight > (FIRST_LINES + 1.5) * Number.parseFloat(getComputedStyle(text).lineHeight));
+        measure();
+        const watched = new ResizeObserver(measure);
+        watched.observe(text);
+        return () => watched.disconnect();
+    }, []);
+    return (
+        <>
+            <p
+                ref={box}
+                id={id}
+                className={`max-w-prose text-sm whitespace-pre-line ${long && !all ? 'line-clamp-6' : ''}`}
+                onScroll={() => setAll(true)}
+            >
+                <Said of={of} />
+            </p>
+            {long && (
+                <button
+                    type="button"
+                    className={`justify-self-start py-1 text-sm text-muted-foreground ${linkClass}`}
+                    aria-expanded={all}
+                    aria-controls={id}
+                    onClick={() => setAll(!all)}
+                >
+                    {t(all ? 'erden:words.show-less' : 'erden:words.show-all')}
+                </button>
+            )}
+        </>
+    );
+}
+
 /**
  * What a project says in words: what each means, what it is a kind of and the
- * rules it has to keep. Nothing is folded, so the browser's own search finds
- * all of it. `otherwise` shows in its place when the words take too long to read.
+ * rules it has to keep. The browser's own search finds all of it. `otherwise` shows in its place when the words take too long to read.
  */
 export function ProjectWords({
     id,
@@ -133,11 +180,7 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
                     <Trans t={t} i18nKey="erden:words.kind-of" components={{ words: refs(word.kindOf) }} />
                 </p>
             )}
-            {word.meaning && (
-                <p className="max-w-prose text-sm whitespace-pre-line">
-                    <Said of={word.meaning} />
-                </p>
-            )}
+            {word.meaning && <Meaning key={word.meaning.text} of={word.meaning} />}
             {word.also.map(({ file, labels, meanings }) => (
                 <div key={file} data-slot="erden-also" className="grid gap-1 border-l-2 pl-3 text-sm">
                     <p className="text-muted-foreground">
@@ -160,10 +203,7 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
                         </p>
                     ))}
                     {meanings.map((meaning, n) => (
-                        // oxlint-disable-next-line react/no-array-index-key -- the words of a save never change
-                        <p key={n} className="max-w-prose whitespace-pre-line">
-                            <Said of={meaning} />
-                        </p>
+                        <Meaning key={`${n} ${meaning.text}`} of={meaning} />
                     ))}
                 </div>
             ))}

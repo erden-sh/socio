@@ -64,6 +64,13 @@ beforeEach(() => {
     now = NOW;
     latest = 3;
     unlisted = false;
+    vi.stubGlobal(
+        'ResizeObserver',
+        class {
+            observe() {}
+            disconnect() {}
+        },
+    );
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/words')) {
@@ -147,6 +154,30 @@ it('says first what the words mean, all of it in view', async () => {
     expect(text).toContain('1 more word is in the files.');
     expect(host.textContent).not.toContain('https://example.com/words#');
     expect(host.querySelector('[data-slot="erden-words"] details, [data-slot="erden-words"] [hidden]')).toBeNull();
+});
+
+it('folds a long meaning, which the browser’s search still finds and opens', async () => {
+    let height = 7 * 20;
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => height);
+    vi.spyOn(window, 'getComputedStyle').mockReturnValue({ lineHeight: '20px' } as CSSStyleDeclaration);
+    try {
+        await show('/erden/p1');
+        expect(host.textContent).not.toContain('Show all');
+        act(() => root.render(null));
+        height = 8 * 20;
+        await show('/erden/p1');
+        const meaning = [...host.querySelectorAll('p')].find((p) => p.textContent === 'Someone who bought something.')!;
+        const folded = () => meaning.className.includes('line-clamp-6');
+        expect(folded()).toBe(true);
+        await press('Show all');
+        expect(folded()).toBe(false);
+        await press('Show less');
+        expect(folded()).toBe(true);
+        act(() => void meaning.dispatchEvent(new Event('scroll')));
+        expect(folded()).toBe(false);
+    } finally {
+        vi.restoreAllMocks();
+    }
 });
 
 it('leads from a word to the broader one, to where else it is defined and to the files', async () => {
