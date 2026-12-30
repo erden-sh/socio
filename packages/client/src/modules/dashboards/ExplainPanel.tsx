@@ -29,8 +29,10 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
+import { isRowGone, type FigureAsked } from './explain-asked';
+import { ExplainQuery } from './ExplainQuery';
 import { hasRecorded, RecordedFigure, RecordedPart, useNotRecorded } from './ExplainRecorded';
-import { ExplainRows, isRowGone, type RowsAsked } from './ExplainRows';
+import { ExplainRows } from './ExplainRows';
 import './explain.css';
 
 import { Badge } from '@/components/ui/badge';
@@ -477,7 +479,7 @@ function Details({
     split: string | undefined;
     owner: string | undefined;
     ownerUserId: string;
-    asked: RowsAsked;
+    asked: FigureAsked;
 }) {
     const { t } = useTranslation(['dashboards']);
     const { definition, value, amountsUnchecked: unchecked } = figure;
@@ -542,6 +544,7 @@ function Details({
                 <TabsList aria-label={t('dashboards:explain.tabs')}>
                     <TabsTrigger value="rows">{t('dashboards:explain.rows.tab')}</TabsTrigger>
                     <TabsTrigger value="definition">{t('dashboards:explain.definition')}</TabsTrigger>
+                    <TabsTrigger value="query">{t('dashboards:explain.query.tab')}</TabsTrigger>
                 </TabsList>
                 <TabsContent value="rows" className="explain-tab">
                     {reads.map((read, i) => (
@@ -571,6 +574,18 @@ function Details({
                                 <h3>{t('dashboards:explain.definition-of', { label: one.label })}</h3>
                             )}
                             <JsonCode value={one.definition} label={one.label} />
+                        </section>
+                    ))}
+                </TabsContent>
+                <TabsContent value="query" className="explain-tab">
+                    {reads.some((read) => !read.recorded) && (
+                        <p className="explain-quiet">{t('dashboards:explain.query.by-socio')}</p>
+                    )}
+                    {reads.map((read, i) => (
+                        // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
+                        <section key={i}>
+                            {ratio && <h3>{t('dashboards:explain.query.of', { label: read.label })}</h3>}
+                            <ExplainQuery asked={asked} read={read} at={i ? 1 : 0} />
                         </section>
                     ))}
                 </TabsContent>
