@@ -22,7 +22,6 @@ import {
     type WrittenDashboard,
 } from '@socio/shared/dashboards/metric-block';
 import { RANGE_PARAM } from '@socio/shared/dashboards/range';
-import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { QueryWindow, SpecProblem } from '@socio/shared/dataset-query/spec';
 import type { MetricChoicesResponse, MetricSummary } from '@socio/shared/metrics/api';
 
@@ -442,7 +441,7 @@ function ShowMetric({
                         {t('dashboards.add:preview.too-many', { max: MOST_ROWS })}
                     </p>
                 ) : ran ? (
-                    <DashboardBlocks def={ran.def} run={{ ...ran.run, version: 0 }} />
+                    <DashboardBlocks def={ran.def} run={ran.run} />
                 ) : (
                     <Skeleton className="h-36" />
                 )}
