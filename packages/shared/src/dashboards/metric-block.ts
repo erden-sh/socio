@@ -15,10 +15,11 @@
 import { todayIn, windowRange } from '../dataset-query/dates.js';
 import { GROUPABLE_KINDS, type FieldKind } from '../dataset-query/kinds.js';
 import type { DateBucket, QueryWindow } from '../dataset-query/spec.js';
-import { exprMeasures, type MetricKind } from '../metrics/definition.js';
+import type { MetricKind } from '../metrics/definition.js';
 
 import { DASHBOARD_LIMITS, unreadableDefinition, type DashboardDefinition } from './definition.js';
 import {
+    addsUp,
     endsToday,
     METRIC_REF_LIMITS,
     METRIC_TIME_COLUMN,
@@ -63,13 +64,6 @@ const NOT_A_SPLIT: readonly FieldKind[] = ['number', 'currency', 'percent', 'dat
 function datesOf(metric: DashboardMetric): MetricDates {
     const levels = readsOf(metric).map(({ kind }) => kind === 'balance');
     return levels.every(Boolean) ? 'none' : levels.some(Boolean) ? 'to_today' : 'any';
-}
-
-/** A flow adds up; a level does when all it counts is added, as an average or a highest isn't. */
-function addsUp({ definition: { kind, measures = [], value } }: DashboardMetric): boolean {
-    const used = value === undefined ? [] : exprMeasures(value).map(({ name }) => name);
-    const added = measures.every(({ name, op }) => !used.includes(name) || op === 'sum' || op === 'count');
-    return (kind === 'flow' || kind === 'balance') && added;
 }
 
 /** The step of a block over time, by the dates it opens on. */

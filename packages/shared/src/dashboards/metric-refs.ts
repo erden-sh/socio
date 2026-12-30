@@ -34,7 +34,7 @@ import {
     zodProblems,
 } from '../dataset-query/spec.js';
 import { listFormat } from '../locale.js';
-import { metricName, metricPin, type MetricDefinition } from '../metrics/definition.js';
+import { exprMeasures, metricName, metricPin, type MetricDefinition } from '../metrics/definition.js';
 import { keptRows } from '../metrics/query.js';
 import type { ResolvedPart } from '../metrics/units.js';
 
@@ -583,6 +583,16 @@ function fieldProblems(
     return problems;
 }
 
+/**
+ * Whether a metric's groups add up to a whole, so that each has a share of it and bars of it may be stacked.
+ * A flow's do; a level's do when all it counts is added, as an average or a highest isn't.
+ */
+export function addsUp({ definition: { kind, measures = [], value } }: DashboardMetric): boolean {
+    const used = value === undefined ? [] : exprMeasures(value).map(({ name }) => name);
+    const added = measures.every(({ name, op }) => !used.includes(name) || op === 'sum' || op === 'count');
+    return (kind === 'flow' || kind === 'balance') && added;
+}
+
 /** Figures a chart draws or a table shares out that don't belong together. */
 function figureProblems(
     def: MetricDashboard,
@@ -597,14 +607,12 @@ function figureProblems(
         const metric = column.split(':')[0]!;
         return known.has(metric) ? found([metric])?.[0] : undefined;
     };
-    /** A share of the whole, and a stack, need figures that add up across groups. */
-    const adds = ({ definition: { kind } }: DashboardMetric) => kind === 'flow' || kind === 'balance';
     if (block.type === 'table') {
         block.columns.forEach(({ column, show }, i) => {
             const metric = show === 'share' ? metricOf(column) : undefined;
-            if (metric && !adds(metric)) {
+            if (metric && !addsUp(metric)) {
                 const { metric: of } = metric.definition;
-                const message = `"${of}" doesn’t add up across rows, so a row has no share of it.`;
+                const message = `"${of}" doesn’t add up across rows, so a row has no share of it. Show its value instead.`;
                 problem(['blocks', name, 'columns', i, 'show'], 'share_not_additive', message, { name: of });
             }
         });
@@ -630,7 +638,7 @@ function figureProblems(
     }
     // Bars stack unless the block says not to.
     const stacks = block.type === 'bar' && block.stacked !== false;
-    const loose = stacks && series.length > 1 && series.find((m) => !adds(m));
+    const loose = stacks && series.length > 1 && series.find((m) => !addsUp(m));
     if (loose) {
         const { metric: of } = loose.definition;
         const message = `"${of}" doesn’t add up with others, so its bars can’t be stacked: set "stacked" to false.`;

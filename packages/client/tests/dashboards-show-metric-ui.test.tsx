@@ -30,6 +30,8 @@ let offered: object;
 let rows: number;
 /** What the next preview answers instead. */
 let failing: Response | undefined;
+/** What the blocks of a preview answer instead. */
+let answering: (blocks: ReturnType<typeof run>['blocks']) => object;
 let added: AddedBlock[];
 /** How another metric may be shown, once its answer comes. */
 let others: Promise<object>;
@@ -37,6 +39,7 @@ let others: Promise<object>;
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     [previews, added, offered, rows, failing] = [[], [], choices, 2, undefined];
+    answering = (blocks) => blocks;
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
         if (url.startsWith('/api/metrics/orders/choices')) {
@@ -50,7 +53,9 @@ beforeEach(() => {
         previews.push(body);
         const failed = failing;
         failing = undefined;
-        return failed ?? Response.json({ ...run(body.definition, rows), definition: drawn(body.definition) });
+        const answer = run(body.definition, rows);
+        const blocks = answering(answer.blocks);
+        return failed ?? Response.json({ ...answer, blocks, definition: drawn(body.definition) });
     });
     host = document.createElement('div');
     document.body.append(host);
@@ -145,9 +150,13 @@ it('says before the button what else the block changes', async () => {
     expect(button('Add and publish')).toBeDefined();
 });
 
-it('adds no table with more rows than anyone reads', async () => {
-    rows = 51;
+it.each(['51 rows', 'more than are read', 'too many to sort'])('adds no table nobody reads: %s', async (how) => {
     await show();
+    rows = how === '51 rows' ? 51 : 2;
+    answering = (blocks) =>
+        how === 'too many to sort'
+            ? { net: { status: 'error', code: 'dashboards.too_many_to_sort', message: 'Too many.' } }
+            : { net: { ...blocks.net!, result: { ...blocks.net!.result, truncated: how === 'more than are read' } } };
     choose('Split by Region');
     await until(() => text().includes('more than 50 rows'), 'the refusal');
     const blocked = button('Add to dashboard')!;
