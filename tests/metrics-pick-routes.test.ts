@@ -15,8 +15,6 @@ import {
 } from '@socio/shared/dashboards/metric-block';
 import type { MetricChoicesResponse, MetricFigure } from '@socio/shared/metrics/api';
 
-import { Metrics } from '../src/server/metrics/service.js';
-
 import { json, makeWorld } from './helpers/dv-e2e.js';
 import {
     flowMetric as flow,
@@ -103,19 +101,55 @@ it('answers a metric’s figure over the dashboard’s dates, for who reads its 
     expect(await code(ask(w.bob), 404)).toBe('metrics.not_found');
 });
 
+it('says whose data it can’t read to who sees the metric only through a dashboard', async () => {
+    const w = await world();
+    await w.publish(flow(w.id));
+    const added = addMetricBlock(empty(), await choicesOf(w, 'gross_sales'), 'figure', words, { timeZone: 'UTC' });
+    const { dashboard } = await json<DashboardResponse>(
+        w.alice('/dashboards', 'POST', {
+            spaceId: w.workspace.dots()[0]!.spaceId,
+            definition: added.ok && added.definition,
+        }),
+        201,
+    );
+    await json(w.alice(`/dashboards/${dashboard.id}/publish`, 'POST', {}));
+    await w.share(w.id, null);
+    expect(await code(w.bob('/metrics/gross_sales/query', 'POST', {}), 403)).toBe('metrics.no_data');
+});
+
 it('stops reading a figure nobody waits for any more', async () => {
     const w = await world();
     await w.publish(flow(w.id));
-    const query = vi.spyOn(Metrics.prototype, 'query');
-    await json(w.bob('/metrics/gross_sales/query', 'POST', { range: november }));
-    const service = query.mock.contexts[0] as Metrics;
-    expect(query.mock.calls[0]![3]).toBeInstanceOf(AbortSignal);
-    // Other dates, so that nothing kept answers.
-    const range = { between: ['2026-10-01', '2026-10-31'] as [string, string] };
-    await expect(service.query('bob', 'gross_sales', { range }, AbortSignal.abort())).rejects.toMatchObject({
-        code: 'dataspace.query_canceled',
+    const login = await w.app.request('/api/auth/mock/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: 'bob' }),
     });
-    expect(await service.query('bob', 'gross_sales', { range })).toMatchObject({ value: 900 });
+    const left = new AbortController();
+    const real = w.platform.data.query.bind(w.platform.data);
+    const stopped: boolean[] = [];
+    // The read is under way when the person goes: it goes on only once their leaving got to it.
+    const reading = vi.spyOn(w.platform.data, 'query').mockImplementation(async (...args) => {
+        const signal = args[5]!;
+        await new Promise<void>((resolve) => {
+            signal.addEventListener('abort', () => resolve(), { once: true });
+            setImmediate(() => left.abort());
+        });
+        return real(...args).catch((error: unknown) => {
+            stopped.push((error as { code?: string }).code === 'dataspace.query_canceled');
+            throw error;
+        });
+    });
+    const answered = await w.app.request('/api/metrics/gross_sales/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: login.headers.get('set-cookie')!.split(';')[0]! },
+        body: JSON.stringify({ range: november }),
+        signal: left.signal,
+    });
+    expect(answered.ok).toBe(false);
+    expect(stopped).toEqual([true]);
+    reading.mockRestore();
+    expect(await json(w.bob('/metrics/gross_sales/query', 'POST', { range: november }))).toMatchObject({ value: 2000 });
 });
 
 it('says how a dashboard may show a metric, by the names its fields have', async () => {
@@ -188,9 +222,19 @@ it('previews one block, of what the person reads, only with metrics on', async (
     expect(await code(preview(w.alice, { definition: added.ok && added.definition }), 400)).toBe(
         'dashboards.bad_request',
     );
-    expect(await code(preview(w.alice, { definition: { ...definition, checks: [] } }), 400)).toBe(
-        'dashboards.bad_request',
-    );
+    const source = { payments: { dataset: w.id, table: 'payments' } };
+    const count = { source: 'payments', measures: [{ name: 'n', op: 'count' }] };
+    const tiles = { type: 'tiles', title: 'Count', query: count, tiles: [{ measure: 'n' }] };
+    for (const other of [
+        { checks: [] },
+        { sources: source },
+        { sources: source, blocks: { gross_sales: tiles } },
+        { blocks: { gross_sales: { type: 'text', title: 'About', markdown: 'Sales.' } } },
+    ]) {
+        expect(await code(preview(w.alice, { definition: { ...definition, ...other } }), 400)).toBe(
+            'dashboards.bad_request',
+        );
+    }
     await w.share(w.id, null);
     expect(await code(preview(w.bob, { definition }), 400)).toBe('dashboards.invalid');
     const off = await world({ metrics: false, dashboards: true });
