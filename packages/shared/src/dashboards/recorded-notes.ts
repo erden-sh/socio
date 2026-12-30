@@ -291,7 +291,7 @@ export function recordedNotes(
     }
 
     /** A cause's cells, by the columns that lack the same lines: so it never names a cell it isn't of. */
-    const causes = new Map<string, Missing[]>();
+    const causes = new Map<string, { cells: Missing[]; lasts: Set<string | undefined> }>();
     for (const one of columns) {
         const { before } = cellOf(one, totalLine);
         const own = new Map<string, Missing[]>();
@@ -309,16 +309,19 @@ export function recordedNotes(
             const some = all.length ? all : inRows.length ? inRows : cells;
             const lines = all.length ? 'all' : some.map(({ line }) => line);
             const key = JSON.stringify([cause, some[0]!.before ?? null, lines]);
-            const known = causes.get(key) ?? [];
-            causes.set(key, known.some(({ label }) => label === one.label) ? known : [...known, ...some]);
+            const known = causes.get(key) ?? { cells: [], lasts: new Set() };
+            if (!known.cells.some(({ label }) => label === one.label)) {
+                // A total that isn't named is meant too: a last day has to be its own as well.
+                const lasts = new Set([...known.lasts, ...cells.map(({ note }) => note.last)]);
+                causes.set(key, { cells: [...known.cells, ...some], lasts });
+            }
         }
     }
-    const reasons = [...causes.values()].map((cells) => {
+    const reasons = [...causes.values()].map(({ cells, lasts }) => {
         const { before, range, note } = cells[0]!;
         const lines = new Set(cells.map(({ line }) => line));
         const all = whole.has(cells[0]!) || !rows.length || (lines.size === rows.length && !lines.has(totalLine));
         const partly = all && (time === undefined || lines.size < 2) ? [] : cells;
-        const lasts = new Set(cells.map((cell) => cell.note.last));
         const { last, ...cause } = note;
         const of = new Set(cells.map(({ label }) => label));
         return notSampledText(last && lasts.size === 1 ? { ...cause, last } : cause, {

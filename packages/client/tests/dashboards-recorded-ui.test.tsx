@@ -432,6 +432,35 @@ it('keeps each reason and last day with the figures they are of', () => {
     ]);
 });
 
+it('says a last recorded day only when it is the total’s too', () => {
+    const said = (last: string, more: Partial<SpecResult>, rows: SpecRow[]) => {
+        render(
+            <DataTable
+                title="By region"
+                label={{ column: 'region', label: 'Region' }}
+                columns={[
+                    { column: 'open', label: 'Open' },
+                    { column: 'sales', label: 'Sales' },
+                ]}
+                result={answer([REGION, OPEN, SALES], rows, {
+                    totals: { open: null, sales: 5 },
+                    totalsRecorded: none({ last }),
+                    ...more,
+                })}
+            />,
+        );
+        return notes();
+    };
+    const row = { values: { region: 'west', open: null, sales: 5 } };
+    const empty = none({ last: '2026-11-01' });
+    // Groups and wholes are recorded apart: of all groups at once, and of one.
+    expect(said('2026-11-20', { ungrouped: empty }, [row])).toEqual(['Not recorded for Open.']);
+    expect(said('2026-11-20', {}, [{ ...row, recorded: empty }])).toEqual(['Not recorded for Open.']);
+    const both = ['Not recorded for Open. Last recorded November 1.'];
+    expect(said('2026-11-01', { ungrouped: empty }, [row])).toEqual(both);
+    expect(said('2026-11-01', {}, [{ ...row, recorded: empty }])).toEqual(both);
+});
+
 it('says every reason where there is no row, and nothing of a total that isn’t shown', () => {
     const ungrouped = {
         ...none({ never: 'not_a_choice' }),
@@ -459,7 +488,7 @@ it('says of a ratio among other days that it uses a figure of its day', () => {
     ]);
     expect(cells().map(([, open]) => open)).toEqual(['$50,000 uses Nov 28', '$31,200']);
     expect(notes()).toEqual([
-        '“Uses” with a date: the figure is worked out with one recorded that day, which isn’t its period’s last day.',
+        '“Uses” and a date: worked out with a figure recorded on that day, not on its period’s last day.',
     ]);
 });
 
