@@ -44,7 +44,10 @@ import { type DashboardAction, type DashboardSource, DashboardSourceError, unans
 //   the person asks, and keeps nothing of the answer.
 // - `toggleRow()` opens a table row and reads its detail (`POST /detail`,
 //   keyed by `tableRowKey`), in memory only; rows the person's state keeps
-//   open read theirs after each run.
+//   open read theirs after each run. What a row opened to stays while its run
+//   shows, so closed and opened again it is there at once, offline too. Open
+//   rows whose save got no answer are kept as `unsaved` in the copy: the
+//   server's older ones don't replace them, and they are sent again once it answers.
 // - A run that answers another definition version than the one shown reads
 //   the definition again once; until they agree no run shows. A row's detail
 //   of another version than the shown run's is dropped, and the definition is
@@ -367,6 +370,13 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     };
     /** Each detail's latest read, by `detailKey`. */
     const detailReads = new Map<string, number>();
+    /** What the shown run's rows opened to, by `detailKey`, closed ones too. */
+    const opensTo = new Map<string, BlockAnswer>();
+    /** Another run shows, or none: what rows opened to was the last one's. */
+    const forgetDetails = () => {
+        detailReads.clear();
+        opensTo.clear();
+    };
     /** The details being read, each until it settles. */
     const detailsOut = new Set<Promise<void>>();
     /** What is out: reads, runs and details, each counted until all it started in turn has begun or ended. */
@@ -462,7 +472,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         if (change.lost.includes(id)) {
             stored = null;
             supersede();
-            detailReads.clear();
+            forgetDetails();
             set({ ...EMPTY, opening: false, refused: change.refused });
         } else if (change.by !== api && change.copy?.dashboard.dashboard.id === id) {
             follow(change.copy);
@@ -500,6 +510,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         run: stored?.run ?? null,
         asked: stored?.asked ?? null,
         ranAt: stored?.ranAt ?? null,
+        unsaved: copies.held(id)?.unsaved,
         storedAt: now(),
     });
 
@@ -511,7 +522,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         const shown = state.run === null ? null : (state.asked ?? state.params);
         const again = state.running;
         supersede();
-        detailReads.clear();
+        forgetDetails();
         stored = {
             ...next,
             dashboard: withToggled(next.dashboard),
@@ -585,6 +596,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     }
                     continue;
                 }
+                sendUnsaved();
                 if (read.status === 'unchanged' && state.dashboard !== null) {
                     set({ from: 'server', error: null, refused: null });
                     return 'unchanged';
@@ -787,7 +799,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 rangeFailed: still(params),
                 details: {},
             });
-            detailReads.clear();
+            forgetDetails();
             if (stored !== null) {
                 // The run's choices go into the copy's remembered state too (the save sends them),
                 // so a reopen offline shows these figures with these settings.
@@ -874,6 +886,13 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     }
 
     function loadDetail(block: string, row: string) {
+        const key = detailKey(block, row);
+        const answer = opensTo.get(key);
+        if (answer !== undefined) {
+            detailReads.set(key, ++reads);
+            set({ details: { ...state.details, [key]: { status: 'ready', answer } } });
+            return;
+        }
         const read = whileOut(() => readDetail(block, row)).finally(() => detailsOut.delete(read));
         detailsOut.add(read);
     }
@@ -951,6 +970,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             }
             if (answer.answer.status === 'ok') {
                 refreshedFor.delete(block);
+                if (detailReads.get(key) === n) {
+                    opensTo.set(key, answer.answer);
+                }
             }
             settle({ status: 'ready', answer: answer.answer });
         } catch (error) {
@@ -1064,6 +1086,32 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }, STATE_DEBOUNCE_MS);
     }
 
+    /** Sends the open rows an earlier save got no answer for, now that the server answers. */
+    function sendUnsaved() {
+        const unsaved = closed ? [] : (copies.held(id)?.unsaved ?? []);
+        if (unsaved.length > 0) {
+            unsaved.forEach((block) => pendingOpen.add(block));
+            saveSoon();
+        }
+    }
+
+    /** The server took these open rows, or refused them for good: they are sent no more, unless they changed since. */
+    function settleOpen(sent: Readonly<Record<string, readonly string[]>>) {
+        const held = copies.held(id);
+        if (held?.unsaved === undefined) {
+            return;
+        }
+        const open = held.dashboard.state?.open ?? {};
+        const left = held.unsaved.filter(
+            (block) => !Object.hasOwn(sent, block) || JSON.stringify(sent[block]) !== JSON.stringify(open[block] ?? []),
+        );
+        const unsaved = left.length > 0 ? left : undefined;
+        copies.keep({ ...held, unsaved });
+        if (stored !== null) {
+            stored = { ...stored, unsaved };
+        }
+    }
+
     async function save() {
         const def = state.definition;
         if (def === null || (!pendingParams && pendingOpen.size === 0)) {
@@ -1089,9 +1137,14 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             try {
                 // Remembering is a convenience: a failed save leaves the screen as it is,
                 await source.saveState(id, body);
+                settleOpen(body.open ?? {});
                 answered(asked);
             } catch (error) {
                 const failed = asError(error);
+                // (its open rows wait in the copy when no answer came)
+                if (!unanswered(failed)) {
+                    settleOpen(body.open ?? {});
+                }
                 // unless it says the dashboard isn't the person's now: then it goes, as on any refusal,
                 // even once the screen closed (a save flushed on leaving).
                 if (refused(failed, asked)) {
@@ -1114,7 +1167,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 open: Object.fromEntries(Object.entries(state.open).map(([block, rows]) => [block, [...rows]])),
             },
         };
-        stored = { ...stored, dashboard, storedAt: now() };
+        // Until a save of them is answered.
+        const unsaved = [...new Set([...(copies.held(id)?.unsaved ?? []), ...pendingOpen])];
+        stored = { ...stored, dashboard, unsaved, storedAt: now() };
         copies.keep(stored);
     }
 
@@ -1125,6 +1180,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         if (copy !== null && state.dashboard === null) {
             stored = copy;
+            // As if toggled this visit: the server's answer has older ones.
+            copy.unsaved?.forEach((block) => toggled.add(block));
             show(copy.dashboard, copy.run, 'stored');
         }
         await readAndRun(null);
@@ -1192,6 +1249,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         // The open rows' answers count too; one of a newer version reads and runs once more.
         while (detailsOut.size > 0) {
             await Promise.all(detailsOut);
+        }
+        if (!lacking()) {
+            sendUnsaved();
         }
     }
     const behind = () => out === 0 && !closed && lacking();

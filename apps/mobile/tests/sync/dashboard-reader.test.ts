@@ -798,6 +798,100 @@ describe('catching up after no answer', () => {
         reader.close();
     });
 
+    it('shows a row opened before again offline, until a new run shows', async () => {
+        const fake = fakeSource();
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
+        await reader.open();
+        const west = () => reader.state().details[detailKey('by_region', 'West')]?.status;
+        reader.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(west()).toBe('ready'));
+        fake.offline(true);
+        reader.toggleRow('by_region', 'West');
+        expect(west()).toBeUndefined();
+        reader.toggleRow('by_region', 'West');
+        expect(west()).toBe('ready');
+        expect(fake.calls.detail).toHaveLength(1);
+        // One not opened before says why.
+        reader.toggleRow('by_region', 'Northeast');
+        await vi.waitFor(() =>
+            expect(reader.state().details[detailKey('by_region', 'Northeast')]).toMatchObject({
+                status: 'failed',
+                error: { kind: 'offline' },
+            }),
+        );
+        // Another run's figures: what it opened to is read again.
+        fake.offline(false);
+        await reader.refresh();
+        await vi.waitFor(() => expect(west()).toBe('ready'));
+        expect(fake.calls.detail.filter(({ row }) => row === 'West')).toHaveLength(2);
+        reader.close();
+    });
+
+    it('keeps rows opened offline over a restart, and sends them once the server answers', async () => {
+        const fake = fakeSource();
+        const { copies } = memoryCopies();
+        const timers = manualTimers();
+        const { setTimer, clearTimer } = timers;
+        const { saveState } = fake.source;
+        let down = false;
+        fake.source.saveState = async (id, body) => {
+            await saveState(id, body);
+            if (down) {
+                throw new DashboardSourceError('offline', 'no answer');
+            }
+        };
+        const open = () => createDashboardReader({ source: fake.source, copies, id: 'db1', setTimer, clearTimer });
+        const first = open();
+        await first.open();
+        fake.offline(true);
+        down = true;
+        first.toggleRow('by_region', 'West');
+        first.close();
+        await vi.waitFor(() => expect(fake.calls.state).toHaveLength(1));
+        expect(copies.held('db1')?.unsaved).toEqual(['by_region']);
+        // The server is back, with no open row, and another version of the dashboard, so its answer is whole.
+        fake.offline(false);
+        down = false;
+        fake.setVersion(4);
+        const again = open();
+        await again.open();
+        expect(again.state()).toMatchObject({ from: 'server', open: { by_region: ['West'] } });
+        timers.fire();
+        await vi.waitFor(() => expect(copies.held('db1')?.unsaved).toBeUndefined());
+        expect(fake.calls.state[1]).toEqual({ open: { by_region: ['West'] } });
+        // Sent, they are the server's again: closed elsewhere, they are closed here.
+        again.close();
+        fake.setVersion(5);
+        const last = open();
+        await last.open();
+        expect(last.state().open).toEqual({});
+        expect(timers.size()).toBe(0);
+        last.close();
+    });
+
+    it('sends open rows a server refuses only once', async () => {
+        const fake = fakeSource();
+        const { copies } = memoryCopies();
+        const timers = manualTimers();
+        fake.source.saveState = () => Promise.reject(new DashboardSourceError('failed', 'Bad request.', 400));
+        const reader = createDashboardReader({
+            source: fake.source,
+            copies,
+            id: 'db1',
+            setTimer: timers.setTimer,
+            clearTimer: timers.clearTimer,
+            onError: () => {},
+        });
+        await reader.open();
+        reader.toggleRow('by_region', 'West');
+        timers.fire();
+        await vi.waitFor(() => expect(copies.held('db1')?.unsaved).toBeUndefined());
+        await reader.refresh();
+        expect(timers.size()).toBe(0);
+        expect(reader.state().open).toEqual({ by_region: ['West'] });
+        reader.close();
+    });
+
     it('is behind while an open row is, and reads only the row again', async () => {
         const { fake, reader, later } = await offlineReader({
             dashboard: dashboard(3, { params: {}, open: { by_region: ['West'] } }),

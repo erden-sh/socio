@@ -70,6 +70,8 @@ export interface StoredDashboard {
     readonly asked: ParamValues | null;
     /** When the phone stored the run, by its own clock: the rate limit's "ran just now". */
     readonly ranAt: number | null;
+    /** The tables whose open rows the server hasn't taken yet: its answer doesn't rule them, and they are sent again. */
+    readonly unsaved?: readonly string[] | undefined;
     readonly storedAt: number;
 }
 

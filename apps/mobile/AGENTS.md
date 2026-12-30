@@ -1159,7 +1159,7 @@ fake server and a real `cache.db` (`node:sqlite`):
   every table the person hasn't toggled this visit. State saves go one at a time per dashboard, in a
   queue per workspace that outlives a screen (a reopen while one is out waits for it, and reads the
   definition only once it lands, the stored copy showing meanwhile), so they land
-  in order; open and closed rows go into the copy too (a fresh read keeps this visit's toggles), so a reopen
+  in order; open and closed rows go into the copy too (a fresh read keeps this visit's toggles, and those whose save got no answer: `unsaved`, sent again once the server answers), so a reopen
   offline shows them as left; a closed reader takes no late answer, failures included. A refusal
   that means the dashboard isn't the person's now (`not_found`, `forbidden`, the flag off), to a
   read, a run, a row's detail or a state save, clears every screen of it and drops the copy at once, also
