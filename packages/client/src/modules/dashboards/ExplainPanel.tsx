@@ -331,6 +331,14 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 )}
             </div>
             {words?.meaning && <p>{words.meaning}</p>}
+            {response?.metric?.since && (
+                <p className="explain-quiet">
+                    {t('dashboards:explain.since', {
+                        version: response.metric.version,
+                        day: formatMoment(response.metric.since),
+                    })}
+                </p>
+            )}
             {result?.status === 'no_access' && words && (
                 <dl>
                     <Row label={t('dashboards:explain.version')}>{words.version}</Row>
