@@ -114,6 +114,7 @@ function expected(splits: ReadonlyArray<'region' | 'channel'>, first: FirstGroup
     return {
         rows: new Map([...rows, ...(first.others && rest.length ? [['others', figures(rest)] as const] : [])]),
         totals: figures(shown),
+        of: ranked.length,
         limited: ranked.length > first.rows ? { groups: first.rows, of: ranked.length } : undefined,
     };
 }
@@ -187,6 +188,15 @@ describe.each(['sqlite', 'duckdb'] as const)('the first groups on %s', (engine) 
                                 expect(is === null, `${said} ${key} ${name}`).toBe(value === null);
                                 expect(Number(is), `${said} ${key} ${name}`).toBeCloseTo(Number(value), 6);
                             }
+                        }
+                        // Asked for those very groups, it says the same of them.
+                        const rowsOf = ({ rows, totals, limited }: SpecResult) => ({ rows, totals, limited });
+                        const groups = result.rows
+                            .filter((row) => !row.other)
+                            .map(({ values }) => splits.map((name) => values[name] ?? null));
+                        if (groups.length === Math.min(rows, want.of)) {
+                            const chosen = { groups, of: want.of };
+                            expect(rowsOf(await ask(splits, { ...first, chosen })), said).toEqual(rowsOf(result));
                         }
                         // The others are the last row, whatever the order.
                         expect(result.rows.findIndex(({ other }) => other)).toBe(

@@ -48,7 +48,7 @@ import {
     type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
-import type { LimitOrder, RowLimit } from '@socio/shared/dashboards/row-limit';
+import { RANKED_GROUPS_MAX, type LimitOrder, type RowLimit } from '@socio/shared/dashboards/row-limit';
 import { autoStep, isAutoStep, MAX_POINTS } from '@socio/shared/dashboards/steps';
 import {
     bucketCuts,
@@ -63,6 +63,7 @@ import {
     specSegments,
     type DateBucket,
     type ExactGroup,
+    type EveryGroup,
     type FirstGroups,
     type FilterNode,
     type QuerySpec,
@@ -481,14 +482,14 @@ export type Read = (free?: () => void) => Promise<Answer>;
 const SAME_DATA_TRIES = 3;
 
 /**
- * Reads of one block that must be of one state of its data, since each chooses the block's first groups for
- * itself. `state`: what tells that state from another. Data that changed meanwhile is read again, and once it has
+ * What `read` answers, all of one state of its data: a block's first groups are chosen by one read and shown by
+ * others. `state`: what tells that state from another. Data that changed meanwhile is read again, and once it has
  * each time the block says to try later: it never shows two states as one.
  */
-async function ofOneState(state: () => string, reads: readonly Read[], free?: () => void): Promise<Answer[]> {
+async function ofOneState(state: () => string, read: () => Promise<Answer[]>): Promise<Answer[]> {
     for (let tries = SAME_DATA_TRIES; tries > 0; tries--) {
         const before = state();
-        const answers = await inTurn(reads, free);
+        const answers = await read();
         if (refusalOf(answers) || state() === before) {
             return answers;
         }
@@ -507,6 +508,48 @@ async function inTurn(reads: readonly Read[], free?: () => void): Promise<Answer
         }
     }
     return answers;
+}
+
+/** `plan` over all its dates together, to rank its groups by: without steps, and a group without a figure last either way. */
+function everyGroup({ bucket: _, auto: _auto, limit, ...plan }: MetricPlan): MetricPlan {
+    const sort = plan.sort
+        .filter(({ field }) => plan.splits.includes(field) || field !== METRIC_TIME_COLUMN)
+        .map(({ field, dir }) => ({ field, dir }));
+    return {
+        ...plan,
+        ...(limit ? { sort } : {}),
+        reads: plan.reads.map((read) => {
+            const { time, ...query } = read.query as SourceQuery & { time?: { bucket?: unknown } };
+            const { bucket: _step, ...dated } = time ?? {};
+            return { ...read, query: { ...query, ...(time ? { time: dated } : {}) } };
+        }),
+    };
+}
+
+/**
+ * The first groups of `every` by the figures its reads make together, as the block shows them; or the
+ * refusal, when a read has none or there are too many to rank.
+ */
+function chooseGroups(
+    every: MetricPlan,
+    answers: Answer[],
+    earlier: Earlier | undefined,
+    limit: RowLimit,
+): Answer[] | FirstGroups {
+    if (refusalOf(answers)) {
+        return answers;
+    }
+    const merged = mergedAnswer(every, answers, earlier && { ...earlier, steps: () => new Map() }, undefined);
+    const rows = merged.status === 'ok' ? merged.result.rows : [];
+    const cut = answers.some((answer) => answer.status === 'ok' && answer.result.truncated);
+    if (merged.status !== 'ok' || cut || rows.length > RANKED_GROUPS_MAX) {
+        return [{ status: 'error', code: DASHBOARD_RUN_CODES.tooManyToSort }];
+    }
+    const groups = rows.slice(0, limit.rows).map(({ values }) => every.splits.map((name) => values[name] ?? null));
+    return {
+        ...{ rows: limit.rows, others: limit.others ?? false, sort: [] },
+        chosen: { groups, of: rows.length },
+    };
 }
 
 /** `limit` over its dates and those it is compared with, chosen by the ones its order names. */
@@ -931,8 +974,8 @@ export class DashboardRuns {
             whole?: boolean;
             /** What the server says of a metric's measures. */
             figure?: FigureMeasures;
-            /** Only a metric's first groups; a table's query has its own. */
-            first?: FirstGroups;
+            /** Only a metric's first groups, or every one to choose from; a table's query has its own. */
+            first?: FirstGroups | EveryGroup;
             /** Given the statement it runs. */
             onStatement?: (statement: RanStatement) => void;
         } = {},
@@ -1019,7 +1062,10 @@ export class DashboardRuns {
         });
         const answers =
             limit && reads.length > 1
-                ? await ofOneState(() => this.stateOf(who, def, query.source), reads)
+                ? await ofOneState(
+                      () => this.stateOf(who, def, [query.source]),
+                      () => inTurn(reads),
+                  )
                 : await inTurn(reads);
         const refused = answers.find((answer) => answer.status !== 'ok');
         if (refused) {
@@ -1052,19 +1098,23 @@ export class DashboardRuns {
         return { status: 'ok', result: step && isAutoStep(query) ? { ...result, step } : result };
     }
 
-    /** The state of a source's data, as the reader reads it; one they can't read says so when it is read. */
-    private stateOf(who: string | DataReader, def: ReadDefinition, name: string): string {
-        const source = def.sources[name];
-        try {
-            return source && typeof source === 'object' && 'dataset' in source
-                ? String(this.ports.specs.version?.(readerOf(who), String(source.dataset)))
-                : '';
-        } catch (error) {
-            if (error instanceof DataError) {
-                return '';
-            }
-            throw error;
-        }
+    /** The state of the data of these sources, as the reader reads it; one they can't read says so when it is read. */
+    private stateOf(who: string | DataReader, def: ReadDefinition, names: readonly string[]): string {
+        return JSON.stringify(
+            [...new Set(names)].map((name) => {
+                const source = def.sources[name];
+                try {
+                    return source && typeof source === 'object' && 'dataset' in source
+                        ? this.ports.specs.version?.(readerOf(who), String(source.dataset))
+                        : '';
+                } catch (error) {
+                    if (error instanceof DataError) {
+                        return '';
+                    }
+                    throw error;
+                }
+            }),
+        );
     }
 
     /**
@@ -1118,46 +1168,74 @@ export class DashboardRuns {
         const asked = opened && plan.dated ? { ...plan, dated: { ...plan.dated, filtered: true as const } } : plan;
         const own = plan.reads.length;
         const limit = opened ? undefined : plan.limit;
-        if (limit && (own > 1 || plan.dated)) {
-            const message = 'A limit over a ratio, several metrics or a balance’s past can’t be read yet.';
+        if (limit && block) {
+            const message = 'A limit over a balance’s past can’t be read yet.';
             const refused: Read = async () => ({ status: 'error', code: DASHBOARD_RUN_CODES.specProblems, message });
             return { reads: [refused], earlier, choices: () => undefined };
         }
         const range = dates && windowRange(dates.window, todayIn(dates.timeZone, how.at));
-        const first = limit && firstOf(limit, range ?? undefined, earlier?.range);
-        const reads = readsOf(plan, earlier, opened?.ranges).map(({ query, scope }, i): Read => {
-            const read = plan.reads[i % own]!;
-            const exact = opened?.exact[i];
-            const now: Read = (free) =>
-                this.query(
-                    ...([who, def, query, values, ctx, how] as const),
-                    { ...scope, ...(exact ? { exact } : {}), ...(first ? { first } : {}) },
-                    free,
-                );
-            if (!plan.dated || read.kind !== 'balance') {
-                return now;
-            }
-            if (!dates) {
-                return async () => ({ status: 'error', code: DASHBOARD_RUN_CODES.specProblems });
-            }
-            const range = i < own ? undefined : (opened?.ranges[i - own] ?? earlier!.range);
-            if (!block) {
-                return now;
-            }
-            const one = { read, use: plan.uses[i % own]! };
-            return (free) => readLevel(levels!, who, asked, one, block, range, onlyPast ? undefined : () => now(free));
-        });
-        if (!first || reads.length < 2) {
-            return { reads, earlier, choices: () => block?.choices };
+        /** Each read, of all its groups or of `first`. */
+        const readsWith = (of: MetricPlan, first?: FirstGroups | EveryGroup) =>
+            readsOf(of, earlier, opened?.ranges).map(({ query, scope }, i): Read => {
+                const read = plan.reads[i % own]!;
+                const exact = opened?.exact[i];
+                const now: Read = (free) =>
+                    this.query(
+                        ...([who, def, query, values, ctx, how] as const),
+                        { ...scope, ...(exact ? { exact } : {}), ...(first ? { first } : {}) },
+                        free,
+                    );
+                if (!plan.dated || read.kind !== 'balance') {
+                    return now;
+                }
+                if (!dates) {
+                    return async () => ({ status: 'error', code: DASHBOARD_RUN_CODES.specProblems });
+                }
+                const range = i < own ? undefined : (opened?.ranges[i - own] ?? earlier!.range);
+                if (!block) {
+                    return now;
+                }
+                const one = { read, use: plan.uses[i % own]! };
+                return (free) =>
+                    readLevel(levels!, who, asked, one, block, range, onlyPast ? undefined : () => now(free));
+            });
+        const choices = () => block?.choices;
+        if (!limit) {
+            return { reads: readsWith(plan), earlier, choices };
         }
-        // Its own dates and the earlier ones, as one.
-        let both: Promise<Answer[]> | undefined;
+        // The database ranks by a figure of one read; by one made of several, or beside others, that is done here.
+        const first = own === 1 ? firstOf(limit, range ?? undefined, earlier?.range) : undefined;
+        const reads = readsWith(plan, first);
+        if (first && reads.length < 2) {
+            return { reads, earlier, choices };
+        }
+        const read = async (free?: () => void): Promise<Answer[]> => {
+            if (first) {
+                return inTurn(reads, free);
+            }
+            const every = everyGroup(plan);
+            const all = await pooled(readsWith(every, { most: RANKED_GROUPS_MAX }), (one) => one(free));
+            const chosen = chooseGroups(every, all, earlier, limit);
+            // With no more groups than it shows, and no steps, what was read to choose from is the answer.
+            if (Array.isArray(chosen)) {
+                return chosen;
+            }
+            const { groups, of } = chosen.chosen!;
+            return !plan.bucket && of <= limit.rows
+                ? all
+                : pooled(readsWith(plan, groups.length ? chosen : undefined), (one) => one(free));
+        };
+        const sources = plan.reads.map(({ query }) => query.source);
+        let together: Promise<Answer[]> | undefined;
         const joined = reads.map((_, i): Read => async (free) => {
-            both ??= ofOneState(() => this.stateOf(who, def, plan.reads[0]!.query.source), reads, free);
-            const answers = await both;
+            together ??= ofOneState(
+                () => this.stateOf(who, def, sources),
+                () => read(free),
+            );
+            const answers = await together;
             return answers[i] ?? answers.at(-1)!;
         });
-        return { reads: joined, earlier, choices: () => block?.choices };
+        return { reads: joined, earlier, choices };
     }
 
     /**

@@ -50,6 +50,7 @@ import type {
     SpecValidateBody,
     SpecValidation,
     FigureMeasures,
+    EveryGroup,
     FirstGroups,
 } from '@socio/shared/dataset-query/spec';
 import type {
@@ -1022,6 +1023,12 @@ export interface RanStatement {
     steps: Array<{ step: SqlStepName; sql: string }>;
 }
 
+/** How much one read may return. */
+export interface ReadCaps {
+    maxRows: number;
+    maxBytes: number;
+}
+
 /**
  * Query specs checked as a reader (CB-452), for the features above the
  * data space that keep specs of their own (dashboards): the same check as
@@ -1080,7 +1087,8 @@ export interface DataSpecsShape {
      * measures. `signal`: aborted, it answers with the signal's reason and
      * its query stops once nobody else waits for it.
      * `patient`: one of many a person asked for by opening a dashboard.
-     * `first`: only the first of the groups, and what the others come to (`FirstGroups`).
+     * `groups`: only the first of the groups, and what the others come to (`FirstGroups`); or every
+     * one of them, more than an answer has, for the server to choose from (`EveryGroup`).
      */
     run(
         reader: string | DataReader,
@@ -1091,7 +1099,7 @@ export interface DataSpecsShape {
         figure?: FigureMeasures,
         signal?: AbortSignal,
         patient?: PatientRead,
-        first?: FirstGroups,
+        groups?: FirstGroups | EveryGroup,
     ): Promise<SpecResult | { ok: false; problems: SpecProblem[] }>;
     /**
      * Leave to read a dataset on a schedule with a person's access, for a

@@ -137,6 +137,7 @@ import type {
     AppDataDelegation,
     DataActor,
     DataReader,
+    ReadCaps,
     FieldSaveOutcome,
     DataBatchResult,
     DataBatchStatement,
@@ -4919,6 +4920,8 @@ export class DataSpace implements DataSpaceShape {
         maxRows?: number,
         /** Stops the query (and its wait for a runner) when the request is abandoned. */
         signal?: AbortSignal,
+        /** A read the server makes for itself, whose rows nobody gets: its caps instead of an answer's. */
+        own?: ReadCaps,
     ): Promise<QueryResult & { dataset: string; datasetId: string }> {
         let row: DatasetRow;
         if (actor.kind === 'user') {
@@ -4931,7 +4934,7 @@ export class DataSpace implements DataSpaceShape {
             row = this.resolve(actor, ref, 'read').row;
         }
         try {
-            const caps = this.queryCaps(row);
+            const caps = own ?? this.queryCaps(row);
             const result = await this.engine.query(this.datasetPath(row), sql, params, {
                 maxRows: Math.min(maxRows ?? caps.maxRows, caps.maxRows),
                 maxBytes: caps.maxBytes,
