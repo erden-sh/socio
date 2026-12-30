@@ -233,7 +233,7 @@ it('writes a metric’s block for a dashboard, and says what it can’t be shown
     const f = await world();
     await published(f, flowMetric(f.sales));
     const reads = metricReads(f.service);
-    const block = async (input: { block: string; opensOn?: string }, who = ALICE) =>
+    const block = async (input: { block: string; opensOn?: string }, who: DataReader = ALICE) =>
         (await reads.read(who, { metric: 'gross_sales', ...input })) as Record<string, unknown>;
     expect((await block({ block: 'time', opensOn: 'last_7_days' })).dashboardBlock).toMatchObject({
         metrics: { gross_sales: { version: 1 } },
