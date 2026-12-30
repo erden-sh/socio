@@ -29,12 +29,14 @@ let host: HTMLDivElement;
 let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
 let made: WrittenDashboard[];
+/** How many previews were asked for. */
+let previews: number;
 /** What the next save answers instead. */
 let refusal: Response | undefined;
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    [made, refusal] = [[], undefined];
+    [made, previews, refusal] = [[], 0, undefined];
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
         const [path = ''] = url.split('?');
@@ -49,6 +51,7 @@ beforeEach(() => {
             return Response.json({ schema: 1, dashboard: { id: 'db9' }, state: null }, { status: 201 });
         }
         if (path === '/api/dashboards/preview') {
+            previews++;
             return Response.json({ ...run(body.definition), definition: drawn(body.definition) });
         }
         const answers: Record<string, () => object> = {
@@ -129,7 +132,11 @@ it('makes a draft with the metric’s block and a date range, and opens it', asy
     expect(document.querySelector('.add-block-notice')).toBeNull();
     const { violations } = await axe.run(sheet()!, { rules: { region: { enabled: false } } });
     expect(violations.map(({ id }) => id)).toEqual([]);
+    type(' Sho');
     type(' Shop ');
+    // The name changes nothing about what it shows.
+    expect(text()).toContain('Preview ready.');
+    expect(previews).toBe(1);
     act(() => button('Make dashboard')!.click());
     await until(() => host.textContent === 'The dashboard', 'the dashboard');
     expect(router.state.location.pathname).toBe('/dashboards/db9');

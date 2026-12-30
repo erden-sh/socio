@@ -50,9 +50,10 @@ function Steps({ onClose }: { onClose: () => void }) {
         // The step changed under the person: they go on from its title.
         requestAnimationFrame(() => title.current?.focus());
     };
-    const definition: WrittenDashboard = { ...EMPTY, title: name.trim() || (picked?.metric.label ?? '') };
+    // As it is previewed: its name goes in when it is made, so that typing one asks for nothing again.
+    const definition: WrittenDashboard = { ...EMPTY, title: picked?.metric.label ?? '' };
     const make = async (block: (definition: WrittenDashboard) => AddedBlock) => {
-        const made = block(definition);
+        const made = block({ ...definition, title: name.trim() || definition.title });
         if (!made.ok) {
             return;
         }

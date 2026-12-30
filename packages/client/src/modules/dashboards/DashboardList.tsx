@@ -544,8 +544,7 @@ function DashboardCard({
     );
 }
 
-/** A workspace without dashboards for the person: what one is, and how to start. */
-/** `onStart`: from a metric, where there are any. */
+/** A workspace without dashboards for the person: what one is, and how to start (`onStart`: from a metric, where there are any). */
 function NoDashboards({ onAsk, onStart }: { onAsk: () => void; onStart?: () => void }) {
     const { t } = useTranslation(['dashboards']);
     return (
