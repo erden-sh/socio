@@ -13,7 +13,12 @@ import {
     type MetricShow,
     type WrittenDashboard,
 } from '@socio/shared/dashboards/metric-block';
-import type { MetricChoicesResponse, MetricFigure } from '@socio/shared/metrics/api';
+import type {
+    MetricChoicesResponse,
+    MetricFigure,
+    MetricListResponse,
+    MetricResponse,
+} from '@socio/shared/metrics/api';
 
 import { json, makeWorld } from './helpers/dv-e2e.js';
 import {
@@ -150,6 +155,56 @@ it('stops reading a figure nobody waits for any more', async () => {
     expect(stopped).toEqual([true]);
     reading.mockRestore();
     expect(await json(w.bob('/metrics/gross_sales/query', 'POST', { range: november }))).toMatchObject({ value: 2000 });
+});
+
+it('lists metrics to pick from by what people call them, and last the ones a dashboard can’t take', async () => {
+    const w = await world();
+    const fees = { measures: [{ name: 'fees', op: 'sum', field: 'tax_cents' }], value: 'fees' };
+    const usd = { schema: 1, kind: 'currency', settings: { currency: 'USD', minorUnits: true } };
+    const declareFees = (setting: object, baseVersion: number) =>
+        w.platform.data.saveFieldSetting('alice', w.id, 'payments', 'tax_cents', { ...setting, baseVersion });
+    expect((await declareFees(usd, 0)).ok).toBe(true);
+    await w.publish(flow(w.id, 'a_fees', { label: 'Card fees', ...fees }));
+    await w.publish(flow(w.id, 'z_sales', { label: 'average order' }));
+    await w.publish(flow(w.id, 'b_sales', { label: 'Net sales', value: { mul: ['charges', 2] } }));
+    await w.publish(flow(w.id, 'c_sales', { label: 'Net sales', value: { mul: ['charges', 3] } }));
+    await w.make(flow(w.id, 'd_sales', { label: 'Buyers', value: { mul: ['charges', 4] } }));
+    expect((await declareFees({ schema: 1, kind: 'number', settings: {} }, 1)).ok).toBe(true);
+
+    /** Every page of so many, one after the other. */
+    const all = async (pick: string, limit: number) => {
+        const found: Array<[string, string?]> = [];
+        let next: string | undefined;
+        do {
+            const query = new URLSearchParams({ pick, limit: String(limit), ...(next ? { after: next } : {}) });
+            const page = await json<MetricListResponse>(w.alice(`/metrics?${query.toString()}`));
+            expect(page.metrics.length).toBeLessThanOrEqual(limit);
+            found.push(
+                ...page.metrics.map((m): [string, string?] => (m.cannotAdd ? [m.metric, m.cannotAdd] : [m.metric])),
+            );
+            next = page.next;
+        } while (next);
+        return found;
+    };
+    const usable = [['z_sales'], ['b_sales'], ['c_sales']];
+    for (const limit of [1, 2, 20]) {
+        expect(await all('published', limit)).toEqual([...usable, ['d_sales', 'draft'], ['a_fees', 'unit_changed']]);
+        // A draft goes on a draft.
+        expect(await all('draft', limit)).toEqual([
+            ...[['z_sales'], ['d_sales'], ['b_sales'], ['c_sales']],
+            ['a_fees', 'unit_changed'],
+        ]);
+    }
+    // A page starts after a place, whether or not the metric that was there still is.
+    const { revision } = (await json<MetricResponse>(w.alice('/metrics/z_sales'))).metric;
+    await json(w.alice('/metrics/z_sales/archive', 'POST', { baseRevision: revision }));
+    const after = encodeURIComponent('0:z_sales:average order');
+    const rest = await json<MetricListResponse>(w.alice(`/metrics?pick=published&limit=1&after=${after}`));
+    expect(rest.metrics.map(({ metric }) => metric)).toEqual(['b_sales']);
+    // Without it, the list is as it was: by name, and nothing said of dashboards.
+    const plain = await json<MetricListResponse>(w.alice('/metrics'));
+    expect(plain.metrics.map(({ metric }) => metric)).toEqual(['a_fees', 'b_sales', 'c_sales', 'd_sales']);
+    expect(plain.metrics[0]).not.toHaveProperty('cannotAdd');
 });
 
 it('says how a dashboard may show a metric, by the names its fields have', async () => {

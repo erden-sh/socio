@@ -53,6 +53,8 @@ export const METRIC_API_LIMITS = {
     listed: 100,
     /** Characters of the words a list is searched for. */
     words: 200,
+    /** The place in a list the next page starts after: a name, or with `pick` a label too. */
+    after: 300,
     /** The rows a try shows, newest first. */
     triedRows: 10,
     /** The wordings one version answers, newest first. */
@@ -183,16 +185,28 @@ export const listMetricsQuery = z
         /** `true`: the archived ones instead of the others. */
         archived: z.enum(['true', 'false']).optional(),
         limit: z.coerce.number().int().min(1).max(METRIC_API_LIMITS.listed).optional(),
+        /**
+         * To pick one for a dashboard with this status: by label, and those it
+         * can't take last, each with why (`cannotAdd`). A page's `next` is for the same `pick`.
+         */
+        pick: z.enum(['draft', 'published']).optional(),
         /** The answer before's `next`. */
-        after: z.string().max(METRIC_API_LIMITS.words).optional(),
+        after: z.string().max(METRIC_API_LIMITS.after).optional(),
     })
     .strict();
 export type ListMetricsQuery = z.infer<typeof listMetricsQuery>;
 
+export interface MetricListItem extends MetricSummary {
+    /**
+     * Asked for with `pick`: why a dashboard can't take the version described. It is
+     * a draft and the dashboard is published, or its columns no longer say its unit.
+     */
+    cannotAdd?: 'draft' | 'unit_changed';
+}
 export interface MetricListResponse {
     schema: typeof METRICS_SCHEMA;
-    /** By name, without their definitions. */
-    metrics: MetricSummary[];
+    /** By name, or with `pick` in its order; without their definitions. */
+    metrics: MetricListItem[];
     /** Set when there are more: ask again with it as `after`. */
     next?: string;
 }
