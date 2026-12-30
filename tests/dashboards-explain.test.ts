@@ -3,6 +3,8 @@
  * that add up to it, with what is left out; and to someone who can't read its
  * data, its words and nothing that says something of that data.
  */
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
@@ -680,7 +682,21 @@ async function copied(f: Awaited<ReturnType<typeof world>>, id: string, metric: 
     expect(answer).toMatchObject({ status: 'ok', engine: 'sqlite' });
     const { steps } = answer as ExplainedQuery;
     const sql = steps.map((step) => step.sql).join('\n');
-    const { rows: got } = await f.data.query({ kind: 'user', userId: 'alice' }, f.sales, sql, []);
+    const alice = { kind: 'user' as const, userId: 'alice' };
+    const { rows: got } = await f.data.query(alice, f.sales, sql, []);
+    // The same in a database of its own that holds the table and nothing of Socio's.
+    const { columns, rows } = await f.data.query(alice, f.sales, 'SELECT * FROM payments', []);
+    const plain = new DatabaseSync(':memory:');
+    plain.exec(`CREATE TABLE payments (${columns.map((name) => `"${name}"`).join(', ')})`);
+    const insert = plain.prepare(`INSERT INTO payments VALUES (${columns.map(() => '?').join(', ')})`);
+    rows.forEach((cells) => insert.run(...(cells as SQLInputValue[])));
+    expect(
+        plain
+            .prepare(sql)
+            .all()
+            .map((one) => Object.values(one)),
+    ).toEqual(got);
+    plain.close();
     return { steps, sql, values: got.flat() };
 }
 

@@ -53,7 +53,12 @@ export const DASHBOARD_COPIES_CHARS = 10_000_000;
 
 /** One dashboard as the phone last read it. */
 export interface StoredDashboard {
-    readonly v: 1;
+    /**
+     * 2 on disk when its run has a balance's figure from another day than its period's last. An app from
+     * before those were shown with their day takes only 1: put back on the phone, it finds no such copy,
+     * so it can't show one as if it were the last day's, however long it is offline.
+     */
+    readonly v: 1 | 2;
     readonly kind: 'dashboard';
     /** `GET /api/dashboards/:id`'s answer. */
     readonly dashboard: DashboardResponse;
@@ -110,11 +115,21 @@ export function pairedRun(run: DashboardRunResponse | null, version: number): Da
     return run !== null && run.version === version ? run : null;
 }
 
+/** Whether a run has a figure from another day than its period's last. */
+const hasOtherDays = (run: DashboardRunResponse | null): boolean =>
+    Object.values(run?.blocks ?? {}).some(
+        (answer) =>
+            answer.status === 'ok' &&
+            [answer.result.totalsRecorded, ...answer.result.rows.map((row) => row.recorded)].some((notes) =>
+                Object.values(notes ?? {}).some((note) => 'sampledOn' in note),
+            ),
+    );
+
 function checkDashboard(body: unknown): StoredDashboard | null {
     const stored = body as Partial<StoredDashboard> | null;
     return stored !== null &&
         typeof stored === 'object' &&
-        stored.v === 1 &&
+        (stored.v === 1 || stored.v === 2) &&
         stored.kind === 'dashboard' &&
         typeof stored.dashboard === 'object' &&
         stored.dashboard !== null &&
@@ -296,7 +311,7 @@ export function createDashboardCopies(options: DashboardCopiesOptions = {}): Das
     };
     const write = (key: string, copy: Stored) => {
         if (store !== null) {
-            writes.set(key, copy);
+            writes.set(key, copy.kind === 'dashboard' ? { ...copy, v: hasOtherDays(copy.run) ? 2 : 1 } : copy);
         }
     };
     /** Resolves once nothing waits for the disk. */
