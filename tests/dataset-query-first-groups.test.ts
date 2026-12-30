@@ -114,6 +114,7 @@ function expected(splits: ReadonlyArray<'region' | 'channel'>, first: FirstGroup
     return {
         rows: new Map([...rows, ...(first.others && rest.length ? [['others', figures(rest)] as const] : [])]),
         totals: figures(shown),
+        of: ranked.length,
         limited: ranked.length > first.rows ? { groups: first.rows, of: ranked.length } : undefined,
     };
 }
@@ -187,6 +188,15 @@ describe.each(['sqlite', 'duckdb'] as const)('the first groups on %s', (engine) 
                                 expect(is === null, `${said} ${key} ${name}`).toBe(value === null);
                                 expect(Number(is), `${said} ${key} ${name}`).toBeCloseTo(Number(value), 6);
                             }
+                        }
+                        // Asked for those very groups, it says the same of them.
+                        const rowsOf = ({ rows, totals, limited }: SpecResult) => ({ rows, totals, limited });
+                        const groups = result.rows
+                            .filter((row) => !row.other)
+                            .map(({ values }) => splits.map((name) => values[name] ?? null));
+                        if (groups.length === Math.min(rows, want.of)) {
+                            const chosen = { groups, of: want.of };
+                            expect(rowsOf(await ask(splits, { ...first, chosen })), said).toEqual(rowsOf(result));
                         }
                         // The others are the last row, whatever the order.
                         expect(result.rows.findIndex(({ other }) => other)).toBe(
@@ -289,3 +299,35 @@ describe.each(['sqlite', 'duckdb'] as const)('the first groups on %s', (engine) 
         60_000,
     );
 });
+
+it.each(['sqlite', 'duckdb'] as const)(
+    'reads every group to choose from, past what an answer has, on %s',
+    async (engine) => {
+        const count = 4_000;
+        const rows = Array.from({ length: count }, (_, i) => ({ region: `r${i}`, channel: `c${i}`, amount: i }));
+        const columns = [
+            { name: 'region', type: 'TEXT' as const },
+            { name: 'channel', type: 'TEXT' as const },
+            { name: 'amount', type: 'INTEGER' as const },
+        ];
+        const spec = {
+            groupBy: [{ field: 'region' }, { field: 'channel' }],
+            measures: [{ name: 'sum', op: 'sum', field: 'amount' }],
+            totals: true,
+        };
+        const sum = (count * (count - 1)) / 2;
+        // As they are, and far lower ones: neither is of a read that nobody gets whole.
+        for (const caps of [{}, { queryMaxRows: 10, analyticsQueryMaxRows: 10 }]) {
+            const f = await specFixture([{ name: 'sales', columns: [...columns], rows }], {}, caps, { engine });
+            cleanup.push(f.close);
+            // Its groups, each of the two splits' totals, and the whole's: 12,001 rows.
+            const all = await f.run(spec, { first: { most: 5_000 } });
+            expect([all.rows.length, all.truncated, all.totals]).toEqual([count, false, { sum }]);
+            const few = await f.run(spec, { first: { most: 1_000 } });
+            expect([few.rows.length < count, few.truncated]).toEqual([true, true]);
+            // An answer to the same query keeps its own.
+            expect((await f.run(spec)).truncated).toBe(true);
+        }
+    },
+    60_000,
+);
