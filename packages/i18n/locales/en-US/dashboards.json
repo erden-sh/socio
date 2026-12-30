@@ -425,5 +425,53 @@
             "first-of_one": "The first of {{total, number}} rows.",
             "first-of_other": "The first {{count, number}} of {{total, number}} rows."
         }
+    },
+    "review": {
+        "title": "Review and publish",
+        "description": "Look over what goes live with “{{title}}”, then publish it.",
+        "error": "Couldn’t load what to look over before publishing.",
+        "refused": {
+            "checks": "Nothing was published. A check that has to pass doesn’t any more.",
+            "changed": "Nothing was published. Something changed since you looked at it. This is how it is now, with the changes marked.",
+            "problems": "Nothing was published. Something on this dashboard has to be fixed first."
+        },
+        "edited": "The dashboard itself was edited. Look at it again before you publish.",
+        "gone": "No longer on it: {{names, list}}.",
+        "changed": "Changed",
+        "problems": "To fix first",
+        "checks": "Checks",
+        "only-mark_one": "The check that fails doesn’t stop publishing. People who see the dashboard will see that it fails.",
+        "only-mark_other": "{{count, number}} checks that fail don’t stop publishing. People who see the dashboard will see that they fail.",
+        "new": "Metrics that go live with it",
+        "stays": "From then on, everyone who can read their data can use these metrics, on other dashboards too. That stays so if you return this dashboard to draft.",
+        "live": "Metrics already published",
+        "newer": "Version {{newer, number}} has been published since. This dashboard stays on version {{version, number}}.",
+        "is-new": "Goes live too",
+        "how-of": "How {{label}} is worked out",
+        "unit": {
+            "label": "Unit",
+            "count": "count",
+            "percent": "percent",
+            "number": "number"
+        },
+        "audience": "Who will see it",
+        "all-read": "Everyone who sees it can read what its metrics mean.",
+        "all-choices": "Everyone who sees it can see the choices in its menus.",
+        "cant": "Can’t publish yet",
+        "cant-failing_one": "Can’t publish: {{count, number}} check is failing",
+        "cant-failing_other": "Can’t publish: {{count, number}} checks are failing",
+        "cant-passing_one": "Can’t publish: {{count, number}} check has to pass first",
+        "cant-passing_other": "Can’t publish: {{count, number}} checks have to pass first",
+        "again": "Check again",
+        "back": "Back to the dashboard",
+        "all-both": "Everyone who sees it can read what its metrics mean, and see the choices in its menus.",
+        "has-to-pass": "This has to pass before you can publish.",
+        "money": {
+            "run_rate": "{{currency}}, run rate",
+            "pipeline": "{{currency}}, pipeline",
+            "booked": "{{currency}}, booked",
+            "billed": "{{currency}}, billed",
+            "collected": "{{currency}}, collected"
+        }
     }
 }

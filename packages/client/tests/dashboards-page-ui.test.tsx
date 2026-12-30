@@ -1215,15 +1215,14 @@ it('asks before it publishes: who will see it, in the Space or alone, and what i
     expect(requests.some((r) => r.path.endsWith('/publish'))).toBe(false);
 });
 
-it('publishes one with checks at once: the server says which must pass', async () => {
+it('has a page to look it over instead, when it has checks', async () => {
     const draft = stored(3);
     Object.assign(draft.dashboard, { status: 'draft', canPublish: true });
     server.dashboard = () => draft;
     render('/dashboards/db1');
-    await until(() => !!button('Publish'), 'the page');
-    await act(async () => button('Publish')!.click());
-    await until(() => loads().length === 2, 'the dashboard loaded again');
-    expect(requests.filter((r) => r.path.endsWith('/publish')).map((r) => r.body)).toEqual([{ baseVersion: 3 }]);
+    const link = () => document.querySelector('a[href="/dashboards/db1/review"]');
+    await until(() => !!link(), 'the page');
+    expect(link()!.textContent).toBe('Publish');
 });
 
 describe('metrics whose nightly history stopped', () => {

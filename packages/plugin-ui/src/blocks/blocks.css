@@ -516,6 +516,10 @@
     color: var(--muted-foreground);
     font-size: 12px;
 }
+.block-checks .check-note {
+    margin: 4px 0 0;
+    font-weight: 500;
+}
 .block-checks .check-figures b {
     color: var(--foreground);
     font-weight: 500;
