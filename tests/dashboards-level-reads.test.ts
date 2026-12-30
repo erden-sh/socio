@@ -13,7 +13,7 @@ import { dataReads } from '../src/server/dashboards/agent-read.js';
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
 import { Dashboards } from '../src/server/dashboards/service.js';
 
-import { flowMetric, metricsWorld, published } from './helpers/metrics-world.js';
+import { flowMetric, metricsWorld, publishAsIs, published } from './helpers/metrics-world.js';
 
 type Json = Record<string, unknown>;
 const cleanup: Array<() => unknown> = [];
@@ -376,6 +376,33 @@ it('explains a past figure by its sample, to clients that say its day', async ()
     const now = await explained({ ...open, window: OCTOBER_ON });
     expect(now).toMatchObject({ value: 740, asOf: '2026-12-10' });
     expect(now).not.toHaveProperty('recordedZone');
+});
+
+it('explains a past figure by the version it was recorded with, whatever the metric has become', async () => {
+    const f = await world();
+    await f.keep('2026-11-30', 450);
+    const id = await f.make({ ...open, window: NOVEMBER });
+    const first = (await f.repo.get('open_orders'))!.versions[0]!.definition as Json;
+    const where = { field: 'region', op: 'is', value: 'n' };
+    const measures = [{ name: 'open', op: 'sum', field: 'amount_cents', where }];
+    const next = { ...first, meaning: 'Open orders in the north.', measures };
+    const draft = { version: 1, baseRevision: 2, definition: next };
+    expect((await f.service.save('alice', 'open_orders', draft)).metric.version).toBe(2);
+    await publishAsIs(f, 'open_orders');
+    const versionId = (await f.service.versionId('alice', { metric: 'open_orders', version: 2 }))!;
+    const taken = { day: '2026-11-30', split: '', datasetId: f.sales, takenAt: 1, timeZone: 'UTC' };
+    await f.samples.record({ versionId, ...taken, state: 'taken', figure: { value: 300 }, groups: null });
+    const { answer } = await f.dashboards.explain(
+        'alice',
+        id,
+        { block: 'b', metric: 'open_orders' } as never,
+        undefined,
+        true,
+    );
+    expect(answer).toMatchObject({
+        value: 450,
+        reads: [{ version: 1, definition: first, recorded: { day: '2026-11-30' } }],
+    });
 });
 
 it('has nothing by two splits or a filter, and says which', async () => {

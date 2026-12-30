@@ -33,7 +33,7 @@ function useRecordedWords({ range, at, timeZone, recordedZone = timeZone }: Expl
         why: ({ notSampled }: Extract<ExplainedRecorded, { notSampled: unknown }>, alone: boolean) => {
             const text = notSampledText(notSampled, {
                 today,
-                ranges: range ? [{ from: range.from.slice(0, 10), to: range.to.slice(0, 10) }] : [],
+                ...(range ? { range: { from: range.from.slice(0, 10), to: range.to.slice(0, 10) } } : {}),
             });
             return alone ? reason(text) : said(text);
         },
@@ -68,7 +68,9 @@ export function RecordedFigure({ figure }: { figure: ExplainedFigure }) {
                     <p>{t('dashboards:explain.recorded.no-rows')}</p>
                 </div>
             )}
-            {recordedZone !== undefined && recordedZone !== timeZone && <RecordedZone timeZone={recordedZone} />}
+            {recordedZone !== undefined && recordedZone !== timeZone && (
+                <RecordedZone timeZone={recordedZone} today={today} />
+            )}
         </>
     );
 }
