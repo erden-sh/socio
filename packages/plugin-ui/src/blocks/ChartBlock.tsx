@@ -13,7 +13,7 @@ import {
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { listFormat } from '@socio/shared/locale';
 
-import { BlockCard, Mark, TruncatedNote, useBlockWords, type BlockStatus } from './Block';
+import { BlockCard, Mark, TruncatedNote, useBlockWords, useValueWords, type BlockStatus } from './Block';
 import { explainable, ExplainCell, ExplainHead, type ExplainRow } from './ExplainButton';
 import { SeriesSwatch } from './patterns';
 import { SeriesChart, type TooltipWords } from './SeriesChart';
@@ -23,7 +23,7 @@ export interface ChartBlockProps extends ChartInput {
     description?: string;
     /** What the x axis is, for the table's first column and the summary ("Month"). */
     xLabel: string;
-    result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'truncated' | 'today'>;
+    result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'truncated' | 'today' | 'users'>;
     /** Bars: stacked (the default) or side by side. */
     stacked?: boolean;
     /** Instead of the chart: loading, an error, no access, or nothing to show. */
@@ -47,6 +47,8 @@ export const LineChart = (props: ChartBlockProps) => <ChartBlock kind="line" {..
  */
 function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line' }) {
     const { t, i18n } = useTranslation(['blocks', 'charts']);
+    const ready = useBlockWords();
+    const valueWords = useValueWords(ready);
     const [view, setView] = useState(props.view ?? 'chart');
     const { result, onExplainRow } = props;
     // The model's bucket labels are in the reader's locale, so it's rebuilt when that changes.
@@ -58,12 +60,13 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                       bucket: props.bucket,
                       series: props.series,
                       comparison: props.comparison,
+                      words: valueWords,
                   })
                 : undefined,
         // oxlint-disable-next-line react/exhaustive-deps -- the labels follow the locale.
-        [result, props.x, props.bucket, props.series, props.comparison, i18n.language],
+        [result, props.x, props.bucket, props.series, props.comparison, valueWords, i18n.language],
     );
-    if (!useBlockWords()) {
+    if (!ready) {
         return null;
     }
     const state: BlockStatus | undefined =
