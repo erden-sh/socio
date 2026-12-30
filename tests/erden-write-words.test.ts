@@ -161,11 +161,12 @@ it('adds a text where there was none, in the language of the other one', () => {
     expect(inFile(':Pen a owl:Class.', meaning, ['de-AT', 'en'])).toBe(
         ':Pen a owl:Class ;\n    rdfs:comment "Writes."@de.',
     );
-    const own = '@prefix : <https://example.com/words#> .\r\n:Pen a [ :b 1.5 ], 2. .\r\n';
+    const own =
+        '@prefix : <https://example.com/words#> .\r\n:Pen a [ :b 1.5 ], <http://www.w3.org/2000/01/rdf-schema#Class>, 2. .\r\n';
     expect(write({ 'a.ttl': own.replace('2. ', '2 ') }, meaning, ['de'])).toEqual({
         files: {
             'a.ttl':
-                '@prefix : <https://example.com/words#> .\r\n:Pen a [ :b 1.5 ], 2 ;\r\n    <http://www.w3.org/2000/01/rdf-schema#comment> "Writes."@de .\r\n',
+                '@prefix : <https://example.com/words#> .\r\n:Pen a [ :b 1.5 ], <http://www.w3.org/2000/01/rdf-schema#Class>, 2 ;\r\n    <http://www.w3.org/2000/01/rdf-schema#comment> "Writes."@de .\r\n',
         },
     });
     // Both at once, each beside the other.
@@ -247,4 +248,112 @@ it.each([
             `:Pen ${there} "Stift"@de, "pen"@en, "x"@fr ;\n    ${says} "New."@${tag} .`,
         );
     }
+});
+
+/** A word without a name or without a meaning: what is written for it, and what its other text is said with. */
+const NOTHING = [
+    ['name', 'label', 'rdfs:label', 'rdfs:comment'],
+    ['meaning', 'meaning', 'rdfs:comment', 'rdfs:label'],
+] as const;
+it.each(NOTHING)('adds a %s only where, and as, the reader saw that there was none', (_, part, says, beside) => {
+    const change = { [part]: { was: null, now: 'New.' } };
+    const pen = `${HEAD}:Pen a owl:Class .\n`;
+    const added = (text: string, lang = 'en') => text.replace(/ \.\n$/, ` ;\n    ${says} "New."@${lang} .\n`);
+    const ink = `${HEAD}:Ink a owl:Class .\n`;
+    const both = { 'a.ttl': pen, 'b.ttl': pen };
+    const after = (then: Record<string, string>, now: Record<string, string>, languages = ['en']) =>
+        write(now, change, languages, then);
+    const changed = { refused: 'changed' };
+
+    expect(after(both, both)).toEqual({ files: { 'a.ttl': added(pen) } });
+    // Whatever else is new in its file or in another is no obstacle.
+    const inkToo = ':Ink a owl:Class .\n';
+    expect(after(both, { ...both, 'a.ttl': pen + inkToo, 'c.ttl': ink })).toEqual({
+        files: { 'a.ttl': added(pen) + inkToo },
+    });
+
+    // The word is gone from its file, or its file is removed, with a copy in another.
+    expect(after(both, { ...both, 'a.ttl': ink })).toEqual(changed);
+    expect(after(both, { 'b.ttl': pen })).toEqual(changed);
+    // Its file is called otherwise.
+    expect(after({ 'a.ttl': pen }, { 'z.ttl': pen })).toEqual(changed);
+    // A copy came that is before it.
+    expect(after({ 'b.ttl': pen }, both)).toEqual(changed);
+    // It is gone altogether, isn't a word any more, or wasn't there when they read.
+    expect(after({ 'a.ttl': pen }, { 'a.ttl': ink })).toEqual(changed);
+    expect(after({ 'a.ttl': pen }, { 'a.ttl': `${HEAD}:Pen ${beside} "x"@en .\n` })).toEqual(changed);
+    expect(after({ 'a.ttl': ink }, { 'a.ttl': pen })).toEqual(changed);
+
+    // Somebody else wrote one, in the reader's language or in another.
+    for (const lang of ['en', 'fr']) {
+        const theirs = added(pen, lang);
+        expect(after({ 'a.ttl': pen }, { 'a.ttl': theirs })).toEqual(changed);
+        expect(after({ 'a.ttl': pen }, { 'a.ttl': pen, 'b.ttl': theirs })).toEqual(changed);
+        // There was one: nobody read that there is none.
+        expect(after({ 'a.ttl': theirs }, { 'a.ttl': pen })).toEqual(changed);
+    }
+
+    // Its other text, which says what language this one is in, is in another by now, or gone, or new.
+    const german = `${HEAD}:Pen a owl:Class ; ${beside} "x"@de .\n`;
+    expect(after({ 'a.ttl': german }, { 'a.ttl': german })).toEqual({ files: { 'a.ttl': added(german, 'de') } });
+    expect(after({ 'a.ttl': german }, { 'a.ttl': german.replace('"x"', '"y"') })).toEqual({
+        files: { 'a.ttl': added(german.replace('"x"', '"y"'), 'de') },
+    });
+    expect(after({ 'a.ttl': german }, { 'a.ttl': german.replace('@de', '@fr') })).toEqual(changed);
+    expect(after({ 'a.ttl': german }, { 'a.ttl': pen })).toEqual(changed);
+    expect(after({ 'a.ttl': pen }, { 'a.ttl': german })).toEqual(changed);
+});
+
+it.each(NOTHING)('adds a %s to the file the word is shown to be in', (_, part, says, beside) => {
+    const files = {
+        'a.ttl': `${HEAD}:Pen rdfs:seeAlso :Ink .\n:Pen a owl:Class .\n`,
+        'b.ttl': `${HEAD}:Pen ${beside} "x"@en .\n`,
+        'c.ttl': `${HEAD}:Pen ${beside} "x"@de .\n`,
+    };
+    for (const [language, file] of [
+        ['en', 'b.ttl'],
+        ['de', 'c.ttl'],
+    ] as const) {
+        expect(wordsOf(files, [language]).words[0]).toMatchObject({ iri: PEN, file });
+        const written = write(files, { [part]: { was: null, now: 'New.' } }, [language]);
+        expect(written).toEqual({
+            files: { [file]: files[file].replace(/ \.\n$/, ` ;\n    ${says} "New."@${language} .\n`) },
+        });
+    }
+    // Only one says that it is a word.
+    const kind = { 'a.ttl': `${HEAD}:Pen rdfs:seeAlso :Ink .\n`, 'b.ttl': `${HEAD}:Pen a owl:Class .\n` };
+    expect(wordsOf(kind, ['en']).words[0]).toMatchObject({ file: 'b.ttl' });
+    expect(write(kind, { [part]: { was: null, now: 'New.' } })).toMatchObject({
+        files: { 'b.ttl': expect.stringContaining(`${says} "New."@en`) },
+    });
+});
+
+it.each(NOTHING)('changes a %s that is in none of the reader’s languages as the one they saw', (_, part, says) => {
+    const german = `${HEAD}:Pen a owl:Class ; ${says} "Alt."@de .\n`;
+    const change = { [part]: { was: { text: 'Alt.', lang: 'de' }, now: 'Neu.' } };
+    const then = { 'a.ttl': german };
+    expect(write(then, change, ['fr'], then)).toEqual({ files: { 'a.ttl': german.replace('Alt', 'Neu') } });
+    // One in theirs came: that is what shows now. Or nobody says any more that it is a word.
+    const theirs = german.replace('@de', '@de, "Neuf."@fr');
+    expect(write({ 'a.ttl': theirs }, change, ['fr'], then)).toEqual({ refused: 'changed' });
+    expect(write({ 'a.ttl': german.replace('a owl:Class ; ', '') }, change, ['fr'], then)).toEqual({
+        refused: 'changed',
+    });
+    // Whoever says there was none didn't see it.
+    expect(write(then, { [part]: { was: null, now: 'New.' } }, ['fr'], then)).toEqual({ refused: 'changed' });
+});
+
+it('writes both of a word that had one, or none, by what was read before either', () => {
+    const pen = `${HEAD}:Pen a owl:Class .\n`;
+    const none = { label: { was: null, now: 'pen' }, meaning: { was: null, now: 'Writes.' } };
+    const then = { 'a.ttl': pen, 'b.ttl': pen };
+    expect(write(then, none, ['en'], then)).toEqual({
+        files: { 'a.ttl': pen.replace(/ \.\n$/, ' ;\n    rdfs:label "pen"@en ;\n    rdfs:comment "Writes."@en .\n') },
+    });
+    expect(write({ 'b.ttl': pen }, none, ['en'], then)).toEqual({ refused: 'changed' });
+    const named = { 'a.ttl': pen, 'b.ttl': `${HEAD}:Pen rdfs:label "Stift"@de .\n` };
+    const one = { label: { was: { text: 'Stift', lang: 'de' }, now: 'Füller' }, meaning: none.meaning };
+    expect(write(named, one, ['en'], named)).toEqual({
+        files: { 'b.ttl': `${HEAD}:Pen rdfs:label "Füller"@de ;\n    rdfs:comment "Writes."@de .\n` },
+    });
 });
