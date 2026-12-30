@@ -1,9 +1,6 @@
-import { type LegendListRef, LegendList } from '@legendapp/list/react-native';
 import type { StaticScreenProps } from '@react-navigation/native';
 import { type ComponentRef, useRef, useState } from 'react';
-import { AccessibilityInfo, Platform, View } from 'react-native';
-import { useReducedMotion } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AccessibilityInfo, View } from 'react-native';
 
 import type { ErdenProject } from '@socio/shared/erden/api';
 import { MODULE_IDS } from '@socio/shared/modules';
@@ -23,6 +20,7 @@ import { EmptyState, useWayBack } from '../ui/empty-state';
 
 import { type Copy, CopyLine, together, useErdenCopy, WithErden } from './erden-parts';
 import { WordsRowView } from './erden-words';
+import { JumpList, type JumpListRef } from './jump-list';
 import { useOpenLink } from './open-link';
 import { StatusBanners, useRememberScreen } from './shell-parts';
 
@@ -106,9 +104,6 @@ function Unread({ copy, back }: { copy: Copy<ErdenProject>; back: ReturnType<typ
 function Words({ project, copy }: { project: ErdenProject; copy: Copy<ErdenProject> }) {
     const say = useSay();
     const language = useLanguage();
-    const insets = useSafeAreaInsets();
-    const barInset = useBarInset();
-    const reduceMotion = useReducedMotion();
     const { id, revision } = project;
     const read = useErdenCopy(`${revision}/${language}`, (copies) => copies.words(id, revision, language));
     // The last words stay up while a newer save's are read, so the page keeps its place, with when they
@@ -125,7 +120,7 @@ function Words({ project, copy }: { project: ErdenProject; copy: Copy<ErdenProje
     const refreshControl = usePullToRefresh(async () => {
         await Promise.all([copy.again(), read.again()]);
     });
-    const list = useRef<LegendListRef>(null);
+    const list = useRef<JumpListRef>(null);
     const names = useRef(new Map<number, ComponentRef<typeof View>>());
     const [reached, setReached] = useState<number | null>(null);
     const words = shown?.words;
@@ -133,13 +128,7 @@ function Words({ project, copy }: { project: ErdenProject; copy: Copy<ErdenProje
     const goTo = async (word: number) => {
         const index = rows.findIndex((row) => row.kind === 'word' && row.word === word);
         setReached(word);
-        // UIKit's inset for the tab bar, which the list doesn't see: without it a jump to a word near the
-        // end stops short by as much.
-        list.current?.reportContentInset({ bottom: Platform.OS === 'ios' ? insets.bottom : 0 });
-        // To the top below the bar, the last one too, which the list would otherwise put at its end.
-        await list.current
-            ?.scrollToIndex({ index, animated: !reduceMotion, viewOffset: barInset + 8, viewPosition: 0 })
-            .catch(() => {});
+        await list.current?.jump(index);
         const name = names.current.get(word);
         if (name !== undefined) {
             AccessibilityInfo.sendAccessibilityEvent(name, 'focus');
@@ -147,22 +136,14 @@ function Words({ project, copy }: { project: ErdenProject; copy: Copy<ErdenProje
     };
     return (
         <View testID="erden-project-screen" className="flex-1 bg-screen" collapsable={false}>
-            <LegendList
+            <JumpList
                 ref={list}
                 data={rows}
                 keyExtractor={(row) => row.key}
                 extraData={reached}
                 recycleItems={false}
                 estimatedItemSize={160}
-                contentInsetAdjustmentBehavior="automatic"
-                // UIKit's inset for the bar, which the list doesn't see: a jump may go above its content's start.
-                contentInsetStartAdjustment={barInset}
                 refreshControl={refreshControl}
-                contentContainerStyle={{
-                    paddingHorizontal: 16,
-                    paddingTop: 16,
-                    paddingBottom: 16 + (Platform.OS === 'ios' ? 0 : insets.bottom),
-                }}
                 ListHeaderComponent={
                     <View className="gap-4 pb-4">
                         <StatusBanners />
