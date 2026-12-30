@@ -81,7 +81,13 @@ beforeEach(async () => {
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/saves')) {
-            const all = saves.map(({ by }, i) => ({ revision: i + 1, savedByName: by, savedAt: Date.now() }));
+            const all = saves.map(({ by }, i) => ({
+                revision: i + 1,
+                savedByName: by,
+                savedAt: Date.now(),
+                files: ['a.ttl'],
+                moreFiles: 0,
+            }));
             return Response.json({ saves: all.reverse() });
         }
         if (url.pathname.endsWith('/words')) {

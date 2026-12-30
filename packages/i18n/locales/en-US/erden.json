@@ -59,6 +59,11 @@
         "title": "Saves",
         "newest": "Newest",
         "someone": "Someone no longer here",
+        "files": "Changed {{files}}",
+        "first": "Started with {{files}}",
+        "more_one": "{{count, number}} more file",
+        "more_other": "{{count, number}} more files",
+        "no-file": "No file changed",
         "failed": "The saves couldn’t be read."
     },
     "earlier": {

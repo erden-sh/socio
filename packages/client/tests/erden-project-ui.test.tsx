@@ -84,8 +84,21 @@ beforeEach(() => {
             }
             return Response.json({
                 saves: [
-                    { revision: 3, savedByName: 'Ada', savedAt: Date.UTC(2026, 10, 9, 12) },
-                    { revision: 1, savedByName: null, savedAt: Date.UTC(2026, 10, 5, 12) },
+                    {
+                        revision: 3,
+                        savedByName: 'Ada',
+                        savedAt: Date.UTC(2026, 10, 9, 12),
+                        files: ['a.ttl', 'b.ttl', 'c.ttl'],
+                        moreFiles: 2,
+                    },
+                    { revision: 2, savedByName: 'Ada', savedAt: Date.UTC(2026, 10, 7, 12), files: [], moreFiles: 0 },
+                    {
+                        revision: 1,
+                        savedByName: null,
+                        savedAt: Date.UTC(2026, 10, 5, 12),
+                        files: ['words.ttl'],
+                        moreFiles: 0,
+                    },
                 ],
             });
         }
@@ -308,6 +321,14 @@ it('shows what an earlier save held, says so, and leads back', async () => {
     expect(router.state.location.search).toBe('?file=words.shapes.ttl');
     expect(host.querySelector('[data-slot="erden-earlier"]')).toBeNull();
     expect(lines()).toEqual([':Rule a :Shape .\n']);
+});
+
+it('says under each save which files it changed', async () => {
+    await show();
+    const said = [...host.querySelectorAll('[data-slot="erden-saves"] li')].map((li) => li.textContent);
+    expect(said[0]).toMatch(/AdaChanged a\.ttl, b\.ttl, c\.ttl, and 2 more files$/);
+    expect(said[1]).toMatch(/AdaNo file changed$/);
+    expect(said[2]).toMatch(/Someone no longer hereStarted with words\.ttl$/);
 });
 
 it('copies and downloads the file as it is', async () => {

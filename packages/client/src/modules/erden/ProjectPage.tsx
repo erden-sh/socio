@@ -9,7 +9,7 @@ import {
     type ErdenProject,
     type ErdenProjectSave,
 } from '@socio/shared/erden/api';
-import { dateTimeFormat } from '@socio/shared/locale';
+import { dateTimeFormat, listFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 import { turtleTokens } from '@socio/shared/text/turtle-tokens';
 
@@ -280,7 +280,7 @@ export function ProjectPage({ id }: { id: string }) {
                             <Skeleton className="h-24" />
                         ) : (
                             <ul className="grid max-h-[60vh] gap-0.5 overflow-y-auto">
-                                {saves.map(({ revision, savedByName, savedAt }, i) => {
+                                {saves.map(({ revision, savedByName, savedAt, files: changed, moreFiles }, i) => {
                                     const open = save ? save === String(revision) : i === 0;
                                     return (
                                         <li key={revision}>
@@ -300,6 +300,27 @@ export function ProjectPage({ id }: { id: string }) {
                                                 </span>
                                                 <span className="text-xs wrap-anywhere text-muted-foreground">
                                                     {savedByName ?? t('erden:saves.someone')}
+                                                </span>
+                                                <span className="text-xs wrap-anywhere text-muted-foreground">
+                                                    {changed.length
+                                                        ? t(
+                                                              revision === 1
+                                                                  ? 'erden:saves.first'
+                                                                  : 'erden:saves.files',
+                                                              {
+                                                                  files: listFormat().format([
+                                                                      ...changed,
+                                                                      ...(moreFiles
+                                                                          ? [
+                                                                                t('erden:saves.more', {
+                                                                                    count: moreFiles,
+                                                                                }),
+                                                                            ]
+                                                                          : []),
+                                                                  ]),
+                                                              },
+                                                          )
+                                                        : revision > 1 && t('erden:saves.no-file')}
                                                 </span>
                                             </Link>
                                         </li>

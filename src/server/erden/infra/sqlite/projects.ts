@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, sql } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
 
@@ -43,13 +43,25 @@ export class SqliteErdenProjects implements ErdenProjectRepository {
     }
 
     async saves(id: string, limit: number) {
-        return this.db
+        const saves = await this.db
             .select({ revision: s.revision, savedBy: s.savedBy, savedAt: s.savedAt })
             .from(s)
             .where(eq(s.project, id))
             .orderBy(desc(s.revision))
             .limit(limit)
             .all();
+        // The list has no gaps: every change is one revision on.
+        const changed = await this.db
+            .select({ revision: f.revision, path: f.path })
+            .from(f)
+            .where(and(eq(f.project, id), gte(f.revision, saves.at(-1)?.revision ?? 1)))
+            .orderBy(asc(f.path))
+            .all();
+        const files = new Map(saves.map(({ revision }): [number, string[]] => [revision, []]));
+        for (const { revision, path } of changed) {
+            files.get(revision)?.push(path);
+        }
+        return saves.map((save) => ({ ...save, files: files.get(save.revision)! }));
     }
 
     insert(

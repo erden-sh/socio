@@ -117,8 +117,25 @@ it('reads a project now, and as each save left it', async () => {
         '2 Alice',
         '1 Alice',
     ]);
+    expect((await service.saves(id)).map((s) => s.files)).toEqual([
+        ['b.ttl', 'c.shapes.ttl'],
+        ['a.ttl'],
+        ['a.ttl', 'b.ttl'],
+    ]);
     // A save that changes nothing isn't one.
     expect((await save(id, { baseRevision: 3, name: 'Goods', files: { 'gone.ttl': null } })).revision).toBe(3);
+});
+
+it('names a few of the files a save changed and counts the rest, and none when only the name did', async () => {
+    const { service, create, save } = world();
+    const { id } = await create('alice', { files: {} });
+    await save(id, { baseRevision: 1, files: Object.fromEntries([...'edcba'].map((n) => [`${n}.ttl`, word(n)])) });
+    await save(id, { baseRevision: 2, name: 'Goods' });
+    expect((await service.saves(id)).map(({ files, moreFiles }) => ({ files, moreFiles }))).toEqual([
+        { files: [], moreFiles: 0 },
+        { files: ['a.ttl', 'b.ttl', 'c.ttl'], moreFiles: 2 },
+        { files: [], moreFiles: 0 },
+    ]);
 });
 
 it('saves only at the revision it started from', async () => {

@@ -202,7 +202,13 @@ export class ErdenProjects {
         await this.found(id);
         const saves = await this.ports.repo.saves(id, ERDEN_PROJECT_LIMITS.saves);
         const names = this.ports.names();
-        return saves.map(({ savedBy, ...save }) => ({ ...save, savedByName: names.get(savedBy) ?? null }));
+        const named = ERDEN_PROJECT_LIMITS.saveFiles;
+        return saves.map(({ savedBy, files, ...save }) => ({
+            ...save,
+            savedByName: names.get(savedBy) ?? null,
+            files: files.slice(0, named),
+            moreFiles: Math.max(0, files.length - named),
+        }));
     }
 
     async create(

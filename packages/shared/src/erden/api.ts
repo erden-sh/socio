@@ -17,6 +17,8 @@ export const ERDEN_PROJECT_LIMITS = {
     checksPerMinute: 4,
     /** Saves listed at a time. */
     saves: 50,
+    /** Files named with a save; the rest are counted. */
+    saveFiles: 3,
 } as const;
 
 /** What is shown of a project's words. The files have the rest. */
@@ -91,6 +93,9 @@ export interface ErdenProjectSave {
     /** Null: someone no longer in the workspace. */
     savedByName: string | null;
     savedAt: number;
+    /** The first files it changed, added or took out, by name. None: it changed the project's name, archived it or restored it. */
+    files: string[];
+    moreFiles: number;
 }
 
 /** What Erden says of a project as one save left it. Nothing is kept of it. */

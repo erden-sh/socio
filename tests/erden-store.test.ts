@@ -41,8 +41,8 @@ it('reads a project as it was at each save, and stores only what each one change
     expect(await repo.files('other', 3)).toEqual({ 'a.ttl': 'a', 'b.ttl': 'b' });
     expect(await repo.get('p1')).toMatchObject({ name: 'Goods', revision: 3, createdBy: 'alice', updatedAt: 3 });
     expect(await repo.saves('p1', 2)).toEqual([
-        { revision: 3, savedBy: 'alice', savedAt: 3 },
-        { revision: 2, savedBy: 'ada', savedAt: 2 },
+        { revision: 3, savedBy: 'alice', savedAt: 3, files: ['b.ttl', 'c.ttl'] },
+        { revision: 2, savedBy: 'ada', savedAt: 2, files: ['a.ttl'] },
     ]);
     const count = db.prepare("SELECT count(*) AS n FROM erden_project_files WHERE project='p1'").get();
     expect({ ...count }).toEqual({ n: 5 });

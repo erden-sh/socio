@@ -15,6 +15,8 @@ export interface StoredErdenSave {
     revision: number;
     savedBy: string;
     savedAt: number;
+    /** What it changed, added or took out, by name. */
+    files: string[];
 }
 
 /** A change of a project: only what it names. */
