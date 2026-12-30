@@ -19,6 +19,7 @@ import { useShell } from '../../shell/shell-context';
 
 import { LeaveDialog, type Leaving } from './LeaveDialog';
 import { whoSaved } from './save-project';
+import { useWait } from './use-wait';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -36,8 +37,6 @@ type Kept =
     | { why: 'theirs'; name?: string | undefined; parts: Part[] }
     | { why: 'gone' }
     | { why: 'file'; file: string; line?: number | undefined }
-    /** When saving goes on. */
-    | { why: 'wait'; until: number }
     | { why: 'error'; text: string };
 
 /**
@@ -71,6 +70,7 @@ export function WordForm({
     const [typed, setTyped] = useState({ label: plain(word.label), meaning: plain(word.meaning) });
     const [busy, setBusy] = useState(false);
     const [kept, setKept] = useState<Kept>();
+    const [seconds, wait] = useWait();
     const [leaving, setLeaving] = useState<Leaving>();
     const changed = PARTS.filter((part) => typed[part].trim() !== plain(base[part]));
     const empty = changed.some((part) => !typed[part].trim());
@@ -80,24 +80,6 @@ export function WordForm({
         setDirty(dirty, { leaves: () => true, ask: setLeaving });
         return () => setDirty(false);
     }, [dirty, setDirty]);
-
-    const until = kept?.why === 'wait' ? kept.until : 0;
-    const [seconds, setSeconds] = useState(0);
-    useEffect(() => {
-        if (!until) {
-            return;
-        }
-        const tick = () => {
-            const left = Math.ceil((until - Date.now()) / 1000);
-            setSeconds(Math.max(0, left));
-            if (left <= 0) {
-                setKept(undefined);
-            }
-        };
-        tick();
-        const timer = setInterval(tick, 1000);
-        return () => clearInterval(timer);
-    }, [until]);
 
     const path = `/erden/projects/${encodeURIComponent(project)}`;
     const now = (): Texts => ({
@@ -130,7 +112,7 @@ export function WordForm({
         setKept({ why: 'theirs', name, parts });
     };
     const save = async () => {
-        if (busy || !dirty || empty || until) {
+        if (busy || !dirty || empty || seconds) {
             return;
         }
         setBusy(true);
@@ -155,7 +137,7 @@ export function WordForm({
                 const line = typeof params.line === 'number' ? params.line : undefined;
                 setKept({ why: 'file', file: params.file, line });
             } else if (code === ERDEN_PROJECT_CODES.saveLimit && typeof params?.seconds === 'number') {
-                setKept({ why: 'wait', until: Date.now() + params.seconds * 1000 });
+                wait(params.seconds);
             } else {
                 failed(error);
             }
@@ -191,6 +173,12 @@ export function WordForm({
                 void save();
             }}
         >
+            {/* Read aloud once, not every second. */}
+            {!!seconds && (
+                <p role="alert" className="rounded-xl bg-muted px-4 py-3 text-sm">
+                    {t('erden:write.wait')}
+                </p>
+            )}
             {kept && (
                 <div role="alert" className="grid gap-1.5 rounded-xl bg-muted px-4 py-3 text-sm wrap-anywhere">
                     {kept.why === 'theirs' && (
@@ -218,8 +206,6 @@ export function WordForm({
                         </p>
                     )}
                     {kept.why === 'error' && <p>{kept.text}</p>}
-                    {/* Read aloud once, not every second. */}
-                    {kept.why === 'wait' && <p>{t('erden:write.wait')}</p>}
                 </div>
             )}
             <label className="grid gap-1.5 text-sm font-medium">
@@ -260,8 +246,8 @@ export function WordForm({
                           ? t('erden:write.keep', { name: kept.name })
                           : t('erden:write.keep-theirs')}
                 </Button>
-                <Button type="submit" disabled={busy || !dirty || empty || !!until || kept?.why === 'gone'}>
-                    {until
+                <Button type="submit" disabled={busy || !dirty || empty || !!seconds || kept?.why === 'gone'}>
+                    {seconds
                         ? t('erden:write.save-in', { count: seconds })
                         : kept?.why === 'theirs'
                           ? t('erden:write.save-mine')

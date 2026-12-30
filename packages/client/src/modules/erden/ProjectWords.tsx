@@ -1,22 +1,24 @@
-import { Pencil } from 'lucide-react';
+import { Pencil, Plus } from 'lucide-react';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Link, type To } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
-import type {
-    ErdenProject,
-    ErdenProjectWords,
-    ErdenText,
-    ErdenWord,
-    ErdenWordRef,
-    ErdenWords,
+import {
+    erdenFilesInOrder,
+    type ErdenProject,
+    type ErdenProjectWords,
+    type ErdenText,
+    type ErdenWord,
+    type ErdenWordRef,
+    type ErdenWords,
 } from '@socio/shared/erden/api';
 import { calledOf, calledTheSame } from '@socio/shared/erden/called';
 
 import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
+import { AddWord } from './AddWord';
 import { WordForm } from './WordForm';
 
 import { Button } from '@/components/ui/button';
@@ -116,7 +118,14 @@ export function ProjectWords({
     toFile: (file?: string, line?: number) => To;
     otherwise: ReactNode;
     /** For whoever may change the words: told of each save, and while someone writes. */
-    write?: { onSaved: (project: ErdenProject) => void; onWriting: (writing: boolean) => void } | undefined;
+    write?:
+        | {
+              onSaved: (project: ErdenProject) => void;
+              onWriting: (writing: boolean) => void;
+              /** The project's first word, written just now. */
+              first?: string | undefined;
+          }
+        | undefined;
 }) {
     const { t } = useTranslation(['erden']);
     const errorText = useErrorText(['erden']);
@@ -174,6 +183,7 @@ export function ProjectWords({
                     project: id,
                     revision,
                     onWriting: write.onWriting,
+                    first: write.first,
                     onSaved: (iri, now, project) => {
                         // Shown at once; what else they change, such as who a word is a kind of, is read again.
                         const changed = words.words.map((word) => (word.iri === iri ? { ...word, ...now } : word));
@@ -181,6 +191,11 @@ export function ProjectWords({
                         if (project) {
                             write.onSaved(project);
                         }
+                    },
+                    onAdded: (word, project) => {
+                        // Last, so that the others keep their places.
+                        setRead({ words: { ...words, words: [...words.words, word] } });
+                        write.onSaved(project);
                     },
                 }
             }
@@ -203,6 +218,8 @@ function WordList({
               revision: number;
               onWriting: (writing: boolean) => void;
               onSaved: (iri: string, now: Pick<ErdenWord, 'label' | 'meaning'>, project?: ErdenProject) => void;
+              onAdded: (word: ErdenWord, project: ErdenProject) => void;
+              first: string | undefined;
           }
         | undefined;
 }) {
@@ -211,10 +228,14 @@ function WordList({
     /** The address of the word that is being changed, one at a time, and of the one saved last. */
     const [open, setOpen] = useState<string>();
     const [saved, setSaved] = useState<string>();
+    /** The address of the word that was added last. */
+    const [added, setAdded] = useState(write?.first);
+    /** Opens a word's fields, or a new word's (`''`), or closes what is open. */
     const change = (iri: string | undefined) => {
         flushSync(() => {
             setOpen(iri);
             setSaved(undefined);
+            setAdded(undefined);
         });
         write?.onWriting(iri !== undefined);
         if (open !== undefined && iri === undefined) {
@@ -397,11 +418,63 @@ function WordList({
         return some.length > 0 && <ul className="divide-y rounded-xl border">{some}</ul>;
     };
     const properties = list('property');
+    const addedAt = added === undefined ? -1 : words.findIndex(({ iri }) => iri === added);
 
     return (
         <div className="grid min-w-0 gap-4" data-slot="erden-words">
             {!words.length && <p className="text-sm text-muted-foreground">{t('erden:words.none')}</p>}
             {list('class')}
+            {write && open === '' && (
+                <div className="rounded-xl border p-4">
+                    <AddWord
+                        project={write.project}
+                        words={words}
+                        leadTo={leadTo}
+                        onClose={() => change(undefined)}
+                        onAdded={({ iri, project }, { label, meaning }) => {
+                            change(undefined);
+                            setAdded(iri);
+                            const word: ErdenWord = {
+                                kind: 'class',
+                                iri,
+                                name: label,
+                                label: { text: label },
+                                meaning: { text: meaning },
+                                file: erdenFilesInOrder(project.files)[0]!,
+                                also: [],
+                                kindOf: [],
+                                rules: [],
+                                moreRules: 0,
+                            };
+                            write.onAdded(word, project);
+                        }}
+                    />
+                </div>
+            )}
+            {write && open !== '' && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 print:hidden">
+                    <Button
+                        id={`${page}-change `}
+                        variant="outline"
+                        className="max-[700px]:min-h-11"
+                        disabled={open !== undefined}
+                        autoFocus={write.first !== undefined}
+                        onClick={() => change('')}
+                    >
+                        <Plus />
+                        {t('erden:write.add')}
+                    </Button>
+                    <p role="status" className="min-w-0 text-sm wrap-anywhere text-muted-foreground empty:hidden">
+                        {addedAt >= 0 && (
+                            <Trans
+                                t={t}
+                                i18nKey="erden:write.added"
+                                components={{ word: leadTo(addedAt, <Said of={calledOf(words[addedAt]!)} />) }}
+                            />
+                        )}
+                    </p>
+                </div>
+            )}
             {properties && (
                 <section className="grid gap-2">
                     <h2 className="text-sm font-medium text-muted-foreground">{t('erden:words.properties')}</h2>

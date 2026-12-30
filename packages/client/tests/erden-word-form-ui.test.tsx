@@ -4,14 +4,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import type { ErdenText, ErdenWord, WriteErdenWordBody } from '@socio/shared/erden/api';
+import type { AddErdenWordBody, ErdenText, ErdenWord, WriteErdenWordBody } from '@socio/shared/erden/api';
 
 import { closeChangeChannel, refreshShown } from '../src/lib/change-channel';
 import { useDraftGuard } from '../src/modules/chat/use-draft-guard';
 import { ProjectPage } from '../src/modules/erden/ProjectPage';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
-// Changing what a word means where it stands: one text, one save, and nothing typed is lost.
+// Changing what a word means where it stands, and adding one: each is one save, and nothing typed is lost.
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -33,6 +33,7 @@ const word = (name: string, over: Partial<ErdenWord> = {}): ErdenWord => ({
 let words: ErdenWord[];
 let saves: string[];
 let sent: WriteErdenWordBody[];
+let added: AddErdenWordBody[];
 /** The next answer to a change, instead of taking it. */
 let refuse: { status: number; body: object } | undefined;
 let canEdit: boolean;
@@ -74,10 +75,35 @@ beforeEach(() => {
         }),
         word('Member'),
     ];
-    [saves, sent, refuse, canEdit] = [['Ada'], [], undefined, true];
+    [saves, sent, added, refuse, canEdit] = [['Ada'], [], [], undefined, true];
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input), 'https://socio.example.com');
         const revision = Number(url.searchParams.get('revision') ?? saves.length);
+        const project = (of: number) => ({
+            id: 'p1',
+            name: 'Acme words',
+            namespace: 'https://example.com/words#',
+            revision: of,
+            latestRevision: saves.length,
+            createdAt: 1,
+            updatedAt: 1,
+            archivedAt: null,
+            canEdit,
+            files: words.length ? { 'words.ttl': '', 'shops.ttl': '' } : {},
+        });
+        if (init?.method === 'POST') {
+            const body = JSON.parse(String(init.body)) as AddErdenWordBody;
+            added.push(body);
+            if (refuse) {
+                const { status, body: answer } = refuse;
+                refuse = undefined;
+                return Response.json(answer, { status });
+            }
+            const one = word(body.label.replaceAll(' ', ''), { label: en(body.label), meaning: en(body.meaning) });
+            words = [...words, one];
+            saves.push('Alice');
+            return Response.json({ iri: one.iri, project: project(saves.length) }, { status: 201 });
+        }
         if (init?.method === 'PUT') {
             const body = JSON.parse(String(init.body)) as WriteErdenWordBody;
             sent.push(body);
@@ -100,18 +126,7 @@ beforeEach(() => {
             const all = saves.map((savedByName, i) => ({ revision: i + 1, savedByName, savedAt: 1 }));
             return Response.json({ saves: all.reverse() });
         }
-        return Response.json({
-            id: 'p1',
-            name: 'Acme words',
-            namespace: 'https://example.com/words#',
-            revision: init?.method === 'PUT' ? saves.length : revision,
-            latestRevision: saves.length,
-            createdAt: 1,
-            updatedAt: 1,
-            archivedAt: null,
-            canEdit,
-            files: { 'words.ttl': '', 'shops.ttl': '' },
-        });
+        return Response.json(project(init?.method === 'PUT' ? saves.length : revision));
     });
     host = document.createElement('div');
     document.body.append(host);
@@ -138,8 +153,7 @@ const button = (name: string) =>
         (item) => (item.ariaLabel ?? item.textContent).trim() === name,
     ) as HTMLButtonElement | undefined;
 const press = (name: string) => act(async () => button(name)!.click());
-const field = (of: 'input' | 'textarea') =>
-    host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-slot="erden-write"] ${of}`);
+const field = (of: 'input' | 'textarea') => host.querySelector<HTMLInputElement | HTMLTextAreaElement>(`form ${of}`);
 const type = (of: 'input' | 'textarea', text: string) =>
     act(async () => {
         const kind = of === 'input' ? HTMLInputElement : HTMLTextAreaElement;
@@ -291,4 +305,70 @@ it('is for whoever may change the project, as it is now', async () => {
     await show();
     expect(said()).toHaveLength(2);
     expect(button(CHANGE)).toBeUndefined();
+    expect(button('Add a word')).toBeUndefined();
+});
+
+it('adds a word with two fields, and leads to one that is there already', async () => {
+    Element.prototype.scrollIntoView = () => {};
+    await show();
+    await press('Add a word');
+    expect(document.activeElement).toBe(field('input'));
+    expect(button(CHANGE)!.disabled).toBe(true);
+    await type('input', ' CUSTOMER ');
+    await type('textarea', 'Anyone.');
+    expect(host.querySelector('form')!.textContent).toContain('“customer” is in this project already.');
+    expect(button('Add')!.disabled).toBe(true);
+    await press('Go to it');
+    expect(document.activeElement).toBe(host.querySelector('[data-slot="erden-word"]'));
+    await type('input', 'loyal member ');
+    refuse = { status: 429, body: { error: 'Many.', code: 'erden.save_limit', params: { max: 6, seconds: 30 } } };
+    await press('Add');
+    expect(button('Add in 30 seconds')!.disabled).toBe(true);
+    expect([field('input')!.value, field('textarea')!.value]).toEqual(['loyal member ', 'Anyone.']);
+    await press('Files');
+    await press('Leave without saving');
+    await press('Words');
+
+    await press('Add a word');
+    await type('input', 'loyal member');
+    await type('textarea', 'Joined.');
+    // Somebody else was first: nothing is lost.
+    refuse = { status: 409, body: { error: 'This word is in the project already.', code: 'erden.word_taken' } };
+    await press('Add');
+    expect(host.querySelector('form [role="alert"]')!.textContent).toBe('This word is in the project already.');
+    await press('Add');
+    expect(added.at(-1)).toEqual({ label: 'loyal member', meaning: 'Joined.' });
+    expect(said()).toHaveLength(3);
+    expect(said()[2]).toContain('Joined.');
+    expect(host.textContent).toContain('Added loyal member.');
+    expect(document.activeElement).toBe(button('Add a word'));
+    expect(host.querySelectorAll('[data-slot="erden-saves"] li')).toHaveLength(2);
+});
+
+it('starts an empty project with its first word, for whoever may write it', async () => {
+    words = [];
+    await show();
+    expect(host.textContent).toContain('What does your workspace talk about?');
+    expect(host.textContent).not.toContain('no files yet');
+    await press('Add the first word');
+    await press('Cancel');
+    expect(document.activeElement).toBe(button('Add the first word'));
+    await press('Add the first word');
+    await type('input', 'customer');
+    await type('textarea', 'Anyone with an account.');
+    await press('Add');
+    expect(said()).toEqual(['customerAnyone with an account.']);
+    expect(host.textContent).toContain('Added customer.');
+    expect(document.activeElement).toBe(button('Add a word'));
+    // Later, the page doesn't take the focus there again.
+    await press('Files');
+    await press('Words');
+    expect(document.activeElement).not.toBe(button('Add a word'));
+    expect(host.textContent).not.toContain('Added customer.');
+
+    [words, canEdit] = [[], false];
+    act(() => root.render(null));
+    await show();
+    expect(host.textContent).toContain('This project has no files yet.');
+    expect(button('Add the first word')).toBeUndefined();
 });

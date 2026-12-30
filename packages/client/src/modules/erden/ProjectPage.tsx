@@ -22,6 +22,7 @@ import { LocalTime } from '../../lib/local-time';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { FirstWord } from './AddWord';
 import { CheckResult, NoCheck, useCheck } from './CheckResult';
 import { ProjectEditor } from './ProjectEditor';
 import { ProjectWords } from './ProjectWords';
@@ -60,6 +61,8 @@ export function ProjectPage({ id }: { id: string }) {
     /** What someone who edits started from. */
     const [started, setStarted] = useState<ErdenProject>();
     const editing = !save && search.has('edit');
+    /** The first word of a project, once it is written here, for as long as this part of the page shows. */
+    const [first, setFirst] = useState<{ iri: string; key: string }>();
     /** Whether someone is changing a word. */
     const [writing, setWriting] = useState(false);
     // Back in this tab: whatever changed meanwhile shows; to who edits, once they are done.
@@ -231,6 +234,15 @@ export function ProjectPage({ id }: { id: string }) {
                         />
                         {!project ? (
                             <Skeleton className="h-72" />
+                        ) : !file && editable ? (
+                            <FirstWord
+                                project={id}
+                                onAdded={({ iri, project: now }) => {
+                                    setFirst({ iri, key });
+                                    setShown({ save, project: now });
+                                    setSavedAs(now.revision);
+                                }}
+                            />
                         ) : !file ? (
                             <p className="rounded-xl border border-dashed px-6 py-10 text-center text-sm text-muted-foreground">
                                 {t('erden:project.no-files')}
@@ -268,6 +280,7 @@ export function ProjectPage({ id }: { id: string }) {
                                         write={
                                             editable
                                                 ? {
+                                                      first: first?.key === key ? first.iri : undefined,
                                                       onWriting: (now) => {
                                                           setWriting(now);
                                                           if (!now) {
