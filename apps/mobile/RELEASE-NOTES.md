@@ -7,7 +7,7 @@ words, grouped by screen.
 
 ## 0.2.24 (unreleased)
 
-One date range over a whole dashboard, for dashboards that have one.
+One date range over a whole dashboard, for dashboards that have one, and a chart's figures when you tap it.
 
 **What to test**
 
@@ -20,6 +20,14 @@ Dashboards with a date range (on a draft dashboard without one, ask a socio: "Gi
 - On an iPhone, tap From, then To: each time the calendar comes into view under the sheet's title, with Cancel and Save. Scroll while it is open: it stays where you put it.
 - Turn on airplane mode and choose another range: the button goes back to the range before it, and Try again is there. Turn airplane mode off and tap it.
 - Open a dashboard without a date range: it looks as before.
+
+A chart on any dashboard
+
+- Tap a bar or a point: its month (or week, or region) and its figures show under the chart, and nothing below moves. Tap another one, then the same one again: the figures go away.
+- Scroll the page with your thumb on the chart: no figures show.
+- Where a balance's past figure was recorded before its month's last day, a tap says which day: "412 (Nov 28)". Where it wasn't recorded, a tap says why. Under the chart, only the first few of those days are listed.
+- Try it at the largest text size and in dark mode.
+- With VoiceOver or TalkBack, select the chart and swipe up or down: it says each month with its figures.
 
 Dashboard settings with two dates
 
