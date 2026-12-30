@@ -2260,6 +2260,16 @@ async function shared(f: Awaited<ReturnType<typeof fixture>>, definition: unknow
 const codeOf = async (answer: Response | Promise<Response>, status: number) =>
     (await json<{ code: string }>(answer, status)).code;
 
+it('counts nobody who has no dashboards at all', async () => {
+    const f = await fixture();
+    const id = await shared(f);
+    const people = async () => (await json<{ people: number }>(f.alice(`/dashboards/${id}/audience`))).people;
+    expect(await people()).toBe(2);
+    await json(f.alice('/flags/dashboards/workspace', 'PUT', { enabled: false, roles: [], people: ['alice'] }));
+    expect(await codeOf(f.bob(`/dashboards/${id}`), 404)).toBe('flags.unavailable');
+    expect(await people()).toBe(1);
+});
+
 it('returns a published dashboard to its owner’s draft, keeping its history, state and checks', async () => {
     const f = await fixture();
     await f.seed([PAYMENTS[0]!]);

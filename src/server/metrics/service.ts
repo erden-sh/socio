@@ -53,6 +53,7 @@ import {
     type FigureMeasures,
 } from '@socio/shared/dataset-query/spec';
 import { viaOf } from '@socio/shared/dataspace/write-via';
+import { compareText } from '@socio/shared/locale';
 import {
     METRIC_API_LIMITS,
     METRIC_ROUTE_CODES,
@@ -63,6 +64,7 @@ import {
     type MetricDiscarded,
     type MetricChoicesResponse,
     type MetricFigure,
+    type MetricListItem,
     type MetricListResponse,
     type MetricOutline,
     type MetricPin,
@@ -366,6 +368,26 @@ interface Checked {
     parts?: MetricParts;
 }
 
+/** Where a metric stands among those to pick from: what can be added first, then by label; a name settles a tie. */
+type PickPlace = Pick<MetricListItem, 'metric' | 'label'> & { cannotAdd?: unknown };
+const byPick = (a: PickPlace, b: PickPlace) =>
+    Number(!!a.cannotAdd) - Number(!!b.cannotAdd) || compareText(a.label, b.label) || (a.metric < b.metric ? -1 : 1);
+
+/** A page of metrics to pick from. `after` is a place, not a metric, so one that went meanwhile loses nothing. */
+function pickPage(all: MetricListItem[], most: number, after?: string): Pick<MetricListResponse, 'metrics' | 'next'> {
+    const [, last, metric = '', label = ''] = /^([01]):([^:]*):(.*)$/s.exec(after ?? '') ?? [];
+    const place = { metric, label, cannotAdd: last === '1' };
+    const left = all
+        .filter((item) => last === undefined || (item.metric !== metric && byPick(item, place) > 0))
+        .sort(byPick);
+    const metrics = left.slice(0, most);
+    const end = metrics.at(-1);
+    return {
+        metrics,
+        ...(end && left.length > most ? { next: `${end.cannotAdd ? 1 : 0}:${end.metric}:${end.label}` } : {}),
+    };
+}
+
 export class Metrics implements MetricUsesShape {
     private now: () => number;
     private validations = new RateLimits(METRIC_API_LIMITS.validationsPerMinute, 60_000);
@@ -523,9 +545,12 @@ export class Metrics implements MetricUsesShape {
         const all = await this.ports.repo.all();
         const access = this.access(who, all);
         const words = (query.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-        const after = query.after?.toLowerCase();
+        const { pick } = query;
+        const after = pick ? undefined : query.after?.toLowerCase();
         const most = query.limit ?? METRIC_API_LIMITS.listed;
-        const metrics: MetricSummary[] = [];
+        const metrics: MetricListItem[] = [];
+        // A list's definitions are without their measures, which say what a unit is.
+        const whole = this.access(who);
         for (const metric of all) {
             const name = metric.name.toLowerCase();
             if (
@@ -558,12 +583,22 @@ export class Metrics implements MetricUsesShape {
             ) {
                 continue;
             }
+            if (pick) {
+                const cannotAdd =
+                    pick === 'published' && item.status === 'draft'
+                        ? 'draft'
+                        : (await this.unitChangedOf(whole, metric.name, shown.version))
+                          ? 'unit_changed'
+                          : undefined;
+                metrics.push({ ...item, ...(cannotAdd ? { cannotAdd } : {}) });
+                continue;
+            }
             if (metrics.length === most) {
                 return { schema: METRICS_SCHEMA, metrics, next: metrics.at(-1)!.metric };
             }
             metrics.push(item);
         }
-        return { schema: METRICS_SCHEMA, metrics };
+        return { schema: METRICS_SCHEMA, ...(pick ? pickPage(metrics, most, query.after) : { metrics }) };
     }
 
     /** The datasets a version the reader sees reads, a ratio's through its parts. */
@@ -630,6 +665,12 @@ export class Metrics implements MetricUsesShape {
         return undefined;
     }
 
+    /** Whether the figures of a listed version are in another unit now, by its definition as it is stored. */
+    private async unitChangedOf(access: Access, name: string, version: number) {
+        const stored = (await access.find(name))?.versions.find((v) => v.version === version);
+        return !!stored && !!(await this.unitChange(access, stored));
+    }
+
     /** Whether a version's own unit isn't what it was saved with any more. */
     private async unitMoved(access: Access, version: StoredMetricVersion) {
         return canonicalJson(await this.unitNow(access, version)) !== canonicalJson(version.unit);
@@ -650,17 +691,8 @@ export class Metrics implements MetricUsesShape {
         if (!shown) {
             throw notFound();
         }
-        const data = dataOf(shown);
-        const pins = data && 'parts' in data ? data.parts : [];
-        const found = await Promise.all(pins.map((pin) => this.pinned(access, pin, pin.id)));
-        const [numerator, denominator] = found.map((part) => part && wordsOf(part.metric, part.version));
-        return {
-            schema: METRICS_SCHEMA,
-            outline: {
-                ...wordsOf(metric, shown),
-                ...(numerator && denominator ? { parts: [numerator, denominator] as [MetricWords, MetricWords] } : {}),
-            },
-        };
+        // Not what a ratio divides: that is how it is worked out, and may be metrics the reader never sees.
+        return { schema: METRICS_SCHEMA, outline: wordsOf(metric, shown) };
     }
 
     /** A metric with the versions the reader reads, described by `version` or the newest published one, else the draft. */
@@ -1540,6 +1572,10 @@ export class Metrics implements MetricUsesShape {
                     parts.push(part);
                 }
                 const [numerator, denominator] = parts;
+                // Who reads a ratio reads both.
+                const readsParts = await Promise.all(
+                    parts.map((part) => reads || this.sees(access, part.metric, part.version)),
+                );
                 return {
                     standing,
                     metric: {
@@ -1551,6 +1587,7 @@ export class Metrics implements MetricUsesShape {
                             : {}),
                     },
                     parts: parts.map((part) => part.standing),
+                    readsParts,
                     archived: found.metric.archivedAt !== null,
                     reads,
                     ...(reads && (await this.unitChange(access, version)) ? { unitChanged: true as const } : {}),

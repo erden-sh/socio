@@ -1615,10 +1615,6 @@ describe('someone who can open it but not read its metrics’ data', () => {
             refunds: { ...words, label: 'Refunds', reads: false },
             refund_rate: {
                 ...{ ...words, label: 'Refund rate', meaning: 'Refunds as a share of gross sales.', reads: false },
-                parts: [
-                    { ...words, metric: 'refunds', label: 'Refunds' },
-                    { ...words, metric: 'gross_sales', label: 'Gross sales' },
-                ],
             },
         });
         // Every client still draws it: one table that says nothing, for them all.

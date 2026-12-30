@@ -51,6 +51,8 @@ export interface ReadRow extends SpecRow {
     note?: SampleNote;
     /** The sample it is of. */
     sample?: SampleOf;
+    /** Its block was drawn with the level then (`LevelAsked.drawn`), which this isn't: whether that had a figure isn't known. */
+    drawn?: true;
 }
 /** A sample's day, in which zone, and when it was taken. */
 export interface SampleOf {
@@ -106,11 +108,16 @@ function figuresOf(
         (read, i) =>
             rows[i]?.figure ?? readFigure(read.metric, read.kind, read, rows[i]?.values, results[i]!.truncated),
     );
-    const some = found.some(({ value }) => value !== null);
+    const some = found.some(({ value }, i) => value !== null && !rows[i]?.drawn);
+    /** Whether only a level that isn't known any more says if no rows were shown as 0 or as nothing. */
+    const unknown = !some && rows.some((row) => row?.drawn);
     const figure = (of: MetricFigure): Figure => {
         if ('read' in of) {
             const own = found[of.read]!;
-            return some && own.why === 'no_rows' ? { value: 0 } : own;
+            if (own.why !== 'no_rows' || rows[of.read]?.drawn) {
+                return own;
+            }
+            return some ? { value: 0 } : unknown ? { value: null, why: 'not_sampled' } : own;
         }
         return dividedFigure(found[of.numerator]!, found[of.denominator]!, reads[of.numerator]!.kind);
     };

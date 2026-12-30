@@ -244,8 +244,7 @@ describe('the confirmation', () => {
         await own.choose('dashboard-unshare');
         expect(sheet().options).toEqual({
             title: 'Unshare from Everyday?',
-            message:
-                '3 people lose access: everyone in Everyday except you. It moves to your own list with its versions.',
+            message: '3 other people in Everyday will no longer see it. It moves to your own list with its versions.',
             options: ['Unshare', 'Cancel'],
             cancelButtonIndex: 1,
             destructiveButtonIndex: [],
@@ -267,7 +266,7 @@ describe('the confirmation', () => {
         const [title, message, buttons, options] = native.alert.mock.lastCall!;
         expect([title, message]).toEqual([
             'Return to draft?',
-            '3 people lose access: everyone in Everyday except you. It stays in Everyday, and you can publish it again.',
+            '3 other people in Everyday will no longer see it. It stays in Everyday, and you can publish it again.',
         ]);
         expect(buttons).toMatchObject([
             { text: 'Cancel', style: 'cancel' },
@@ -287,6 +286,12 @@ describe('the confirmation', () => {
             '3 other people in Everyday will see it. 1 of them can’t read all of its data.',
         );
         await screen(draft, {
+            ask: async () => ({ status: 'ready', dashboard: draft, others: 1, withoutData: 1 }),
+        }).publish();
+        expect(sheet().options.message).toBe(
+            '1 other person in Everyday will see it. They can’t read all of its data, so they see no figures in those parts.',
+        );
+        await screen(draft, {
             ask: async () => ({ status: 'ready', dashboard: draft, others: 3, withoutData: 'no_access' }),
         }).publish();
         expect(sheet().options.message).toBe(
@@ -303,7 +308,7 @@ describe('the confirmation', () => {
         }).publish();
         expect(sheet().options).toMatchObject({
             title: 'Publish this dashboard?',
-            message: 'Everyone in Everyday will see it.',
+            message: 'People in Everyday will see it.',
             options: ['Publish', 'Cancel'],
         });
         const personal = { ...draft, spaceId: null };
@@ -346,7 +351,7 @@ describe('sharing to a Space', () => {
         await choose('sales');
         expect(part.reader.gain).toHaveBeenCalledWith('sales');
         expect(texts(renderer!.root)).toContain(
-            '3 people gain access: everyone else in Sales. 1 of them can’t read all of its data. They see no figures in the parts they can’t read.',
+            '3 other people in Sales will see it. 1 of them can’t read all of its data. They see no figures in the parts they can’t read.',
         );
         act(() => (byId('dashboard-share-save')!.props.onPress as () => void)());
         await settle();
@@ -361,7 +366,7 @@ describe('sharing to a Space', () => {
         await choose('sales');
         expect(part.reader.gain).not.toHaveBeenCalled();
         expect(texts(renderer!.root)).toContain(
-            'Nobody gains access yet. It’s a draft, so Sales sees it once you publish it.',
+            'Nobody else sees it yet. It’s a draft, so people in Sales see it only once you publish it.',
         );
         const checks = [{ name: 'match', label: 'Payouts match', status: 'unknown' as const, at: 1 }];
         const code = DASHBOARD_ROUTE_CODES.checksFailing;

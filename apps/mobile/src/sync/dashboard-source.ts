@@ -13,6 +13,9 @@ import {
 } from '@socio/shared/dashboards/api';
 import { DASHBOARDS_SCHEMA } from '@socio/shared/dashboards/definition';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
+import type { DashboardExplainBody, DashboardExplainResponse } from '@socio/shared/dashboards/explain';
+import { PEOPLE_LOOKUP_PATH, peopleLookup } from '@socio/shared/dataset-views/contract';
+import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 
 import type { AuthedFetch } from '../net/authed-fetch';
 import { readJson } from '../net/read-body';
@@ -43,6 +46,7 @@ export const DASHBOARD_PATHS = {
     /** This app says which day a balance's past figure is from, so it gets those of any day. */
     run: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/run?${DASHBOARD_DATED_LEVELS}`,
     detail: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/detail?${DASHBOARD_DATED_LEVELS}`,
+    explain: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/explain?${DASHBOARD_DATED_LEVELS}`,
     state: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/state`,
     audience: (id: string, as?: DashboardAudienceAs) =>
         `/api/dashboards/${encodeURIComponent(id)}/audience${
@@ -171,6 +175,13 @@ function checkDetail(path: string, body: unknown): DashboardDetailResponse {
     return body as unknown as DashboardDetailResponse;
 }
 
+function checkExplain(path: string, body: unknown): DashboardExplainResponse {
+    if (!isObject(body) || typeof body.version !== 'number' || !isObject(body.answer)) {
+        throw unreadable(path);
+    }
+    return body as unknown as DashboardExplainResponse;
+}
+
 /** One dashboard's read: a new copy with its ETag, or `unchanged` (a 304 to the tag sent). */
 export type DashboardRead =
     | { readonly status: 'fresh'; readonly response: DashboardResponse; readonly tag: string | null }
@@ -183,6 +194,10 @@ export interface DashboardSource {
     /** Runs it; `signal` cancels the request, and with it what the server still reads for it. */
     run(id: string, body: DashboardRunBody, signal?: AbortSignal): Promise<DashboardRunResponse>;
     detail(id: string, body: DashboardDetailBody, signal?: AbortSignal): Promise<DashboardDetailResponse>;
+    /** How one of its figures is worked out, read only when someone asks. */
+    explain(id: string, body: DashboardExplainBody, signal?: AbortSignal): Promise<DashboardExplainResponse>;
+    /** People's names by id, without those the workspace doesn't know. */
+    names(ids: readonly string[]): Promise<Record<string, string>>;
     /** Saves the person's remembered parameters and open rows; resolves once the server took them. */
     saveState(id: string, body: DashboardStateBody): Promise<void>;
     /**
@@ -251,6 +266,20 @@ export function createLiveDashboardSource({ fetch, signal }: LiveDashboardSource
                     ...(canceled ? { signal: canceled } : {}),
                 }),
             ),
+        explain: async (id, body, canceled) =>
+            checkExplain(
+                DASHBOARD_PATHS.explain(id),
+                await request(DASHBOARD_PATHS.explain(id), {
+                    method: 'POST',
+                    json: body,
+                    ...(canceled ? { signal: canceled } : {}),
+                }),
+            ),
+        async names(ids) {
+            const json = { schema: DATASET_VIEWS_SCHEMA, ids: [...ids] };
+            const { users } = peopleLookup.parse(await request(PEOPLE_LOOKUP_PATH, { method: 'POST', json }));
+            return Object.fromEntries(Object.entries(users).map(([id, { name }]) => [id, name]));
+        },
         async saveState(id, body) {
             await request(DASHBOARD_PATHS.state(id), { method: 'PUT', json: body });
         },

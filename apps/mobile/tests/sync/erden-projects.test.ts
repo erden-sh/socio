@@ -4,6 +4,7 @@ import type { ErdenProject } from '@socio/shared/erden/api';
 
 import type { AuthedFetch } from '../../src/net/authed-fetch';
 import { NetworkError } from '../../src/net/errors';
+import { erdenScreen, keptErdenProject, LAST_SCREEN_KEY, preloadKeptErdenProject } from '../../src/shell/last-screen';
 import type { BoundedItem } from '../../src/sync/bounded-kind';
 import { createErdenProjectCopies, type ErdenProjectCopies } from '../../src/sync/erden-projects';
 
@@ -124,6 +125,30 @@ describe('the Erden projects kept on the phone', () => {
         expect((await look(words!)).value).toEqual(wordsWith(WORD));
         // Texts in another language were never read.
         expect(await look(again.copies.words('p1', 3, 'es-419'))).toMatchObject({ value: null, failed: true });
+    });
+
+    it('start the app on the project left open from its copy, or on the list without one', async () => {
+        const first = await setup();
+        await look(first.copies.project('p1'));
+        await first.copies.close();
+        await first.s.close({ remove: false });
+        open.splice(0);
+        const again = await setup(first.s.directory);
+        const start = async (kept: string) => {
+            const values = new Map([[LAST_SCREEN_KEY, kept]]);
+            const viewState = {
+                get: (key: string) => values.get(key) ?? null,
+                set: (key: string, value: string) => void values.set(key, value),
+            };
+            await preloadKeptErdenProject({ viewState, erdenProjects: again.copies });
+            return values.get(LAST_SCREEN_KEY);
+        };
+        expect(await start(erdenScreen('p1'))).toBe('Erden/p1');
+        expect(await start(erdenScreen('p2'))).toBe('Erden');
+        expect(await start('Home')).toBe('Home');
+        // From disk alone: the start waits for no answer.
+        expect(again.server.requests).toEqual([]);
+        expect(keptErdenProject('Erden')).toBeNull();
     });
 
     it('read a save once, and the project each time', async () => {

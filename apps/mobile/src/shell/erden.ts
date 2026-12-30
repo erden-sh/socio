@@ -1,11 +1,22 @@
-import type { ErdenProjectSummary, ErdenText } from '@socio/shared/erden/api';
+import type {
+    ErdenProject,
+    ErdenProjectSummary,
+    ErdenText,
+    ErdenWord,
+    ErdenWordRef,
+    ErdenWords,
+} from '@socio/shared/erden/api';
+import { calledOf, calledTheSame } from '@socio/shared/erden/called';
 import { dateTimeFormat } from '@socio/shared/locale';
 
-import { dashboards, erden, type Line, type Words } from '../i18n/words';
+import { dashboards, erden, erdenPhone, type Line, type Words } from '../i18n/words';
 import type { ShellWorkspace } from '../sync/shell';
 
-// Erden projects on the phone, to read, under Node: whether the workspace has them, and the list's
-// rows, in the web's words (`erden`).
+// Erden projects on the phone, to read, under Node: whether the workspace has them, the list's rows,
+// and a project's words as the rows a screen draws. The words, their order and every line are the
+// web's (`erden`; which are called the same is shared's), but for the order inside a word: what it
+// is called, what it means and its rules first, then what it has to do with other words, so a screen
+// reader says what matters before the links.
 
 /** The web's flag, as the server evaluated it for the person (packages/shared/src/flags.ts). */
 const ERDEN_FLAG = 'erden-projects';
@@ -19,6 +30,12 @@ type Say = (line: Line) => string;
 /** The line that always says when something was read, and whether the last read got no answer. */
 export const readLine = (readAt: number, offline: boolean): Words =>
     dashboards(offline ? 'list.offline' : 'list.updated', { time: readAt });
+
+/** The web page where a project is changed. */
+export const editHref = (id: string) => `/erden/${encodeURIComponent(id)}?edit=1`;
+
+/** Whether the person may change it: on the web, which has the editor. */
+export const editsOnWeb = (project: ErdenProject) => project.canEdit && project.archivedAt === null;
 
 const day = dateTimeFormat({ dateStyle: 'medium' });
 
@@ -58,4 +75,93 @@ export function filled(line: string, places: Readonly<Record<string, readonly Pi
         .filter(({ text }) => text !== '');
 }
 
+/**
+ * Whether a line in the app's `language` has a piece that isn't in it: a screen reader takes one language an
+ * element. English in general is the app's `en-US`; `en-GB` is another.
+ */
+export const mixed = (pieces: readonly Piece[], language: string) =>
+    pieces.some(({ lang }) => lang !== undefined && !`${language}-`.toLowerCase().startsWith(`${lang}-`.toLowerCase()));
+
 export const plain = (pieces: readonly Piece[]) => pieces.map(({ text }) => text).join('');
+
+export interface WordRow {
+    readonly kind: 'word';
+    readonly key: string;
+    /** Its place among the words, which links name. */
+    readonly word: number;
+    readonly name: ErdenText;
+    /** Whether the files call it something, or only its short name is known. */
+    readonly labeled: boolean;
+    readonly meaning?: ErdenText;
+    readonly rules: readonly { readonly rule: ErdenText; readonly from: readonly Piece[] }[];
+    /** What it is a kind of, and which others are called the same. */
+    readonly others: readonly (readonly Piece[])[];
+    /** Where else it is defined, and as what. */
+    readonly also: readonly { readonly line: string; readonly texts: readonly ErdenText[] }[];
+    /** "2 more rules are in the files." */
+    readonly more: string | null;
+}
+export type WordsRow = WordRow | { readonly kind: 'heading' | 'note'; readonly key: string; readonly text: string };
+
+const link = ({ word, ...said }: ErdenWordRef): Piece => (word === undefined ? said : { ...said, word });
+const listed = (refs: readonly ErdenWordRef[]) =>
+    refs.flatMap((ref, i) => (i ? [{ text: ', ' }, link(ref)] : [link(ref)]));
+
+/** What a project says in words, a row for each: the classes, then the properties under their heading. */
+export function wordsRows(say: Say, { words, rules, moreWords, rest }: ErdenWords): WordsRow[] {
+    const same = calledTheSame(words);
+    const rowOf = (word: ErdenWord, i: number): WordRow => {
+        const called = same[i]!.map(({ file, here, words: those, more }) => {
+            const several = those.length > 1;
+            const names = listed(those.map((other) => ({ text: words[other]!.name, word: other })));
+            const key = here ? (several ? 'others-here' : 'another-here') : several ? 'others' : 'another';
+            const pieces = filled(say(erden(`words.${key}`)), {
+                name: [calledOf(word)],
+                file: [{ text: file }],
+                words: names,
+            });
+            return [
+                // Another one in another file isn't named in the line: all of it is the link.
+                ...(key === 'another' ? pieces.map((piece) => ({ ...piece, word: those[0]! })) : pieces),
+                ...(more > 0 ? [{ text: ` ${say(erden('words.others-more', { count: more }))}` }] : []),
+            ];
+        });
+        return {
+            kind: 'word',
+            key: `word-${i}`,
+            word: i,
+            name: calledOf(word),
+            labeled: word.label !== undefined,
+            ...(word.meaning && { meaning: word.meaning }),
+            rules: word.rules.map(({ rule, from }) => ({
+                rule: rules[rule]!,
+                from: from ? filled(say(erden('words.from')), { word: [link(from)] }) : [],
+            })),
+            others: [
+                ...(word.kindOf.length ? [filled(say(erden('words.kind-of')), { words: listed(word.kindOf) })] : []),
+                ...called,
+            ],
+            also: word.also.map(({ file, labels, meanings }) => ({
+                line: plain(filled(say(erden('words.also')), { file: [{ text: file }] })),
+                texts: [...labels, ...meanings],
+            })),
+            more: word.moreRules > 0 ? say(erden('words.more-rules', { count: word.moreRules })) : null,
+        };
+    };
+    const rowsOf = (kind: ErdenWord['kind']) =>
+        words.flatMap((word, i) => (word.kind === kind ? [rowOf(word, i)] : []));
+    const note = (key: string, text: string): WordsRow => ({ kind: 'note', key, text });
+    const properties = rowsOf('property');
+    return [
+        ...(words.length ? [] : [note('none', say(erden('words.none')))]),
+        ...rowsOf('class'),
+        ...(properties.length
+            ? [{ kind: 'heading' as const, key: 'properties', text: say(erden('words.properties')) }, ...properties]
+            : []),
+        ...(moreWords > 0 ? [note('more', say(erden('words.more', { count: moreWords })))] : []),
+        ...(rest ? [note('rest', say(erdenPhone('project.rest')))] : []),
+    ];
+}
+
+/** What a screen shows when there are no words: they take too long to put together. */
+export const TOO_LONG = erdenPhone('project.too-long');
