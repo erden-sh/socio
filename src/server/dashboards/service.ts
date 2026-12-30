@@ -648,8 +648,8 @@ export class Dashboards {
     }
 
     /**
-     * A person's open rows without those of tables they can't read now: a row's key
-     * is made of its table's values. They stay saved, for when they can again.
+     * A person's open rows, only of the tables that are there and that they can read
+     * now: a row's key is made of its table's values. The others stay saved.
      */
     private async openTo(who: string | DataReader, d: StoredDashboard, rows: Record<string, string[]>) {
         const { canEdit } = this.summary(who, d);
@@ -658,7 +658,9 @@ export class Dashboards {
         }
         const open = this.opened(readerOf(who), { canEdit, definition: d.definition });
         const locked = [...open.locked, ...((await this.reading(who, open.definition, d.metrics))?.locked ?? [])];
-        return Object.fromEntries(Object.entries(rows).filter(([name]) => !locked.includes(name)));
+        const { blocks } = d.definition as { blocks: Record<string, { type?: unknown }> };
+        const isTable = (name: string) => Object.hasOwn(blocks, name) && blocks[name]?.type === 'table';
+        return Object.fromEntries(Object.entries(rows).filter(([name]) => isTable(name) && !locked.includes(name)));
     }
 
     /** A definition's metrics for who may open its dashboard; undefined without any. */

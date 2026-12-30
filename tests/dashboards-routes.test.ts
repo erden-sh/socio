@@ -1274,7 +1274,20 @@ it('keeps the rows someone had open in a table they canâ€™t read now, and doesnâ
     share(null);
     expect((await read())!.open).toEqual({});
     expect((await save({ params: { measure: 'id' } })).open).toEqual({});
-    share(f.spaceId);
+    // Nor once the table is gone, or something else has its name; it may be back.
+    const store = (definition: object) =>
+        f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), id);
+    const whole = definitionOf(f.dataset.id);
+    const { by_kind: _, ...others } = whole.blocks;
+    const layout = { rows: [{ blocks: ['kpis'] }] };
+    for (const blocks of [others, { ...others, by_kind: { type: 'text', title: 'Kinds', markdown: 'None.' } }]) {
+        for (const space of [null, f.spaceId]) {
+            share(space);
+            store({ ...whole, layout, blocks });
+            expect((await read())!.open).toEqual({});
+        }
+    }
+    store(whole);
     expect((await read())!.open).toEqual({ by_kind: ['["card"]'] });
 });
 
