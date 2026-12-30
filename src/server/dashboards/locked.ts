@@ -1,3 +1,5 @@
+import { dashboardBlock } from '@socio/shared/dashboards/definition';
+import { isMetricQuery } from '@socio/shared/dashboards/metric-refs';
 import { defaultParams, isSwitch, usedParams, type ParamValues } from '@socio/shared/dashboards/resolve';
 
 /**
@@ -45,8 +47,27 @@ export interface LockedForm {
     locked: string[];
 }
 
-/** `definition` for a reader who reads the datasets that `reads` says; the same object when that is all of them. */
-export function lockedForm(definition: unknown, reads: (dataset: string) => boolean): LockedForm {
+/** What this server knows of a definition; a newer one's more may say how a locked block is worked out. */
+const KNOWN = new Set([
+    'schema',
+    'title',
+    'description',
+    'timeZone',
+    'sources',
+    'parameters',
+    'metrics',
+    'layout',
+    'blocks',
+    'checks',
+]);
+
+/**
+ * `definition` for a reader who reads the datasets that `reads` says; the same
+ * object when that is all of them. `unread`: it uses metrics in a form this
+ * server can't read, saved by a newer one, so whose data they are over isn't
+ * known, and all that uses them is locked.
+ */
+export function lockedForm(definition: unknown, reads: (dataset: string) => boolean, unread = false): LockedForm {
     const whole = { definition, locked: [] };
     if (!isObject(definition) || !isObject(definition.sources) || !isObject(definition.blocks)) {
         return whole;
@@ -57,7 +78,7 @@ export function lockedForm(definition: unknown, reads: (dataset: string) => bool
             isObject(source) && typeof source.dataset === 'string' && !reads(source.dataset) ? [name] : [],
         ),
     );
-    if (!closed.size) {
+    if (!closed.size && !unread) {
         return whole;
     }
     let hidden = 'hidden';
@@ -69,8 +90,26 @@ export function lockedForm(definition: unknown, reads: (dataset: string) => bool
     const over = (query: unknown): boolean => {
         const other = isObject(query) && typeof query.block === 'string' ? blocks[query.block] : undefined;
         const from = isObject(other) ? other.query : query;
-        return isObject(from) && typeof from.source === 'string' && closed.has(from.source);
+        return (
+            isObject(from) &&
+            ((typeof from.source === 'string' && closed.has(from.source)) || (unread && isMetricQuery(from)))
+        );
     };
+    /** Whether anything in `value` reads such data, wherever a newer form says it. */
+    const names = (value: unknown): boolean =>
+        Array.isArray(value)
+            ? value.some(names)
+            : isObject(value) &&
+              ((typeof value.source === 'string' && closed.has(value.source)) ||
+                  (unread && isMetricQuery(value)) ||
+                  Object.values(value).some(names));
+    /** A locked block as every client draws it; of one this server can't read, only what it is and its words. */
+    const readable = (block: Record<string, unknown>) =>
+        dashboardBlock.safeParse(block).success
+            ? block
+            : Object.fromEntries(
+                  Object.entries(block).filter(([key]) => ['type', 'title', 'description'].includes(key)),
+              );
     const isLocked = (name: string) => {
         const block = Object.hasOwn(blocks, name) ? blocks[name] : undefined;
         return isObject(block) && over(block.query);
@@ -130,17 +169,23 @@ export function lockedForm(definition: unknown, reads: (dataset: string) => bool
         if (isLocked(name)) {
             locked.push(name);
             // Nobody opens the rows of a table without any.
-            return [name, { ...lock(conditioned), ...(isObject(detail) ? { detail: lock(detail) } : {}) }];
+            return [name, readable({ ...lock(conditioned), ...(isObject(detail) ? { detail: lock(detail) } : {}) })];
         }
         if (closedRows) {
             locked.push(`${name}.detail`);
+            return [name, readable({ ...conditioned, ...rows })];
+        }
+        if (names(block)) {
+            locked.push(name);
+            const { type, title, description } = block;
+            return [name, { type, title, ...(description === undefined ? {} : { description }) }];
         }
         return [name, { ...conditioned, ...rows }];
     });
     /** A check's name and label: its result, which the run answers, says it couldn't be made. */
     const checks = Array.isArray(definition.checks)
         ? definition.checks.map((check: unknown) => {
-              if (!isObject(check) || !readsClosed(check, closed)) {
+              if (!isObject(check) || !names(check)) {
                   return check;
               }
               const { name, label, severity } = check;
@@ -154,7 +199,9 @@ export function lockedForm(definition: unknown, reads: (dataset: string) => bool
         : undefined;
     return {
         definition: {
-            ...definition,
+            ...Object.fromEntries(
+                Object.entries(definition).filter(([key]) => KNOWN.has(key) && !(unread && key === 'metrics')),
+            ),
             sources: Object.fromEntries([...sources.filter(([name]) => !closed.has(name)), [hidden, HIDDEN]]),
             blocks: Object.fromEntries(shown),
             ...(checks ? { checks } : {}),
@@ -162,14 +209,6 @@ export function lockedForm(definition: unknown, reads: (dataset: string) => bool
         locked,
     };
 }
-
-/** Whether a check names one of these sources, on either of its sides. */
-const readsClosed = (value: unknown, closed: ReadonlySet<string>): boolean =>
-    Array.isArray(value)
-        ? value.some((item) => readsClosed(item, closed))
-        : isObject(value) &&
-          ((typeof value.source === 'string' && closed.has(value.source)) ||
-              Object.values(value).some((inner) => readsClosed(inner, closed)));
 
 /** `value` with each switch by one of `names` as it is with that control's default. */
 function settled(value: unknown, names: ReadonlySet<string>, defaults: ParamValues): unknown {

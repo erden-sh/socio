@@ -77,6 +77,7 @@ import {
     type MetricsMissing,
 } from '@socio/shared/dashboards/metric-expand';
 import {
+    metricDashboard,
     usesMetrics,
     type MetricDashboard,
     type UpdateMetricDashboardBody,
@@ -662,7 +663,11 @@ export class Dashboards {
         reader: DataReader,
         { canEdit, definition }: Pick<DashboardResponse['dashboard'], 'canEdit' | 'definition'>,
     ): LockedForm {
-        return canEdit ? { definition, locked: [] } : lockedForm(definition, this.datasetsOf(reader));
+        if (canEdit) {
+            return { definition, locked: [] };
+        }
+        const unread = usesMetrics(definition) && !metricDashboard.safeParse(definition).success;
+        return lockedForm(definition, this.datasetsOf(reader), unread);
     }
 
     /** The controls of `d` that a reader doesn't get (`lockedControls`), nor their values. */

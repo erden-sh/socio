@@ -1123,6 +1123,42 @@ describe('someone who can open it but not read its metrics’ data', () => {
         expect(Object.keys((await f.dashboards.run('alice', f.id, {})).params)).toHaveLength(3);
     });
 
+    it('gets no more of it when this server can’t read its form, as after going back to an older one', async () => {
+        const f = await world();
+        f.editors.delete('bob');
+        const filter = { field: 'region', op: 'is', value: 'internal_west_code' };
+        const query = { ...month, metric: 'refunds', filter, groupBy: ['region'] };
+        const stored = {
+            ...both,
+            more: { about: query },
+            blocks: {
+                ...both.blocks,
+                refunds: { ...tiles(query, 'refunds'), newer: { than: 'this' } },
+                later: { type: 'later', title: 'Later', query },
+                nested: { type: 'later', title: 'Nested', parts: [{ of: query }] },
+            },
+        };
+        f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(stored), f.id);
+        const { dashboard: it } = (await f.dashboards.read('bob', f.id)).answer;
+        const told = [
+            await f.dashboards.shown('bob', it, false),
+            await f.dashboards.shown('bob', it, true),
+            await f.dashboards.written('bob', it),
+            await f.dashboards.run('bob', f.id, {}).catch((error: unknown) => String(error)),
+        ];
+        expect(JSON.stringify(told)).not.toMatch(/internal_west_code|region/);
+        const seen = told[0] as DashboardResponse['dashboard'];
+        expect(seen.locked).toEqual(['refunds', 'rate', 'later', 'nested']);
+        expect(Object.values(readDashboardDefinition(seen.definition)!.blocks).map(({ title }) => title)).toEqual([
+            ...['Sales', 'Sales', 'Later', 'Nested'],
+        ]);
+        expect(seen.definition).not.toHaveProperty('metrics');
+        expect(seen.definition).not.toHaveProperty('more');
+        // Its author gets it as it was saved.
+        const own = (await f.dashboards.read('alice', f.id)).answer.dashboard;
+        expect((await f.dashboards.shown('alice', own, true)).definition).toEqual(stored);
+    });
+
     it('gets what each means, whose it is and which version, and nothing of how or over what it is worked out', async () => {
         const f = await world();
         const { answer } = await f.dashboards.read('bob', f.id);
