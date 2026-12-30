@@ -150,6 +150,8 @@ export interface SpecResult {
     ungrouped?: RecordedFigures;
     /** The zone whose days a level is recorded by, where it isn't `timeZone`. */
     recordedZone?: string;
+    /** Some of its figures are levels' past ones, from their nightly samples: not what they are now. */
+    sampled?: true;
     /**
      * With two groupings (the time bucket counts as one), the totals by
      * each one alone: a total column and a total row. Keyed by the

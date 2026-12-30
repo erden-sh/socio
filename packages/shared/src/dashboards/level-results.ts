@@ -81,12 +81,15 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         return live;
     }
     const names = splits.map(({ name }) => name);
+    /** Whether any figure is a sample's. */
+    let some = false;
     /**
      * The sample a period stands on. Its day is said unless it is the last of the
      * whole step (`end`): "November" of a range that ends on the 15th is of the 15th.
      */
     const sampled = ({ samples, first }: LevelSamples, { end, ...period }: Period) => {
         const { sample, note } = sampleAtEnd(samples, period, first);
+        some ||= !!sample;
         return { sample, ...('sampledOn' in note && note.sampledOn === end ? {} : { note }) };
     };
     const wholeAt = (period: Period): ReadRow => {
@@ -212,6 +215,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         truncated: usesLive && live.truncated,
         ...shown,
         ...(recordedZone === shown.timeZone ? {} : { recordedZone }),
+        ...(some ? { sampled: true as const } : {}),
         ...(label === undefined ? {} : { window: { label, ...range, partial: needsLive(asked) } }),
         sourceRange: range,
         ...(usesLive && live.users ? { users: live.users } : {}),
@@ -284,7 +288,7 @@ export function withOthersTogether(
  * values that aren't choices have `otherLabel`, or they would read as empty.
  */
 export function withoutRecorded(result: SpecResult, otherLabel: string): SpecResult {
-    const { totalsRecorded, ungrouped: _, recordedZone: _zone, ...rest } = result;
+    const { totalsRecorded, ungrouped: _, recordedZone: _zone, sampled: _sampled, ...rest } = result;
     const splits = result.columns.flatMap(({ name, role }) => (role === 'group' ? [name] : []));
     const emptied = (values: SpecResult['rows'][number]['values'], recorded: RecordedFigures = {}) => {
         const days = Object.keys(recorded).filter((name) => 'sampledOn' in recorded[name]! && values[name] !== null);
