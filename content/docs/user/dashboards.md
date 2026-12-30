@@ -29,6 +29,8 @@ A block that reads a dataset you can't read shows its title and says you can't r
 
 A dashboard may offer **Dashboard settings**: a choice such as Cash or Accrual, a period such as Year to date or Trailing 12 months, or a range of dates. A period can also be **Custom** (a **From** and **To**, or **Last** a number of days, weeks, months, quarters or years).
 
+A dashboard can also have a **date range** at the top: choose a common range, such as Last 30 days, or your own dates, and every block that follows it changes with it. The range is kept in the link; a block with dates of its own keeps them and says so. To add one to a dashboard, ask a socio or your agent: "Give this dashboard a date range."
+
 A setting is remembered for you, on any device, unless the dashboard keeps it in the link instead. A setting kept in the link lets you send a colleague the dashboard as you see it. Everyone starts from the dashboard's defaults; your choice doesn't change what others see.
 
 Times are read in the workspace's time zone unless the dashboard sets its own.
