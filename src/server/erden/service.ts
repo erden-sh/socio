@@ -289,8 +289,10 @@ export class ErdenProjects {
         word: WriteErdenWordBody,
         languages: readonly string[],
     ): Promise<ErdenProject> {
+        this.editor(userId);
+        const { files: seen } = await this.read(userId, id, word.revision);
         const { project } = await this.rewrite(userId, id, async ({ files }) => {
-            const written = await filesWithWord(files, word, languages);
+            const written = await filesWithWord(files, word, languages, seen);
             if (!('refused' in written)) {
                 return written;
             }

@@ -19,6 +19,7 @@ import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 
 import { AddWord } from './AddWord';
+import { useWriting } from './use-writing';
 import { WordForm } from './WordForm';
 
 import { Button } from '@/components/ui/button';
@@ -98,6 +99,12 @@ function Meaning({ of }: { of: ErdenText }) {
     );
 }
 
+/** The words as they were read, in which save. `saved`: a later one, for each that was changed here since. */
+interface Reading extends Partial<ErdenProjectWords> {
+    error?: unknown;
+    saved?: ReadonlyMap<string, number>;
+}
+
 /**
  * What a project says in words: what each means and the rules it has to keep, then
  * what it has to do with other words, in the phone's order (`wordsRows`). The
@@ -129,12 +136,14 @@ export function ProjectWords({
 }) {
     const { t } = useTranslation(['erden']);
     const errorText = useErrorText(['erden']);
-    const [read, setRead] = useState<{ words?: ErdenWords | null; error?: unknown }>({});
+    const [read, setRead] = useState<Reading>({});
+    /** What was there when someone began to change a word, until they are done. */
+    const [held, setHeld] = useState<Reading>();
     const [tries, setTries] = useState(0);
     useEffect(() => {
         let current = true;
         api<ErdenProjectWords>(`/erden/projects/${encodeURIComponent(id)}/words?revision=${revision}`).then(
-            ({ words }) => current && setRead({ words }),
+            (answer) => current && setRead(answer),
             (error: unknown) => current && setRead({ error }),
         );
         return () => {
@@ -142,7 +151,8 @@ export function ProjectWords({
         };
     }, [id, revision, tries]);
 
-    const { words, error } = read;
+    const now = held ?? read;
+    const { words, error } = now;
     if (error) {
         return (
             <div className="grid justify-items-start gap-3">
@@ -181,20 +191,25 @@ export function ProjectWords({
             write={
                 write && {
                     project: id,
-                    revision,
-                    onWriting: write.onWriting,
+                    readIn: (iri) => now.saved?.get(iri) ?? now.revision!,
+                    onWriting: (writing) => {
+                        setHeld(writing ? now : undefined);
+                        write.onWriting(writing);
+                    },
                     first: write.first,
-                    onSaved: (iri, now, project) => {
+                    onSaved: (iri, texts, savedIn, project) => {
                         // Shown at once; what else they change, such as who a word is a kind of, is read again.
-                        const changed = words.words.map((word) => (word.iri === iri ? { ...word, ...now } : word));
-                        setRead({ words: { ...words, words: changed } });
+                        const changed = words.words.map((word) => (word.iri === iri ? { ...word, ...texts } : word));
+                        const saved = new Map(now.saved).set(iri, savedIn);
+                        setRead({ ...now, words: { ...words, words: changed }, saved });
                         if (project) {
                             write.onSaved(project);
                         }
                     },
                     onAdded: (word, project) => {
                         // Last, so that the others keep their places.
-                        setRead({ words: { ...words, words: [...words.words, word] } });
+                        const saved = new Map(now.saved).set(word.iri!, project.revision);
+                        setRead({ ...now, words: { ...words, words: [...words.words, word] }, saved });
                         write.onSaved(project);
                     },
                 }
@@ -215,9 +230,15 @@ function WordList({
     write?:
         | {
               project: string;
-              revision: number;
+              /** The save this word was read in. */
+              readIn: (iri: string) => number;
               onWriting: (writing: boolean) => void;
-              onSaved: (iri: string, now: Pick<ErdenWord, 'label' | 'meaning'>, project?: ErdenProject) => void;
+              onSaved: (
+                  iri: string,
+                  now: Pick<ErdenWord, 'label' | 'meaning'>,
+                  revision: number,
+                  project?: ErdenProject,
+              ) => void;
               onAdded: (word: ErdenWord, project: ErdenProject) => void;
               first: string | undefined;
           }
@@ -237,12 +258,12 @@ function WordList({
             setSaved(undefined);
             setAdded(undefined);
         });
-        write?.onWriting(iri !== undefined);
         if (open !== undefined && iri === undefined) {
             // The button the form was opened with is back.
             document.getElementById(`${page}-change ${open}`)?.focus();
         }
     };
+    useWriting(open !== undefined, (writing) => write?.onWriting(writing));
     const at = (word: number) => `${page}-${word}`;
     /** Leads to where a word is on the page. */
     const leadTo = (word: number, children: ReactNode) => (
@@ -314,14 +335,14 @@ function WordList({
             {write && word.iri !== undefined && open === word.iri ? (
                 <WordForm
                     project={write.project}
-                    revision={write.revision}
+                    revision={write.readIn(word.iri)}
                     word={word}
                     toFile={toFile}
                     onClose={() => change(undefined)}
-                    onSaved={(now, project) => {
+                    onSaved={(now, revision, project) => {
                         change(undefined);
                         setSaved(word.iri);
-                        write.onSaved(word.iri!, now, project);
+                        write.onSaved(word.iri!, now, revision, project);
                     }}
                 />
             ) : (

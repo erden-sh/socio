@@ -57,8 +57,8 @@ export function WordForm({
     revision: number;
     word: ErdenWord;
     toFile: (file?: string, line?: number) => To;
-    /** With the texts as they are now, and the project when this was what saved them. */
-    onSaved: (now: Texts, project?: ErdenProject) => void;
+    /** With the texts as they are now, in which save, and the project when this was what saved them. */
+    onSaved: (now: Texts, revision: number, project?: ErdenProject) => void;
     onClose: () => void;
 }) {
     const { t } = useTranslation(['erden']);
@@ -67,6 +67,7 @@ export function WordForm({
     const id = useId();
     /** What the texts said when they were last read. */
     const [base, setBase] = useState<Texts>(word);
+    const [readIn, setReadIn] = useState(revision);
     const [typed, setTyped] = useState({ label: plain(word.label), meaning: plain(word.meaning) });
     const [busy, setBusy] = useState(false);
     const [kept, setKept] = useState<Kept>();
@@ -74,6 +75,8 @@ export function WordForm({
     const [leaving, setLeaving] = useState<Leaving>();
     const changed = PARTS.filter((part) => typed[part].trim() !== plain(base[part]));
     const empty = changed.some((part) => !typed[part].trim());
+    // One that is there already may be longer.
+    const long = changed.includes('label') && typed.label.trim().length > ERDEN_WORD_LIMITS.name;
     const dirty = changed.length > 0;
     useEffect(() => {
         // Another part of the page, or another save, takes the form away too.
@@ -96,14 +99,20 @@ export function WordForm({
         const read = await api<ErdenProjectWords>(`${path}/words`);
         const theirs = read.words?.words.find(({ iri }) => iri === word.iri);
         if (!theirs) {
-            return setKept({ why: 'gone' });
+            // Not every word may have been read: then it can be there still.
+            const all = read.words && !read.words.moreWords;
+            return setKept(all ? { why: 'gone' } : { why: 'file', file: word.file });
+        }
+        if (PARTS.some((part) => theirs[part]?.cut)) {
+            return setKept({ why: 'file', file: theirs.file });
         }
         const parts = changed.filter((part) => plain(theirs[part]) !== plain(base[part]));
         if (changed.every((part) => plain(theirs[part]) === typed[part].trim())) {
-            return onSaved(theirs);
+            return onSaved(theirs, read.revision);
         }
-        const { name } = await whoSaved(project, revision, read.revision);
+        const { name } = await whoSaved(project, readIn, read.revision);
         setBase(theirs);
+        setReadIn(read.revision);
         // What this person left alone follows theirs.
         setTyped({
             label: changed.includes('label') ? typed.label : plain(theirs.label),
@@ -112,7 +121,7 @@ export function WordForm({
         setKept({ why: 'theirs', name, parts });
     };
     const save = async () => {
-        if (busy || !dirty || empty || seconds) {
+        if (busy || !dirty || empty || long || seconds) {
             return;
         }
         setBusy(true);
@@ -121,11 +130,13 @@ export function WordForm({
             return { was: was ? { text: was.text, ...(was.lang ? { lang: was.lang } : {}) } : null, now: typed[part] };
         };
         const body: WriteErdenWordBody = {
+            revision: readIn,
             iri: word.iri!,
             ...Object.fromEntries(changed.map((part) => [part, said(part)])),
         };
         try {
-            onSaved(now(), await api<ErdenProject>(`${path}/words`, 'PUT', body));
+            const saved = await api<ErdenProject>(`${path}/words`, 'PUT', body);
+            onSaved(now(), saved.revision, saved);
             return;
         } catch (error) {
             const { code, params } = error instanceof ApiError ? error : {};
@@ -235,6 +246,7 @@ export function WordForm({
             </label>
             <div id={`${id}-help`} className="grid gap-1 text-xs text-muted-foreground">
                 {empty && <p role="status">{t('erden:write.empty')}</p>}
+                {long && <p role="status">{t('erden:write.long-word', { max: ERDEN_WORD_LIMITS.name })}</p>}
                 {word.rules.length > 0 && <p>{t('erden:write.rules', { count: word.rules.length })}</p>}
                 {others.length > 0 && <p>{t('erden:write.also', { files: listFormat().format(others) })}</p>}
             </div>
@@ -246,7 +258,7 @@ export function WordForm({
                           ? t('erden:write.keep', { name: kept.name })
                           : t('erden:write.keep-theirs')}
                 </Button>
-                <Button type="submit" disabled={busy || !dirty || empty || !!seconds || kept?.why === 'gone'}>
+                <Button type="submit" disabled={busy || !dirty || empty || long || !!seconds || kept?.why === 'gone'}>
                     {seconds
                         ? t('erden:write.save-in', { count: seconds })
                         : kept?.why === 'theirs'

@@ -16,6 +16,7 @@ import { useShell } from '../../shell/shell-context';
 
 import { LeaveDialog, type Leaving } from './LeaveDialog';
 import { useWait } from './use-wait';
+import { useWriting } from './use-writing';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -140,14 +141,17 @@ export function AddWord({
 /** In place of the words of a project without a file, for whoever may write the first. */
 export function FirstWord({
     project,
+    onWriting,
     onAdded,
 }: {
     project: string;
+    onWriting: (writing: boolean) => void;
     onAdded: (added: ErdenWordAdded, word: AddErdenWordBody) => void;
 }) {
     const { t } = useTranslation(['erden']);
     const [open, setOpen] = useState(false);
     const [closed, setClosed] = useState(false);
+    useWriting(open, onWriting);
     if (open) {
         return (
             <div className="rounded-xl border p-4">

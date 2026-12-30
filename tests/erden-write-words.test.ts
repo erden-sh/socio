@@ -15,8 +15,13 @@ const HEAD = `@prefix : <https://example.com/words#> .
 const PEN = 'https://example.com/words#Pen';
 const en = (text: string) => ({ text, lang: 'en' });
 type Change = Parameters<typeof writeWord>[1];
-const write = (files: Record<string, string>, change: Omit<Change, 'iri'>, languages = ['en']) =>
-    writeWord(files, { iri: PEN, ...change }, languages);
+const write = (
+    files: Record<string, string>,
+    change: Omit<Change, 'iri'>,
+    languages = ['en'],
+    /** As they were when the word was read. */
+    then?: Record<string, string>,
+) => writeWord(files, { iri: PEN, ...change }, languages, undefined, then);
 /** One file with this after its prefixes, changed. */
 const inFile = (text: string, change: Omit<Change, 'iri'>, languages?: string[]) => {
     const written = write({ 'a.ttl': HEAD + text }, change, languages);
@@ -173,26 +178,58 @@ it('adds a text where there was none, in the language of the other one', () => {
 
 it('takes what a person can type, and nothing that can’t be seen', () => {
     const now = (text: string) =>
-        writeErdenWordBody.safeParse({ iri: PEN, meaning: { was: null, now: text } }).data?.meaning?.now;
+        writeErdenWordBody.safeParse({ revision: 1, iri: PEN, meaning: { was: null, now: text } }).data?.meaning?.now;
     expect(now(' One\r\ntwo\rthree ')).toBe('One\ntwo\nthree');
     for (const text of ['', ' \n ', 'x'.repeat(1001), 'a\u0000b', 'a\u0007', '\uD800']) {
         expect(now(text)).toBeUndefined();
     }
-    expect(writeErdenWordBody.safeParse({ iri: PEN, label: { was: null, now: 'two\nlines' } }).success).toBe(false);
+    expect(
+        writeErdenWordBody.safeParse({ revision: 1, iri: PEN, label: { was: null, now: 'two\nlines' } }).success,
+    ).toBe(false);
 });
 
 it.each(['label', 'meaning'] as const)('never changes another file’s copy of a %s that has changed', (part) => {
     const says = part === 'label' ? 'rdfs:label' : 'rdfs:comment';
     const copy = `${HEAD}:Pen a owl:Class ; ${says} "Writes."@en .`;
     const change = { [part]: { was: en('Writes.'), now: 'Writes well.' } };
-    // Whoever changed the one that shows left the other as it was.
-    expect(write({ 'a.ttl': copy.replace('Writes', 'Draws'), 'b.ttl': copy }, change)).toEqual({ refused: 'changed' });
-    expect(write({ 'a.ttl': copy.replace('"@en', '"@de'), 'b.ttl': copy }, change, ['de'])).toEqual({
-        refused: 'changed',
+    const then = { 'a.ttl': copy, 'b.ttl': copy };
+    // Whatever became of the one they read, the other isn't it, though it is what shows now.
+    for (const now of [
+        copy.replace('Writes', 'Draws'),
+        copy.replace('"@en', '"@de'),
+        copy.replace(` ; ${says} "Writes."@en`, ''),
+        undefined,
+    ]) {
+        const files: Record<string, string> = now === undefined ? { 'b.ttl': copy } : { 'a.ttl': now, 'b.ttl': copy };
+        expect(write(files, change, ['en'], then)).toEqual({ refused: 'changed' });
+        expect(write(files, change, ['de', 'en'], then)).toEqual({ refused: 'changed' });
+    }
+    // Nor is a copy that came before it since.
+    expect(write(then, change, ['en'], { 'b.ttl': copy })).toEqual({ refused: 'changed' });
+    // Which file shows is up to the reader's language: here it was the second all along.
+    const german = { 'a.ttl': copy.replace('"@en', '"@de'), 'b.ttl': copy };
+    const well = copy.replace('Writes', 'Writes well');
+    expect(write(german, change, ['en'], german)).toEqual({ files: { 'b.ttl': well } });
+    // What else changed in either file is no reason to refuse.
+    const more = `${copy}\n:Ink a owl:Class .\n`;
+    expect(write({ 'a.ttl': more, 'b.ttl': more }, change, ['en'], then)).toEqual({
+        files: { 'a.ttl': more.replace('Writes', 'Writes well') },
     });
-    // Which file shows is up to the reader's language.
-    expect(write({ 'a.ttl': copy.replace('"@en', '"@de'), 'b.ttl': copy }, change)).toEqual({
-        files: { 'b.ttl': copy.replace('Writes', 'Writes well') },
+});
+
+it('looks for the name and the meaning each in the file it was read in', () => {
+    const then = {
+        'a.ttl': `${HEAD}:Pen rdfs:label "pen"@en .`,
+        'b.ttl': `${HEAD}:Pen rdfs:label "pen"@en ; rdfs:comment "Writes."@en .`,
+    };
+    const both = { label: { was: en('pen'), now: 'biro' }, meaning: { was: en('Writes.'), now: 'Draws.' } };
+    expect(write(then, both, ['en'], { ...then })).toEqual({
+        files: { 'a.ttl': then['a.ttl'].replace('pen', 'biro'), 'b.ttl': then['b.ttl'].replace('Writes', 'Draws') },
+    });
+    // The name they read is gone, the meaning is as it was: nothing is saved of either.
+    expect(write({ 'b.ttl': then['b.ttl'] }, both, ['en'], then)).toEqual({ refused: 'changed' });
+    expect(write({ 'b.ttl': then['b.ttl'] }, { meaning: both.meaning }, ['en'], then)).toEqual({
+        files: { 'b.ttl': then['b.ttl'].replace('Writes', 'Draws') },
     });
 });
 

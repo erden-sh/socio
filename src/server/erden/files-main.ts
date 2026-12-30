@@ -20,11 +20,13 @@ export interface Asked {
     /** Those they read, the one they want most first. */
     languages?: readonly string[];
     word?: WriteErdenWordBody;
+    /** The files as they were when the `word` was read. */
+    seen?: Record<string, string>;
     /** A word to add, and where the project's own words are. */
     added?: { word: AddErdenWordBody; namespace: string };
 }
 
-function answerTo({ files, addresses, names, languages, word, added }: Asked) {
+function answerTo({ files, addresses, names, languages, word, seen, added }: Asked) {
     const began = (file: string) => void process.send!({ file });
     if (addresses) {
         return [...placesIn(files, new Set(addresses), began)];
@@ -36,7 +38,7 @@ function answerTo({ files, addresses, names, languages, word, added }: Asked) {
         return addWord(files, added.namespace, added.word, languages ?? [], began);
     }
     if (word) {
-        return writeWord(files, word, languages ?? [], began);
+        return writeWord(files, word, languages ?? [], began, seen);
     }
     if (languages) {
         return wordsOf(files, languages, began);

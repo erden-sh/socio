@@ -152,6 +152,7 @@
     "words.too-long": "Shown over the files when the project is too complicated to show as words.",
     "write.change": "Read aloud for the button with a pencil beside a word. It opens two fields in the word's place. {{word}}: the word.",
     "write.word": "Label of the field with the word itself, such as customer.",
+    "write.long-word": "Under the fields, while the word someone changed is longer than that. {{max}}: a number of characters. “Files” is project.files.",
     "write.meaning": "Label of the field with what the word means.",
     "write.rules_one": "Under the fields, for a word that has a rule. Files: the tab with the project's files.",
     "write.rules_other": "Under the fields, for a word that has rules. Files: the tab with the project's files.",

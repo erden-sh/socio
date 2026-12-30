@@ -63,11 +63,11 @@ export function ProjectPage({ id }: { id: string }) {
     const editing = !save && search.has('edit');
     /** The first word of a project, once it is written here, for as long as this part of the page shows. */
     const [first, setFirst] = useState<{ iri: string; key: string }>();
-    /** Whether someone is changing a word. */
-    const [writing, setWriting] = useState(false);
+    /** What the page showed when someone began to change a word: whatever is read meanwhile waits until they are done. */
+    const [held, setHeld] = useState<{ save: string; shown: typeof shown }>();
     // Back in this tab: whatever changed meanwhile shows; to who edits, once they are done.
     useLiveTopic('erden', () => {
-        if (!editing && !writing) {
+        if (!editing && !held) {
             again();
         }
     });
@@ -94,9 +94,16 @@ export function ProjectPage({ id }: { id: string }) {
     }, [id, round, savedAs, editing]);
 
     // The name stays while another save is read; its files don't.
-    const known = shown?.project;
-    const { project, error } = shown?.save === save ? shown : {};
+    const now = held?.save === save ? held.shown : shown;
+    const known = now?.project;
+    const { project, error } = now?.save === save ? now : {};
     useCrumbTitle(id, known?.name ?? '');
+    const onWriting = (writing: boolean) => {
+        setHeld(writing ? { save, shown: now } : undefined);
+        if (!writing) {
+            again();
+        }
+    };
     const files = project ? erdenFilesInOrder(project.files) : [];
     const asked = search.get('file') ?? '';
     const file = files.includes(asked) ? asked : files[0];
@@ -238,10 +245,12 @@ export function ProjectPage({ id }: { id: string }) {
                         ) : !file && editable ? (
                             <FirstWord
                                 project={id}
-                                onAdded={({ iri, project: now }) => {
+                                onWriting={onWriting}
+                                onAdded={({ iri, project: added }) => {
                                     setFirst({ iri, key });
-                                    setShown({ save, project: now });
-                                    setSavedAs(now.revision);
+                                    setHeld(undefined);
+                                    setShown({ save, project: added });
+                                    setSavedAs(added.revision);
                                 }}
                             />
                         ) : !file ? (
@@ -282,12 +291,7 @@ export function ProjectPage({ id }: { id: string }) {
                                             editable
                                                 ? {
                                                       first: first?.key === key ? first.iri : undefined,
-                                                      onWriting: (now) => {
-                                                          setWriting(now);
-                                                          if (!now) {
-                                                              again();
-                                                          }
-                                                      },
+                                                      onWriting,
                                                       onSaved: (now) => {
                                                           setShown({ save, project: now });
                                                           setSavedAs(now.revision);

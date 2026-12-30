@@ -77,10 +77,13 @@ const named = typed(ERDEN_WORD_LIMITS.name).refine((text) => !/[\n\t]/.test(text
 /** What it said when the person began, whole, or null when there was no such text. */
 const was = z.strictObject({ text: z.string(), lang: z.string().max(100).optional() }).nullable();
 /**
- * What a word is called, or what it means, or both. It names no revision:
- * other changes since don't matter, unless they are to the same text.
+ * What a word is called, or what it means, or both. Other changes since the
+ * revision they read don't matter, unless they are to the same text: it has to
+ * be what shows still, in the file it was in then.
  */
 export const writeErdenWordBody = z.strictObject({
+    /** The revision they read the word in. */
+    revision: z.number().int().positive(),
     iri: z.string().min(1).max(2048),
     label: z.strictObject({ was, now: named }).optional(),
     meaning: z.strictObject({ was, now: typed(ERDEN_WORD_LIMITS.text) }).optional(),
