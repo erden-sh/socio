@@ -56,7 +56,7 @@ import {
 import { behindFigure, ROWS_BEHIND_LIMIT, rowsBehind, type RowsBehind } from '@socio/shared/metrics/rows-behind';
 import { ianaTimeZone } from '@socio/shared/time-zone';
 
-import { engineBusy, type DataReader, type DataSpecsShape } from '../dataspace/contract.js';
+import { engineBusy, type DataReader, type DataSpecsShape, type RanStatement } from '../dataspace/contract.js';
 
 import { levelBlock, readLevel, type BlockDates, type LevelBlock, type LevelSource } from './level-reads.js';
 import type { MetricRun, MetricRuns, NotRun } from './metric-reads.js';
@@ -726,6 +726,8 @@ export class DashboardRuns {
             whole?: boolean;
             /** What the server says of a metric's measures. */
             figure?: FigureMeasures;
+            /** Given the statement it runs. */
+            onStatement?: (statement: RanStatement) => void;
         } = {},
         /** Told when the query waits in the engine's line. */
         onWait?: () => void,
@@ -754,7 +756,7 @@ export class DashboardRuns {
                     scope.exact,
                     scope.figure,
                     how.signal,
-                    onWait ? { onWait } : {},
+                    { ...(onWait ? { onWait } : {}), ...(scope.onStatement ? { onStatement: scope.onStatement } : {}) },
                 );
                 if ('ok' in answer) {
                     return {

@@ -63,6 +63,7 @@ import {
     type FieldKind,
 } from '@socio/shared/dataset-query/kinds';
 import type { FilterOp } from '@socio/shared/dataset-query/operators';
+import type { SqlStepName } from '@socio/shared/dataset-query/result';
 import {
     specSegments,
     type BaseMeasure,
@@ -239,8 +240,13 @@ export interface Plan {
     behind?: { measures: string[]; limit: number };
 }
 
+/** What `head`'s parts do, in their order. */
+const HEAD_STEPS = ['read', 'convert', 'keep', 'group', 'split'] as const;
+
 export interface CompiledSpec {
     sql: string;
+    /** Figures only: the parts `sql` is put together from, each by what it does. */
+    steps?: Array<{ step: SqlStepName; sql: string }>;
     params: SqlParam[];
     plan: Plan;
 }
@@ -1492,7 +1498,8 @@ class Compiler {
         this.setSpan(this.wholeSpan() ? { from: null, to: null } : sourceRange);
         this.setNear(sourceRange);
         const g = groups.map((_, i) => `c_g${i}`);
-        const blocks: string[] = [];
+        const blocks: NonNullable<CompiledSpec['steps']> = [];
+        const add = (step: SqlStepName, sql: string) => blocks.push({ step, sql });
         const selects: string[] = [];
         // The union's columns, in order.
         const measureCols = this.measures.map((_, i) => `c_r${i}`);
@@ -1539,7 +1546,8 @@ class Compiler {
             };
             const readCond = bucket ? and(['c_t IS NOT NULL', this.inRange(read)]) : this.inRange(display);
             // a: the grouped rows the window reads.
-            blocks.push(
+            add(
+                'add_up',
                 `a${j} AS (SELECT ${[...(bucket ? [`${bucketExpr} AS c_b`] : []), ...g, ...this.baseAggregates('1', false), 'count(*) AS c_rows'].join(', ')} FROM ${this.each ? 'qe' : 'q3'} WHERE ${readCond}${keys.length ? ` GROUP BY ${keys.join(', ')}` : ''})`,
             );
             let filled = `a${j}`;
@@ -1567,7 +1575,7 @@ class Compiler {
                     // c: the window's calendar of buckets, with each one's place in it.
                     const first = firstBucket ? this.b.bind(firstBucket) : `(SELECT min(c_b) FROM a${j})`;
                     const last = display ? this.b.bind(display.to) : `(SELECT max(c_b) FROM a${j})`;
-                    blocks.push(this.d.calendar(`c${j}`, first, last, bucket, MAX_BUCKETS));
+                    add('calendar', this.d.calendar(`c${j}`, first, last, bucket, MAX_BUCKETS));
                     const zeroed = (col: string) => {
                         const i = Number(col.replace(/^c_[mvx]/, ''));
                         const m = this.measures[i];
@@ -1580,7 +1588,7 @@ class Compiler {
                 const before = firstBucket
                     ? ` UNION ALL SELECT ${['c_b', 'NULL', ...g, ...aggCols].join(', ')} FROM a${j} WHERE c_b < ${this.b.bind(firstBucket)}`
                     : '';
-                blocks.push(`f${j} AS (${inWindow}${before})`);
+                add('fill', `f${j} AS (${inWindow}${before})`);
                 filled = `f${j}`;
             }
             // m: measures over the grouped rows, running values over the source range.
@@ -1606,7 +1614,8 @@ class Compiler {
                 return `${this.d.total('sum', this.measureInt(m.running.of))}(${value}) OVER (${partition.length ? `PARTITION BY ${partition.join(', ')} ` : ''}ORDER BY ${orderBy.map(this.d.orderTerm).join(', ')} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`;
             };
             const unverifiedCol: Record<string, string> = verified ? { c_unv: 'c_unv' } : {};
-            blocks.push(
+            add(
+                'measure',
                 `m${j} AS (SELECT ${row({
                     c_kind: '9',
                     c_w: String(j),
@@ -1702,10 +1711,12 @@ class Compiler {
               })
             : [];
         const union = selects.join('\nUNION ALL\n');
-        const sql = `WITH RECURSIVE ${[...this.head(where), ...blocks].join(',\n')}\nSELECT ${columns().join(', ')} FROM (SELECT *${sortMeasures.map((s) => `, ${s}`).join('')} FROM (${union})) ORDER BY ${order.map(this.d.orderTerm).join(', ')}`;
+        const parts = [...this.head(where).map((sql, i) => ({ step: HEAD_STEPS[i]!, sql })), ...blocks];
+        const result = `SELECT ${columns().join(', ')} FROM (SELECT *${sortMeasures.map((s) => `, ${s}`).join('')} FROM (${union})) ORDER BY ${order.map(this.d.orderTerm).join(', ')}`;
         const timeNames = this.timeFields();
         return {
-            sql,
+            sql: `WITH RECURSIVE ${parts.map(({ sql }) => sql).join(',\n')}\n${result}`,
+            steps: [...parts, { step: 'result', sql: result }],
             params: this.b.params,
             plan: {
                 mode: 'aggregate',

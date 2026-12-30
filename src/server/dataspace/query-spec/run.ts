@@ -40,6 +40,7 @@ import {
     type Plan,
 } from './compile.js';
 import { DUCKDB } from './duckdb.js';
+import { ranStatement } from './statement.js';
 
 /** What the runner reads, as the person asking. */
 export interface SpecRunSources {
@@ -471,6 +472,9 @@ export class SpecRunner {
             people,
             ...(engine === 'duckdb' ? { dialect: DUCKDB } : {}),
         });
+        if (compiled.steps) {
+            patient?.onStatement?.(ranStatement(engine, compiled.steps, compiled.params));
+        }
         const version = this.sources.datasetVersion(userId, source.dataset);
         // The plan too: names, labels and windows shape the answer, and the statement doesn't hold them.
         const scheduled = reader.kind === 'user' && reader.scheduled;

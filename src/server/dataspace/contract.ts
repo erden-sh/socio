@@ -43,7 +43,7 @@ import type {
     TableInfo,
 } from '@socio/shared/data-types';
 import type { FieldKind, FieldSetting } from '@socio/shared/dataset-query/kinds';
-import type { SpecResult, SpecRunBody } from '@socio/shared/dataset-query/result';
+import type { SpecResult, SpecRunBody, SqlStepName } from '@socio/shared/dataset-query/result';
 import type {
     ExactGroup,
     SpecProblem,
@@ -1012,6 +1012,13 @@ export const engineBusy = () =>
 export interface PatientRead {
     /** Told that it waits, so the run asks for its other reads meanwhile. */
     onWait?(): void;
+    /** Given a figure's statement as it is about to run, or as the answer it reuses was read by. */
+    onStatement?(statement: RanStatement): void;
+}
+/** A statement as a person reads it, its values filled in: the parts joined by line breaks are all of it. */
+export interface RanStatement {
+    engine: SpecResult['engine'];
+    steps: Array<{ step: SqlStepName; sql: string }>;
 }
 
 /**

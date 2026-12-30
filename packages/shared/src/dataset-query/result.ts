@@ -202,3 +202,16 @@ export const specRunBody = z
     })
     .strict();
 export type SpecRunBody = z.infer<typeof specRunBody>;
+
+/** What a named part of a figure's statement does, in the order they come. */
+export type SqlStepName =
+    | 'read'
+    | 'convert'
+    | 'keep'
+    | 'group'
+    | 'split'
+    | 'add_up'
+    | 'calendar'
+    | 'fill'
+    | 'measure'
+    | 'result';

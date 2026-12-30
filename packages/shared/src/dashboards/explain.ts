@@ -7,7 +7,7 @@
  */
 import { z } from 'zod';
 
-import type { EmptyReason, MissingAmounts, SpecCell, SpecResult } from '../dataset-query/result.js';
+import type { EmptyReason, MissingAmounts, SpecCell, SpecResult, SqlStepName } from '../dataset-query/result.js';
 import type { BaseMeasure, FilterNode, MeasureExpr } from '../dataset-query/spec.js';
 import type { FieldDisplay } from '../dataset-views/contract.js';
 import type { MetricRange } from '../metrics/api.js';
@@ -156,3 +156,21 @@ export const EXPLAIN_LIMITS = {
     /** Exclusions counted: each is a query of its own. */
     leftOut: 5,
 } as const;
+
+/** Whose query: a ratio's divisor is 1, as for its rows. */
+export const dashboardExplainQueryBody = dashboardExplainRowsBody;
+export type DashboardExplainQueryBody = DashboardExplainRowsBody;
+
+/** The statement that worked out one read of a figure, its values filled in. */
+export interface ExplainedQuery {
+    status: 'ok';
+    engine: SpecResult['engine'];
+    /** Its parts in order. Joined by line breaks they are all of it, and run as it did. */
+    steps: Array<{ step: SqlStepName; sql: string }>;
+}
+
+export interface DashboardExplainQueryResponse {
+    schema: typeof DASHBOARDS_SCHEMA;
+    version: number;
+    answer: ExplainedQuery | Exclude<BlockAnswer, { status: 'ok' }>;
+}

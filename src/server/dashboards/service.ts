@@ -64,6 +64,8 @@ import {
 } from '@socio/shared/dashboards/definition';
 import type {
     DashboardExplainBody,
+    DashboardExplainQueryBody,
+    DashboardExplainQueryResponse,
     DashboardExplainResponse,
     DashboardExplainRowsBody,
     DashboardExplainRowsResponse,
@@ -123,7 +125,7 @@ import {
     type StoredDashboardOutline,
     type StoredDashboardSummary,
 } from './domain/repositories.js';
-import { explainedMetric, explainedRows, explainFigure, readsBehind } from './explain.js';
+import { explainedMetric, explainedQuery, explainedRows, explainFigure, readsBehind } from './explain.js';
 import { readMetrics, type MetricRun, type MetricRuns, type NotRun } from './metric-reads.js';
 import {
     authored,
@@ -1643,6 +1645,41 @@ export class Dashboards {
         }
         const part = parts ? (body.read ? parts.denominator : parts.numerator) : asked.metric.metric;
         return answered(explainedRows(this.ports.views, readerOf(who), part, answer.result));
+    }
+
+    /**
+     * `POST /dashboards/:id/explain/query`: the statement that figure, or one
+     * of the two a ratio divides, is worked out by, to whoever may read all of it.
+     */
+    async explainQuery(
+        who: string | DataReader,
+        id: string,
+        body: DashboardExplainQueryBody,
+        signal?: AbortSignal,
+    ): Promise<DashboardExplainQueryResponse> {
+        const how = { fresh: body.fresh ?? false, at: this.now(), signal };
+        return this.runs.within(how, async (within) => {
+            const asked = await this.explaining(who, id, body, within);
+            const answered = (answer: DashboardExplainQueryResponse['answer']): DashboardExplainQueryResponse => ({
+                schema: DASHBOARDS_SCHEMA,
+                version: asked.version,
+                answer,
+            });
+            if ('notRun' in asked) {
+                return answered(asked.notRun);
+            }
+            const at = (body.read ?? 0) as 0 | 1;
+            const { metric } = asked.metric;
+            const { parts } = metric;
+            if (at && !parts) {
+                throw this.noMetric(body);
+            }
+            const part = parts ? (at ? parts.denominator : parts.numerator) : metric;
+            const explaining = { ...asked, metric: body.metric };
+            return answered(
+                await asked.settled(await explainedQuery(this.runs, explaining, part, at, readerOf(who), within)),
+            );
+        });
     }
 
     /**
