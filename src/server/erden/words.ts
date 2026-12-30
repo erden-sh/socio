@@ -93,7 +93,7 @@ const cut = (text: string, most: number) =>
  * as it is spoken where they are or anywhere else. Then in English, in none,
  * and the first there is.
  */
-function chosen<T extends ErdenText>(texts: readonly T[], languages: readonly string[]): T | undefined {
+export function chosen<T extends ErdenText>(texts: readonly T[], languages: readonly string[]): T | undefined {
     for (const wanted of [...languages.map((tag) => tag.toLowerCase()), 'en']) {
         const language = wanted.split('-')[0]!;
         for (const fits of [

@@ -10,7 +10,14 @@
  */
 import { DataFactory, Lexer, Parser, type Literal, type NamedNode, type Quad, type TokenCallback } from 'n3';
 
-import { ERDEN_SHAPES_SUFFIX, erdenFilesInOrder, type WriteErdenWordBody } from '@socio/shared/erden/api';
+import {
+    ERDEN_SHAPES_SUFFIX,
+    erdenFilesInOrder,
+    type ErdenText,
+    type WriteErdenWordBody,
+} from '@socio/shared/erden/api';
+
+import { chosen } from './words.js';
 
 const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
 const SAYS = { label: `${RDFS}label`, meaning: `${RDFS}comment` } as const;
@@ -141,6 +148,22 @@ function between(marks: string, text: string, eol: string) {
     return marks + (eol === '\n' ? kept : kept.replaceAll('\n', '\\n')) + marks;
 }
 
+/** A text of a word, and the statement that says it. */
+interface Said extends ErdenText {
+    file: string;
+    statement: Statement;
+}
+/** Every text a word has of one sort, in the order `words.ts` reads them. */
+const textsOf = (readings: ReadonlyMap<string, Read>, iri: string, says: string): Said[] =>
+    [...readings].flatMap(([file, { statements }]) =>
+        statements.flatMap((statement) => {
+            const { subject, predicate, object } = statement.quad;
+            return subject.id === iri && predicate.value === says && object.termType === 'Literal'
+                ? [{ text: object.value, lang: object.language, file, statement }]
+                : [];
+        }),
+    );
+
 /** One text of one word changed: the new file, or why not. */
 function writeText(
     files: Readonly<Record<string, string>>,
@@ -148,15 +171,15 @@ function writeText(
     iri: string,
     says: string,
     { was, now }: { was: { text: string; lang?: string | undefined } | null; now: string },
+    languages: readonly string[],
     language: string,
 ): { file: string; text: string } | Exclude<WordsWritten, { files: unknown }> {
-    const about = [...readings].map(([file, reading]) => ({
-        file,
-        reading,
-        all: reading.statements.filter(({ quad }) => quad.subject.id === iri),
-    }));
-    const literal = ({ quad }: Statement) =>
-        quad.predicate.value === says && quad.object.termType === 'Literal' ? quad.object : undefined;
+    const texts = textsOf(readings, iri, says);
+    // The one the reader sees, as it is now. Another file may still say what it said.
+    const shown = chosen(texts, languages);
+    if (shown?.text !== was?.text || (shown?.lang ?? '') !== (was?.lang ?? '')) {
+        return { refused: 'changed' };
+    }
     const write = (file: string, before: Read, text: string, wanted: Quad, removed: boolean, line?: number) => {
         let sure = false;
         try {
@@ -167,23 +190,13 @@ function writeText(
         return sure ? { file, text } : ({ refused: 'unsure', file, ...(line ? { line } : {}) } as const);
     };
 
-    if (was) {
-        const lang = was.lang ?? '';
-        const is = (statement: Statement) => {
-            const object = literal(statement);
-            return object?.value === was.text && object.language === lang;
-        };
-        // The first file that says so is the one whose text is shown (`words.ts`).
-        const found = about.find(({ all }) => all.some(is));
-        if (!found) {
-            return { refused: 'changed' };
-        }
-        const { file, reading, all } = found;
-        const statement = all.find(is)!;
+    if (shown) {
+        const { file, statement, lang } = shown;
+        const reading = readings.get(file)!;
         const { quad, quoted } = statement;
         const line = quoted?.line ?? reading.pieces[statement.at]!.line;
         // Said twice in one language: whoever changes one has to see the other.
-        if (!quoted || all.filter((other) => literal(other)?.language === lang).length > 1) {
+        if (!quoted || texts.filter((other) => other.file === file && other.lang === lang).length > 1) {
             return { refused: 'unsure', file, line };
         }
         const text = files[file]!;
@@ -202,17 +215,21 @@ function writeText(
         );
     }
 
-    if (about.some(({ all }) => all.some(literal))) {
-        return { refused: 'changed' };
-    }
-    const home = about.find(({ all }) => all.length);
+    const home = [...readings]
+        .map(([file, reading]) => ({
+            file,
+            reading,
+            first: reading.statements.find(({ quad }) => quad.subject.id === iri),
+        }))
+        .find(({ first }) => first);
     if (!home) {
         return { refused: 'changed' };
     }
     // At the end of the statement that is first about the word.
-    const { file, reading, all } = home;
+    const { file, reading } = home;
+    const first = home.first!;
     const { pieces, prefixes } = reading;
-    const end = pieces.findIndex(({ type }, i) => i >= all[0]!.at && type === '.');
+    const end = pieces.findIndex(({ type }, i) => i >= first.at && type === '.');
     const last = pieces[end - 1]!;
     const text = files[file]!;
     const prefix = [...prefixes].find(([, address]) => address === RDFS)?.[0];
@@ -224,7 +241,7 @@ function writeText(
         reading,
         text.slice(0, last.end) + added + text.slice(last.end),
         DataFactory.quad(
-            all[0]!.quad.subject,
+            first.quad.subject,
             DataFactory.namedNode(says),
             DataFactory.literal(now, language || undefined),
         ),
@@ -237,8 +254,8 @@ const eolOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
 
 /**
  * The files with this word changed. `languages`: those of whoever changes it,
- * for a word that has no text yet; otherwise a new text is in the language of
- * the one that is there.
+ * which say what text they see (`words.ts`). A text the word didn't have is in
+ * the language of the other one they see, or in their own.
  */
 export function writeWord(
     files: Readonly<Record<string, string>>,
@@ -258,9 +275,9 @@ export function writeWord(
         if (!asked || asked.was?.text === asked.now) {
             continue;
         }
-        const other = change[part === 'label' ? 'meaning' : 'label']?.was ?? firstText(readings, iri);
-        const language = other ? (other.lang ?? '') : (languages[0]?.split('-')[0] ?? '');
-        const written = writeText(all, readings, iri, SAYS[part], asked, language);
+        const beside = chosen(textsOf(readings, iri, SAYS[part === 'label' ? 'meaning' : 'label']), languages);
+        const language = beside ? (beside.lang ?? '') : (languages[0]?.split('-')[0] ?? '');
+        const written = writeText(all, readings, iri, SAYS[part], asked, languages, language);
         if ('refused' in written) {
             return written;
         }
@@ -269,21 +286,4 @@ export function writeWord(
         readings.set(file, read(text));
     }
     return { files: changed };
-}
-
-/** A text the word has already. */
-function firstText(readings: ReadonlyMap<string, Read>, iri: string) {
-    for (const { statements } of readings.values()) {
-        for (const { quad } of statements) {
-            const { subject, predicate, object } = quad;
-            if (
-                subject.id === iri &&
-                object.termType === 'Literal' &&
-                (predicate.value === SAYS.label || predicate.value === SAYS.meaning)
-            ) {
-                return { text: object.value, ...(object.language ? { lang: object.language } : {}) };
-            }
-        }
-    }
-    return undefined;
 }
