@@ -187,6 +187,26 @@ type Reason = Exclude<EmptyReason, 'not_sampled'>;
 /** Why a figure is empty, but for a level's past one, which its own note says (`notSampledText`). */
 const reasonOf = (why: EmptyReason | undefined): Reason | undefined => (why === 'not_sampled' ? undefined : why);
 
+/** Whether an answer says why any figure of these `columns` is missing; not what they are compared with. */
+export const saysWhy = (
+    {
+        rows,
+        totalsEmpty,
+        totalsRecorded,
+        ungrouped,
+    }: Pick<SpecResult, 'rows'> & FigureReasons & Partial<Pick<SpecResult, 'totalsRecorded' | 'ungrouped'>>,
+    columns: readonly string[],
+): boolean =>
+    columns.some(
+        (column) =>
+            !!totalsEmpty?.[column] ||
+            rows.some(({ empty }) => !!empty?.[column]) ||
+            [totalsRecorded, ungrouped, ...rows.map(({ recorded }) => recorded)].some((notes) => {
+                const note = notes?.[column];
+                return !!note && 'notSampled' in note;
+            }),
+    );
+
 /** Why there is no figure; of one without rows in its dates, with the newest row of these `columns` until then. */
 function emptyText(
     why: Reason,

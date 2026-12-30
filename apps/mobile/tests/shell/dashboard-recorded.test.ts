@@ -321,7 +321,8 @@ it('says to a screen reader whose day it is, and which months a chart has no fig
     const months: SpecRow[] = [
         { values: { month: '2026-08-01', open: null } },
         { values: { month: '2026-09-01', open: null }, recorded: late },
-        { values: { month: '2026-10-01', open: 32 } },
+        { values: { month: '2026-10-01', open: null }, empty: { open: 'no_amounts' } },
+        { values: { month: '2026-11-01', open: 32 } },
     ];
     const window = { ...NOVEMBER, from: '2026-08-01' };
     const { view, renderer: chart } = draw('line', answer([MONTH, OPEN], months, { window }));
@@ -330,6 +331,7 @@ it('says to a screen reader whose day it is, and which months a chart has no fig
     expect([en(said), ...under.map(en)]).toEqual([
         'By month: Open by Month, 1 point. No figure for Aug 2026',
         'Not recorded in September 2026: reading it took too long.',
+        'No figure for Oct 2026: the rows have no amounts.',
     ]);
     // The reason of what a month is compared with is of the earlier month, so the month itself is named.
     const before: SpecRow = {

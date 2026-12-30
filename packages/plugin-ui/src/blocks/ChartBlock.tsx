@@ -17,6 +17,7 @@ import {
     recordedDay,
     recordedNotes,
     sampledOn,
+    saysWhy,
     usesDay,
 } from '@socio/shared/dashboards/recorded-notes';
 import type { RecordedFigures, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -104,9 +105,18 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
               ...(columnOf(result, props.x)?.role === 'group' ? { split: props.xLabel } : {}),
           })
         : { notes: [], reasons: [], oneDay: false };
+    /** Without a single point it says why instead of drawing an empty chart, where that is known of its own figures. */
+    const bare =
+        !!result &&
+        !!model &&
+        !hasPoints(model) &&
+        saysWhy(
+            result,
+            props.series.map(({ column }) => column),
+        );
     const state: BlockStatus | undefined =
         props.state ??
-        (model && (!model.labels.length || (reasons.length > 0 && !hasPoints(model)))
+        (model && (!model.labels.length || bare)
             ? { status: 'empty', ...(reasons.length ? { message: reasons.map(saidRecorded).join(' ') } : {}) }
             : undefined);
     const format = (value: number) => formatFigure(value, model?.column);

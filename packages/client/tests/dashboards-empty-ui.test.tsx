@@ -127,6 +127,12 @@ it('says on a chart and a table without any row why there is nothing', () => {
     expect(states()).toEqual(['No rows in these dates. The newest row is from Nov 3.']);
     expect(notes()).toEqual([]);
     expect(host.querySelector('svg.series-chart, .chart-legend')).toBeNull();
+    // Why what it is compared with is missing says nothing of its own figures: the chart stays.
+    const before = { ...month('11', null, null), recorded: { 'net:previous': { notSampled: {} } } };
+    const compared = { ...BLOCKS.line, comparison: { column: 'net:previous', label: 'Before' } };
+    show('line', answer([before]), { ...BLOCKS, line: compared });
+    expect(states()).toEqual([]);
+    expect(notes()).toHaveLength(1);
     // Of all it shows, the newest.
     show('table', answer([], { ...none, newest }));
     expect(states()).toEqual(['No rows in these dates. The newest row is from Nov 28.']);

@@ -71,6 +71,7 @@ import {
     type RecordedNotes,
     type RecordedText,
     sampledOn,
+    saysWhy,
     tileRecorded,
     usesDay,
     zoneName,
@@ -933,8 +934,9 @@ function chartSummary(block: ChartBlock, result: SpecResult, model: ChartModel):
     // The reason of a figure it is compared with names the earlier period, not this one.
     const reasoned = (i: number) =>
         block.series.some(({ column }) => {
-            const recorded = result.rows[i]?.recorded?.[column];
-            return recorded !== undefined && 'notSampled' in recorded;
+            const { recorded, empty } = result.rows[i] ?? {};
+            const note = recorded?.[column];
+            return !!empty?.[column] || (note !== undefined && 'notSampled' in note);
         });
     const unsaid = missing.filter((i) => !reasoned(i)).map((i) => model.titles[i]!);
     const values = {
@@ -1278,7 +1280,13 @@ function blockView(
             const chart = result && result.rows.length > 0 ? chartView(block, result, words) : null;
             const reasons = result ? chartNotes(block, result, chart?.model.titles ?? [], words).reasons : [];
             // Without a single point it says why instead of drawing an empty chart.
-            const bare = chart !== null && reasons.length > 0 && !hasPoints(chart.model);
+            const bare =
+                chart !== null &&
+                !hasPoints(chart.model) &&
+                saysWhy(
+                    result!,
+                    block.series.map(({ column }) => column),
+                );
             return {
                 ...base,
                 kind: 'chart',
