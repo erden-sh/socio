@@ -88,6 +88,55 @@
             "year": "years"
         }
     },
+    "range": {
+        "own": "Your own dates",
+        "apply": "Apply",
+        "backwards": "The first date is after the last.",
+        "still": "Loading. The figures are still for {{dates}}.",
+        "failed": "Couldn’t load {{wanted}}. The figures are for {{shown}}, from {{since}}.",
+        "failed-busy": "Couldn’t load {{wanted}}: too much was asked for at once. The figures are for {{shown}}, from {{since}}.",
+        "ytd": "Year to date",
+        "previous_year": "Last year",
+        "trailing_12_months": "Last 12 months",
+        "this_month": "This month",
+        "previous_month": "Last month",
+        "last-day_one": "Past day",
+        "last-day_other": "Last {{count, number}} days",
+        "last-week_one": "Past week",
+        "last-week_other": "Last {{count, number}} weeks",
+        "last-month_one": "Past month",
+        "last-month_other": "Last {{count, number}} months",
+        "last-quarter_one": "Past quarter",
+        "last-quarter_other": "Last {{count, number}} quarters",
+        "last-year_one": "Past year",
+        "last-year_other": "Last {{count, number}} years"
+    },
+    "dates": {
+        "check": "Covers {{dates}}",
+        "block": "Its own dates: {{dates}}",
+        "block-all": "All dates",
+        "block-own": "Its own dates",
+        "block-mixed": "Figures with their own dates",
+        "checked": "Checked",
+        "checked-for": "Checked for {{dates, list}}",
+        "all": "all dates",
+        "own": "dates of its own",
+        "ytd": "the year to date",
+        "previous_year": "last year",
+        "trailing_12_months": "the last 12 months",
+        "this_month": "this month",
+        "previous_month": "last month",
+        "last-day_one": "the past day",
+        "last-day_other": "the last {{count, number}} days",
+        "last-week_one": "the past week",
+        "last-week_other": "the last {{count, number}} weeks",
+        "last-month_one": "the past month",
+        "last-month_other": "the last {{count, number}} months",
+        "last-quarter_one": "the past quarter",
+        "last-quarter_other": "the last {{count, number}} quarters",
+        "last-year_one": "the past year",
+        "last-year_other": "the last {{count, number}} years"
+    },
     "versus": {
         "ytd": "year to date",
         "previous_year": "previous year",
@@ -268,6 +317,10 @@
         "count_other": "{{count, number}} other people in {{space}} will see it.",
         "without-data_one": "{{count, number}} of them can’t read all of its data.",
         "without-data_other": "{{count, number}} of them can’t read all of its data."
+    },
+    "reach": {
+        "no-access": "You can’t see all its data yourself, so we can’t say who else can.",
+        "shared-area": "Some of its data is in a socio’s shared area, so we can’t say who else can read it."
     },
     "explain": {
         "how": "How it’s worked out",

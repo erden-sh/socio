@@ -49,6 +49,8 @@ export interface ExplainPanelProps {
     onChanged: (block: string) => void;
     /** Someone saved the dashboard since. */
     onNewer: () => void;
+    /** The server refused it: the page checks that the dashboard may still be read. */
+    onRefused: (error: unknown) => void;
     onClose: () => void;
 }
 
@@ -190,8 +192,10 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 }
                 setAnswer({ failure });
                 if (isRowGone(failure)) {
-                    // The page still shows it.
+                    // The page still shows it. Nothing else is gone.
                     onChanged(block);
+                } else {
+                    page.current.onRefused(failure);
                 }
             },
         );

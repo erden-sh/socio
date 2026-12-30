@@ -3,10 +3,12 @@ import {
     type BlockAnswer,
     type DashboardAudience,
     type DashboardListResponse,
+    type DashboardReachUnknown,
     type DashboardResponse,
     type DashboardRunBody,
     type DashboardState,
     type DashboardSummary,
+    reachOf,
 } from '@socio/shared/dashboards/api';
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardParam, type ReadDefinition } from '@socio/shared/dashboards/definition';
@@ -120,8 +122,8 @@ export type DashboardAsk =
           readonly dashboard: DashboardSummary;
           /** How many others see it now, or will once a draft is published; null when that couldn't be counted. */
           readonly others: number | null;
-          /** How many of those can't read all its data. */
-          readonly withoutData: number;
+          /** How many of those can't read all its data, or why that can't be said. */
+          readonly withoutData: number | DashboardReachUnknown;
       }
     /** Someone changed it, or the person's rights: the screen shows it as it is now. */
     | { readonly status: 'changed' }
@@ -149,7 +151,10 @@ export function mayAct(dashboard: DashboardSummary, action: DashboardAction): bo
  * An audience but the person asking: `people` counts them, `withoutData` only the others who can't
  * read all its data.
  */
-const othersOf = ({ people, withoutData }: DashboardAudience) => ({ others: Math.max(0, people - 1), withoutData });
+const othersOf = (audience: DashboardAudience) => ({
+    others: Math.max(0, audience.people - 1),
+    withoutData: reachOf(audience),
+});
 
 /** Whether a dashboard is as the action leaves it. */
 const isDone = (dashboard: DashboardSummary, action: DashboardAction, to: string | undefined) =>
@@ -184,7 +189,9 @@ export interface DashboardReader {
     /** Reads the dashboard again, and who sees it, before asking the person to confirm an action. */
     ask(action: DashboardAction): Promise<DashboardAsk>;
     /** How many others would see it in a Space, and how many of those can't read all its data; null when not counted. */
-    gain(spaceId: string): Promise<{ readonly others: number; readonly withoutData: number } | null>;
+    gain(
+        spaceId: string,
+    ): Promise<{ readonly others: number; readonly withoutData: number | DashboardReachUnknown } | null>;
     /** Does it, to the version the person was asked about; a share, to the Space `to`. */
     act(action: DashboardAction, baseVersion: number, to?: string): Promise<DashboardActOutcome>;
     /** Stops: saves what waits to be saved, and takes no more answers. */
@@ -562,7 +569,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             return { status: 'ready', dashboard, others: 0, withoutData: 0 };
         }
         let others: number | null;
-        let withoutData = 0;
+        let withoutData: number | DashboardReachUnknown = 0;
         try {
             const since = copies.ask();
             const counted = othersOf(await source.audience(id, publishing ? 'published' : undefined));

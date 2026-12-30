@@ -813,18 +813,17 @@ function tooltipRows(
 ) {
     const rows: TooltipRow[] = [];
     const order = model.series.map((s, si) => ({ s, si }));
+    const shown = ({ values, days }: ChartModel['series'][number]) => {
+        const value = values[index];
+        const day = days?.[index];
+        return value == null ? '—' : `${format(value)}${day ? ` (${day})` : ''}`;
+    };
     for (const { s, si } of stacked ? order.reverse() : order) {
-        const value = s.values[index];
-        rows.push({ key: `s${si}`, label: s.label, value: value == null ? '—' : format(value), slot: si });
+        rows.push({ key: `s${si}`, label: s.label, value: shown(s), slot: si });
     }
     const previous = model.comparison?.values[index] ?? null;
     if (model.comparison) {
-        rows.push({
-            key: 'c',
-            label: model.comparison.label,
-            value: previous === null ? '—' : format(previous),
-            slot: 'comparison',
-        });
+        rows.push({ key: 'c', label: model.comparison.label, value: shown(model.comparison), slot: 'comparison' });
     }
     const present = model.series.map((s) => s.values[index]).filter((v): v is number => v !== null && v !== undefined);
     const total = present.length ? present.reduce((sum, v) => sum + v, 0) : null;

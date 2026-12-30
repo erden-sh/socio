@@ -13,6 +13,8 @@
 }
 .dashboard-block {
     display: grid;
+    /* In a taller row the block takes the height, not the note under it. */
+    grid-template-rows: 1fr;
     min-width: 0;
 }
 .dashboard-block > * {

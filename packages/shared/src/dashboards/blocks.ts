@@ -8,6 +8,8 @@ import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../da
 import { isChecked } from '../dataset-views/format.js';
 import { dateTimeFormat, numberFormat } from '../locale.js';
 
+import { recordedDay, sampledOn, usesDay } from './recorded-notes.js';
+
 /** A figure as a number: numbers only; anything else is no figure. */
 export const figure = (value: SpecCell | undefined): number | null =>
     typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -267,6 +269,8 @@ export function bucketLabel(value: SpecCell, bucket: Bucket | undefined, size: '
 export interface ValueWords {
     /** A row without a value ("No value"). */
     none: string;
+    /** The values that aren't among a field's choices, together (`SpecRow.other`): "Other values". */
+    other?: string;
     /** A row of a yes or no field ("Checked", "Not checked"), and a cell of one ("Yes", "No"). */
     checked: string;
     unchecked: string;
@@ -312,13 +316,13 @@ export function rowLabel(
     row: Pick<SpecRow, 'values' | 'other'>,
     label: { column: string; bucket?: Bucket },
     size: 'short' | 'full',
-    words: Pick<ValueWords, 'none' | 'checked' | 'unchecked'>,
+    words: Pick<ValueWords, 'none' | 'other' | 'checked' | 'unchecked'>,
 ): string {
     const value = row.values[label.column] ?? null;
     const column = columnOf(result, label.column);
     // The values that aren't choices, together, are no row without a value.
     if (value === null) {
-        return row.other ? '' : words.none;
+        return row.other ? (words.other ?? '') : words.none;
     }
     if (column?.kind === 'checkbox') {
         return isChecked(value) ? words.checked : words.unchecked;
@@ -348,6 +352,10 @@ export interface ChartInput {
 export interface ChartSeries {
     label: string;
     values: (number | null)[];
+    /** The day each figure is from, short, where it isn't its period's last ("Nov 28"); absent when none is. */
+    days?: (string | undefined)[];
+    /** Which of them only use a figure of that day: a ratio's. */
+    uses?: boolean[];
 }
 
 /** What a bar or line chart draws, from one result. */
@@ -388,20 +396,31 @@ export const rowPartial = (row: SpecRow) => {
 };
 
 /** The series, labels and markers a chart draws from `result`. */
-export function chartModel(result: Pick<SpecResult, 'columns' | 'rows' | 'users'>, input: ChartInput): ChartModel {
+export function chartModel(
+    result: Pick<SpecResult, 'columns' | 'rows' | 'users'> & { today?: string },
+    input: ChartInput,
+): ChartModel {
     const rows = result.rows;
     const x = { column: input.x, bucket: input.bucket };
     const labels = (size: 'short' | 'full') =>
         rows.map((row) => rowLabel(result, row, x, size, input.words ?? NO_WORDS));
     const column = columnOf(result, input.series[0]?.column ?? '');
-    const values = (name: string) => rows.map((row) => figure(row.values[name]));
+    const seriesOf = ({ column: name, label }: SeriesInput): ChartSeries => {
+        const days = rows.map(({ recorded }) => {
+            const day = sampledOn(recorded, name);
+            return day && recordedDay(day, result.today ?? day, 'short');
+        });
+        return {
+            label,
+            values: rows.map((row) => figure(row.values[name])),
+            ...(days.some(Boolean) ? { days, uses: rows.map(({ recorded }) => usesDay(recorded, name)) } : {}),
+        };
+    };
     return {
         labels: labels('short'),
         titles: labels('full'),
-        series: input.series.map((series) => ({ label: series.label, values: values(series.column) })),
-        ...(input.comparison
-            ? { comparison: { label: input.comparison.label, values: values(input.comparison.column) } }
-            : {}),
+        series: input.series.map(seriesOf),
+        ...(input.comparison ? { comparison: seriesOf(input.comparison) } : {}),
         // A bar is its own window's: one whose comparison alone is cut is whole.
         partial: rows.map((row) => isShort(rowCut(row, column?.window)) || runsNow(row, column?.window)),
         unverified: rows.map((row) => row.unverified === true),

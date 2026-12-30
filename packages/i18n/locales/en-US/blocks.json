@@ -46,7 +46,10 @@
         "on-part": "{{name}} ({{day}})",
         "uses": "Uses a figure recorded on {{day}}.",
         "uses-list": "Uses figures recorded before the period’s last day: {{parts, list}}.",
+        "named": "{{first}}, {{second}}",
+        "uses-day": "uses {{day}}",
         "small-date": "A small date is the day a figure was recorded, when that isn’t its period’s last day.",
+        "small-date-uses": "“Uses” and a date: worked out with a figure recorded on that day, not on its period’s last day.",
         "against": "Compared with the figure recorded on {{day}}.",
         "against-uses": "Compared with one that uses a figure recorded on {{day}}.",
         "against-none": "Nothing to compare with. {{reason}}",
@@ -54,6 +57,7 @@
         "that-day": "Not recorded that day.",
         "end": "Not recorded at the end of {{period}}.",
         "end-period": "Not recorded at the end of this period.",
+        "end-earlier": "Not recorded at the end of the earlier period.",
         "end-in": "Not recorded at the end of {{periods, list}}.",
         "end-for": "Not recorded for {{others, list}}.",
         "end-for-in": "Not recorded for {{others, list}} at the end of {{periods, list}}.",
@@ -80,6 +84,7 @@
         "more_one": "{{count, number}} more",
         "more_other": "{{count, number}} more",
         "zone": "Days are in the workspace’s time zone, {{zone}}.",
+        "this-field": "this field",
         "other-values": "Other values"
     },
     "chart": {
@@ -156,7 +161,8 @@
         "status_fail_one": "{{count, number}} check failing",
         "status_fail_other": "{{count, number}} checks failing",
         "status_unknown_one": "{{count, number}} check can’t run",
-        "status_unknown_other": "{{count, number}} checks can’t run"
+        "status_unknown_other": "{{count, number}} checks can’t run",
+        "own-dates": "All checks pass for their own dates"
     },
     "callout": {
         "tone": "Note:",
