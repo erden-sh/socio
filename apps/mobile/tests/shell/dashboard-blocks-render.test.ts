@@ -952,6 +952,33 @@ describe('figures at the reader’s text size', () => {
     const marks = (renderer: ReactTestRenderer) =>
         renderer.root.findAll((node) => (node.type as unknown) === 'AppSymbol' && node.props.name === 'calculator');
 
+    it('opens every row but several values together, which stand last in line with the others', () => {
+        const { renderer, rows, id } = explained(true);
+        const pressable = (i: number) =>
+            hosts(renderer, id(i)).filter((node) => (node.type as unknown) === 'Pressable')[0];
+        expect(rows.map((_, i) => pressable(i) !== undefined)).toEqual(rows.map((_, i) => i < rows.length - 1));
+        const label = (i: number) => hosts(renderer, `${id(i)}-label`)[0]!.props.tone;
+        expect([label(0), label(rows.length - 1)]).toEqual([undefined, 'muted']);
+    });
+
+    it.each(['by_region', 'by_month'])('says how many of its groups %s shows, where the others aren’t one', (name) => {
+        const block = (salesRun.blocks[name] as Ok).result;
+        const line = (rows: typeof block.rows) => {
+            const data = { ...block, rows, limited: { groups: 20, of: 137 } };
+            const blocks = { ...run.blocks, [name]: { status: 'ok' as const, result: data } };
+            const input = { definition, run: { ...run, blocks }, failed: null, open: {}, details: {}, now: Date.now() };
+            const renderer = render(dashboardBlocks(input).find((one) => one.name === name)!);
+            const kind = name === 'by_region' ? 'table' : 'chart';
+            return hosts(renderer, `dashboard-${kind}-${name}-limited`).map((node) => node.props.children);
+        };
+        expect(line(block.rows)).toEqual([
+            JSON.stringify(
+                webBlocks(name === 'by_region' ? 'state.limited-total' : 'state.limited', { shown: 20, of: 137 }),
+            ),
+        ]);
+        expect(line(block.rows.map((row, i) => (i ? row : { ...row, other: true as const })))).toEqual([]);
+    });
+
     it('links an opened row to how it is worked out, within the card, whatever is in it yet', () => {
         const asked = vi.spyOn(actions, 'explain');
         const { renderer, rows, id } = explained(true);
@@ -1021,7 +1048,15 @@ describe('figures at the reader’s text size', () => {
             ...more,
         });
         const draw = (rows: object[], more = {}, explains: string[] = []) => {
-            const table = { label: 'Customer', columns: COLUMNS, rows, total: null, excluded: null, truncated: null };
+            const table = {
+                label: 'Customer',
+                columns: COLUMNS,
+                rows,
+                total: null,
+                excluded: null,
+                limited: null,
+                truncated: null,
+            };
             const base = { name: 't', title: 'T', description: null, kept: null, dates: null, zone: null };
             const renderer = render({
                 ...{ ...base, kind: 'table', state: null, unverified: false, explains },

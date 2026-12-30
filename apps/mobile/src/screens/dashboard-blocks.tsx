@@ -14,7 +14,7 @@ import type { CheckStatus } from '@socio/shared/dashboards/blocks';
 
 import { useSay } from '../i18n/use-t';
 import { dashboards, type Line as Said, webBlocks, type Words } from '../i18n/words';
-import { CHART_COLORS, STATUS_COLORS } from '../shell/dashboard-chart';
+import { CHART_COLORS, REST_COLORS, STATUS_COLORS } from '../shell/dashboard-chart';
 import {
     type BlockState,
     type BlockView,
@@ -407,6 +407,8 @@ function RowLabel(props: {
     /** Its period isn't whole: an asterisk, which a screen reader says as a word (`rowSpoken`). */
     partial: boolean;
     unverified: boolean;
+    /** Several values together: its name recedes. */
+    other?: boolean;
     whole: boolean;
     /** How far down it starts, for its first line to stand beside a figure's larger one. */
     drop?: number;
@@ -416,6 +418,7 @@ function RowLabel(props: {
         <View className="min-w-0 flex-1 items-start" {...(props.drop ? { style: { paddingTop: props.drop } } : {})}>
             <Text
                 variant={props.variant}
+                {...(props.other ? { tone: 'muted' as const } : {})}
                 {...(props.whole ? {} : { numberOfLines: TABLE_NAME_LINES, ellipsizeMode: 'tail' })}
                 // A line takes the words that fit it, as `nameLines` counts them.
                 textBreakStrategy="simple"
@@ -443,7 +446,7 @@ const rowSpoken = (row: TableRowView, say: (words: CellView['text']) => string) 
 };
 
 /** A figure: its column's width, on one line and never cut, so every value reads whole; words may wrap. */
-function Cell({ cell, width }: { cell: CellView; width: number }) {
+function Cell({ cell, width, other = false }: { cell: CellView; width: number; other?: boolean }) {
     const say = useSay();
     const color = useChangeColor(cell.tone ?? 'flat');
     const scheme = useScheme();
@@ -467,7 +470,10 @@ function Cell({ cell, width }: { cell: CellView; width: number }) {
                 <View className="h-1 w-full overflow-hidden rounded-full bg-muted">
                     <View
                         className="h-1 rounded-full"
-                        style={{ width: `${Math.round(cell.share * 100)}%`, backgroundColor: CHART_COLORS[scheme][0] }}
+                        style={{
+                            width: `${Math.round(cell.share * 100)}%`,
+                            backgroundColor: other ? REST_COLORS[scheme] : CHART_COLORS[scheme][0],
+                        }}
                     />
                 </View>
             )}
@@ -807,7 +813,8 @@ function Table(props: {
     const icon = table.opens ? markSize(fontScale) : mark;
     const iconTop = { marginTop: (lineOf('subheadline') - icon) / 2 };
     const nameRoom = layout.label - (icon > 0 ? icon + 4 : 0);
-    const cells = (of: readonly CellView[]) => of.map((cell, i) => <Cell key={i} cell={cell} width={layout.figure} />);
+    const cells = (of: readonly CellView[], other = false) =>
+        of.map((cell, i) => <Cell key={i} cell={cell} width={layout.figure} other={other} />);
     const grid = (
         <View className="gap-1" style={{ width }}>
             <Line
@@ -841,7 +848,8 @@ function Table(props: {
             {table.rows.map((one) => {
                 const { asks } = one;
                 const spoken = rowSpoken(one, say);
-                const isButton = table.opens || (explain !== null && asks !== null);
+                const opens = table.opens && !one.other;
+                const isButton = opens || (explain !== null && asks !== null);
                 const lines =
                     stacked || available === 0 ? 1 : nameLines(labelText(one), sizeOf('subheadline'), nameRoom);
                 const tall = lines > 1;
@@ -860,14 +868,14 @@ function Table(props: {
                             <>
                                 {icon === 0 ? null : (
                                     <View style={tall ? iconTop : undefined}>
-                                        {table.opens ? (
+                                        {opens ? (
                                             <AppSymbol
                                                 name={one.open ? 'chevron-down' : 'chevron-right'}
                                                 size={icon}
                                                 color="muted-foreground"
                                             />
-                                        ) : asks === null ? (
-                                            // Several values together have none; their name stands under the others.
+                                        ) : table.opens || asks === null ? (
+                                            // Several values together open to nothing; their name stands under the others.
                                             <View style={{ width: icon }} />
                                         ) : (
                                             <AppSymbol name="calculator" size={icon} color="muted-foreground" />
@@ -879,17 +887,18 @@ function Table(props: {
                                     partial={one.partial}
                                     variant="subheadline"
                                     unverified={one.unverified}
+                                    {...(one.other ? { other: true } : {})}
                                     whole={(!cut && available > 0) || stacked || (tapsName && whole.has(one.key))}
                                     testID={`dashboard-row-${name}-${one.key}`}
                                 />
                             </>
                         }
-                        figures={cells(one.cells)}
+                        figures={cells(one.cells, one.other)}
                     />
                 );
                 return (
                     <View key={one.key} className="border-b border-border">
-                        {table.opens ? (
+                        {opens ? (
                             <Pressable
                                 testID={`dashboard-row-${name}-${one.key}`}
                                 accessibilityRole="button"
@@ -1024,6 +1033,11 @@ function Table(props: {
                 </View>
             ) : (
                 grid
+            )}
+            {table.limited === null ? null : (
+                <Text variant="caption1" tone="muted" testID={`dashboard-table-${name}-limited`}>
+                    {say(table.limited)}
+                </Text>
             )}
             {table.truncated === null ? null : (
                 <Text variant="caption1" tone="muted">
