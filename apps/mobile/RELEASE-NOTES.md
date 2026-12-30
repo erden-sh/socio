@@ -19,6 +19,10 @@ Dashboards with a date range (on a draft dashboard without one, ask a socio: "Gi
 - Turn on airplane mode and choose another range: the button goes back to the range before it, and Try again is there. Turn airplane mode off and tap it.
 - Open a dashboard without a date range: it looks as before.
 
+Dashboard settings with two dates
+
+- They are named From and To and read like "Nov 30, 2026", and there is no ✕ beside them any more (it did nothing). Pick a From after To: a line says why it isn't used, until you put it right.
+
 ## 0.2.23 (build pending)
 
 Publish, return to draft, unshare and share a dashboard from the phone, and sheets that open tall enough for what they hold.
