@@ -654,7 +654,7 @@ it('shows the first groups of a level’s past in each step, chosen at its end, 
     await nights(f);
     const steps = async (query: Json) => {
         const result = await f.result(await f.make({ ...open, bucket: 'month', ...LARGEST_AND_REST, ...query }));
-        const rows = result.rows.map((row) => [row.values.date, regionOf(row), row.values.open_orders]);
+        const rows = result.rows.map((row) => [row.values.time, regionOf(row), row.values.open_orders]);
         return { rows, totals: result.totals, limited: result.limited };
     };
     // At the end of November "s" is the largest, though it wasn't a month before.
@@ -692,7 +692,7 @@ it('says why the others have no figure where a step wasn’t recorded, as of any
     ]);
     const window = { between: ['2026-10-01', '2026-11-30'] };
     const { rows } = await f.result(await f.make({ ...open, bucket: 'month', window, ...LARGEST_AND_REST }));
-    expect(rows.map((row) => [row.values.date, regionOf(row), row.values.open_orders, row.empty])).toEqual([
+    expect(rows.map((row) => [row.values.time, regionOf(row), row.values.open_orders, row.empty])).toEqual([
         ['2026-10-01', 's', null, { open_orders: 'not_sampled' }],
         ['2026-11-01', 's', 400, undefined],
         ['2026-10-01', 'others', null, { open_orders: 'not_sampled' }],
