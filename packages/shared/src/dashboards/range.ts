@@ -75,7 +75,13 @@ const unnamed = (...parts: unknown[]): Scope => ({ dates: 'own', key: `own ${JSO
 const valueOf = (def: ReadDefinition, name: string, params: ParamValues): ParamValue | undefined =>
     Object.hasOwn(params, name) ? params[name] : def.parameters?.find((param) => param.name === name)?.default;
 
-/** `node` with its parameters' values in their places, and its keys in one order: the same text for the same filter. */
+/**
+ * `node` with its parameters' values in their places, and its keys in one
+ * order: the same text for the same filter. Only the dashboard's range stays
+ * a parameter: a window that follows it isn't one of the same dates. Every
+ * query goes through this once, whole (`queryOf`, `sideScope`), before
+ * anything in it is read.
+ */
 function filled(def: ReadDefinition, node: unknown, params: ParamValues): unknown {
     if (Array.isArray(node)) {
         return node.map((item) => filled(def, item, params));
@@ -85,7 +91,7 @@ function filled(def: ReadDefinition, node: unknown, params: ParamValues): unknow
     }
     if (typeof node.$param === 'string') {
         // One without a value could hold dates: it stays, and counts as naming some.
-        const value = valueOf(def, node.$param, params);
+        const value = node.$param === RANGE_PARAM ? undefined : valueOf(def, node.$param, params);
         return value === undefined ? node : filled(def, value, params);
     }
     if (typeof node.$switch === 'string' && isObject(node.cases)) {
@@ -95,20 +101,15 @@ function filled(def: ReadDefinition, node: unknown, params: ParamValues): unknow
     return Object.fromEntries(entries.map(([key, value]) => [key, filled(def, value, params)]));
 }
 
-/** A window as written in a query. */
-function windowDates(def: ReadDefinition, window: unknown, params: ParamValues): Dates {
+/** The dates of a query's window. */
+function windowDates(window: unknown): Dates {
     if (window === undefined) {
         return 'all';
     }
-    if (isObject(window) && window.$param === RANGE_PARAM) {
-        return 'range';
+    if (isObject(window) && '$param' in window) {
+        return window.$param === RANGE_PARAM ? 'range' : 'own';
     }
-    const value = filled(def, window, params);
-    return Array.isArray(value)
-        ? { between: value as [string, string] }
-        : isObject(value) && '$param' in value
-          ? 'own'
-          : (value as QueryWindow);
+    return Array.isArray(window) ? { between: window as [string, string] } : (window as QueryWindow);
 }
 
 /** A filter value that names dates: relative to today, a calendar period, or a day; or a parameter without a value. */
@@ -152,9 +153,9 @@ const ofMetrics = (query: Query) =>
  * signed up, says which rows count, not which dates. Which date a metric
  * goes by isn't known here, so any may be it.
  */
-function scopeOf(def: ReadDefinition, query: Query, window: unknown, wheres: readonly unknown[], params: ParamValues) {
-    const dates = windowDates(def, window, params);
-    const time = filled(def, isObject(query.time) ? query.time.field : undefined, params);
+function scopeOf(query: Query, window: unknown, wheres: readonly unknown[]): Scope {
+    const dates = windowDates(window);
+    const time = isObject(query.time) ? query.time.field : undefined;
     const fields =
         window === undefined || ofMetrics(query)
             ? undefined
@@ -162,7 +163,7 @@ function scopeOf(def: ReadDefinition, query: Query, window: unknown, wheres: rea
               ? time.coalesce
               : list(time);
     const limits = [query.filter, ...wheres].flatMap((node) => {
-        const limit = dateLimit(filled(def, node, params), fields);
+        const limit = dateLimit(node, fields);
         return limit === undefined ? [] : [limit];
     });
     return limits.length || dates === 'own'
@@ -194,38 +195,38 @@ function wheresOf(query: Query, measure?: string): unknown[] {
 }
 
 /** A block's dates: its window's, else its one comparison window's. Several comparisons have no short name. */
-function blockScope(def: ReadDefinition, query: Query, params: ParamValues, measure?: string): Scope {
+function blockScope(query: Query, measure?: string): Scope {
     const windows = list(query.windows);
     return query.window === undefined && windows.length > 1
-        ? unnamed(filled(def, [windows, query.filter], params))
-        : scopeOf(def, query, query.window ?? windows[0], wheresOf(query, measure), params);
+        ? unnamed(windows, query.filter)
+        : scopeOf(query, query.window ?? windows[0], wheresOf(query, measure));
 }
 
 /** The dates of one column of a block's result: a comparison's (`net:previous_year`) are its own window's. */
-function columnScope(def: ReadDefinition, query: Query, column: string, params: ParamValues): Scope {
+function columnScope(query: Query, column: string): Scope {
     const colon = column.indexOf(':');
     const measure = colon < 0 ? column : column.slice(0, colon);
     const label = colon < 0 ? undefined : column.slice(colon + 1);
     if (label !== undefined) {
         const window = list(query.windows).find((one) => {
-            const dates = windowDates(def, one, params);
+            const dates = windowDates(one);
             return dates !== 'own' && dates !== 'all' && dates !== 'range' && windowLabel(dates) === label;
         });
         if (window !== undefined) {
-            return scopeOf(def, query, window, wheresOf(query, measure), params);
+            return scopeOf(query, window, wheresOf(query, measure));
         }
         if (ofMetrics(query)) {
             // A metric's comparison moves with its window: the days before it, or the same days a year earlier.
-            return unnamed(blockScope(def, query, params).key, label);
+            return unnamed(blockScope(query).key, label);
         }
     }
-    return blockScope(def, query, params, measure);
+    return blockScope(query, measure);
 }
 
 /** The dates of one side of a check. Which rows a count or a share looks for says nothing of its dates. */
 function sideScope(def: ReadDefinition, check: DashboardCheck, side: CheckSideName, params: ParamValues): Scope {
-    const query = checkQuery(check, side);
-    return scopeOf(def, query, query.window, 'compare' in check ? wheresOf(query) : [], params);
+    const query = filled(def, checkQuery(check, side), params) as Query;
+    return scopeOf(query, query.window, 'compare' in check ? wheresOf(query) : []);
 }
 
 /** A check's dates; with `figure`, those of that one of its figures. */
@@ -244,17 +245,21 @@ function checkScope(
     return others.every(({ key }) => key === first!.key) ? first : unnamed(first, others);
 }
 
-const queryOf = (def: ReadDefinition, name: string): Query | undefined =>
-    blockSource(def as Parameters<typeof blockSource>[0], name)?.query;
+/** The query a block's figures come from, with its settings filled in. */
+function queryOf(def: ReadDefinition, name: string, params: ParamValues): Query | undefined {
+    const source = blockSource(def as Parameters<typeof blockSource>[0], name);
+    return source ? (filled(def, source.query, params) as Query) : undefined;
+}
 
 /** The dates a block's figures cover; undefined for one without a query. */
 export function blockDates(def: ReadDefinition, name: string, params: ParamValues): Dates | undefined {
-    const query = queryOf(def, name);
-    return query && blockScope(def, query, params).dates;
+    const query = queryOf(def, name, params);
+    return query && blockScope(query).dates;
 }
 
 /** Whether a block's query says its dates itself. */
-export const blockHasWindow = (def: ReadDefinition, name: string): boolean => queryOf(def, name)?.window !== undefined;
+export const blockHasWindow = (def: ReadDefinition, name: string): boolean =>
+    queryOf(def, name, {})?.window !== undefined;
 
 /** The dates a check covers; undefined for one about how new the data is, which no range changes. */
 export const checkDates = (def: ReadDefinition, check: DashboardCheck, params: ParamValues): Dates | undefined =>
@@ -303,11 +308,12 @@ export function quotedDates(
     for (const ref of refs) {
         const binding = parseBinding(ref);
         const check = binding?.kind === 'check' ? def.checks?.find(({ name }) => name === binding.check) : undefined;
-        const query = binding?.kind === 'tile' && !dateless(binding.block) ? queryOf(def, binding.block) : undefined;
+        const query =
+            binding?.kind === 'tile' && !dateless(binding.block) ? queryOf(def, binding.block, params) : undefined;
         const scope =
             binding?.kind === 'check'
                 ? check && checkScope(def, check, params, binding.figure)
-                : binding && query && columnScope(def, query, binding.column, params);
+                : binding && query && columnScope(query, binding.column);
         if (scope) {
             found.set(scope.key, scope.dates);
         }

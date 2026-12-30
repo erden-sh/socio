@@ -309,9 +309,12 @@ describe('what follows it', () => {
             { name: 'runs', running: { of: 'b', from: 'window' } },
             { name: 'inside', running: { of: 'a', from: 'window' } },
             { name: 'total', running: { of: 'a' } },
+            { name: 'chosen', running: { of: { $switch: 'basis', cases: { plain: 'a', recent: 'b' } } } },
+            { name: 'onChosen', expr: { mul: ['chosen', 2] } },
         ];
         const query = { source: 's', time: { field: 'day' }, window: RANGE, measures };
-        const worked = { ...def, blocks: { w: table(query) } } as unknown as ReadDefinition;
+        const basis = { name: 'basis', label: 'Basis', kind: 'choice', default: 'plain', choices: [] };
+        const worked = { ...def, parameters: [param, basis], blocks: { w: table(query) } } as unknown as ReadDefinition;
         const quoted = (...names: string[]) =>
             quotedDates(
                 worked,
@@ -323,6 +326,15 @@ describe('what follows it', () => {
         expect(quoted('a', 'less')).toBe('mixed');
         // A running total moves with the range, wherever it starts.
         expect(quoted('inside', 'total')).toBeUndefined();
+        // One over a measure a setting chooses goes by the one chosen, and so does what is worked out from it.
+        for (const [chosen, dates] of [
+            [{}, undefined],
+            [{ basis: 'plain' }, undefined],
+            [{ basis: 'recent' }, 'own'],
+        ] as const) {
+            expect(quotedDates(worked, ['tile.w.chosen'], chosen)).toBe(dates);
+            expect(quotedDates(worked, ['tile.w.onChosen'], chosen)).toBe(dates);
+        }
     });
 
     it('takes all and any of the same conditions for different dates', () => {
@@ -400,5 +412,71 @@ describe('what follows it', () => {
         expect(quoted('yearBefore.net_sales:previous_year')).toBe('own');
         expect(quoted('before.net_sales', 'before.net_sales:previous')).toBe('mixed');
         expect(quoted('before.net_sales:previous', 'yearBefore.net_sales:previous_year')).toBe('mixed');
+    });
+
+    it('fills in the settings before it reads anything of a query', () => {
+        const pick = (plain: string, recent: string) => ({ $switch: 'basis', cases: { plain, recent } });
+        const since = (field: unknown, value: unknown) => ({ field, op: 'on_or_after', value });
+        const june = since(pick('joined', 'day'), '2026-06-01');
+        const query = { source: 's', time: { field: 'day' }, window: RANGE };
+        const measures = [
+            { name: 'a', op: 'count' },
+            { name: 'b', op: 'count', where: june },
+        ];
+        const setting = (name: string, kind: string, value: string) => ({ name, label: name, kind, default: value });
+        const set = {
+            ...def,
+            parameters: [
+                param,
+                setting('basis', 'choice', 'plain'),
+                setting('from', 'choice', 'web'),
+                setting('period', 'window', 'this_month'),
+            ],
+            blocks: {
+                field: table({ ...query, filter: june }),
+                time: table({ ...query, time: { field: pick('joined', 'day') }, filter: since('day', '2026-06-01') }),
+                measure: table({ ...query, measures }),
+                value: table({ ...query, filter: since('day', { $param: 'from' }) }),
+                list: table({ ...query, filter: { field: 'day', op: 'is_any_of', value: [{ $param: 'from' }] } }),
+                window: table({ source: 's', window: { $param: 'period' } }),
+                windows: table({ source: 's', windows: [{ $param: 'period' }], measures }),
+            },
+            checks: [
+                { name: 'filter', label: 'F', count: { ...query, filter: june, where: {}, expect: 'zero' } },
+                {
+                    name: 'sides',
+                    label: 'S',
+                    compare: {
+                        left: { ...query, measure: { op: 'count', where: june } },
+                        right: { ...query, measure: { op: 'count', where: june } },
+                    },
+                },
+            ],
+        } as unknown as ReadDefinition;
+        const recent = { basis: 'recent' };
+        const day = { from: '2026-06-01' };
+        const both = (name: string, params: object) => [
+            blockDates(set, name, {}),
+            blockDates(set, name, { ...params }),
+        ];
+        for (const name of ['field', 'time', 'measure']) {
+            expect(both(name, recent), name).toEqual(['range', 'own']);
+        }
+        for (const name of ['value', 'list']) {
+            expect(both(name, day), name).toEqual(['range', 'own']);
+        }
+        for (const name of ['window', 'windows']) {
+            expect(blockDates(set, name, { period: 'ytd', ...recent }), name).toBe(name === 'window' ? 'ytd' : 'own');
+        }
+        for (const check of set.checks!) {
+            expect([checkDates(set, check, {}), checkDates(set, check, recent)], check.name).toEqual(['range', 'own']);
+        }
+        expect(quotedDates(set, ['tile.windows.a:ytd'], { period: 'ytd' })).toBe('ytd');
+        expect([quotedDates(set, ['tile.measure.b'], {}), quotedDates(set, ['tile.measure.b'], recent)]).toEqual([
+            undefined,
+            'own',
+        ]);
+        // The range itself stays the range, whatever dates it has now.
+        expect(blockDates(set, 'field', { range: 'this_month' })).toBe('range');
     });
 });
