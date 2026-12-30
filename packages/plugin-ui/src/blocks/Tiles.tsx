@@ -8,6 +8,7 @@ import {
     figure,
     formatFigure,
     formatRatio,
+    tileCell,
     tileFigure,
     type Better,
 } from '@socio/shared/dashboards/blocks';
@@ -66,7 +67,11 @@ export function StatTile(props: TileProps) {
     const column = result ? columnOf(result, measure) : undefined;
     const value = result ? tileFigure(result, measure) : null;
     const previous = result && props.comparison ? tileFigure(result, props.comparison) : null;
-    const moved = change(value, previous, props.better);
+    const against =
+        result && props.comparison
+            ? change(tileCell(result, measure), tileCell(result, props.comparison), props.better)
+            : null;
+    const moved = column?.kind === 'percent' && against?.points === null ? null : against;
     const partial = !!(column?.partial ?? result?.window?.partial);
     const unverified = !!props.unverified;
     const empty = !state && result && value === null;
@@ -162,7 +167,7 @@ export function StatTile(props: TileProps) {
                                                 {t('blocks:tile.direction', { context: moved.direction })}
                                             </span>
                                             {column?.kind === 'percent'
-                                                ? t('blocks:tile.points', { value: Math.abs(moved.difference) * 100 })
+                                                ? t('blocks:tile.points', { value: Math.abs(moved.points!) })
                                                 : moved.ratio === null
                                                   ? formatFigure(Math.abs(moved.difference), column)
                                                   : formatRatio(Math.abs(moved.ratio)).replace(/^\+/, '')}

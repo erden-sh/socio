@@ -207,17 +207,17 @@ export function DataTable(props: DataTableProps) {
         const spec = columnOf(source, column.column);
         const value = figure(row.values[column.column]);
         if (column.show === 'change') {
-            const moved = change(value, figure(row.values[column.comparison ?? '']), column.better);
+            const moved = change(row.values[column.column], row.values[column.comparison ?? ''], column.better);
             // A percent moves in points ("+10 pts"), as on a tile, not as a percent of a percent.
             const points = spec?.kind === 'percent';
-            if (!moved || (!points && moved.ratio === null)) {
+            if (!moved || (points ? moved.points : moved.ratio) === null) {
                 return '—';
             }
             return (
                 <span className="change-text" data-tone={moved.tone}>
                     {points
                         ? `${moved.difference > 0 ? '+' : moved.difference < 0 ? '−' : ''}${t('blocks:tile.points', {
-                              value: Math.abs(moved.difference) * 100,
+                              value: Math.abs(moved.points!),
                           })}`
                         : formatRatio(moved.ratio!)}
                 </span>
