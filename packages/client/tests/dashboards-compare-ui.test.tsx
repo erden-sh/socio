@@ -64,6 +64,8 @@ let server: {
     status: string;
     names: Record<string, unknown>;
     compare: (metric: string) => unknown;
+    /** Holds back the next answer to a request, worked out when it came, until it is let go. */
+    held: Map<string, { nth: number; until: Promise<void> }>;
 };
 const dashboard = () => ({
     schema: 1,
@@ -73,6 +75,38 @@ const dashboard = () => ({
     },
     state: null,
 });
+
+function answerTo(at: string, body: Record<string, unknown>): Response {
+    switch (at) {
+        case 'GET /db1':
+            return Response.json(dashboard());
+        case 'POST /db1/newer/compare': {
+            const { version } = server;
+            const found = server.compare(body.metric as string);
+            return found instanceof Response ? found : Response.json({ schema: 1, version, comparison: found });
+        }
+        case 'PUT /db1/newer': {
+            for (const [metric, version] of Object.entries(body.keep as Record<string, number | null>)) {
+                const { newer, ...rest } = server.names[metric] as { newer?: { version: number; kept?: true } };
+                // As the server: a late one never undoes one for a newer version.
+                const kept = newer && version !== null && (newer.kept || version >= newer.version);
+                server.names[metric] = {
+                    ...rest,
+                    ...(newer ? { newer: { version: newer.version, ...(kept ? { kept } : {}) } } : {}),
+                };
+            }
+            return Response.json(dashboard());
+        }
+        default:
+            return Response.json(dashboard());
+    }
+}
+/** The next answer to `at`, or the `nth` one, comes once this is called. */
+function hold(at: string, nth = 1) {
+    let go = () => {};
+    server.held.set(at, { nth, until: new Promise<void>((resolve) => (go = resolve)) });
+    return () => act(async () => go());
+}
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -84,6 +118,7 @@ beforeEach(() => {
             status: 'published',
             names: { net: info('Net sales'), orders: info('Orders', null) },
         },
+        held: new Map(),
         compare: (metric) => comparisonOf(metric, metric === 'net' ? 'Net sales' : 'Orders'),
     };
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -94,29 +129,13 @@ beforeEach(() => {
         if (init?.method && init.method !== 'GET') {
             sent.push({ at, body });
         }
-        switch (at) {
-            case 'GET /db1':
-                return Response.json(dashboard());
-            case 'POST /db1/newer/compare': {
-                const { version } = server;
-                const found = server.compare(body.metric!);
-                return found instanceof Response ? found : Response.json({ schema: 1, version, comparison: found });
-            }
-            case 'PUT /db1/newer': {
-                for (const [metric, version] of Object.entries(body.keep as Record<string, number | null>)) {
-                    const { newer, ...rest } = server.names[metric] as { newer?: { version: number; kept?: true } };
-                    // As the server: a late one never undoes one for a newer version.
-                    const kept = newer && version !== null && (newer.kept || version >= newer.version);
-                    server.names[metric] = {
-                        ...rest,
-                        ...(newer ? { newer: { version: newer.version, ...(kept ? { kept } : {}) } } : {}),
-                    };
-                }
-                return Response.json(dashboard());
-            }
-            default:
-                return Response.json(dashboard());
+        const answer = answerTo(at, body);
+        const held = server.held.get(at);
+        if (held && --held.nth === 0) {
+            server.held.delete(at);
+            await held.until;
         }
+        return answer;
     });
     host = document.createElement('div');
     document.body.append(host);
@@ -347,6 +366,71 @@ it('asks for nothing more once the page is left', async () => {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
     expect(posted('PUT /db1/newer')).toHaveLength(1);
     expect(asked()).toBe(1);
+});
+
+/** Compared as the server has them now. */
+const compareNow = (metric: string) => {
+    const { label, version, newer } = server.names[metric] as ReturnType<typeof info> & { newer?: { version: number } };
+    if (!newer) {
+        return null;
+    }
+    const { from, to, ...rest } = comparisonOf(metric, label);
+    return { ...rest, unsteady: true, from: { ...from, version }, to: { ...to, version: newer.version } };
+};
+
+it.each(['Keep', 'Undo'])('lets a late answer to %s change nothing of a dashboard shown since', async (what) => {
+    server.compare = compareNow;
+    const kept = what === 'Undo';
+    server.names.net = info('Net sales', { version: 4, ...(kept ? { kept } : {}) });
+    await open();
+    const late = hold('PUT /db1/newer');
+    await click(kept ? 'Tell me about Net sales again' : 'Keep version 2 of Net sales');
+    // Someone moves it to version 3, and the page is refreshed before the answer comes.
+    server.version = 8;
+    server.names.net = { ...info('Net sales', { version: 4, ...(kept ? { kept } : {}) }), version: 3 };
+    await click('Compare again');
+    const now = kept ? 'You’re keeping version 3.' : 'Version 3';
+    await until(() => text().includes(now) && host.querySelectorAll('table').length === 1, 'the dashboard as it is');
+    await late();
+    await until(() => host.querySelectorAll('table').length === 1, 'the figures');
+    expect(text()).toContain(now);
+    expect(text()).not.toContain('version 2');
+    expect(text().includes('You’re keeping')).toBe(kept);
+});
+
+it('goes by the last press where the answer to one before it comes later', async () => {
+    server.compare = compareNow;
+    await open();
+    const late = hold('PUT /db1/newer');
+    await click('Keep version 2 of Net sales');
+    // Refreshed meanwhile, it says so already, and they take it back.
+    server.version = 8;
+    await click('Compare again');
+    await until(() => text().includes('You’re keeping version 2.'), 'kept');
+    await click('Tell me about Net sales again');
+    await until(() => !text().includes('You’re keeping'), 'taken back');
+    await late();
+    expect(text()).not.toContain('You’re keeping');
+    expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 3 } }, { keep: { net: null } }]);
+});
+
+it('drops a late second try once the page started over by itself', async () => {
+    server.names.orders = info('Orders');
+    server.compare = compareNow;
+    // Net sales is there and tried again while Orders is still being compared.
+    const orders = hold('POST /db1/newer/compare', 2);
+    await open('Compare again');
+    const late = hold('POST /db1/newer/compare');
+    await click('Compare again');
+    server.version = 8;
+    server.names.net = { ...info('Net sales', { version: 4 }), version: 3 };
+    await orders();
+    await until(() => host.querySelectorAll('table').length === 2, 'both, as they are now');
+    const asked = posted('POST /db1/newer/compare').length;
+    await late();
+    expect(host.querySelectorAll('table')).toHaveLength(2);
+    expect(text()).toContain('What changed in version 4');
+    expect(posted('POST /db1/newer/compare')).toHaveLength(asked);
 });
 
 it('says no difference between cents and whole amounts, whichever comes first', async () => {

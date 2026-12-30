@@ -53,6 +53,10 @@ const isOf = (
 /**
  * A dashboard's metrics that have a newer version: both figures for the dates
  * its blocks show, and what the definitions count differently.
+ *
+ * Others change it meanwhile. So an answer, whichever one, changes only what it
+ * was asked about, and only while the page shows what it was asked for: each
+ * showing of the dashboard has a signal, which ends with it (`begin`).
  */
 export function CompareVersions({ id }: { id: string }) {
     const { t } = useTranslation(['dashboards.newer', 'dashboards']);
@@ -61,8 +65,20 @@ export function CompareVersions({ id }: { id: string }) {
     const [dashboard, setDashboard] = useState<Dashboard>();
     const [failure, setFailure] = useState<unknown>();
     const [compared, setCompared] = useState<Record<string, Compared>>({});
-    /** The newest one is stopped only when the page is left. */
-    const reading = useRef<AbortController>(undefined);
+    /** The dashboard as the page shows it by now, for an answer that comes later than a render. */
+    const shown = useRef<Dashboard>(undefined);
+    const show = useCallback((now: Dashboard | undefined) => {
+        shown.current = now;
+        setDashboard(now);
+    }, []);
+    /** Of the showing there is now: ended without another one only once the page is left. */
+    const showing = useRef<AbortController>(undefined);
+    const begin = useCallback(() => {
+        showing.current?.abort();
+        return (showing.current = new AbortController()).signal;
+    }, []);
+    /** The last time each metric's Keep or Undo was pressed: an answer to one before it says what was. */
+    const pressed = useRef(new Map<string, symbol>());
 
     const compare = useCallback(
         async (metric: string, signal: AbortSignal) => {
@@ -99,22 +115,24 @@ export function CompareVersions({ id }: { id: string }) {
                 return signal.aborted ? undefined : now;
             } catch (error) {
                 if (!signal.aborted) {
-                    setDashboard(undefined);
+                    show(undefined);
                     setFailure(error);
                 }
                 return undefined;
             }
         },
-        [path],
+        [path, show],
     );
     const load = useCallback(async () => {
-        reading.current?.abort();
-        const { signal } = (reading.current = new AbortController());
+        let signal = begin();
         let now = await read(signal);
         for (let tries = 0; tries < 3 && now; tries++) {
+            if (tries) {
+                signal = begin();
+            }
             const all = newerIn(now);
             setFailure(undefined);
-            setDashboard(now);
+            show(now);
             setCompared({});
             if (!all.length) {
                 return;
@@ -140,13 +158,13 @@ export function CompareVersions({ id }: { id: string }) {
         }
         if (now && !signal.aborted) {
             // Saved again and again while it was read.
-            setDashboard(undefined);
+            show(undefined);
             setFailure(new ApiError('Saved again and again.', 409, DASHBOARD_ROUTE_CODES.conflict));
         }
-    }, [read, compare]);
+    }, [begin, read, show, compare]);
     useEffect(() => {
         void load();
-        return () => reading.current?.abort();
+        return () => showing.current?.abort();
     }, [load]);
     useCrumbTitle(id, dashboard?.title ?? '');
 
@@ -187,7 +205,7 @@ export function CompareVersions({ id }: { id: string }) {
         );
     }
     const again = async (metric: string) => {
-        const { signal } = reading.current!;
+        const { signal } = showing.current!;
         const found = await compare(metric, signal);
         if (signal.aborted) {
             return;
@@ -204,6 +222,8 @@ export function CompareVersions({ id }: { id: string }) {
     };
     /** `version`: the newer one they were shown. */
     const keep = async (metric: string, version: number, kept: boolean) => {
+        const press = Symbol(metric);
+        pressed.current.set(metric, press);
         const answer = await send<DashboardResponse>(`${path}/newer?${DASHBOARD_EDIT_FORM}`, 'PUT', {
             keep: { [metric]: kept ? version : null },
         });
@@ -212,25 +232,21 @@ export function CompareVersions({ id }: { id: string }) {
             return;
         }
         postWrite(path);
-        if (reading.current!.signal.aborted) {
+        if (showing.current!.signal.aborted || pressed.current.get(metric) !== press) {
             return;
         }
-        const after = answer.data.dashboard;
-        if (!isSame(dashboard, after)) {
-            // Someone saved it, or published a metric, since the figures were read: those are of what was there then.
+        const now = shown.current;
+        const { dashboard: after } = answer.data;
+        if (!now || !isSame(now, after)) {
+            // One of the two is of before a save or a newer version, and which can't be told.
             await load();
             return;
         }
-        const told = after.metrics?.names[metric];
-        // Only what is kept of it, in what the page shows by now: another answer or a newer save may have come first.
-        setDashboard((now) => {
-            const metrics = now?.metrics;
-            const shown = metrics?.names[metric];
-            if (!now || !metrics || !told || !shown || !('newer' in shown) || shown.newer?.version !== version) {
-                return now;
-            }
-            return { ...now, metrics: { ...metrics, names: { ...metrics.names, [metric]: told } } };
-        });
+        const [is, told] = [now, after].map((one) => one.metrics?.names[metric]);
+        if (is && told && 'newer' in told) {
+            const names = { ...now.metrics!.names, [metric]: { ...is, newer: told.newer } as DashboardMetricInfo };
+            show({ ...now, metrics: { ...now.metrics!, names } });
+        }
     };
     return (
         <WorkspacePage {...page} description={t('dashboards.newer:description', { title: dashboard.title })}>
