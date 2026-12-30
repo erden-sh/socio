@@ -1,6 +1,7 @@
 import {
     ERDEN_SHAPES_SUFFIX,
     type ErdenProject,
+    type ErdenProjectSave,
     type ErdenProjectSummary,
     type ErdenText,
     type ErdenWord,
@@ -42,6 +43,10 @@ export const editHref = (id: string) => `/erden/${encodeURIComponent(id)}?edit=1
 export const editsOnWeb = (project: ErdenProject) => project.canEdit && project.archivedAt === null;
 
 const day = dateTimeFormat({ dateStyle: 'medium' });
+
+const moment = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
+/** When a save was made: "Dec 30, 2026, 9:05 AM". */
+export const savedLine = ({ savedAt }: ErdenProjectSave) => moment.format(savedAt);
 
 export interface ProjectRow {
     readonly id: string;

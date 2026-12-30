@@ -40,6 +40,8 @@
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import type { LevelSamples as KeptSamples } from '@socio/shared/dashboards/level-results';
+import { metricChoices } from '@socio/shared/dashboards/metric-block';
+import { readsOf } from '@socio/shared/dashboards/metric-refs';
 import { addDays, containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
@@ -51,6 +53,7 @@ import {
     type FigureMeasures,
 } from '@socio/shared/dataset-query/spec';
 import { viaOf } from '@socio/shared/dataspace/write-via';
+import { compareText } from '@socio/shared/locale';
 import {
     METRIC_API_LIMITS,
     METRIC_ROUTE_CODES,
@@ -59,7 +62,9 @@ import {
     type DiscardMetricBody,
     type ListMetricsQuery,
     type MetricDiscarded,
+    type MetricChoicesResponse,
     type MetricFigure,
+    type MetricListItem,
     type MetricListResponse,
     type MetricOutline,
     type MetricPin,
@@ -299,6 +304,8 @@ interface Asked {
     at: number;
     /** Today, where a level's past is asked for: it comes from its samples. */
     past?: string;
+    /** The request: when it is abandoned, what is read for it stops. */
+    signal?: AbortSignal;
 }
 /** A definition that reads a table, and the pin of a ratio that names it. */
 interface Reading {
@@ -359,6 +366,26 @@ interface Checked {
     problems: SpecProblem[];
     unit?: MetricUnit;
     parts?: MetricParts;
+}
+
+/** Where a metric stands among those to pick from: what can be added first, then by label; a name settles a tie. */
+type PickPlace = Pick<MetricListItem, 'metric' | 'label'> & { cannotAdd?: unknown };
+const byPick = (a: PickPlace, b: PickPlace) =>
+    Number(!!a.cannotAdd) - Number(!!b.cannotAdd) || compareText(a.label, b.label) || (a.metric < b.metric ? -1 : 1);
+
+/** A page of metrics to pick from. `after` is a place, not a metric, so one that went meanwhile loses nothing. */
+function pickPage(all: MetricListItem[], most: number, after?: string): Pick<MetricListResponse, 'metrics' | 'next'> {
+    const [, last, metric = '', label = ''] = /^([01]):([^:]*):(.*)$/s.exec(after ?? '') ?? [];
+    const place = { metric, label, cannotAdd: last === '1' };
+    const left = all
+        .filter((item) => last === undefined || (item.metric !== metric && byPick(item, place) > 0))
+        .sort(byPick);
+    const metrics = left.slice(0, most);
+    const end = metrics.at(-1);
+    return {
+        metrics,
+        ...(end && left.length > most ? { next: `${end.cannotAdd ? 1 : 0}:${end.metric}:${end.label}` } : {}),
+    };
 }
 
 export class Metrics implements MetricUsesShape {
@@ -518,9 +545,12 @@ export class Metrics implements MetricUsesShape {
         const all = await this.ports.repo.all();
         const access = this.access(who, all);
         const words = (query.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-        const after = query.after?.toLowerCase();
+        const { pick } = query;
+        const after = pick ? undefined : query.after?.toLowerCase();
         const most = query.limit ?? METRIC_API_LIMITS.listed;
-        const metrics: MetricSummary[] = [];
+        const metrics: MetricListItem[] = [];
+        // A list's definitions are without their measures, which say what a unit is.
+        const whole = this.access(who);
         for (const metric of all) {
             const name = metric.name.toLowerCase();
             if (
@@ -553,12 +583,22 @@ export class Metrics implements MetricUsesShape {
             ) {
                 continue;
             }
+            if (pick) {
+                const cannotAdd =
+                    pick === 'published' && item.status === 'draft'
+                        ? 'draft'
+                        : (await this.unitChangedOf(whole, metric.name, shown.version))
+                          ? 'unit_changed'
+                          : undefined;
+                metrics.push({ ...item, ...(cannotAdd ? { cannotAdd } : {}) });
+                continue;
+            }
             if (metrics.length === most) {
                 return { schema: METRICS_SCHEMA, metrics, next: metrics.at(-1)!.metric };
             }
             metrics.push(item);
         }
-        return { schema: METRICS_SCHEMA, metrics };
+        return { schema: METRICS_SCHEMA, ...(pick ? pickPage(metrics, most, query.after) : { metrics }) };
     }
 
     /** The datasets a version the reader sees reads, a ratio's through its parts. */
@@ -623,6 +663,12 @@ export class Metrics implements MetricUsesShape {
             }
         }
         return undefined;
+    }
+
+    /** Whether the figures of a listed version are in another unit now, by its definition as it is stored. */
+    private async unitChangedOf(access: Access, name: string, version: number) {
+        const stored = (await access.find(name))?.versions.find((v) => v.version === version);
+        return !!stored && !!(await this.unitChange(access, stored));
     }
 
     /** Whether a version's own unit isn't what it was saved with any more. */
@@ -967,7 +1013,12 @@ export class Metrics implements MetricUsesShape {
      * another unit than the version was saved in, or a balance's value now as
      * its value then.
      */
-    async query(who: string | DataReader, name: string, body: QueryMetricBody = {}): Promise<MetricFigure> {
+    async query(
+        who: string | DataReader,
+        name: string,
+        body: QueryMetricBody = {},
+        signal?: AbortSignal,
+    ): Promise<MetricFigure> {
         const reader = readerOf(who);
         const access = this.access(reader);
         const metric = await this.visible(access, name);
@@ -991,7 +1042,7 @@ export class Metrics implements MetricUsesShape {
         }
         const at = this.now();
         const timeZone = this.ports.workspaceTimeZone();
-        const how = this.asked(body, at);
+        const how = { ...this.asked(body, at), ...(signal ? { signal } : {}) };
         const reads = await this.reading(access, def, shown.parts, isPublished(shown) ? shown.id : null);
         const today = hasLevel(reads) ? todayIn(timeZone, at) : undefined;
         const isNow = today && containsDay(windowRange(how.window, today), today);
@@ -1024,6 +1075,40 @@ export class Metrics implements MetricUsesShape {
             at,
             ...(isNow ? { asOf: today } : {}),
         };
+    }
+
+    /**
+     * How a dashboard may show a version: the published one, else the reader's
+     * draft, when they name none. Only for who reads its data, as the fields it
+     * is split by are the data's.
+     */
+    async choices(userId: string, name: string, version?: number): Promise<MetricChoicesResponse> {
+        const access = this.access(userId);
+        const metric = await this.readable(access, name);
+        const shown = version ?? (metric.versions.find(isPublished) ?? metric.versions[0]!).version;
+        const [found] = await this.used(userId, [{ metric: name, version: shown }], 'data');
+        if (!found) {
+            throw notFound();
+        }
+        // A ratio is split by what both its parts have: a field is what the first of them says it is.
+        const tables = readsOf(found.metric).map(({ source }) => {
+            const { dataset, table } = source as { dataset: string; table: string };
+            const { specs } = this.ports;
+            return {
+                kinds: specs.fieldKinds(access.reader, dataset, table),
+                labels: new Map(
+                    specs.declaredFields(access.reader, dataset, table).map(({ column, label }) => [column, label]),
+                ),
+            };
+        });
+        const choices = metricChoices(found.metric, (field) => {
+            const kind = tables[0]!.kinds.get(field);
+            const label = tables.map(({ labels }) => labels.get(field)).find(Boolean);
+            return kind && tables.every(({ kinds }) => kinds.has(field))
+                ? { kind, ...(label ? { label } : {}) }
+                : undefined;
+        });
+        return { schema: METRICS_SCHEMA, choices };
     }
 
     /** The range and steps asked for; the last 90 days when none is. */
@@ -1155,7 +1240,8 @@ export class Metrics implements MetricUsesShape {
     }
 
     /** One flow, distinct count or balance: its figure, its measures and its steps, from one query. */
-    private async figure(reader: DataReader, def: MetricDefinition, { window, bucket, at }: Asked): Promise<Counted> {
+    private async figure(reader: DataReader, def: MetricDefinition, how: Asked): Promise<Counted> {
+        const { window, bucket, at, signal } = how;
         const { query, measures, counts, counted } = countedQuery(def);
         const stepped = !!query.time && !!bucket;
         const figure = (row: SpecRow['values'] | undefined) =>
@@ -1171,6 +1257,7 @@ export class Metrics implements MetricUsesShape {
             },
             at,
             figureMeasures(def, counted),
+            signal,
         );
         if (stepped && result.truncated) {
             throw tooManySteps();
@@ -1214,10 +1301,16 @@ export class Metrics implements MetricUsesShape {
         return { columns, items: rows.map(({ values }) => values) };
     }
 
-    private async run(reader: DataReader, spec: QuerySpec, at: number, figure?: FigureMeasures): Promise<SpecResult> {
+    private async run(
+        reader: DataReader,
+        spec: QuerySpec,
+        at: number,
+        figure?: FigureMeasures,
+        signal?: AbortSignal,
+    ): Promise<SpecResult> {
         const body = { spec: { ...spec, timeZone: this.ports.workspaceTimeZone() } };
         const answer = await this.ports.specs
-            .run(reader, body, 'dashboard', at, undefined, figure)
+            .run(reader, body, 'dashboard', at, undefined, figure, signal)
             .catch((error: unknown) => {
                 throw error instanceof DataError && error.code === TOO_MANY_BUCKETS ? tooManySteps() : error;
             });
