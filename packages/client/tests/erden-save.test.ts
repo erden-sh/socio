@@ -12,14 +12,16 @@ let saves: Record<string, string>[];
 let sent: SaveErdenProjectBody[];
 /** What somebody else does as each save arrives. */
 let meanwhile: () => void;
+/** Who made each save, the newest first, as far back as it is listed; none: the list can't be read. */
+let listed: { revision: number; savedByName: string | null }[] | undefined;
 
 const project = () => ({ id: 'p1', revision: saves.length, files: saves.at(-1)! }) as unknown as ErdenProject;
 
 beforeEach(() => {
-    [saves, sent, meanwhile] = [[FIRST], [], () => {}];
+    [saves, sent, meanwhile, listed] = [[FIRST], [], () => {}, undefined];
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
         if (input.endsWith('/saves')) {
-            return Response.json({ error: 'Down.' }, { status: 503 });
+            return listed ? Response.json({ saves: listed }) : Response.json({ error: 'Down.' }, { status: 503 });
         }
         if (init?.method === 'PUT') {
             const body = JSON.parse(String(init.body)) as SaveErdenProjectBody;
@@ -62,6 +64,19 @@ it('stops for a file that both changed, and never writes over it', async () => {
     const chosen = answer.status === 'both' ? await saveProject(answer.project, answer.drafts) : undefined;
     expect(chosen).toEqual({ status: 'saved', project: project() });
     expect(saves.at(-1)!['a.ttl']).toBe('mine');
+});
+
+it.each([
+    ['one person', ['Bob', 'Bob'], 'Bob'],
+    ['two people', ['Alice', 'Bob'], undefined],
+    ['someone who left', [null, null], undefined],
+    ['one person, as far as the list goes back', ['Alice'], undefined],
+])('names who saved meanwhile only when it was one person: %s', async (_, by, name) => {
+    const from = project();
+    saves.push({ ...FIRST, 'b.ttl': 'b2' }, { ...FIRST, 'b.ttl': 'b3' });
+    listed = by.map((savedByName, i) => ({ revision: 3 - i, savedByName }));
+    const answer = await saveProject(from, { 'a.ttl': 'mine' });
+    expect(answer.status === 'saved' && answer.theirs?.name).toBe(name);
 });
 
 it('writes nothing when somebody saved the same', async () => {

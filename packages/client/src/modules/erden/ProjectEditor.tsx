@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { Suspense, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams, type To } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
@@ -45,13 +45,14 @@ export function ProjectEditor({
     project,
     title,
     to,
-    onSaved,
+    onNewest,
 }: {
     project: ErdenProject;
     title: ReactNode;
     /** The same page with another file, or without the editor. */
     to: (change: { file?: string; edit?: string; save?: string }) => To;
-    onSaved: (project: ErdenProject) => void;
+    /** Told what the server has now, after a save and when someone else's came first. */
+    onNewest: (project: ErdenProject) => void;
 }) {
     const { t } = useTranslation(['erden']);
     const errorText = useErrorText(['erden']);
@@ -120,6 +121,11 @@ export function ProjectEditor({
         chosen(path);
     };
 
+    /** The file that is open by the time a save is answered: someone may go to another meanwhile. */
+    const openNow = useRef(file);
+    useEffect(() => {
+        openNow.current = file;
+    }, [file]);
     const save = async () => {
         setBusy(true);
         const answer = await saveProject(base, drafts);
@@ -131,7 +137,8 @@ export function ProjectEditor({
         }
         // The text that is open came from outside, unless it is what was typed.
         const now = answer.status === 'both' ? drafted(answer.project.files, answer.drafts) : answer.project.files;
-        if (file && now[file] !== files[file]) {
+        const at = openNow.current;
+        if (at && now[at] !== files[at]) {
             setOpened((count) => count + 1);
         }
         setBase(answer.project);
@@ -139,8 +146,8 @@ export function ProjectEditor({
         setBoth(answer.status === 'both' ? { paths: answer.both, theirs: answer.theirs } : undefined);
         if (answer.status === 'saved') {
             setSaved(answer.theirs ?? { revision: answer.project.revision, files: [] });
-            onSaved(answer.project);
         }
+        onNewest(answer.project);
     };
 
     const problems = refused?.problems;
@@ -178,7 +185,7 @@ export function ProjectEditor({
                                 mine: drafts[path] ?? null,
                                 other: theirsOf(path),
                             }))}
-                            see={(path) => to({ file: path, edit: '' })}
+                            see={(path) => to({ file: path, save: String(both.theirs.revision), edit: '' })}
                             keep={chosen}
                             take={undo}
                         />
@@ -263,6 +270,7 @@ export function ProjectEditor({
                     {adding && (
                         <AddFile
                             taken={names}
+                            busy={busy}
                             onClose={() => setAdding(false)}
                             onAdd={(name) => {
                                 replace(name, startOf(name, base.namespace));
@@ -421,10 +429,13 @@ function Change({
 /** The name of a new file. */
 function AddFile({
     taken,
+    busy,
     onAdd,
     onClose,
 }: {
     taken: readonly string[];
+    /** While a save runs, nothing is added: the answer to it replaces what isn't saved. */
+    busy: boolean;
     onAdd: (name: string) => void;
     onClose: () => void;
 }) {
@@ -465,7 +476,7 @@ function AddFile({
                     spellCheck={false}
                     autoFocus
                 />
-                <Button type="submit" variant="outline" disabled={!written.trim()}>
+                <Button type="submit" variant="outline" disabled={busy || !written.trim()}>
                     {t('erden:add.add')}
                 </Button>
                 <Button type="button" variant="ghost" onClick={onClose}>
