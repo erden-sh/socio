@@ -49,15 +49,16 @@ function Meaning({ of }: { of: ErdenText }) {
                 <Said of={of} />
             </p>
             {long && (
-                <button
-                    type="button"
-                    className={`justify-self-start py-1 text-sm text-muted-foreground ${linkClass}`}
+                <Button
+                    variant="link"
+                    size="sm"
+                    className="justify-self-start px-0 text-foreground underline"
                     aria-expanded={all}
                     aria-controls={id}
                     onClick={() => setAll(!all)}
                 >
                     {t(all ? 'erden:words.show-less' : 'erden:words.show-all')}
-                </button>
+                </Button>
             )}
         </>
     );
