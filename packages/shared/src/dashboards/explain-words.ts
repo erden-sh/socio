@@ -96,8 +96,18 @@ const whyOf = (
     });
 };
 
-/** Why there is no figure. */
-export function noFigureText(figure: ExplainedFigure, split?: string): ExplainText {
+/**
+ * Whether it is the figure by now. Not one with a level that was today's when an earlier answer was drawn,
+ * in dates that still went on: that night's record says it, or nothing does.
+ */
+export const isOfNow = ({ range, reads, empty }: ExplainedFigure): boolean =>
+    !range?.partial || (empty !== 'not_sampled' && !reads.some(({ recorded }) => recorded));
+
+/** Why there is no figure. `shown`: the screen has one, from when it was drawn. */
+export function noFigureText(figure: ExplainedFigure, split?: string, shown = false): ExplainText {
+    if (shown && figure.empty === 'not_sampled' && !isOfNow(figure)) {
+        return say('recorded.none-shown');
+    }
     const missing = figure.reads.find(({ recorded }) => recorded && 'notSampled' in recorded)?.recorded;
     return figure.empty === 'not_sampled' && missing && 'notSampled' in missing
         ? aloneText(whyOf(missing, figure, split))
@@ -122,6 +132,24 @@ export function recordedTexts(figure: ExplainedFigure): ExplainText[] {
             ? [say('recorded.gap', { ...daysBetween({ from: addDays(taken.day, 1), to: end }, today) })]
             : []),
     ];
+}
+
+/** Whether its dates still go on. They did when an earlier answer was drawn (`partial`), and may be over by now. */
+export const isSoFar = ({ range, timeZone }: ExplainedFigure, now: number): boolean =>
+    !!range?.partial && range.to.slice(0, 10) >= todayIn(timeZone, now);
+
+/**
+ * Under a figure that isn't the one on the screen, why. `shownToo`: the screen has it by now. Nothing where
+ * there is no figure of that night: `noFigureText` says all.
+ */
+export function changedText(figure: ExplainedFigure, value: string, shownToo: boolean): ExplainText | undefined {
+    const { reads, value: is } = figure;
+    if (!isOfNow(figure)) {
+        return is === null || !reads.some(hasRecorded)
+            ? undefined
+            : say(reads.length > 1 ? 'recorded.not-shown-ratio' : 'recorded.not-shown');
+    }
+    return is === null ? say('now-empty') : say(shownToo ? 'now-shown' : 'now', { value });
 }
 
 /** Whose days a figure's levels are recorded by, where they aren't the dashboard's. */

@@ -94,6 +94,9 @@
             --color-paused-banner: #f3eee4;
             --color-paused-banner-foreground: #9b865e;
             --color-paused-banner-border: #eae1d0;
+            --color-status-info: #3a5bb8;
+            --color-status-passed: #1d7a4f;
+            --color-status-warning: #8a5a00;
             --color-screen: #ffffff;
             --color-screen-foreground: #242424;
             --color-sheet: #ffffff;
@@ -179,6 +182,9 @@
             --color-paused-banner: #2b2924;
             --color-paused-banner-foreground: #b6a077;
             --color-paused-banner-border: #3b362e;
+            --color-status-info: #95a5e6;
+            --color-status-passed: #5cc98a;
+            --color-status-warning: #e0b04a;
             --color-screen: #141415;
             --color-screen-foreground: #ededed;
             --color-sheet: #141415;

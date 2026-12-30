@@ -5,7 +5,7 @@
 //
 // It reads the base Socio palette from @erden-sh/ui/styles.css (top-level
 // `:root` and `.light` for light, `:root` and `.dark` for dark), the web's
-// `@theme inline` aliases from globals.css, and shell/tones.ts
+// `@theme inline` aliases and code's colors from globals.css, and shell/tones.ts
 // against Tailwind's palette in the app's own tailwindcss/theme.css (which
 // also holds the type scale), and writes src/theme/generated/:
 //
@@ -62,6 +62,9 @@ export const OUTPUT_DIR = join(APP, 'src/theme/generated');
 
 export const SCHEMES = ['light', 'dark'] as const;
 export type Scheme = (typeof SCHEMES)[number];
+
+/** The client's own colors the app takes: code's, as `code-lines.tsx` draws it on the web. */
+const CLIENT_COLORS = ['status-info', 'status-passed', 'status-warning'];
 
 /** The web's `:root` lengths that aren't colors: `radius` feeds the radius scale, the rest are spacing. */
 const SPACING = ['page-top', 'page-gap'];
@@ -166,7 +169,12 @@ export function buildTheme(sources: Sources = SOURCES): Theme {
     const root = readBlock(globals, ':root');
     // The dark tokens must still be where the generator looks for them.
     readBlock(globals, '.dark');
-    const inline = readBlock(read(sources.utilities), '@theme inline');
+    const utilities = read(sources.utilities);
+    const inline = readBlock(utilities, '@theme inline');
+    const client: Record<Scheme, Declarations> = {
+        light: readBlock(utilities, ':root'),
+        dark: readCascade(utilities, [':root', ':root.dark']),
+    };
     const tailwind = readBlock(read(sources.tailwind), '@theme default');
     const tones = readTones(read(sources.tones));
 
@@ -221,6 +229,9 @@ export function buildTheme(sources: Sources = SOURCES): Theme {
             }
             return color;
         };
+        for (const name of CLIENT_COLORS) {
+            colors[name] = toHex(parseColor(resolve(client[which], name)));
+        }
         for (const [role, name] of Object.entries(ROLES)) {
             colors[role] = token(name);
         }
