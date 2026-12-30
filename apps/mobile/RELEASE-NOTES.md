@@ -27,7 +27,7 @@ A chart on any dashboard
 - Scroll the page with your thumb on the chart: no figures show.
 - Where a balance's past figure was recorded before its month's last day, a tap says which day: "412 (Nov 28)". Where it wasn't recorded, a tap says why. Under the chart, only the first few of those days are listed.
 - Try it at the largest text size and in dark mode.
-- Find a chart by names, such as regions or customers, with long ones: the last name under it is whole, not cut off at the edge, and no two names run into each other. Where there isn't room for all of them, some are left out, and a tap on the bar still says its name.
+- Find a chart by names, such as regions or customers, with long ones: no name under it is cut off at the chart's edge, and no two run into each other. A name over 14 letters is shortened with "…", and where there isn't room for all of them, some are left out, and a tap on the bar says its whole name.
 - With VoiceOver or TalkBack, select the chart and swipe up or down: it says each month with its figures.
 
 A table on any dashboard

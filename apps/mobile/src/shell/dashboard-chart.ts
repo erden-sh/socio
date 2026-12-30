@@ -13,8 +13,6 @@ export const DASHBOARD_CHART_HEIGHT = 200;
 const MARGIN = { top: 10, right: 8, bottom: 24, left: 48 };
 /** About how wide one character of a 10px tick label is, to give the labels the room they need. */
 const TICK_CHAR = 6;
-/** The same of an x label, of letters more than digits. */
-const LABEL_CHAR = 5.5;
 /** From 10^15, compact notation runs out of units ("-89,000,000,000T"): tick labels go scientific ("-8.9E22"). */
 const SCIENTIFIC_EXPONENT = 15;
 /** The longest a compact tick label may be; longer (tiny values written out in full) goes scientific. */
@@ -276,22 +274,54 @@ export function tickLabels(ticks: readonly number[], column: FigureColumn | unde
     return labels;
 }
 
+/** The most of a name an x label shows, as the web's. */
+const LABEL_LETTERS = 14;
 /**
- * Each x label under its column, or as near as it stays whole at the chart's right edge ("Other values").
- * One that would run into the next is left out; the last always stays.
+ * The most room an x label takes, at its 10px: by the widest of each kind of letter in Roboto and in Arial, whose
+ * widths iOS's Helvetica has. The chart is laid out before anything is drawn, so nothing can be measured then.
+ */
+export const labelWidth = (text: string) =>
+    [...text].reduce((sum, letter) => {
+        if (/[\s'|,./:;\\ijlt!()\-I[\]`fr]/.test(letter)) {
+            return sum + 3.5;
+        }
+        if (/[a-ln-vx-z0-9"#$*+<=>?^_{}~–’€]/.test(letter)) {
+            return sum + 6.3;
+        }
+        if (/[A-LN-VX-Z&mw]/.test(letter)) {
+            return sum + 8.4;
+        }
+        // The widest letters, those of other scripts, and an emoji.
+        return sum + (letter.length > 1 ? 12.6 : 10.4);
+    }, 0);
+
+/** A name as its label says it: whole, or as much of it as an axis `width` wide has room for. */
+function labelOf(name: string, mark: string, width: number): string {
+    const letters = [...name];
+    let shown = letters.length > LABEL_LETTERS ? LABEL_LETTERS - 1 : letters.length;
+    const text = () => letters.slice(0, shown).join('').trimEnd() + (shown < letters.length ? '…' : '') + mark;
+    while (shown > 0 && labelWidth(text()) > width) {
+        shown--;
+    }
+    return shown > 0 ? text() : '';
+}
+
+/**
+ * Each x label under its column, or as near as it stays whole at the chart's edges ("Other values"). One that
+ * would run into the next is left out.
  */
 function placedLabels(
-    labels: readonly { i: number; text: string }[],
+    labels: readonly { i: number; name: string; mark: string }[],
     center: (i: number) => number,
-    left: number,
     width: number,
 ) {
     const placed: { x: number; text: string }[] = [];
-    let next = Infinity;
-    for (const { i, text } of [...labels].reverse()) {
-        const half = (text.length * LABEL_CHAR) / 2;
-        const x = Math.max(left, Math.min(center(i), width - half));
-        if (x + half <= next) {
+    let next = width;
+    for (const { i, name, mark } of [...labels].reverse()) {
+        const text = labelOf(name, mark, width);
+        const half = labelWidth(text) / 2;
+        const x = Math.max(half, Math.min(center(i), width - half));
+        if (text && x + half <= next) {
             placed.unshift({ x, text });
             next = x - half;
         }
@@ -359,7 +389,7 @@ export function chartGeometry(
     const center = (i: number) => left + band * (i + 0.5);
     const every = Math.max(1, Math.ceil(LABEL_WIDTH / band));
     const labels = model.labels.flatMap((text, i) =>
-        i % every === 0 ? [{ i, text: model.partial[i] ? `${text}*` : text }] : [],
+        i % every === 0 ? [{ i, name: text, mark: model.partial[i] ? '*' : '' }] : [],
     );
     const zero = y(Math.max(min, Math.min(max, 0)));
     const bars: ChartBar[] = [];
@@ -432,7 +462,7 @@ export function chartGeometry(
         ticks: ticks.map((tick, i) => ({ y: y(tick), label: tickTexts[i]! })),
         zero,
         band,
-        labels: placedLabels(labels, center, left, width),
+        labels: placedLabels(labels, center, width),
         bars,
         lines,
         comparison,
