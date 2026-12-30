@@ -5,12 +5,14 @@
  * query, and `mergeMetricResults` makes the figure as it makes the block's,
  * so they are the same number by the same rules.
  */
+import { DASHBOARD_RUN_CODES } from '@socio/shared/dashboards/api';
 import type { DashboardDefinition, ReadDefinition } from '@socio/shared/dashboards/definition';
 import {
     EXPLAIN_LIMITS,
     type ExplainedField,
     type ExplainedFigure,
     type ExplainedLeftOut,
+    type ExplainedQuery,
     type ExplainedRead,
     type ExplainedRows,
     type ExplainedWords,
@@ -31,7 +33,7 @@ import { fitsQuery, readFigure } from '@socio/shared/metrics/figure';
 import type { RowsBehind } from '@socio/shared/metrics/rows-behind';
 import type { AmountUnit, ResolvedPart } from '@socio/shared/metrics/units';
 
-import type { DataReader, DataSpecsShape, DataTableViewsShape } from '../dataspace/contract.js';
+import type { DataReader, DataSpecsShape, DataTableViewsShape, RanStatement } from '../dataspace/contract.js';
 import type { MetricStanding, UsedMetric } from '../metrics/contract.js';
 
 import type { NotRun } from './metric-reads.js';
@@ -110,6 +112,10 @@ function whole(read: MetricRead, measures: readonly BaseMeasure[], verified: Fil
     };
 }
 
+/** A source's own filter counts toward its queries' limits too. */
+const verifiedOf = (def: ReadDefinition, read: MetricRead) =>
+    (def as DashboardDefinition).sources[read.query.source]?.verified as FilterNode | undefined;
+
 /** The reads a figure of a block is made of: its own, or the two a ratio divides, in that order. */
 export const readsBehind = ({ figures, reads }: MetricPlan, metric: string): MetricRead[] => {
     const figure = figures.find((one) => one.metric === metric)!;
@@ -182,6 +188,29 @@ const shownIn = ({ parent, row }: RowPlace, { metric }: MetricRead, asked: strin
 };
 const daysIn = ({ from, to }: ClosedRange, today: string) => ({ from, to, partial: from <= today && today <= to });
 
+/** The statement one read of the figure is worked out by: `explainFigure`'s own, which this runs or finds kept. */
+export async function explainedQuery(
+    runs: Pick<DashboardRuns, 'query'>,
+    { def, values, ctx, plan, place, metric }: Pick<Explaining, 'def' | 'values' | 'ctx' | 'plan' | 'place' | 'metric'>,
+    { definition }: ResolvedPart,
+    at: 0 | 1,
+    who: DataReader,
+    how: RunHow,
+): Promise<ExplainedQuery | NotRun> {
+    const own = readsBehind(plan, metric)[at]!;
+    const { read } = whole(own, definition.measures ?? [], verifiedOf(def, own));
+    let ran: RanStatement | undefined;
+    const answer = await runs.query(who, def, read.query, values, ctx, how, {
+        figure: read.figure,
+        ...(place ? { exact: place.exact[plan.reads.indexOf(own)]! } : {}),
+        onStatement: (statement) => (ran = statement),
+    });
+    if (answer.status !== 'ok') {
+        return answer;
+    }
+    return ran ? { status: 'ok', ...ran } : { status: 'error', code: DASHBOARD_RUN_CODES.queryFailed };
+}
+
 export async function explainFigure(
     runs: Pick<DashboardRuns, 'query'>,
     specs: Pick<DataSpecsShape, 'sources'>,
@@ -198,12 +227,9 @@ export async function explainFigure(
                   { place: figure.numerator, part: parts!.numerator, standing: used.parts[0]! },
                   { place: figure.denominator, part: parts!.denominator, standing: used.parts[1]! },
               ];
-    /** A source's own filter counts toward its queries' limits too. */
-    const verifiedOf = (read: MetricRead) =>
-        (def as DashboardDefinition).sources[read.query.source]?.verified as FilterNode | undefined;
     // The block's other metrics too: whether they have rows decides whether this one, without any, is 0.
     const wholes = plan.reads.map((read, i) =>
-        whole(read, mine.find(({ place }) => place === i)?.part.definition.measures ?? [], verifiedOf(read)),
+        whole(read, mine.find(({ place }) => place === i)?.part.definition.measures ?? [], verifiedOf(def, read)),
     );
     const ask = (read: MetricRead, i: number) =>
         runs.query(who, def, read.query, values, ctx, how, {
@@ -255,7 +281,11 @@ export async function explainFigure(
             }
             const counting: BaseMeasure[] = [...measures, { name, op: 'count' }];
             // More than one query may ask for, or too many exclusions to count each.
-            if (both.tooLong || i >= EXPLAIN_LIMITS.leftOut || !fitsQuery(counting, [both.filter, verifiedOf(read)])) {
+            if (
+                both.tooLong ||
+                i >= EXPLAIN_LIMITS.leftOut ||
+                !fitsQuery(counting, [both.filter, verifiedOf(def, read)])
+            ) {
                 out.push({ label, rows: null, value: null });
                 continue;
             }

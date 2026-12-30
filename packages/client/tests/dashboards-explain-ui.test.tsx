@@ -793,6 +793,15 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
     );
 });
 
+it('says that the rows weren’t kept when only their own answer says it was recorded', async () => {
+    server.rows = () => rowsOf({ status: 'recorded' });
+    await page();
+    await open();
+    const rows = () => panel()?.querySelector('[role="tabpanel"]')?.textContent;
+    const said = 'The rows behind this figure weren’t kept, so it can’t be worked out again.';
+    await until(() => rows() === said, 'why there are none');
+});
+
 it('takes "from before" off a block it refreshed, and leaves it on one that is still busy', async () => {
     const busy = { status: 'error', code: 'dataspace.analytics_busy' };
     const card = () => host.querySelector('[data-block="total"]')!.textContent!;

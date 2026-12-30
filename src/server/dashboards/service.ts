@@ -65,6 +65,8 @@ import {
 } from '@socio/shared/dashboards/definition';
 import type {
     DashboardExplainBody,
+    DashboardExplainQueryBody,
+    DashboardExplainQueryResponse,
     DashboardExplainResponse,
     DashboardExplainRowsBody,
     DashboardExplainRowsResponse,
@@ -127,7 +129,7 @@ import {
     type StoredDashboardOutline,
     type StoredDashboardSummary,
 } from './domain/repositories.js';
-import { explainedWords, explainedRows, explainFigure, readsBehind } from './explain.js';
+import { explainedQuery, explainedRows, explainedWords, explainFigure, readsBehind } from './explain.js';
 import { lockedControls, lockedForm, withoutControls, withoutValues, type LockedForm } from './locked.js';
 import { readMetrics, type MetricReading, type MetricRun, type MetricRuns, type NotRun } from './metric-reads.js';
 import {
@@ -1872,7 +1874,7 @@ export class Dashboards {
         }
         if (past.has(plan.reads.indexOf(read))) {
             // The rows a level had then weren't kept: today's aren't those of the figure shown.
-            return answered({ status: 'error', code: DASHBOARD_RUN_CODES.queryFailed });
+            return answered(await settled({ status: 'recorded' as const }));
         }
         const exact = place?.exact[plan.reads.indexOf(read)];
         const answer = await settled(await this.runs.rowsBehind(who, def, read, values, ctx, how, { exact }));
@@ -1881,6 +1883,46 @@ export class Dashboards {
         }
         const part = parts ? (body.read ? parts.denominator : parts.numerator) : asked.metric.metric;
         return answered(explainedRows(this.ports.views, readerOf(who), part, answer.result));
+    }
+
+    /**
+     * `POST /dashboards/:id/explain/query`: the statement that figure, or one
+     * of the two a ratio divides, is worked out by, to whoever may read all of it.
+     */
+    async explainQuery(
+        who: string | DataReader,
+        id: string,
+        body: DashboardExplainQueryBody,
+        signal?: AbortSignal,
+    ): Promise<DashboardExplainQueryResponse> {
+        const how = { fresh: body.fresh ?? false, at: this.now(), signal };
+        return this.runs.within(how, async (within) => {
+            const asked = await this.explaining(who, id, body, within, true);
+            const answered = (answer: DashboardExplainQueryResponse['answer']): DashboardExplainQueryResponse => ({
+                schema: DASHBOARDS_SCHEMA,
+                version: asked.version,
+                answer,
+            });
+            if ('notRun' in asked) {
+                return answered(asked.notRun);
+            }
+            const at = (body.read ?? 0) as 0 | 1;
+            const { metric } = asked.metric;
+            const { parts } = metric;
+            if (at && !parts) {
+                throw this.noMetric(body);
+            }
+            const { plan, past, settled } = asked;
+            if (past.has(plan.reads.indexOf(readsBehind(plan, body.metric)[at]!))) {
+                // A statement over its table would give today's figure, not the one shown.
+                return answered(await settled({ status: 'recorded' as const }));
+            }
+            const part = parts ? (at ? parts.denominator : parts.numerator) : metric;
+            const explaining = { ...asked, metric: body.metric };
+            return answered(
+                await settled(await explainedQuery(this.runs, explaining, part, at, readerOf(who), within)),
+            );
+        });
     }
 
     /**

@@ -269,7 +269,12 @@ it('explains to who can’t read the data neither a past figure, nor its day, no
     const told = async (id: string) => {
         const asked = { block: 'b', metric: 'open_orders' } as never;
         const { metric, answer } = await f.dashboards.explain('bob', id, asked, undefined, true);
-        return { answer, words: Object.keys(metric!).sort(), rows: await f.dashboards.explainRows('bob', id, asked) };
+        const [rows, query] = [
+            await f.dashboards.explainRows('bob', id, asked),
+            await f.dashboards.explainQuery('bob', id, asked),
+        ];
+        expect(query).toEqual(rows);
+        return { answer, words: Object.keys(metric!).sort(), rows };
     };
     const kept = await f.make({ ...open, window: NOVEMBER });
     const never = await f.make({ ...open, window: { between: ['2026-10-01', '2026-10-31'] } });
@@ -293,6 +298,19 @@ it('explains to who can’t read the data neither a past figure, nor its day, no
     for (const id of [kept, never]) {
         await f.share(f.sales);
         expect(await told(id)).toEqual(nothing);
+    }
+    // Lost before anyone is told that it was recorded.
+    vi.mocked(f.samples.between).mockRestore();
+    const used = f.service.used.bind(f.service);
+    for (const ask of ['explainRows', 'explainQuery'] as const) {
+        await f.share(f.sales);
+        vi.spyOn(f.service, 'used').mockImplementationOnce(async (...asked) => {
+            const found = await used(...asked);
+            await f.share(f.sales, false);
+            return found;
+        });
+        const { answer } = await f.dashboards[ask]('bob', kept, { block: 'b', metric: 'open_orders' });
+        expect(answer).toEqual(refused);
     }
 });
 
@@ -461,12 +479,20 @@ it('never lists today’s rows behind a past figure, nor those of a ratio over o
     const listed = async (id: string, metric: string, read = 0) => {
         vi.mocked(f.specs.run).mockClear();
         const { answer } = await f.dashboards.explainRows('alice', id, { block: 'b', metric, read });
-        return { answer, asked: vi.mocked(f.specs.run).mock.calls.length };
+        const rows = vi.mocked(f.specs.run).mock.calls.length;
+        // The query behind it the same way: of the same parts, and none for what was recorded.
+        const query = (await f.dashboards.explainQuery('alice', id, { block: 'b', metric, read })).answer;
+        expect(query.status).toBe(answer.status);
+        expect('steps' in query && query.steps.map(({ sql }) => sql).join('\n')).toEqual(
+            answer.status === 'ok' && expect.stringContaining('payments'),
+        );
+        expect(vi.mocked(f.specs.run).mock.calls).toHaveLength(2 * rows);
+        return { answer, asked: rows };
     };
-    // Refused as its explanation is, and the table isn't asked.
-    const refused = { answer: { status: 'error', code: 'dashboards.query_failed' }, asked: 0 };
+    // It says that it was recorded, and the table isn't asked.
+    const recorded = { answer: { status: 'recorded' }, asked: 0 };
     const past = await f.make({ metrics: ['open_orders', 'gross_sales'], window: NOVEMBER });
-    expect(await listed(past, 'open_orders')).toEqual(refused);
+    expect(await listed(past, 'open_orders')).toEqual(recorded);
     expect(await listed(past, 'gross_sales')).toMatchObject({ answer: { status: 'ok', total: { rows: 3 } } });
     const rate = {
         numerator: { metric: 'gross_sales', version: 1 },
@@ -486,7 +512,7 @@ it('never lists today’s rows behind a past figure, nor those of a ratio over o
     const then = await ratio(NOVEMBER);
     // Its sales are counted over the same days as ever.
     expect(await listed(then, 'sold_rate')).toMatchObject({ answer: { status: 'ok', total: { rows: 3 } }, asked: 1 });
-    expect(await listed(then, 'sold_rate', 1)).toEqual(refused);
+    expect(await listed(then, 'sold_rate', 1)).toEqual(recorded);
     // Up to today, they are the rows of now.
     const now = await f.make({ ...open, window: OCTOBER_ON });
     const rows = { answer: { status: 'ok', total: { rows: 3 } }, asked: 1 };
