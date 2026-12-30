@@ -41,6 +41,7 @@ export const SYMBOLS = {
     brain: { sf: 'brain' },
     bug: { sf: 'ladybug' },
     'building-2': { sf: 'building.2' },
+    calculator: { sf: 'plus.forwardslash.minus' },
     calendar: { sf: 'calendar' },
     'calendar-clock': { sf: 'calendar.badge.clock' },
     camera: { sf: 'camera' },

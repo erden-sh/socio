@@ -13,7 +13,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import type { CheckStatus } from '@socio/shared/dashboards/blocks';
 
 import { useSay } from '../i18n/use-t';
-import { dashboards, type Words } from '../i18n/words';
+import { dashboards, type Line as Said, webBlocks, type Words } from '../i18n/words';
 import { CHART_COLORS, STATUS_COLORS } from '../shell/dashboard-chart';
 import {
     type BlockState,
@@ -21,6 +21,7 @@ import {
     type CellView,
     type ChangeView,
     type DetailView,
+    type ExplainRow,
     TABLE_GAP,
     TABLE_SHADE,
     type TableLayout,
@@ -48,6 +49,8 @@ export interface BlockActions {
     readonly toggleRow: (block: string, row: string) => void;
     readonly retryRow: (block: string, row: string) => void;
     readonly openWeb: () => void;
+    /** Opens how the figure `metric` of a block, or of one of its rows, is worked out. */
+    readonly explain: (block: string, metric: string, row?: ExplainRow) => void;
 }
 
 /** A status's ink and tint, the web's `--status-*`. */
@@ -130,7 +133,9 @@ function RecordedLines({ lines, testID }: { lines: readonly Words[]; testID: str
     );
 }
 
-function StateLine({ state, name }: { state: BlockState; name: string }) {
+/** Why a block has no figures. Someone who can't read its data can still ask what it would show and who to ask. */
+function StateLine({ state, view, actions }: { state: BlockState; view: BlockView; actions: BlockActions }) {
+    const { name, explains } = view;
     const say = useSay();
     if (state.kind === 'loading') {
         return (
@@ -140,7 +145,7 @@ function StateLine({ state, name }: { state: BlockState; name: string }) {
             </View>
         );
     }
-    return (
+    const line = (
         <View className="flex-row items-start gap-2" testID={`dashboard-block-${name}-${state.kind}`}>
             <AppSymbol
                 name={state.kind === 'no-access' ? 'lock' : state.kind === 'error' ? 'circle-alert' : 'info'}
@@ -150,6 +155,20 @@ function StateLine({ state, name }: { state: BlockState; name: string }) {
             <Text tone="muted" className="min-w-0 flex-1">
                 {[state.line, ...((state.kind === 'empty' && state.more) || [])].map((line) => say(line)).join(' ')}
             </Text>
+        </View>
+    );
+    return state.kind !== 'no-access' || explains.length === 0 ? (
+        line
+    ) : (
+        <View className="items-start gap-2">
+            {line}
+            <Button
+                variant="secondary"
+                icon="calculator"
+                label={say(webBlocks('explain.title'))}
+                onPress={() => actions.explain(name, explains[0]!)}
+                testID={`dashboard-block-${name}-explain`}
+            />
         </View>
     );
 }
@@ -188,6 +207,30 @@ function Change({ change }: { change: ChangeView }) {
     );
 }
 
+/** All a tile says, as one line for a screen reader: a button takes the place of what is in it. */
+function tileSpoken(tile: TileView, say: (line: Said) => string): string {
+    return [
+        tile.label,
+        ...(tile.empty ? [tile.none ?? dashboards('tile.empty')] : [tile.value]),
+        ...(tile.change === null
+            ? []
+            : [
+                  `${say(dashboards('tile.direction', { context: tile.change.direction }))} ${say(tile.change.text)}`,
+                  ...(tile.previous === null ? [] : [tile.previous]),
+              ]),
+        ...(tile.versus === null ? [] : [tile.versus]),
+        ...tile.recorded,
+        ...(tile.partial ? [dashboards('block.partial')] : []),
+        ...(tile.unverified ? [dashboards('block.unverified')] : []),
+        ...(tile.warning ? [dashboards('block.warning')] : []),
+    ]
+        .map(say)
+        .join(', ');
+}
+
+/** The size of the calculator or the chevron beside a label: as tall as its text at every text size. */
+const markSize = (fontScale: number) => Math.round(14 * Math.max(1, fontScale));
+
 /** A text style's size in points as the reader's text size makes it. */
 function useTextSize(): { readonly fontScale: number; readonly sizeOf: (style: TextStyleName) => number } {
     const { fontScale } = useWindowDimensions();
@@ -195,7 +238,8 @@ function useTextSize(): { readonly fontScale: number; readonly sizeOf: (style: T
 }
 
 /** Tiles side by side while each has its value on one line, else one below the other. */
-function Tiles({ tiles, name }: { tiles: readonly TileView[]; name: string }) {
+function Tiles(props: { tiles: readonly TileView[]; name: string; explain: (metric: string) => void }) {
+    const { tiles, name, explain } = props;
     const { fontScale, sizeOf } = useTextSize();
     const [available, setAvailable] = useState(0);
     const values = tiles.map(({ value, empty }) => (empty ? '—' : value));
@@ -207,32 +251,49 @@ function Tiles({ tiles, name }: { tiles: readonly TileView[]; name: string }) {
             onLayout={(event) => setAvailable(Math.floor(event.nativeEvent.layout.width))}
         >
             {tiles.map((tile, index) => (
-                <Tile key={index} tile={tile} name={name} index={index} minWidth={minWidth} />
+                <Tile key={index} tile={tile} name={name} index={index} minWidth={minWidth} explain={explain} />
             ))}
         </View>
     );
 }
 
-function Tile(props: { tile: TileView; name: string; index: number; minWidth: number | '100%' | undefined }) {
-    const { tile, name, index, minWidth } = props;
+/** One big number. A tap on one that comes from a metric, which its small mark says, opens how it is worked out. */
+function Tile(props: {
+    tile: TileView;
+    name: string;
+    index: number;
+    minWidth: number | '100%' | undefined;
+    explain: (metric: string) => void;
+}) {
+    const { tile, name, index, minWidth, explain } = props;
     const say = useSay();
     const scheme = useScheme();
+    const { fontScale } = useWindowDimensions();
     const warn = useStatusColors('unknown');
-    return (
-        <View
-            testID={`dashboard-tile-${name}-${index}`}
-            className={cx(
-                'min-w-36 flex-1 gap-1 rounded-lg border p-3',
-                tile.highlight ? 'border-primary' : 'border-border',
-            )}
-            style={[
-                tile.warning ? { borderColor: warn.ink, backgroundColor: warn.tint } : null,
-                minWidth === undefined ? null : { minWidth },
-            ]}
-        >
-            <Text variant="footnote" tone="muted" numberOfLines={2}>
-                {tile.label}
-            </Text>
+    const metric = tile.explain;
+    const look = {
+        testID: `dashboard-tile-${name}-${index}`,
+        className: cx(
+            'min-w-36 flex-1 gap-1 rounded-lg border p-3',
+            tile.highlight ? 'border-primary' : 'border-border',
+            metric === null ? undefined : 'active:opacity-70',
+        ),
+        style: [
+            tile.warning ? { borderColor: warn.ink, backgroundColor: warn.tint } : null,
+            minWidth === undefined ? null : { minWidth },
+        ],
+    };
+    const inside = (
+        <>
+            <View className="flex-row items-start gap-2">
+                <Text variant="footnote" tone="muted" numberOfLines={2} className="min-w-0 flex-1">
+                    {tile.label}
+                </Text>
+                {metric === null ? null : (
+                    // As tall as the label's text beside it, at every text size.
+                    <AppSymbol name="calculator" size={markSize(fontScale)} color="muted-foreground" />
+                )}
+            </View>
             <Text variant="title2" weight="bold" testID={`dashboard-tile-${name}-${index}-value`} {...FIGURE_FITS}>
                 {tile.empty ? '—' : tile.value}
             </Text>
@@ -267,7 +328,20 @@ function Tile(props: { tile: TileView; name: string; index: number; minWidth: nu
                 {tile.unverified ? <Tag label={say(dashboards('block.unverified'))} /> : null}
                 {tile.warning ? <Tag label={say(dashboards('block.warning'))} color={warn.ink} /> : null}
             </View>
-        </View>
+        </>
+    );
+    return metric === null ? (
+        <View {...look}>{inside}</View>
+    ) : (
+        <Pressable
+            {...look}
+            accessibilityRole="button"
+            accessibilityLabel={tileSpoken(tile, say)}
+            accessibilityHint={say(dashboards('tile.explains'))}
+            onPress={() => explain(metric)}
+        >
+            {inside}
+        </Pressable>
     );
 }
 
@@ -571,6 +645,8 @@ function tableNeeds(
     table: TableView,
     size: { readonly figure: number; readonly head: number },
     say: (words: CellView['text']) => string,
+    /** The calculator's size beside the names; 0 without. */
+    mark: number,
 ): { readonly label: number; readonly figure: number } {
     const details = table.rows.flatMap(({ detail }) => (detail?.kind === 'rows' ? detail.rows : []));
     const cells = [...table.rows, ...details].flatMap((row) => row.cells);
@@ -578,8 +654,8 @@ function tableNeeds(
     const figures = all.map(({ text }) => say(text));
     /** Under a figure, in a heading's size: the day it is from. */
     const days = all.flatMap(({ day }) => (day === undefined ? [] : [say(day)]));
-    /** The chevron and the asterisk beside a name, or a detail's inset. */
-    const beside = table.opens ? DETAIL_INSET : 0;
+    /** The chevron and the asterisk beside a name, or a detail's inset; or the calculator and its gap. */
+    const beside = table.opens ? DETAIL_INSET : mark > 0 ? mark + 4 : 0;
     return {
         label: Math.max(
             wordWidth(say(dashboards('table.total')), size.figure),
@@ -593,14 +669,22 @@ function tableNeeds(
     };
 }
 
-function Table({ table, name, actions }: { table: TableView; name: string; actions: BlockActions }) {
+function Table(props: {
+    table: TableView;
+    name: string;
+    actions: BlockActions;
+    /** Asks how a row's figures are worked out: a link in an opened row, a tap on one that doesn't open. */
+    explain: ((row: ExplainRow) => void) | null;
+}) {
+    const { table, name, actions, explain } = props;
     const say = useSay();
     // Every column fits its figures (`tableLayout`); past the card's width the table scrolls sideways,
     // its details, unverified row and total with it.
     const [available, setAvailable] = useState(0);
     const { fontScale, sizeOf } = useTextSize();
+    const mark = explain === null || table.opens ? 0 : markSize(fontScale);
     const layout = tableLayout(available, table.columns.length, {
-        ...tableNeeds(table, { figure: sizeOf('subheadline'), head: sizeOf('caption1') }, say),
+        ...tableNeeds(table, { figure: sizeOf('subheadline'), head: sizeOf('caption1') }, say, mark),
         fontScale,
     });
     const { scrolls, stacked, width } = layout;
@@ -667,21 +751,30 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                 ))}
             />
             {table.rows.map((one) => {
+                const { asks } = one;
                 const spoken = rowSpoken(one, say);
+                const isButton = table.opens || (explain !== null && asks !== null);
+                // Names that stay in place cover a part of the row: it would light up beside them only.
+                const pressed = cx((stacked || !scrolls) && 'active:bg-accent');
                 const body = (
                     <Line
                         {...row}
                         kind="row"
-                        spoken={table.opens ? null : spoken}
+                        spoken={isButton ? null : spoken}
                         name={
                             <>
                                 {table.opens ? (
                                     <AppSymbol
                                         name={one.open ? 'chevron-down' : 'chevron-right'}
-                                        size={14}
+                                        size={markSize(fontScale)}
                                         color="muted-foreground"
                                     />
-                                ) : null}
+                                ) : mark === 0 ? null : asks === null ? (
+                                    // Several values together have none; their name stands under the others.
+                                    <View style={{ width: mark }} />
+                                ) : (
+                                    <AppSymbol name="calculator" size={mark} color="muted-foreground" />
+                                )}
                                 <RowLabel
                                     label={one.label}
                                     partial={one.partial}
@@ -705,8 +798,18 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                                 accessibilityState={{ expanded: one.open }}
                                 accessibilityHint={say(dashboards(one.open ? 'table.close' : 'table.open'))}
                                 onPress={() => actions.toggleRow(name, one.key)}
-                                // Names that stay in place cover a part of the row: it would light up beside them only.
-                                className={cx((stacked || !scrolls) && 'active:bg-accent')}
+                                className={pressed}
+                            >
+                                {body}
+                            </Pressable>
+                        ) : explain !== null && asks !== null ? (
+                            <Pressable
+                                testID={`dashboard-row-${name}-${one.key}`}
+                                accessibilityRole="button"
+                                accessibilityLabel={spoken}
+                                accessibilityHint={say(dashboards('tile.explains'))}
+                                onPress={() => explain(asks)}
+                                className={pressed}
                             >
                                 {body}
                             </Pressable>
@@ -718,6 +821,23 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                                 className={cx('mb-2 rounded-lg bg-muted/50 py-2', !stacked && !scrolls && 'ml-5 pl-2')}
                             >
                                 <Detail {...row} detail={one.detail} name={name} row={one.key} actions={actions} />
+                                {explain === null || asks === null ? null : (
+                                    <DetailNote {...row}>
+                                        <Pressable
+                                            testID={`dashboard-row-${name}-${one.key}-explain`}
+                                            accessibilityRole="button"
+                                            // Several rows may be open.
+                                            accessibilityLabel={say(webBlocks('explain.name', { label: asks.title }))}
+                                            onPress={() => explain(asks)}
+                                            className="min-h-11 flex-row items-center gap-1.5 active:opacity-70"
+                                        >
+                                            <AppSymbol name="calculator" size={markSize(fontScale)} color="primary" />
+                                            <Text variant="subheadline" tone="primary" className="min-w-0 shrink">
+                                                {say(webBlocks('explain.title'))}
+                                            </Text>
+                                        </Pressable>
+                                    </DetailNote>
+                                )}
                             </View>
                         )}
                     </View>
@@ -852,6 +972,9 @@ export function CheckRow({
 export function DashboardBlock({ view, actions }: { view: BlockView; actions: BlockActions }) {
     const say = useSay();
     const scheme = useScheme();
+    const [first] = view.explains;
+    /** Of one of its rows or columns; the sheet has the block's other metrics. */
+    const explain = first === undefined ? null : (row: ExplainRow) => actions.explain(view.name, first, row);
     switch (view.kind) {
         case 'tiles':
             return (
@@ -864,9 +987,13 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     dates={view.dates}
                 >
                     {view.state !== null && view.state.kind !== 'empty' ? (
-                        <StateLine state={view.state} name={view.name} />
+                        <StateLine state={view.state} view={view} actions={actions} />
                     ) : (
-                        <Tiles tiles={view.tiles} name={view.name} />
+                        <Tiles
+                            tiles={view.tiles}
+                            name={view.name}
+                            explain={(metric) => actions.explain(view.name, metric)}
+                        />
                     )}
                     <RecordedLines lines={view.recorded} testID={`dashboard-tiles-${view.name}-recorded`} />
                 </Card>
@@ -882,10 +1009,10 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     zone={view.zone}
                     dates={view.dates}
                 >
-                    {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
+                    {view.state !== null ? <StateLine state={view.state} view={view} actions={actions} /> : null}
                     {view.chart === null ? null : (
                         <>
-                            <DashboardChart name={view.name} type={view.type} chart={view.chart} />
+                            <DashboardChart name={view.name} type={view.type} chart={view.chart} explain={explain} />
                             <RecordedLines
                                 lines={view.chart.recorded}
                                 testID={`dashboard-chart-${view.name}-recorded`}
@@ -910,8 +1037,10 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     zone={view.zone}
                     dates={view.dates}
                 >
-                    {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
-                    {view.table === null ? null : <Table table={view.table} name={view.name} actions={actions} />}
+                    {view.state !== null ? <StateLine state={view.state} view={view} actions={actions} /> : null}
+                    {view.table === null ? null : (
+                        <Table table={view.table} name={view.name} actions={actions} explain={explain} />
+                    )}
                 </Card>
             );
         case 'checks':
@@ -923,7 +1052,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     kept={view.kept}
                     dates={view.dates}
                 >
-                    {view.state !== null ? <StateLine state={view.state} name={view.name} /> : null}
+                    {view.state !== null ? <StateLine state={view.state} view={view} actions={actions} /> : null}
                     {view.checked === null ? null : (
                         <Text variant="footnote" tone="muted">
                             {say(view.checked)}
@@ -962,7 +1091,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     dates={view.dates}
                 >
                     {view.state !== null ? (
-                        <StateLine state={view.state} name={view.name} />
+                        <StateLine state={view.state} view={view} actions={actions} />
                     ) : (
                         <StatusPill status={view.status} label={say(view.pill)} name={view.name} />
                     )}
