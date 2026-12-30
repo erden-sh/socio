@@ -75,7 +75,7 @@ const unnamed = (...parts: unknown[]): Scope => ({ dates: 'own', key: `own ${JSO
 const valueOf = (def: ReadDefinition, name: string, params: ParamValues): ParamValue | undefined =>
     Object.hasOwn(params, name) ? params[name] : def.parameters?.find((param) => param.name === name)?.default;
 
-/** `node` with its parameters' values in their places. */
+/** `node` with its parameters' values in their places, and its keys in one order: the same text for the same filter. */
 function filled(def: ReadDefinition, node: unknown, params: ParamValues): unknown {
     if (Array.isArray(node)) {
         return node.map((item) => filled(def, item, params));
@@ -85,12 +85,14 @@ function filled(def: ReadDefinition, node: unknown, params: ParamValues): unknow
     }
     if (typeof node.$param === 'string') {
         // One without a value could hold dates: it stays, and counts as naming some.
-        return valueOf(def, node.$param, params) ?? node;
+        const value = valueOf(def, node.$param, params);
+        return value === undefined ? node : filled(def, value, params);
     }
     if (typeof node.$switch === 'string' && isObject(node.cases)) {
         return node.cases[String(valueOf(def, node.$switch, params))] ?? node;
     }
-    return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, filled(def, value, params)]));
+    const entries = Object.entries(node).sort(([a], [b]) => (a < b ? -1 : 1));
+    return Object.fromEntries(entries.map(([key, value]) => [key, filled(def, value, params)]));
 }
 
 /** A window as written in a query. */
@@ -113,7 +115,7 @@ function windowDates(def: ReadDefinition, window: unknown, params: ParamValues):
 const NAMES_DATES = /"(?:relative|period|\$param)":|"(?:today|yesterday|tomorrow)"|"\d{4}-\d{2}-\d{2}/;
 
 /**
- * What of a filter (or a running total's start, `{ from }`) limits dates, or undefined: with `fields`, only
+ * What of a filter limits dates, or undefined: with `fields`, only
  * conditions on one of them count. Its groups stay as they are, since all
  * and any of the same conditions cover different dates.
  */
@@ -126,9 +128,6 @@ function dateLimit(node: unknown, fields: readonly unknown[] | undefined): unkno
         // A switch without a case for its value could be any field.
         const counts = !fields?.length || typeof field !== 'string' || fields.includes(field) || fields.some(isObject);
         return counts && NAMES_DATES.test(JSON.stringify(value) ?? '') ? [field, op, value] : undefined;
-    }
-    if ('from' in node) {
-        return node;
     }
     const limits = list(node.all ?? node.any).map((part) => dateLimit(part, fields));
     const some = limits.filter((limit) => limit !== undefined);
@@ -181,10 +180,7 @@ const namesIn = (expr: unknown): string[] =>
             ? Object.values(expr).flatMap(namesIn)
             : [];
 
-/**
- * What limits the dates of a query's measures beside its window: their conditions, and a running total's start
- * outside it. With `measure`, only of those that one is worked out from.
- */
+/** The conditions of a query's measures; with `measure`, only those that one is worked out from. */
 function wheresOf(query: Query, measure?: string): unknown[] {
     const measures = list(query.measures).filter(isObject);
     const used = new Set(measure === undefined ? measures.map(({ name }) => name) : [measure]);
@@ -194,19 +190,14 @@ function wheresOf(query: Query, measure?: string): unknown[] {
         const { of } = isObject(one?.running) ? one.running : {};
         [...namesIn(one?.expr), ...(typeof of === 'string' ? [of] : [])].forEach((other) => used.add(other));
     }
-    return measures.flatMap(({ name, where, running }) => {
-        // From every date by default: a total carried into the window counts days before it.
-        const from = isObject(running) ? (running.from ?? 'all') : 'window';
-        const carried = from !== 'window' && !(from === 'all' && query.window === undefined);
-        return used.has(name) ? [...(where === undefined ? [] : [where]), ...(carried ? [{ from }] : [])] : [];
-    });
+    return measures.flatMap(({ name, where }) => (used.has(name) && where !== undefined ? [where] : []));
 }
 
 /** A block's dates: its window's, else its one comparison window's. Several comparisons have no short name. */
 function blockScope(def: ReadDefinition, query: Query, params: ParamValues, measure?: string): Scope {
     const windows = list(query.windows);
     return query.window === undefined && windows.length > 1
-        ? unnamed(windows, query.filter)
+        ? unnamed(filled(def, [windows, query.filter], params))
         : scopeOf(def, query, query.window ?? windows[0], wheresOf(query, measure), params);
 }
 

@@ -308,7 +308,7 @@ describe('what follows it', () => {
             { name: 'less', expr: { sub: ['twice', 'b'] } },
             { name: 'runs', running: { of: 'b', from: 'window' } },
             { name: 'inside', running: { of: 'a', from: 'window' } },
-            { name: 'carried', running: { of: 'a' } },
+            { name: 'total', running: { of: 'a' } },
         ];
         const query = { source: 's', time: { field: 'day' }, window: RANGE, measures };
         const worked = { ...def, blocks: { w: table(query) } } as unknown as ReadDefinition;
@@ -321,9 +321,8 @@ describe('what follows it', () => {
         expect(quoted('a', 'twice', 'four')).toBeUndefined();
         expect([quoted('b'), quoted('less'), quoted('runs')]).toEqual(['own', 'own', 'own']);
         expect(quoted('a', 'less')).toBe('mixed');
-        // A running total from before the range counts more than the range's days.
-        expect(quoted('inside')).toBeUndefined();
-        expect(quoted('carried')).toBe('own');
+        // A running total moves with the range, wherever it starts.
+        expect(quoted('inside', 'total')).toBeUndefined();
     });
 
     it('takes all and any of the same conditions for different dates', () => {
@@ -334,6 +333,10 @@ describe('what follows it', () => {
             all: over({ all: both }),
             same: over({ all: [{ field: 'channel', op: 'is', value: 'web' }, ...both] }),
             any: over({ any: both }),
+            past: over({ any: [{ field: 'day', op: 'within', value: { relative: 'past', count: 3, unit: 'day' } }] }),
+            reordered: over({
+                any: [{ value: { unit: 'day', count: 3, relative: 'past' }, op: 'within', field: 'day' }],
+            }),
         };
         const grouped = { ...def, blocks } as unknown as ReadDefinition;
         const quoted = (...names: string[]) =>
@@ -344,6 +347,7 @@ describe('what follows it', () => {
             );
         expect(quoted('all', 'same')).toBe('own');
         expect(quoted('all', 'any')).toBe('mixed');
+        expect(quoted('past', 'reordered')).toBe('own');
     });
 
     it('reads a metric’s blocks as the page gets them, without its date or its comparison', () => {
@@ -361,12 +365,13 @@ describe('what follows it', () => {
             sources: {},
             parameters: [param],
             metrics: { net_sales: { version: 1 } },
-            layout: { rows: [{ blocks: ['plain', 'before', 'yearBefore', 'cut'] }] },
+            layout: { rows: [{ blocks: ['plain', 'before', 'yearBefore', 'cut', 'cohort'] }] },
             blocks: {
                 plain: over({ filter: web }),
                 before: over({ compare: 'previous' }),
                 yearBefore: over({ compare: 'previous_year' }),
                 cut: over({ filter: { all: [web, { field: 'paid_on', op: 'on_or_after', value: '2026-06-01' }] } }),
+                cohort: over({ filter: { field: 'joined_on', op: 'on_or_after', value: '2026-06-01' } }),
             },
         });
         expect(written.problems).toEqual([]);
@@ -387,6 +392,8 @@ describe('what follows it', () => {
             'range',
             'own',
         ]);
+        // The page isn't told which date a metric goes by: a condition on any may limit it.
+        expect(blockDates(page, 'cohort', {})).toBe('own');
         expect(quoted('plain.net_sales', 'before.net_sales')).toBeUndefined();
         expect(quoted('cut.net_sales')).toBe('own');
         expect(quoted('before.net_sales:previous')).toBe('own');
