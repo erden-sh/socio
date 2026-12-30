@@ -7,6 +7,7 @@ import {
     type DashboardAudience,
     type DashboardResponse,
     type DashboardSummary,
+    reachOf,
 } from '@socio/shared/dashboards/api';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import type { Space } from '@socio/shared/types';
@@ -22,8 +23,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 /**
  * Shares the person's own dashboard to a Space they edit: they pick it, see how
- * many people gain access and how many of those can't read all its data, and
- * confirm. `onFailing` has the checks that stopped a published one.
+ * many people gain access and how many of those can't read all its data (or why
+ * that can't be said), and confirm. `onFailing` has the checks that stopped a published one.
  */
 export function ShareDashboard({
     dashboard,
@@ -82,7 +83,7 @@ export function ShareDashboard({
         }
     };
     const gain = audience ? Math.max(0, audience.people - 1) : 0;
-    const without = audience?.withoutData ?? 0;
+    const without = audience ? reachOf(audience) : 0;
     return (
         <ConfirmDelete
             slot="dashboard-share"
@@ -129,9 +130,13 @@ export function ShareDashboard({
                                     values={{ space }}
                                     components={{ b: <strong /> }}
                                 />
-                                {without > 0 && (
+                                {without !== 0 && (
                                     <p className="mt-2 text-muted-foreground">
-                                        {t('dashboards:share.without-data', { count: without })}
+                                        {without === 'no_access'
+                                            ? t('dashboards:reach.no-access')
+                                            : without === 'shared_area'
+                                              ? t('dashboards:reach.shared-area')
+                                              : t('dashboards:share.without-data', { count: without })}
                                     </p>
                                 )}
                             </>

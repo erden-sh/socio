@@ -318,6 +318,10 @@
         "without-data_one": "{{count, number}} of them can’t read all of its data.",
         "without-data_other": "{{count, number}} of them can’t read all of its data."
     },
+    "reach": {
+        "no-access": "You can’t see all its data yourself, so we can’t say who else can.",
+        "shared-area": "Some of its data is in a socio’s shared area, so we can’t say who else can read it."
+    },
     "explain": {
         "how": "How it’s worked out",
         "metric": "Figure",

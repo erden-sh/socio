@@ -191,6 +191,8 @@
     "share.gain-nobody": "In the share dialog, when nobody but the person can open the chosen Space.",
     "share.gain-draft": "In the share dialog, for a dashboard that is still a draft. {{space}} is the Space's name.",
     "share.without-data": "After share.gain: how many of those people can't read some dataset the dashboard draws from. For them, a chart or table over it shows its title and a line instead of figures.",
+    "reach.no-access": "After share.gain or publish.count, in place of the without-data line: the person sharing or publishing a dashboard can't read some of the data it uses, so they aren't told how many others can't.",
+    "reach.shared-area": "After share.gain or publish.count, in place of the without-data line: some of the data is in a socio's shared area, which only admins and people who used that socio can read, and nobody can look up who used it.",
     "share.shared": "Short confirmation after a dashboard moved into a Space. {{space}} is the Space's name.",
     "problems.dashboard_too_large": "Problem line: the dashboard’s definition is too big. KB is kilobytes.",
     "problems.too_deep": "Problem line: the definition has too many levels inside levels (objects and lists).",
