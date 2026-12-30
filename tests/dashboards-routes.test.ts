@@ -1168,6 +1168,166 @@ it('sends someone who can’t read the data none of how its blocks are worked ou
     expect(await codeOf(save(''), 409)).toBe('dashboards.reload_to_edit');
 });
 
+it('sends none of the controls that only blocks and checks over such data use, nor their values', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const theirs = (await json<DatasetView>(f.bob('/data/datasets', 'POST', { name: 'Bob’s' }), 201)).id;
+    const choice = (name: string, value: string, more: object = {}) => ({
+        ...{ name, label: `The ${name}`, kind: 'choice', default: value },
+        choices: [
+            { value, label: 'One' },
+            { value: `${value}_2`, label: 'Two' },
+        ],
+        ...more,
+    });
+    const is = (name: string) => ({ field: 'kind', op: 'is', value: { $param: name } });
+    const count = [{ name: 'n', op: 'count' }];
+    const tiles = [{ measure: 'n', label: 'Rows' }];
+    const definition = {
+        schema: 1,
+        title: 'Payments',
+        sources: { payments: { dataset: f.dataset.id, table: 'payments' }, notes: { dataset: theirs, table: 'notes' } },
+        parameters: [
+            choice('area', 'internal_west_code'),
+            choice('rows', 'internal_rows_code', { remember: 'url' }),
+            choice('checked', 'internal_check_code'),
+            choice('both', 'known_code'),
+            choice('step', 'internal_step_code'),
+            { name: 'dates', label: 'Dates', kind: 'window', default: 'previous_month' },
+            { name: 'between', label: 'Booked', kind: 'date_range', default: ['2025-01-01', '2025-01-31'] },
+        ],
+        layout: { rows: [{ blocks: ['theirs', 'steps', 'own'] }] },
+        checks: [
+            {
+                ...{ name: 'some', label: 'There are some', onFail: 'mark' },
+                count: { source: 'payments', where: is('checked'), expect: 'zero' },
+            },
+        ],
+        blocks: {
+            theirs: {
+                ...{ type: 'table', title: 'By kind', label: { column: 'kind', label: 'Kind' } },
+                query: {
+                    ...{ source: 'payments', measures: count, groupBy: [{ field: 'kind' }] },
+                    filter: {
+                        all: [
+                            is('area'),
+                            is('both'),
+                            { field: 'booked_on', op: 'between', value: { $param: 'between' } },
+                        ],
+                    },
+                },
+                columns: [{ column: 'n', label: 'Rows' }],
+                detail: {
+                    query: { source: 'payments', measures: count, groupBy: [{ field: 'kind' }], filter: is('rows') },
+                    label: { column: 'kind', label: 'Kind' },
+                },
+            },
+            steps: {
+                ...{
+                    type: 'bar',
+                    title: 'Over time',
+                    xLabel: 'Day',
+                    x: 'booked_on',
+                    series: [{ column: 'n', label: 'Rows' }],
+                },
+                query: {
+                    ...{ source: 'payments', measures: count, window: { $param: 'dates' } },
+                    time: {
+                        field: 'booked_on',
+                        bucket: { $switch: 'step', cases: { internal_step_code: 'day', internal_step_code_2: 'week' } },
+                    },
+                },
+            },
+            own: {
+                type: 'tiles',
+                title: 'Mine',
+                query: { source: 'notes', measures: count, filter: is('both') },
+                tiles,
+            },
+        },
+    };
+    const id = await shared(f);
+    f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), id);
+    const read = (who: typeof f.bob, form = '') => json<DashboardResponse>(who(`/dashboards/${id}${form}`));
+    const names = ({ dashboard }: DashboardResponse) =>
+        (dashboard.definition as typeof definition).parameters.map(({ name }) => name);
+    const run = (params = {}) => json<Run>(f.bob(`/dashboards/${id}/run`, 'POST', { params }));
+    const choose = (params: object) => json<DashboardState>(f.bob(`/dashboards/${id}/state`, 'PUT', { params }));
+
+    // Nothing saved yet: choosing a control he doesn't get is choosing one that isn't there.
+    const untouched = (await f.bob(`/dashboards/${id}`)).headers.get('etag');
+    for (const params of [{ area: 'internal_west_code_2' }, { nothing: 'internal_west_code_2' }]) {
+        expect(await choose(params)).toEqual({ params: {}, open: {} });
+        expect((await read(f.bob)).state).toBeNull();
+        expect((await f.bob(`/dashboards/${id}`)).headers.get('etag')).toBe(untouched);
+    }
+
+    // What Bob chose while he could read it all is kept for him.
+    const share = (spaceId: string | null) =>
+        f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(spaceId, f.dataset.id);
+    share(f.spaceId);
+    expect(names(await read(f.bob))).toEqual(['area', 'rows', 'checked', 'both', 'step', 'dates', 'between']);
+    expect((await choose({ area: 'internal_west_code_2' })).params).toMatchObject({ area: 'internal_west_code_2' });
+    share(null);
+
+    const seen = await read(f.bob);
+    const left = ['both', 'dates', 'between'];
+    expect(names(seen)).toEqual(left);
+    expect(Object.keys(seen.state!.params)).toEqual(left);
+    expect(Object.keys((await run()).params).sort()).toEqual([...left].sort());
+    // A guess isn't confirmed, neither by the answers nor by the tag, and changes nothing.
+    const tag = async () => (await f.bob(`/dashboards/${id}`)).headers.get('etag');
+    const before = await tag();
+    const guess = { area: 'internal_west_code', step: 'internal_step_code_2' };
+    const guessed = await choose({ ...guess, both: 'known_code' });
+    expect(await tag()).toBe(before);
+    const told = JSON.stringify([
+        ...[seen, await read(f.bob, '?form=edit'), guessed, await run(guess), await read(f.bob)],
+        await json(f.bob(`/dashboards/${id}/detail`, 'POST', { block: 'theirs', row: '["card"]', params: guess })),
+    ]);
+    expect(told).not.toContain('internal_');
+    expect(told).not.toContain('The area');
+    // Every client reads what is left: no block or check names a control that isn't there.
+    const shown = seen.dashboard.definition as typeof definition;
+    expect(dashboardDefinition.safeParse(shown).error?.issues).toBeUndefined();
+    expect(V0_78_0.safeParse(shown).success).toBe(true);
+    expect(unreadIn0780(shown)).toEqual([]);
+    expect(Object.values(readDashboardDefinition(shown)!.blocks).map(({ type }) => type)).toEqual([
+        'table',
+        'bar',
+        'tiles',
+    ]);
+    expect(shown.blocks.own).toEqual(definition.blocks.own);
+
+    // Once he can read it again, they are back, with what he had chosen.
+    share(f.spaceId);
+    expect(await read(f.bob)).toMatchObject({
+        dashboard: { definition: { parameters: definition.parameters } },
+        state: { params: { area: 'internal_west_code_2' } },
+    });
+    share(null);
+    // Nor is a choice sent of a control that is gone, or that has other choices by now, whoever reads the data.
+    const store = (parameters: unknown[]) =>
+        f.db
+            .prepare('UPDATE dashboards SET definition=? WHERE id=?')
+            .run(JSON.stringify({ ...definition, parameters, blocks: { own: definition.blocks.own }, checks: [] }), id);
+    const [, , , both, , ...dated] = definition.parameters;
+    for (const parameters of [
+        [both, ...dated],
+        [choice('area', 'other_code'), both, ...dated],
+    ]) {
+        store(parameters);
+        const { state } = await read(f.bob);
+        expect(Object.keys(state!.params)).toEqual(left);
+        expect(JSON.stringify(state)).not.toContain('internal_');
+    }
+    f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), id);
+    // Who may change the dashboard gets them all.
+    await f.workspace.spaceAccess.setRole(f.spaceId, 'alice', 'bob', 'editor');
+    expect(names(await read(f.bob))).toHaveLength(7);
+    expect(Object.keys((await run()).params)).toHaveLength(7);
+});
+
 it('says nothing of the side of a check someone reads when they can’t read the other', async () => {
     const f = await fixture();
     await f.seed(PAYMENTS);
@@ -2154,7 +2314,12 @@ it('lets only its owner do either, and an owner who no longer edits the Space on
 it('shares an unshared dashboard to a Space again, keeping its versions, definition and everyone’s settings', async () => {
     const f = await fixture();
     const id = await shared(f);
+    // He has the control while he can read the data its block shows.
+    const reads = (spaceId: string | null) =>
+        f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(spaceId, f.dataset.id);
+    reads(f.spaceId);
     await json(f.bob(`/dashboards/${id}/state`, 'PUT', { params: { measure: 'id' } }));
+    reads(null);
     const own = await json<DashboardResponse>(f.alice(`/dashboards/${id}/unshare`, 'POST', { baseVersion: 2 }));
     expect(own.dashboard).toMatchObject({ canShare: true });
     const ask = `/dashboards/${id}/audience?space=${f.spaceId}`;
@@ -2172,6 +2337,7 @@ it('shares an unshared dashboard to a Space again, keeping its versions, definit
     expect(back.dashboard).toMatchObject({ spaceId: f.spaceId, status: 'published', version: 4, canUnshare: true });
     expect(back.dashboard).not.toHaveProperty('canShare');
     expect(back.dashboard.definition).toEqual(own.dashboard.definition);
+    reads(f.spaceId);
     const bobs = await json<DashboardResponse>(f.bob(`/dashboards/${id}`));
     expect(bobs.state?.params).toEqual({ measure: 'id' });
     // A second click changes nothing; another Space is refused, saying to unshare first.
