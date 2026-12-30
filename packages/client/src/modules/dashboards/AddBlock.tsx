@@ -10,6 +10,7 @@ import {
 } from '@socio/shared/dashboards/api';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
 import { versionOn, type AddedBlock, type WrittenDashboard } from '@socio/shared/dashboards/metric-block';
+import { rangeParam } from '@socio/shared/dashboards/range';
 import type { QueryWindow, SpecProblem } from '@socio/shared/dataset-query/spec';
 import type { MetricSummary } from '@socio/shared/metrics/api';
 
@@ -21,7 +22,7 @@ import { postWrite } from '../../lib/change-channel';
 import { FailingChecks } from './FailingChecks';
 import { MetricList } from './MetricList';
 import { send } from './send';
-import { Problems, ShowMetric } from './ShowMetric';
+import { CHECK_WAIT_MS, Problems, ShowMetric } from './ShowMetric';
 import './add-block.css';
 
 import { Badge } from '@/components/ui/badge';
@@ -47,6 +48,14 @@ export interface AddBlockProps {
     /** It was saved with the block of this name. */
     onAdded: (block: string) => void;
 }
+
+/** What a person sees before they add a block: who will see it, what it shows and over which dates. */
+const looksLike = ({ status, spaceId }: Dashboard, added: AddedBlock, metric: string) =>
+    added.ok &&
+    JSON.stringify([
+        ...[status, spaceId, added.definition.timeZone, added.newRange, rangeParam(added.definition)?.default],
+        ...[added.definition.metrics[metric], added.definition.blocks[added.block]],
+    ]);
 
 /**
  * Adds a block to a dashboard by picking a metric: which one, how to show it,
@@ -114,12 +123,15 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                 if (ended.signal.aborted) {
                     return;
                 }
-                setDashboard(answer.dashboard);
                 // Someone who can't read all its data can't save it: said before they choose anything.
+                const open = () => !ended.signal.aborted && setDashboard(answer.dashboard);
+                const late = setTimeout(open, CHECK_WAIT_MS);
                 void check(answer.dashboard.definition as WrittenDashboard).then((problems) => {
+                    clearTimeout(late);
                     if (!ended.signal.aborted && problems?.length) {
                         setStuck(problems);
                     }
+                    open();
                 });
             },
             (error: unknown) => !ended.signal.aborted && setFailure(error),
@@ -133,6 +145,7 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
         const picks = picked!;
         const from = dashboard!;
         let on = from;
+        const seen = looksLike(from, block(from.definition as WrittenDashboard), picks.metric.metric);
         // Someone else's save in between changes nothing here: the block goes on theirs, a few times at most.
         for (let tried = 0; tried < 3; tried++) {
             const next = block(on.definition as WrittenDashboard);
@@ -162,14 +175,8 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                 return;
             }
             on = current;
-            // What the person read on the button and beside it isn't so any more: they look again.
-            const used = versionOn(on.definition as WrittenDashboard, picks.metric.metric);
-            const again = block(on.definition as WrittenDashboard);
-            if (
-                on.status !== from.status ||
-                (used !== undefined && used !== picks.version) ||
-                (again.ok && !!again.newRange !== !!next.newRange)
-            ) {
+            // What the person looked at isn't so any more: they look again.
+            if (looksLike(on, block(on.definition as WrittenDashboard), picks.metric.metric) !== seen) {
                 break;
             }
         }

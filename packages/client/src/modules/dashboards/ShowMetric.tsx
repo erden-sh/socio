@@ -29,8 +29,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 /** The most rows a split is added with: more are no answer to read, and a block can't leave the smallest out yet. */
 const MOST_ROWS = 50;
-/** How long the button waits to hear whether a save takes the dashboard. */
-const CHECK_WAIT_MS = 5_000;
+/** How long the button, and the list before it, wait to hear whether a save takes the dashboard. */
+export const CHECK_WAIT_MS = 5_000;
 /** What a save says of a dashboard with no room for the block, in the words of who picks a metric. */
 const NO_ROOM: Readonly<Record<string, 'tables' | 'size'>> = { sources_max: 'tables', dashboard_too_large: 'size' };
 
