@@ -82,6 +82,7 @@ import {
     type UpdateMetricDashboardBody,
     metricQueries,
     queryMetrics,
+    readsOf,
     withoutEmptyMetrics,
 } from '@socio/shared/dashboards/metric-refs';
 import { rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
@@ -1232,7 +1233,7 @@ export class Dashboards {
     /**
      * `GET /dashboards/:id/audience`, for someone who may change it: how many
      * active people see it now, and how many of the others can't read a dataset it
-     * draws from (a plugin's source isn't counted: nobody reads those yet), when
+     * draws from, its metrics' too (a plugin's source isn't counted: nobody reads those yet), when
      * the person may be told who reads all of them (`readersKnown`).
      * With `to`, a Space the person could share it to: the same, as if it were there.
      * `published`: as if the person who may publish it had, where it is now.
@@ -1256,10 +1257,19 @@ export class Dashboards {
             ...(to === undefined ? {} : { spaceId: to }),
             ...(published ? { status: 'published' as const } : {}),
         };
-        const people = this.ports.specs.activePeople().filter((person) => this.sees(person, d));
+        const metrics = usesMetrics(d.definition) ? this.ports.metrics : undefined;
+        // One with metrics isn't there for people who don't have them (`visible`).
+        const people = this.ports.specs
+            .activePeople()
+            .filter((person) => this.sees(person, d) && (!metrics || metrics.on(person)));
+        const used = (await metrics?.used(userId, savedMetrics(d), 'dashboard')) ?? [];
+        const sources = [
+            ...Object.values(readDashboardDefinition(d.definition)?.sources ?? {}),
+            ...used.flatMap((use) => (use ? readsOf(use.metric).map(({ source }) => source) : [])),
+        ];
         const datasets = new Set(
-            Object.values(readDashboardDefinition(d.definition)?.sources ?? {})
-                .map((source) => (source as { dataset?: unknown } | null)?.dataset)
+            sources
+                .map((source) => (source as { dataset?: unknown } | null | undefined)?.dataset)
                 .filter((dataset) => typeof dataset === 'string'),
         );
         const others = people.filter((person) => person !== userId);

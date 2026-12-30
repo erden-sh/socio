@@ -691,7 +691,7 @@ describe('charts', () => {
             ['North', 'North', '3'],
             ['gone', 'gone', '2'],
             ['No value', '—', '1'],
-            ['', '—', '4'],
+            ['Other values', '—', '4'],
         ]);
         await act(async () => view.querySelector<HTMLButtonElement>('.block-fold')!.click());
         // Opened by what the row holds, not by what it says.
@@ -714,7 +714,7 @@ describe('charts', () => {
             'North',
             'gone',
             'No value',
-            '',
+            'Other values',
         ]);
     });
 
