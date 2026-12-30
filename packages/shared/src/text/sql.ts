@@ -66,7 +66,7 @@ export function layoutSql(sql: string): string {
             if (at.query) {
                 line();
             }
-        } else if (token.kind === 'keyword' && at.query && CLAUSES.has(token.text) && next(i) !== '(') {
+        } else if (token.kind === 'keyword' && at.query && CLAUSES.has(token.text) && tokens[i + 1]?.text !== '(') {
             line();
             at.columns = token.text === 'SELECT';
         } else if (token.text === 'AND' && at.conditions) {

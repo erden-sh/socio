@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { sqliteData } from '@socio/data/open';
 import type { BlockAnswer } from '@socio/shared/dashboards/api';
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
-import type { ExplainedFigure, ExplainedRows } from '@socio/shared/dashboards/explain';
+import type { ExplainedFigure, ExplainedQuery, ExplainedRows } from '@socio/shared/dashboards/explain';
 import { addsUp, rowAmounts } from '@socio/shared/dashboards/explain-rows';
 import type { MetricPlan } from '@socio/shared/dashboards/metric-expand';
 
@@ -669,4 +669,60 @@ it('says nothing of a group one of its reads has no rows of, as the block does, 
     });
     const west = (await byRow(f, both, 'one_more')).find(({ key }) => key === '["west"]')!;
     expect(west.figure).toMatchObject({ value: 0, reads: [{ leftOut: [{ rows: 1 }] }] });
+});
+
+/** The statements behind a figure, run as someone would who copied them: the figure is among what each gives. */
+async function copied(f: Awaited<ReturnType<typeof world>>, id: string, metric: string, more: Json = {}) {
+    const { answer } = await f.dashboards.explainQuery('alice', id, { block: 'b', metric, ...more } as never);
+    expect(answer).toMatchObject({ status: 'ok', engine: 'sqlite' });
+    const { steps } = answer as ExplainedQuery;
+    const sql = steps.map((step) => step.sql).join('\n');
+    const { rows: got } = await f.data.query({ kind: 'user', userId: 'alice' }, f.sales, sql, []);
+    return { steps, sql, values: got.flat() };
+}
+
+it('gives the statement that worked a figure out, which gives the same figure when it is run as copied', async () => {
+    const f = await world([...ROWS, row('p6', 'charge', 700, '2025-11-05', { region: "Ada's '?1' \"b\"" })]);
+    await published(f, f.net);
+    const query = { metric: 'net_sales', window: NOVEMBER, bucket: 'month', groupBy: ['region'] };
+    const id = await f.make(['net_sales'], query);
+    const { steps, sql, values } = await copied(f, id, 'net_sales');
+    expect(values).toContain((await f.figure(id, 'net_sales')).value);
+    expect(steps.map(({ step }) => step)).toEqual(['read', 'convert', 'keep', 'group', 'add_up', 'measure', 'result']);
+    // Its values are in it, and nothing stands for them.
+    expect(sql).toContain("'2025-11-01'");
+    expect(sql).not.toMatch(/\?\d|\$\d/);
+    for (const { key, figure } of await byRow(f, id, 'net_sales')) {
+        const own = await copied(f, id, 'net_sales', { row: key });
+        expect(own.values, key).toContain(figure.value);
+    }
+    // One statement for each part of a ratio.
+    await published(f, flowMetric(f.sales));
+    await published(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    await publishMetric(f, 'refund_rate', 1, 1);
+    const rate = await f.make(['refund_rate'], { metric: 'refund_rate', window: NOVEMBER });
+    expect((await copied(f, rate, 'refund_rate')).values).toContain(25_000);
+    expect((await copied(f, rate, 'refund_rate', { read: 1 })).values).toContain(150_750);
+    const none = { block: 'b', metric: 'net_sales', read: 1 as const };
+    await expect(f.dashboards.explainQuery('alice', id, none)).rejects.toMatchObject({ status: 400 });
+});
+
+it('gives no statement to who can’t read its data, before or by the time it is read', async () => {
+    const f = await world();
+    await published(f, f.net);
+    const id = await f.make(['net_sales'], { metric: 'net_sales', window: NOVEMBER });
+    const ask = async () => (await f.dashboards.explainQuery('bob', id, { block: 'b', metric: 'net_sales' })).answer;
+    expect(await ask()).toMatchObject({ status: 'ok' });
+    const run = f.specs.run;
+    vi.spyOn(f.specs, 'run').mockImplementation(async (...asked) => {
+        const answer = await run(...asked);
+        await f.share(f.sales, false);
+        return answer;
+    });
+    const refused = { status: 'no_access', source: 'payments' };
+    expect(await ask()).toEqual(refused);
+    vi.mocked(f.specs.run).mockClear();
+    expect(await ask()).toEqual(refused);
+    expect(f.specs.run).not.toHaveBeenCalled();
 });
