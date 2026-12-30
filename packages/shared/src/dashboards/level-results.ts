@@ -89,7 +89,8 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         return live;
     }
     const names = splits.map(({ name }) => name);
-    const lastNight = todayIn(recordedZone, at);
+    /** When asked about an answer from before today, the last night that isn't after it. */
+    const lastNight = asked.drawn ? todayIn(recordedZone, at) : undefined;
     /** Whether any figure is a sample's. */
     let some = false;
     /**
@@ -97,8 +98,8 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
      * whole step (`end`): "November" of a range that ends on the 15th is of the 15th.
      */
     const sampled = ({ samples, first }: LevelSamples, { end, ...period }: Period) => {
-        // As of `at`, no later night is recorded: of a period that isn't over by then, what one says is of days its figure doesn't count.
-        const until = period.to > lastNight ? { ...period, to: lastNight } : period;
+        // Of a period that wasn't over then, what a later night says is of days its figure doesn't count.
+        const until = lastNight !== undefined && period.to > lastNight ? { ...period, to: lastNight } : period;
         const { sample, note } = sampleAtEnd(samples, until, first);
         some ||= !!sample;
         return { sample, ...('sampledOn' in note && note.sampledOn === end ? {} : { note }) };
