@@ -123,6 +123,7 @@ export type WrittenDashboard = Omit<DashboardDefinition, 'blocks'> & {
 };
 
 export type AddedBlock =
+    /** Written; a save still decides (`addMetricBlock`). */
     | {
           ok: true;
           definition: WrittenDashboard & Pick<MetricDashboard, 'metrics'>;
@@ -131,7 +132,7 @@ export type AddedBlock =
           /** The date range the dashboard got with it, when it had none. */
           newRange?: QueryWindow;
       }
-    /** The dashboard holds no more blocks, no more metrics, or no more text. */
+    /** The dashboard holds no more blocks, no more metrics, or no more text, whatever its metrics are made of. */
     | { ok: false; full: 'blocks' | 'metrics' | 'size' };
 
 /** The version of a metric a dashboard uses already: a dashboard has one of each, so another block uses it too. */
@@ -169,9 +170,12 @@ const titled = (text: string) => [...text].slice(0, DASHBOARD_LIMITS.title).join
  * the dashboard uses already, when it does (`versionOn`). `at`: the zone its
  * days are in, and the time now.
  *
- * One limit isn't looked at here: how many tables a dashboard reads. Its
- * definition names its metrics, not their tables, so only the server can count
- * them: a save says it (`sources_max`), as it says what else it refuses.
+ * `ok` says the block is written, not that a save takes the dashboard. The
+ * definition names its metrics without what they are made of, so two limits are
+ * the server's to check, on the dashboard with its metrics written out: how
+ * many tables it reads (`sources_max`), and its size then. A save checks both
+ * before it stores anything and answers why, which the caller shows. `full` is
+ * for what is certain already, so nobody chooses for a dashboard with no room.
  */
 export function addMetricBlock(
     def: WrittenDashboard,

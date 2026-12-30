@@ -311,19 +311,34 @@ describe('what is on the dashboard already', () => {
         expect(full(empty({ metrics: { ...others, net_sales: { version: 1 } } })).ok).toBe(true);
     });
 
+    /** A dashboard a save takes, of about so many bytes. */
+    const filled = (bytes: number) => {
+        const names = Array.from({ length: 30 }, (_, i) => `t${i}`);
+        const def = (markdown: string) =>
+            empty({
+                layout: { rows: names.map((name) => ({ blocks: [name] })) },
+                blocks: Object.fromEntries(names.map((name) => [name, { type: 'text', title: 'Note', markdown }])),
+            });
+        const written = def('x'.repeat(Math.floor((bytes - JSON.stringify(def('')).length) / names.length)));
+        expect(checkDashboardDefinition(written).problems).toEqual([]);
+        return written;
+    };
+
     it('says when it would hold more text than a save takes', () => {
-        const filled = (bytes: number) => {
-            const blocks = Object.fromEntries(
-                Array.from({ length: 30 }, (_, i) => [`t${i}`, { type: 'text', markdown: '' }]),
-            );
-            const def = empty({ blocks });
-            const left = bytes - JSON.stringify(def).length;
-            blocks.t0!.markdown = 'x'.repeat(left);
-            return def;
-        };
-        const full = (def: WrittenDashboard) => addMetricBlock(def, choices('net_sales'), 'figure', words, at);
-        expect(full(filled(DASHBOARD_LIMITS.bytes - 100))).toEqual({ ok: false, full: 'size' });
-        expect(full(filled(DASHBOARD_LIMITS.bytes - 1000)).ok).toBe(true);
+        const full = (bytes: number) => addMetricBlock(filled(bytes), choices('net_sales'), 'figure', words, at);
+        expect(full(DASHBOARD_LIMITS.bytes - 100)).toEqual({ ok: false, full: 'size' });
+        const fits = full(DASHBOARD_LIMITS.bytes - 2000);
+        expect(fits.ok && problemsOf(fits.definition)).toEqual([]);
+    });
+
+    it('leaves to a save what only the server knows: the tables read, and the size with the metrics written out', () => {
+        const codes = (def: WrittenDashboard) => problemsOf(def).map(({ code }) => code);
+        const tables = Object.fromEntries(
+            Array.from({ length: DASHBOARD_LIMITS.sources }, (_, i) => [`s${i}`, { dataset: 'd', table: `t${i}` }]),
+        );
+        expect(codes(add(empty({ sources: tables }), 'net_sales', 'figure').definition)).toContain('sources_max');
+        const large = add(filled(DASHBOARD_LIMITS.bytes - 330), 'net_sales', 'figure').definition;
+        expect(codes(large)).toContain('dashboard_too_large');
     });
 
     it('cuts a title that is too long', () => {
