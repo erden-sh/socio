@@ -1,0 +1,165 @@
+import { createElement as h, type ReactElement, type ReactNode } from 'react';
+import { act, create, type ReactTestRenderer } from 'react-test-renderer';
+import { describe, expect, it, vi } from 'vitest';
+
+import { readDashboardDefinition, type ReadDefinition } from '@socio/shared/dashboards/definition';
+import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
+import type { ShownRun } from '@socio/shared/dashboards/kept';
+import type { QueryWindow } from '@socio/shared/dataset-query/spec';
+
+import { BUNDLED } from '../../src/i18n/bundled';
+import { createAppI18n } from '../../src/i18n/instance';
+import { say, type Line, type Translate } from '../../src/i18n/words';
+import { RangeButton, RangeSheet } from '../../src/screens/dashboard-range';
+import { dashboardBlocks, rangeView, runLine, staleNotice } from '../../src/shell/dashboards';
+
+// What a dashboard with a date range says on the phone, in the web's words:
+// the range on its button, the dates of blocks and checks that cover others,
+// and the line after a range couldn't be loaded; and its sheet, rendered.
+
+const { i18n } = createAppI18n('en-US', BUNDLED);
+const t: Translate = (key, options) => i18n.t(key, options as never) as unknown as string;
+const en = (line: Line) => (typeof line === 'string' ? line : say(t, line)).replaceAll(/\s/g, ' ');
+
+const host = vi.hoisted(() => (name: string) => (props: Record<string, unknown>) => ({ name, props }));
+vi.mock('react-native', () => {
+    const made = (name: string) => (props: Record<string, unknown>) => h(host(name)(props).name, props);
+    return { View: made('View'), Pressable: made('Pressable') };
+});
+vi.mock('../../src/ui', () => {
+    const made = (name: string) => (props: Record<string, unknown>) => h(host(name)(props).name, props);
+    return { AppSymbol: made('AppSymbol'), Button: made('Button'), Text: made('Text') };
+});
+vi.mock('../../src/screens/dataset-date-field', () => ({
+    DateField: (props: Record<string, unknown>): ReactNode => h('DateField', props),
+}));
+vi.mock('../../src/i18n/use-t', () => ({ useSay: () => en }));
+
+const NOW = Date.UTC(2026, 11, 29, 17);
+const days = (count: number): QueryWindow => ({ last_n: { count, unit: 'day' } });
+const follow = <T extends { query: object }>(block: T) => ({
+    ...block,
+    query: { ...block.query, window: { $param: 'range' } },
+});
+const { by_month, by_region, kpis } = salesDashboard.blocks;
+const read = (parameters: readonly object[]) =>
+    readDashboardDefinition({
+        ...salesDashboard,
+        parameters: [...salesDashboard.parameters, ...parameters],
+        blocks: {
+            ...salesDashboard.blocks,
+            by_month: { ...follow(by_month), unverifiedWhen: ['every_region'] },
+            by_region: follow(by_region),
+            kpis: { ...kpis, query: { ...kpis.query, window: 'this_month' } },
+        },
+    }) as ReadDefinition;
+const definition = read([{ name: 'range', label: 'Date range', kind: 'window', default: days(30), remember: 'url' }]);
+const run = {
+    ...salesRun,
+    params: { ...salesRun.params, range: days(30) },
+    checks: salesRun.checks.map((check) => ({ ...check, status: 'pass' })),
+} as unknown as ShownRun;
+const views = (def: ReadDefinition, shown = run) =>
+    dashboardBlocks({ definition: def, run: shown, failed: null, open: {}, details: {}, now: NOW });
+const range = (more: object = {}) =>
+    rangeView({ definition, run, params: run.params, asked: null, ...more } as never, NOW);
+
+describe('its lines', () => {
+    it('name the range and its days, by today in the dashboard’s time zone', () => {
+        const view = range()!;
+        expect([en(view.value), view.days!.replaceAll(/\s/g, ' ')]).toEqual(['Last 30 days', 'Nov 30 – Dec 29, 2026']);
+        const own = range({ params: { range: { between: ['2026-03-10', '2026-04-12'] } } })!;
+        expect([en(own.value), own.days]).toEqual(['Mar 10 – Apr 12, 2026', null]);
+        expect(en(range({ asked: { range: days(90) } })!.still!)).toBe(
+            'Loading. The figures are still for the last 30 days.',
+        );
+        // One without a date range has none.
+        expect(rangeView({ definition: read([]), run, params: {}, asked: null }, NOW)).toBeNull();
+    });
+
+    it('say the dates of blocks, quoted figures and checks that cover others', () => {
+        const said = Object.fromEntries(views(definition).map((view) => [view.name, view.dates && en(view.dates)]));
+        expect(said).toMatchObject({
+            kpis: 'Its own dates: this month',
+            by_month: 'Checked for all dates',
+            by_region: null,
+            summary: 'Its own dates: this month',
+        });
+        const checks = views(definition).find((view) => view.kind === 'checks')!;
+        expect(checks.checks.map((check) => check.dates && en(check.dates))).toContain('Covers all dates');
+        const status = views(definition).find((view) => view.kind === 'status')!;
+        expect(en(status.pill)).toBe('All checks pass for their own dates');
+    });
+
+    it('say nothing of dates on a dashboard without a date range', () => {
+        const plain = views(read([]));
+        expect(plain.map((view) => view.dates)).toEqual(plain.map(() => null));
+        expect(en(plain.find((view) => view.kind === 'status')!.pill)).toBe('All checks pass');
+        expect(plain.flatMap((view) => (view.kind === 'checks' ? view.checks : [])).every((one) => !one.dates)).toBe(
+            true,
+        );
+    });
+
+    it('say which range couldn’t be loaded and which one shows, once per try to a screen reader', () => {
+        const state = {
+            ...{ run, definition, running: false, reading: false, pulls: 0, now: NOW },
+            error: { kind: 'failed' as const, code: null, status: 429 },
+            rangeFailed: { wanted: days(90), busy: true, n: 2 },
+        };
+        expect(en(runLine(state)!).replace(/from .*/, 'from T')).toBe(
+            'Couldn’t load the last 90 days: too much was asked for at once. The figures are for the last 30 days, from T',
+        );
+        const first = staleNotice(null, state)!;
+        expect(staleNotice(first, state)).toBe(first);
+        expect(staleNotice(first, { ...state, running: true })).toBe(first);
+        const second = staleNotice(first, { ...state, rangeFailed: { ...state.rangeFailed, n: 3 } });
+        expect(second).not.toBe(first);
+        expect(en(second!.line)).toBe(en(first.line));
+    });
+});
+
+describe('its sheet', () => {
+    const drawn = (node: ReactElement) => {
+        let made!: ReactTestRenderer;
+        act(() => {
+            made = create(node);
+        });
+        const byId = (id: string) =>
+            made.root.findAll((one) => one.props.testID === id && typeof one.type === 'string');
+        return { made, byId, props: (id: string) => byId(id)[0]!.props as Record<string, never> };
+    };
+
+    it('applies a common range at once, and two dates only with Apply, never backwards', () => {
+        const chosen: QueryWindow[] = [];
+        const { made, byId, props } = drawn(
+            h(RangeSheet, { range: range()!, choose: (window: QueryWindow) => void chosen.push(window) }),
+        );
+        expect(props('dashboard-range-last_30_day').accessibilityState).toEqual({ checked: true });
+        act(() => (props('dashboard-range-previous_month').onPress as () => void)());
+        expect(chosen).toEqual(['previous_month']);
+        const pick = (which: string, day: string) => act(() => (props(which).onChange as (to: string) => void)(day));
+        expect([props('dashboard-range-from').value, props('dashboard-range-to').value]).toEqual([
+            '2026-11-30',
+            '2026-12-29',
+        ]);
+        // Said as dates are, under names, with nothing to clear.
+        expect(props('dashboard-range-from')).toMatchObject({ label: 'From', text: 'Nov 30, 2026', required: true });
+        pick('dashboard-range-from', '2026-12-31');
+        expect(props('dashboard-range-apply').disabled).toBe(true);
+        expect(byId('dashboard-range-backwards')).toHaveLength(1);
+        pick('dashboard-range-from', '2026-12-01');
+        expect(byId('dashboard-range-backwards')).toHaveLength(0);
+        expect(chosen).toHaveLength(1);
+        act(() => (props('dashboard-range-apply').onPress as () => void)());
+        expect(chosen[1]).toEqual({ between: ['2026-12-01', '2026-12-29'] });
+        act(() => made.unmount());
+    });
+
+    it('tells a screen reader the range and its days on the button', () => {
+        const { made, props } = drawn(h(RangeButton, { range: range()!, onPress: () => {} }));
+        expect(String(props('dashboard-range').accessibilityLabel).replaceAll(/\s/g, ' ')).toBe(
+            'Date range: Last 30 days, Nov 30 – Dec 29, 2026',
+        );
+        act(() => made.unmount());
+    });
+});
