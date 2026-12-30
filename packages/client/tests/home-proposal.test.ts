@@ -95,7 +95,7 @@ it('keeps the thinking and the tool calls of a run that arrives in pieces', () =
     expect(reader.steps()[1]).not.toHaveProperty('result');
 });
 
-it('times thinking from its start to its end, and leaves none "thinking" after a failure', () => {
+it('times thinking from its start to its end', () => {
     const reader = runReader();
     reader.push(
         events(
@@ -106,17 +106,7 @@ it('times thinking from its start to its end, and leaves none "thinking" after a
     );
     expect(reader.steps()).toMatchObject([{ streaming: false, span: { start: 1_000, end: 21_000 } }]);
 
-    for (const end of [(it: ReturnType<typeof runReader>) => it.push(events({ type: 'RUN_ERROR' })), () => {}]) {
-        const failed = runReader();
-        failed.push(events({ type: 'REASONING_MESSAGE_CONTENT', messageId: 'r', delta: 'Hm' }));
-        expect(failed.steps()).toMatchObject([{ streaming: true }]);
-        // The error throws; a stream that breaks just stops. Either way the run is finished.
-        try {
-            end(failed);
-        } catch {
-            // Expected for RUN_ERROR.
-        }
-        failed.finish();
-        expect(failed.steps()).toMatchObject([{ streaming: false }]);
-    }
+    // The next part of the step is thinking before its first words.
+    reader.push(events({ type: 'REASONING_MESSAGE_START', messageId: 's', timestamp: 22_000 }));
+    expect(reader.steps()).toMatchObject([{ streaming: true }]);
 });

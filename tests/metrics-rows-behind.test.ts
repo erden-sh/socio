@@ -115,9 +115,13 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         expect([sum('charges'), sum('refunds')]).toEqual([String(totals!.charges), String(totals!.refunds)]);
     });
 
-    it('gives the first ones past its limit, and says how many there are', async () => {
+    it('gives the first ones past its limit, and says that there are more', async () => {
         const cut = await behind({}, ['charges', 'refunds'], 2);
-        expect([ids(cut.rows), cut.total, cut.truncated]).toEqual([[2, 3], { rows: 5, counted: 4 }, true]);
+        // SQLite would take too long to count many: it says there are more.
+        const all = engine === 'duckdb' ? { rows: 5, counted: 4 } : undefined;
+        expect([ids(cut.rows), cut.total, cut.truncated]).toEqual([[2, 3], all, true]);
+        const whole = await behind({}, ['charges', 'refunds'], 5);
+        expect([whole.rows.length, whole.total, whole.truncated]).toEqual([5, { rows: 5, counted: 4 }, false]);
         const none = await behind({ window: { between: ['2020-01-01', '2020-01-31'] } }, ['charges']);
         expect([none.rows, none.total, none.truncated]).toEqual([[], { rows: 0, counted: 0 }, false]);
     });
@@ -204,8 +208,26 @@ it('says it holds more, never that there are none, when the rows are past what o
                 { figure: { behind: { measures: ['m'], limit: 500 } } },
             );
         const cut = rowsBehind((await ask('min')) as SpecResult);
-        expect([cut.rows.length, cut.total, cut.truncated]).toEqual([2, { rows: 3, counted: 3 }, true]);
+        expect([cut.rows.length, cut.total, cut.truncated]).toEqual([2, undefined, true]);
         await expect(ask('max')).rejects.toMatchObject({ status: 413 });
+    } finally {
+        f.close();
+    }
+});
+
+it('says there are more when a list is as long as any answer may be', async () => {
+    const table = {
+        name: 'notes',
+        columns: [{ name: 'id', type: 'INTEGER' as const, primaryKey: true }],
+        rows: [1, 2, 3].map((id) => ({ id })),
+    };
+    const f = await specFixture([table], {}, { queryMaxRows: 2 });
+    try {
+        const source = { dataset: f.dataset.id, table: 'notes' };
+        const measures = [{ name: 'm', op: 'min', field: 'id' }];
+        const figure = { behind: { measures: ['m'], limit: 2 } };
+        const cut = rowsBehind((await f.run({ source, measures } as never, { figure })) as SpecResult);
+        expect([cut.rows.length, cut.total, cut.truncated]).toEqual([2, undefined, true]);
     } finally {
         f.close();
     }

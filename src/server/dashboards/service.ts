@@ -1338,7 +1338,7 @@ export class Dashboards {
         body: DashboardRunBody,
         /** The request: when it is abandoned, its queries stop. */
         signal?: AbortSignal,
-        /** Who asks can say which day a level's figure is from: nobody yet, so they get none of another day. */
+        /** The client says that it shows which day a level's figure is from (`DASHBOARD_DATED_LEVELS`). */
         dated = false,
     ): Promise<DashboardRunResponse> {
         const { d, def, metrics, used, values, ctx } = await this.runnable(who, id, body.params);

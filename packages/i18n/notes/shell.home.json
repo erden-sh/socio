@@ -165,6 +165,10 @@
     "now.done": "Button: stop changing the Home page.",
     "now.canvas.full": "Button on the Home canvas: show it over the whole screen.",
     "now.canvas.leave-full": "Button: go back from full screen.",
+    "now.place.socios.about": "Short description, in the Add list, of a Home block.",
+    "now.place.apps.about": "Short description, in the Add list, of a Home block.",
+    "now.place.glance.about": "Short description, in the Add list, of a Home block.",
+    "now.place.recent-chats.about": "Short description, in the Add list, of a Home block.",
     "now.say.still": "Shown in the Home box when the socio’s previous answer is still being written.",
     "now.say.open": "Button beside the Home box: show the whole conversation in a side panel.",
     "now.say.fresh": "Button beside the Home box: forget this conversation and begin another."

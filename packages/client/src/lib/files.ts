@@ -44,3 +44,16 @@ export function pastedFiles(data: DataTransfer | null): File[] {
 
 /** Whether a drag carries files (not text or a link). */
 export const dragHasFiles = (data: DataTransfer | null) => !!data && [...data.types].includes('Files');
+
+/** Hands a file to the browser as a download. */
+export function saveFile(blob: Blob, name: string) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.rel = 'noopener';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+}
