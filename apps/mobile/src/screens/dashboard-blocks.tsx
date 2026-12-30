@@ -34,6 +34,7 @@ import { FIGURE_FITS, isFigure, textWidth, tileMinWidth, wordWidth } from '../sh
 import { useColors, useScheme } from '../theme/scheme';
 import { AppSymbol, Button, Text } from '../ui';
 import { cx } from '../ui/cx';
+import { usePillRadius } from '../ui/pill';
 import { textMetrics, type TextStyleName } from '../ui/type-scale';
 
 import { MarkdownBlock } from './chat-markdown';
@@ -537,7 +538,8 @@ function EdgeShade({ name }: { name: string }) {
 function DetailNote(props: { layout: TableLayout; scrolled: Animated.Value | null; children: ReactNode }) {
     const { layout, scrolled } = props;
     if (!layout.stacked && scrolled === null) {
-        return props.children;
+        // As far from the right end of the row's box as its `pl-2` from the left; figures stand under their columns.
+        return <View className="pr-2">{props.children}</View>;
     }
     return (
         <Animated.View
@@ -914,18 +916,19 @@ function Table(props: {
 
 function StatusPill({ status, label, name }: { status: CheckStatus | null; label: string; name: string }) {
     const look = useStatusColors(status ?? 'info');
+    const borderRadius = usePillRadius('footnote', 4);
     return (
         <View
             testID={`dashboard-pill-${name}`}
-            className="flex-row items-center gap-1.5 self-start rounded-full px-3 py-1"
-            style={{ backgroundColor: look.tint }}
+            className="flex-row items-center gap-1.5 self-start px-3 py-1"
+            style={{ backgroundColor: look.tint, borderRadius }}
         >
             <AppSymbol
                 name={status === 'pass' ? 'circle-check' : status === 'fail' ? 'circle-alert' : 'circle-help'}
                 size={14}
                 color={{ value: look.ink }}
             />
-            <Text variant="footnote" weight="medium" style={{ color: look.ink }}>
+            <Text className="shrink" variant="footnote" weight="medium" style={{ color: look.ink }}>
                 {label}
             </Text>
         </View>

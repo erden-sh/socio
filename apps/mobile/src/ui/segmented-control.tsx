@@ -11,7 +11,7 @@ import { cx } from './cx';
 import { GroupedCard } from './grouped';
 import { segmentedLayout, type SegmentedOption } from './segmented';
 import { Text } from './text';
-import { stacksAccessory } from './type-scale';
+import { stacksAccessory, variantMetrics } from './type-scale';
 
 // A segmented control (the owner's 2026-11-18 rule: each platform's own
 // components): one choice of two to four, side by side. iOS draws
@@ -47,6 +47,9 @@ export function SegmentedControl<Value extends string>(props: SegmentedControlPr
 }
 
 function StackedChoices<Value extends string>(props: SegmentedControlProps<Value>) {
+    const { fontScale } = useWindowDimensions();
+    // As large as the words beside it.
+    const check = Math.round(variantMetrics('body', fontScale, Platform.OS).fontSize * fontScale);
     return (
         <View accessibilityRole="radiogroup" accessibilityLabel={props.accessibilityLabel} testID={props.testID}>
             <GroupedCard>
@@ -70,7 +73,7 @@ function StackedChoices<Value extends string>(props: SegmentedControlProps<Value
                             )}
                         >
                             <Text className="min-w-0 flex-1">{option.label}</Text>
-                            {on ? <AppSymbol name="check" color="primary" /> : null}
+                            {on ? <AppSymbol name="check" size={check} color="primary" /> : null}
                         </Pressable>
                     );
                 })}

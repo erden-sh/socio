@@ -9,6 +9,7 @@ import { continueWith } from '../net/social-copy';
 import { useScheme } from '../theme/scheme';
 import { Text } from '../ui';
 import { cx } from '../ui/cx';
+import { usePillRadius } from '../ui/pill';
 
 // The Google and Apple buttons (CB-570), drawn as each asks: on iOS Apple's own button
 // (expo-apple-authentication's ASAuthorizationAppleIDButton, "Continue with Apple", black in light,
@@ -51,6 +52,7 @@ const GOOGLE_LOOK = {
 function GoogleButton({ onPress, busy, disabled }: { onPress: () => void; busy: boolean; disabled: boolean }) {
     const say = useSay();
     const look = GOOGLE_LOOK[useScheme()];
+    const radius = usePillRadius('button', 9);
     const inactive = busy || disabled;
     return (
         <Pressable
@@ -62,10 +64,10 @@ function GoogleButton({ onPress, busy, disabled }: { onPress: () => void; busy: 
             onPress={onPress}
             android_ripple={Platform.OS === 'ios' ? undefined : { borderless: false, foreground: true }}
             className={cx(
-                'min-h-11 flex-row items-center justify-center gap-3 self-stretch overflow-hidden rounded-full border px-5 py-2',
+                'min-h-11 flex-row items-center justify-center gap-3 self-stretch overflow-hidden border px-5 py-2',
             )}
             style={({ pressed }) => [
-                { backgroundColor: look.background, borderColor: look.border },
+                { backgroundColor: look.background, borderColor: look.border, borderRadius: radius },
                 Platform.OS === 'ios' && pressed ? { opacity: 0.7 } : null,
                 inactive && !busy ? { opacity: 0.5 } : null,
             ]}

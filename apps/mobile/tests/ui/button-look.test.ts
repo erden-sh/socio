@@ -38,7 +38,7 @@ describe('buttons', () => {
     });
 
     it('are fully rounded and a 44 pt target on both', () => {
-        expect(button).toContain("'min-h-11 flex-row items-center justify-center gap-2 overflow-hidden rounded-full'");
+        expect(button).toContain("'min-h-11 flex-row items-center justify-center gap-2 overflow-hidden'");
         expect(button).toContain("iconOnly ? 'min-w-11' : paint.padding");
     });
 

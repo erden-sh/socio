@@ -35,6 +35,7 @@ vi.mock('../../src/ui/text', () => ({ Text: 'Text' }));
 
 const { Button } = await import('../../src/ui/button');
 const { ButtonTextLimit } = await import('../../src/ui/in-sheet');
+const { pillRadius } = await import('../../src/ui/pill');
 const { SegmentedControl } = await import('../../src/ui/segmented-control');
 
 let tree: ReactTestRenderer | undefined;
@@ -101,4 +102,35 @@ it('stays the platform’s own control at the other text sizes, and where it isn
     expect(draw(choice(true)).findAllByType('NativeSegments' as never)).toHaveLength(1);
     phone.fontScale = 3.1;
     expect(draw(choice(false)).findAllByType('NativeSegments' as never)).toHaveLength(1);
+});
+
+it('a button keeps the corners of one line, however many its words take', () => {
+    // One line of the words with the button's padding, at most: its ends are a capsule's.
+    expect(pillRadius('button', 9, 1, 'ios')).toBe(22);
+    expect(pillRadius('button', 9, 3.1, 'ios')).toBe(Math.ceil((20 * 3.1 + 18) / 2));
+    expect(pillRadius('button', 9, 2, 'android')).toBe(29);
+    // Words that stop growing keep it as it is there.
+    expect(pillRadius('button', 9, 3.1, 'ios', 1.35)).toBe(Math.ceil((20 * 1.35 + 18) / 2));
+
+    phone.fontScale = 3.1;
+    const look = (props: object) => {
+        const box = draw(h(Button, { label: 'Add', onPress: () => {}, ...props })).findByType('Pressable' as never);
+        const styles = (box.props.style as (state: object) => object[])({ pressed: false });
+        return { radius: Object.assign({}, ...styles).borderRadius as unknown, box: box.props.className as string };
+    };
+    expect(look({})).toMatchObject({ radius: 40, box: expect.not.stringContaining('rounded-full') });
+    // An icon alone stays in its circle.
+    expect(look({ icon: 'check', iconOnly: true })).toEqual({
+        radius: undefined,
+        box: expect.stringContaining('rounded-full'),
+    });
+});
+
+it('the check beside a stacked choice grows with its words', () => {
+    const size = () => draw(choice(true)).findByType('AppSymbol' as never).props.size as number;
+    phone.fontScale = 1.5;
+    const small = size();
+    phone.fontScale = 3;
+    expect(size()).toBeCloseTo(small * 2, -1);
+    expect(size()).toBe(51);
 });

@@ -58,6 +58,7 @@ import { highestIssue, ISSUE_DRAFT, IssueDraftError, type IssueFields } from '..
 import { Button, Field, keyboardScroll, Text, ToneTile } from '../ui';
 import { cx } from '../ui/cx';
 import { KeyboardAvoidingScreen } from '../ui/keyboard-avoiding';
+import { usePillRadius } from '../ui/pill';
 
 import { useActionMenu } from './action-menu';
 import { AttachMenu, AttachmentTray, type Tray, useCarriedFiles, useTray } from './attachments';
@@ -484,6 +485,7 @@ function Choices<T extends string | null>(props: {
     disabled: boolean;
     onChoose: (value: T) => void;
 }) {
+    const borderRadius = usePillRadius('subheadline', 7);
     return (
         <View className="gap-2" accessibilityRole="radiogroup" accessibilityLabel={props.label}>
             <Text weight="medium" accessibilityElementsHidden importantForAccessibility="no">
@@ -502,10 +504,11 @@ function Choices<T extends string | null>(props: {
                             disabled={props.disabled}
                             onPress={() => props.onChoose(choice.value)}
                             className={cx(
-                                'min-h-11 flex-row items-center rounded-full border px-4',
+                                'min-h-11 flex-row items-center border px-4 py-1.5',
                                 on ? 'border-primary bg-primary/10' : 'border-border active:bg-accent/50',
                                 props.disabled && 'opacity-50',
                             )}
+                            style={{ borderRadius }}
                         >
                             <Text
                                 variant="subheadline"

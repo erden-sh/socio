@@ -27,6 +27,7 @@ import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { createDashboardReader, type DashboardReader, type DashboardReadState } from '../sync/dashboard-reader';
 import { createLiveDashboardSource } from '../sync/dashboard-source';
 import { AppSymbol, Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
+import { usePillRadius } from '../ui/pill';
 import { useAnnouncement } from '../ui/use-announcement';
 
 import { useDashboardActions } from './dashboard-actions';
@@ -110,6 +111,7 @@ function Dashboard({ id }: { id: string }) {
     useRememberScreen(state.refused === null ? dashboardScreen(id) : 'Dashboards');
     // The app can start on it (`restoreDashboardAction`): then its first frame is the one timed, not Home's.
     useFirstFrameWithData('Dashboard', state.dashboard !== null);
+    const chipRadius = usePillRadius('footnote', 4);
     const [settings, setSettings] = useState(false);
     const [choosing, setChoosing] = useState(false);
     const definition = state.definition;
@@ -312,7 +314,7 @@ function Dashboard({ id }: { id: string }) {
                     >
                         <AppSymbol name="sliders-horizontal" size={14} color="muted-foreground" />
                         {rows.map((row) => (
-                            <View key={row.name} className="rounded-full bg-muted px-2.5 py-1">
+                            <View key={row.name} className="bg-muted px-2.5 py-1" style={{ borderRadius: chipRadius }}>
                                 <Text variant="footnote">{`${row.label}: ${say(row.value)}`}</Text>
                             </View>
                         ))}
