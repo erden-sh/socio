@@ -20,9 +20,16 @@
 # same no-network container; this wrapper only orchestrates processes.
 set -euo pipefail
 
-port=4398
+# Free loopback ports, asked of the kernel, so two smoke runs on one host
+# never share a server: with fixed ports the second run's server failed to
+# bind and the run went on to test the first run's server.
+free_port() {
+    node -e "const s=require('net').createServer();s.listen(0,'127.0.0.1',()=>{console.log(s.address().port);s.close()})"
+}
+port="$(free_port)"
+model_port="$(free_port)"
+while [ "$model_port" = "$port" ]; do model_port="$(free_port)"; done
 base="http://127.0.0.1:${port}"
-model_port=4513
 model_base="http://127.0.0.1:${model_port}/v1"
 db="$(mktemp -d)/brain.sqlite"
 
@@ -57,9 +64,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Wait for the server to listen (the fake model starts at once).
+# Wait for the server to listen (the fake model starts at once). Either
+# process exiting first means its port was taken between the pick and the
+# bind (or it failed to start): stop at once rather than test something else.
 deadline=$((SECONDS + 30))
-until curl -sf "$base/api/auth/session" >/dev/null 2>&1; do
+until curl -sf --max-time 2 "$base/api/auth/session" >/dev/null 2>&1; do
+    for pid in "$server_pid" "$model_pid"; do
+        # The state from /proc (the CI image has no ps), not `kill -0`: an
+        # exited child stays a zombie (Z) until it is waited for, and kill -0
+        # still succeeds on it.
+        state="$(cat "/proc/$pid/stat" 2>/dev/null || true)"
+        state="${state##*) }"
+        state="${state%% *}"
+        if [ -z "$state" ] || [ "$state" = Z ]; then
+            echo "A smoke process exited before the server was ready (ports ${port} and ${model_port}); see its output above." >&2
+            exit 1
+        fi
+    done
     if [ $SECONDS -ge $deadline ]; then
         echo 'The server did not start in time.' >&2
         exit 1
