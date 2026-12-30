@@ -27,7 +27,10 @@ import { Button } from '@/components/ui/button';
 
 export type Dashboard = DashboardResponse['dashboard'];
 /** As it was written, with the versions its metrics are at. */
-type Written = { metrics: Record<string, { version: number }>; blocks: Record<string, { title?: string }> };
+type Written = {
+    metrics: Record<string, { version: number }>;
+    blocks: Record<string, { title?: string; query?: { block?: string } }>;
+};
 export const writtenOf = (dashboard: Dashboard) => dashboard.definition as unknown as Written;
 /** Its metrics that have a newer version. */
 export const newerIn = (dashboard: Dashboard) =>
@@ -38,16 +41,23 @@ export const newerIn = (dashboard: Dashboard) =>
     );
 const idOf = ({ path, code }: SpecProblem) => `${path} ${code ?? ''}`;
 /**
- * Whether a problem that is there with none of `movable` moved, and with all of them, is there whatever is chosen: it
- * is, where its place depends on one of them at most. With two, moving one alone may be what mends it.
+ * Whether a problem that is there with none of `movable` moved, and with all of them, is sure to be there whatever is
+ * chosen: with one of them it is, and so where its place depends on one at most. With two, moving one alone may be
+ * what mends it, and where that can't be told, the choice is theirs to try.
  */
 function isAlways({ path }: SpecProblem, { blocks }: Written, movable: readonly string[]): boolean {
     const [, where, name = ''] = /^\$\.(blocks|metrics)\.(\w+)/.exec(path) ?? [];
-    if (where !== 'blocks') {
-        return where === 'metrics';
+    if (movable.length <= 1 || where === 'metrics') {
+        return true;
     }
-    const named = metricQueries({ [name]: blocks[name] }).flatMap(({ query }) => queryMetrics(query));
-    return movable.filter((metric) => named.includes(metric)).length <= 1;
+    if (where !== 'blocks') {
+        return false;
+    }
+    // A block may show another one's query.
+    const shared = blocks[name]?.query?.block;
+    const read = { [name]: blocks[name], ...(shared === undefined ? {} : { [shared]: blocks[shared] }) };
+    const named = metricQueries(read).flatMap(({ query }) => queryMetrics(query));
+    return named.length > 0 && movable.filter((metric) => named.includes(metric)).length <= 1;
 }
 
 /** The definition with these metrics at those versions. */
@@ -155,12 +165,12 @@ export function useMoveVersions(
     const latest = useRef(chosen);
     useEffect(() => {
         latest.current = chosen;
+        // Gone for good: a choice made again is checked again.
+        setRefusal((was) => (was?.of === chosen ? was : undefined));
     }, [chosen]);
     /** Ends the check of the choice before a save: the save's own answer is the newer one. */
     const endCheck = useRef<() => void>(undefined);
     useEffect(() => {
-        // A choice made again is checked again.
-        setRefusal((was) => (was?.ahead && was.of !== chosen ? undefined : was));
         if (!written || chosen === '{}') {
             return;
         }

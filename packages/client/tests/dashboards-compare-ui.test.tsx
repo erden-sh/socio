@@ -604,17 +604,23 @@ it('says before anything is ticked that the dashboard can’t be saved, unless m
     expect(button('Update for everyone').disabled).toBe(false);
 });
 
-it('leaves the choice open where moving one of two metrics alone may be what mends a block', async () => {
+it.each([
+    ['a block', '$.blocks.total.query.metrics'],
+    ['one that shows its query', '$.blocks.regions'],
+    ['something else', '$.checks[0]'],
+])('leaves the choice open where moving one of two metrics alone may be what mends %s', async (_, path) => {
     server.names.orders = info('Orders');
     server.compare = compareNow;
     const { blocks } = definition;
     const query = { metrics: ['net', 'orders'], window: 'last_month' };
-    server.blocks = { ...blocks, total: { ...blocks.total, query } };
+    server.blocks = {
+        ...blocks,
+        total: { ...blocks.total, query },
+        regions: { ...blocks.regions, query: { block: 'total' } },
+    };
     // Version 2 of Net sales needs a column that is gone, and so does version 3 of Orders.
     server.problems = ({ net, orders }) =>
-        net!.version === 2 || orders!.version === 3
-            ? [{ path: '$.blocks.total.query.metrics', message: 'There is no column “is_test”.' }]
-            : [];
+        net!.version === 2 || orders!.version === 3 ? [{ path, message: 'There is no column “is_test”.' }] : [];
     await open();
     await until(() => host.querySelectorAll('table').length === 2, 'both');
     await until(() => posted('POST /validate').length === 2, 'both checks');
@@ -626,6 +632,21 @@ it('leaves the choice open where moving one of two metrics alone may be what men
     await until(() => posted('POST /validate').length === 4, 'the check of the other');
     expect(text()).not.toContain('This can’t be saved as chosen:');
     expect(button('Update for everyone').disabled).toBe(false);
+});
+
+it('says that nothing can be chosen where a block uses only one of two metrics, by its own query or another’s', async () => {
+    server.names.orders = info('Orders');
+    server.compare = compareNow;
+    const { blocks } = definition;
+    const total = { ...blocks.total, query: { metric: 'net', window: 'last_month' } };
+    server.blocks = { ...blocks, total, regions: { ...blocks.regions, query: { block: 'total' } } };
+    for (const path of ['$.blocks.total.query.metric', '$.blocks.regions', '$.metrics.orders']) {
+        server.problems = () => [{ path, message: 'Not so.' }];
+        await open('This dashboard can’t be changed as it is');
+        expect(button('Move Orders to version 3').hasAttribute('disabled')).toBe(true);
+        act(() => root.unmount());
+        root = createRoot(host);
+    }
 });
 
 it('keeps saying why a choice can’t be saved while another metric is kept or compared again', async () => {
@@ -724,6 +745,11 @@ it('changes nothing once the dashboard isn’t what they looked at, and shows it
     await until(() => text().includes('What changed'), 'the comparison again');
     expect(button('Move Net sales to version 3').ariaChecked).toBe('false');
     expect(posted('POST /db1/newer/compare')).toHaveLength(2);
+    // Said until they choose again, and not once more when they change their mind.
+    expect(text()).toContain('Nothing was changed. Someone else');
+    await click('Move Net sales to version 3');
+    await click('Move Net sales to version 3');
+    expect(text()).not.toContain('Nothing was changed.');
     server.names.net = info('Net sales', null);
     act(() => root.unmount());
     root = createRoot(host);
