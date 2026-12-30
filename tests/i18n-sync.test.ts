@@ -128,7 +128,15 @@ describe('the import', () => {
         const { body } = importPayload({ commit: 'abcdef1', localesDir: join(i18nDir, 'locales'), i18nDir });
         const moves = body.moves as { from: { ns: string; key: string }; to: { ns: string; key: string } }[];
         expect(moves.length).toBeGreaterThan(1000);
-        expect(new Set(moves.map((move) => move.from.key)).size).toBe(moves.length);
+        expect(new Set(moves.map((move) => `${move.from.ns}:${move.from.key}`)).size).toBe(moves.length);
+        // A renamed namespace's strings are found from every name they had.
+        const movedFrom = (from: string, to: string) =>
+            moves.filter((move) => move.from.ns === from && move.to.ns === to).map((move) => move.to.key);
+        expect(movedFrom('settings.secrets', 'settings.vault').length).toBeGreaterThan(0);
+        expect(movedFrom('errors.workspace-secrets', 'errors.workspace-vault').length).toBeGreaterThan(0);
+        expect(movedFrom('errors', 'errors.workspace-vault')).toEqual(
+            movedFrom('errors.workspace-secrets', 'errors.workspace-vault'),
+        );
         expect(moves).toContainEqual({
             from: { ns: 'errors', key: 'auth.consent_expired' },
             to: { ns: 'errors.auth', key: 'consent_expired' },
