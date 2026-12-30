@@ -131,8 +131,8 @@ const queries = () => asked.filter(({ path }) => path.endsWith('/query'));
 it('lists each metric with its meaning, its basis and its figure over the dashboard’s dates', async () => {
     show();
     await until(() => text().includes('$42,302'), 'the figures');
-    expect(row('Net sales').textContent).toBe('Net salesCollected$208,061.81What Net sales means.');
-    expect(row('Open orders').textContent).toContain('Booked$42,302.00now');
+    expect(row('Net sales').textContent).toBe('Net salesCollected$208,062What Net sales means.');
+    expect(row('Open orders').textContent).toContain('Booked$42,302now');
     expect(text()).toContain('Figures for the last 90 days, ');
     // A level is asked for as it is now.
     expect(queries().map(({ body }) => body)).toEqual([{ version: 1, range: last90 }, { version: 1 }]);
