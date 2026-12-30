@@ -692,10 +692,11 @@ it('shows the first groups of a level’s past in each step, chosen at its end, 
 
 it('chooses among the groups of every step, and counts the ones that only earlier steps have', async () => {
     const f = await world();
+    // The largest isn't the first one kept.
     await f.keep('2026-10-31', [
-        { group: 'n', value: 300 },
-        { group: 's', value: 100 },
         { group: null, value: 50 },
+        { group: 's', value: 100 },
+        { group: 'n', value: 300 },
     ]);
     await f.keep('2026-10-31', 450);
     const steps = async (limit: Json, more: Json = {}) => {

@@ -527,20 +527,32 @@ function everyGroup({ bucket: _, auto: _auto, limit, ...plan }: MetricPlan): Met
     };
 }
 
-/** The groups of a block's levels in any of its steps, the latest step's first and its largest first. */
+/**
+ * The groups of a block's levels in any of its steps: those of the latest step first, its largest first. A row
+ * without a figure, as each group has in a step that wasn't recorded, says nothing of the order: those are last.
+ */
 function groupsOfSteps(steps: readonly Answer[], split: string): SpecRow[] {
     const rows = steps.flatMap((answer) => {
         const { columns = [], rows = [] } = answer.status === 'ok' ? (answer.result as ReadResult) : {};
         const time = columns.find(({ role }) => role === 'time')?.name ?? '';
         const figure = columns.find(({ role }) => role === 'measure')?.name ?? '';
+        const known = (value: SpecCell | undefined) => (value === null || value === undefined ? null : Number(value));
         return rows.map((row) => ({
             row: { values: { [split]: row.values[split] ?? null }, ...(row.other ? { other: true as const } : {}) },
             step: String(row.values[time] ?? ''),
-            figure: Number(row.figure ? row.figure.value : row.values[figure]) || 0,
+            figure: known(row.figure ? row.figure.value : row.values[figure]),
         }));
     });
     return rows
-        .toSorted((a, b) => (a.step === b.step ? b.figure - a.figure : a.step < b.step ? 1 : -1))
+        .toSorted((a, b) =>
+            a.figure === null || b.figure === null
+                ? Number(a.figure === null) - Number(b.figure === null)
+                : a.step === b.step
+                  ? b.figure - a.figure
+                  : a.step < b.step
+                    ? 1
+                    : -1,
+        )
         .map(({ row }) => row);
 }
 
