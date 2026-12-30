@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useId, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams, type To } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
@@ -141,6 +141,8 @@ export function ProjectEditor({
     };
 
     const problems = refused?.problems;
+    // The same list while someone types: the editor moves each mark with the text, and places a new list anew.
+    const here = useMemo(() => problems?.filter((problem) => fileOf(problem) === file), [problems, file]);
     const text = (file && files[file]) ?? '';
     const editor = file && {
         value: text,
@@ -272,7 +274,7 @@ export function ProjectEditor({
                                             file={file}
                                             label={file}
                                             describedBy={hint}
-                                            problems={problems?.filter((problem) => fileOf(problem) === file)}
+                                            problems={here}
                                             say={problemText}
                                         />
                                     </Suspense>
