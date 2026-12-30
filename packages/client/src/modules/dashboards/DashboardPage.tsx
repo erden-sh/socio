@@ -846,7 +846,7 @@ function OpenDashboard({ id }: { id: string }) {
                         dashboardId={id}
                         open={adding}
                         range={(run?.params[RANGE_PARAM] ?? params[RANGE_PARAM] ?? FIRST_RANGE) as QueryWindow}
-                        timeZone={run?.timeZone ?? 'UTC'}
+                        timeZone={run?.timeZone}
                         onClose={() => setAdding(false)}
                         onAdded={(block) => {
                             setAdding(false);
