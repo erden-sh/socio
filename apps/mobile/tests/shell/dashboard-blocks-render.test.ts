@@ -121,7 +121,7 @@ const run: DashboardRunResponse = {
 
 const wordsOf = (line: unknown) => (typeof line === 'string' ? line : JSON.stringify(line));
 
-const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {} };
+const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {}, explain: () => {} };
 
 const rendered: ReactTestRenderer[] = [];
 afterEach(() => {
@@ -720,10 +720,9 @@ describe('figures at the reader’s text size', () => {
         });
     const flat = (style: unknown): Record<string, unknown> =>
         Object.assign({}, ...([style].flat(9).filter(Boolean) as object[])) as Record<string, unknown>;
-    const tile = (value: string): TileView => ({
-        ...{ label: 'Net sales', value, empty: false, change: null, previous: null, versus: null },
+    const tile = (value: string, explain: string | null): TileView => ({
+        ...{ label: 'Net sales', value, empty: false, change: null, previous: null, versus: null, explain },
         ...{
-            explain: null,
             none: null,
             recorded: [],
             spark: null,
@@ -733,24 +732,35 @@ describe('figures at the reader’s text size', () => {
             highlight: false,
         },
     });
-    const tiles = (values: string[]) => {
+    const tiles = (values: string[], explain: string | null = null) => {
         const base = { name: 'kpis', title: 'T', description: null, kept: null, dates: null };
-        const renderer = render({
-            ...base,
-            kind: 'tiles',
-            state: null,
-            tiles: values.map(tile),
-            recorded: [],
-        } as never);
+        const shown = values.map((value) => tile(value, explain));
+        const renderer = render({ ...base, kind: 'tiles', state: null, tiles: shown, recorded: [] } as never);
         layOut(renderer, 'dashboard-tiles-kpis');
+        const element = explain === null ? 'View' : 'Pressable';
         const views = renderer.root.findAll(
-            (node) => node.type === ('View' as never) && /^dashboard-tile-kpis-\d+$/.test(String(node.props.testID)),
+            (node) => node.type === (element as never) && /^dashboard-tile-kpis-\d+$/.test(String(node.props.testID)),
         );
         const texts = renderer.root.findAll(
             (node) => node.type === ('Text' as never) && String(node.props.testID).endsWith('-value'),
         );
-        return { widths: views.map(({ props }) => flat(props.style).minWidth), texts };
+        const marks = renderer.root.findAll((node) => node.type === ('AppSymbol' as never));
+        return { widths: views.map(({ props }) => flat(props.style).minWidth), texts, marks };
     };
+
+    it('stacks tiles that open how they’re worked out like the others, their mark as large as the text', () => {
+        const side = tiles(['$293,265', '412'], 'net_sales');
+        expect(side.widths).toEqual([undefined, undefined]);
+        expect(side.marks.map(({ props }) => [props.name, props.size])).toEqual([
+            ['calculator', 14],
+            ['calculator', 14],
+        ]);
+        phone.fontScale = 3;
+        const stacked = tiles(['9', '412'], 'net_sales');
+        expect(stacked.widths).toEqual(['100%', '100%']);
+        expect(stacked.marks.map(({ props }) => props.size)).toEqual([42, 42]);
+        expect(stacked.texts.map(({ props }) => props.numberOfLines)).toEqual([1, 1]);
+    });
 
     it('keeps tiles side by side while their figures fit, and one below the other once they don’t', () => {
         expect(tiles(['$293,265', '412']).widths).toEqual([undefined, undefined]);
