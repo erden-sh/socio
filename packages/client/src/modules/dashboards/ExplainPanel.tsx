@@ -8,13 +8,7 @@ import {
     type DashboardMetricInfo,
     type DashboardMetricsInfo,
 } from '@socio/shared/dashboards/api';
-import {
-    figure as figureOf,
-    formatDays,
-    formatExact,
-    formatFigure,
-    formatMoment,
-} from '@socio/shared/dashboards/blocks';
+import { formatDays, formatExact, formatFigure, formatMoment } from '@socio/shared/dashboards/blocks';
 import type { DashboardExplainResponse, ExplainedFigure, ExplainedRead } from '@socio/shared/dashboards/explain';
 import { figureLines, unitColumn, type FigureLine } from '@socio/shared/dashboards/explain-lines';
 import {
@@ -61,7 +55,7 @@ export interface ExplainPanelProps {
     /** The page is waiting for its own figures: what to ask about isn't settled yet. */
     waiting: boolean;
     /** The figure the page shows, in the row with this key if there is one, or undefined when it shows none to compare with. */
-    shown: (block: string, metric: string, row?: string) => number | null | undefined;
+    shown: (block: string, metric: string, row?: string) => SpecCell | undefined;
     /** When the block's figures on the page were read; undefined when it shows none. */
     readAt: (block: string) => number | undefined;
     /** The block's figure has changed since. */
@@ -186,7 +180,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 }
                 const before = shown(block, metric, row);
                 // As the page reads its own, so that the two compare.
-                const figure = response.answer.status === 'ok' ? figureOf(response.answer.value) : undefined;
+                const figure = response.answer.status === 'ok' ? response.answer.value : undefined;
                 const unit = response.metric?.unit ?? { unit: 'number' as const };
                 const newer = version !== undefined && response.version !== version;
                 const changed =
@@ -325,7 +319,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                             unit={unit}
                             split={asked.row?.split}
                             changed={answer.changed}
-                            shownToo={sameFigure(props.shown(block, metric, row), figureOf(result.value), unit)}
+                            shownToo={sameFigure(props.shown(block, metric, row), result.value, unit)}
                         />
                     )
                 )}

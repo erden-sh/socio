@@ -1,8 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type Ref } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { ChartModel } from '@socio/shared/dashboards/blocks';
+import { chartCell, type ChartModel, figure, sumOf } from '@socio/shared/dashboards/blocks';
 import { BLOCK_STEPS, barPath, niceTicks, PAGE_STEPS } from '@socio/shared/dashboards/scale';
+import type { SpecCell } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 import type { OpsBucket } from '@socio/shared/operations/operations';
 
@@ -72,7 +73,7 @@ export interface TooltipWords {
     partial: string;
     unverified: string;
     /** "+6.3% vs last year", for a column's total against its comparison. */
-    versus: (current: number, previous: number) => string | null;
+    versus: (current: SpecCell, previous: SpecCell) => string | null;
 }
 
 export interface ExplainWords {
@@ -843,16 +844,15 @@ function tooltipRows(
     for (const { s, si } of stacked ? order.reverse() : order) {
         rows.push({ key: `s${si}`, label: s.label, value: shown(s), slot: si });
     }
-    const previous = model.comparison?.values[index] ?? null;
     if (model.comparison) {
         rows.push({ key: 'c', label: model.comparison.label, value: shown(model.comparison), slot: 'comparison' });
     }
-    const present = model.series.map((s) => s.values[index]).filter((v): v is number => v !== null && v !== undefined);
-    const total = present.length ? present.reduce((sum, v) => sum + v, 0) : null;
-    if (model.series.length > 1 && total !== null) {
-        rows.push({ key: 't', label: words.total, value: format(total), slot: 'total' });
+    const total = sumOf(model.series.map((s) => chartCell(s, index)));
+    const shownTotal = figure(total);
+    if (model.series.length > 1 && shownTotal !== null) {
+        rows.push({ key: 't', label: words.total, value: format(shownTotal), slot: 'total' });
     }
-    const versus = total !== null && previous !== null ? words.versus(total, previous) : null;
+    const versus = model.comparison ? words.versus(total, chartCell(model.comparison, index)) : null;
     return { rows, versus };
 }
 

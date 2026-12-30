@@ -902,6 +902,22 @@ describe('figures from a run', () => {
         expect(blockUnverified(def.blocks.kpis!, answers([]))).toBe(true);
     });
 
+    it('hold right at their limit for a whole number past 2^53, which comes as its digits', () => {
+        const kpis = salesRun.blocks.kpis;
+        const limit = Number.MAX_SAFE_INTEGER;
+        const holds = (net: string, condition: object) => {
+            const result = { ...(kpis as Extract<typeof kpis, { status: 'ok' }>).result, totals: { net } };
+            return conditionHolds({ measure: 'kpis.net', ...condition }, { ...answers(), results: { kpis: result } });
+        };
+        expect(holds('9007199254740992', { gt: limit })).toBe(true);
+        expect(holds('9007199254740992', { eq: limit + 1 })).toBe(true);
+        // As a number it is the limit itself.
+        expect(holds('9007199254740993', { eq: limit + 1 })).toBe(false);
+        expect(holds('9007199254740993', { lte: limit + 1 })).toBe(false);
+        expect(holds('9007199254740993', { gt: limit + 1 })).toBe(true);
+        expect(holds('-9007199254740993', { gte: -limit - 1 })).toBe(false);
+    });
+
     it('show callouts and warn tiles by their conditions, never on a missing figure', () => {
         const failing = salesRun.checks.map((c) =>
             c.name === 'payouts_match' ? { ...c, status: 'fail' as const } : c,
