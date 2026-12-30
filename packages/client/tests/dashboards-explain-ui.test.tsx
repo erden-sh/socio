@@ -396,6 +396,23 @@ it('keeps the page when only the figure is refused', async () => {
     expect(asked.filter(({ path }) => path.endsWith('/run'))).toHaveLength(1);
 });
 
+it('clears the page and the panel when a figure’s rows are refused with the dashboard, and only those otherwise', async () => {
+    server.rows = () => refusal(404);
+    await page();
+    await open();
+    await until(() => !!panel()!.querySelector('[role="alert"]'), 'why there are no rows');
+    const loads = () => asked.filter(({ path }) => path === '/api/dashboards/db1').length;
+    await until(() => loads() === 2, 'the question');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    // The dashboard may still be read: its figures stay, and this one's explanation.
+    expect(host.querySelector('.tile-value')!.textContent).toBe('$1,251');
+    expect(lines().length).toBeGreaterThan(0);
+    server.dashboard = refusal(404) as never;
+    act(() => panel()!.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+    await until(cleared, 'the page cleared');
+    expect(document.body.textContent).not.toMatch(/1,251|1,250/);
+});
+
 it('doesn’t say the dashboard shows it when refreshing its block fails', async () => {
     server.explain = () => explained(figure({ value: 130_000 }));
     const refused = (code: string) => ({ ...run(0), blocks: { total: { status: 'error', code } } });
@@ -956,4 +973,6 @@ it('says that a row is gone when it goes between its figure and its rows', async
     await until(() => !!panel()!.textContent?.includes('North isn’t shown here any more.'), 'that it is gone');
     expect(panel()!.querySelector('.explain-figure')).toBeNull();
     expect([explains().length, lists().length]).toEqual([2, 1]);
+    // The dashboard itself isn't asked about: only the row is gone.
+    expect(asked.filter(({ path }) => path === '/api/dashboards/db1')).toHaveLength(1);
 });

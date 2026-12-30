@@ -313,6 +313,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                         body: { block, metric, ...(row === undefined ? {} : { row }), params: props.params },
                         version: (answer as { response: DashboardExplainResponse }).response.version,
                         onStale,
+                        onRefused: props.onRefused,
                     }}
                 />
             ) : (

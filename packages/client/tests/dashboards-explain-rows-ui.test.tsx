@@ -75,7 +75,7 @@ const start = (read = net, ofTwo = false, open = true) => {
     act(() =>
         root.render(
             <ExplainRows
-                asked={{ dashboardId: 'db1', open, body, version: 3, onStale: stale }}
+                asked={{ dashboardId: 'db1', open, body, version: 3, onStale: stale, onRefused: () => {} }}
                 read={read}
                 at={0}
                 ofTwo={ofTwo}
