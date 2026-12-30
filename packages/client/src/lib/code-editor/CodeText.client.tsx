@@ -45,6 +45,8 @@ export interface CodeTextProps<Problem> {
     describedBy: string;
     slot: string;
     language: string;
+    /** Whether an address in the text opens its page: not where it is only a name. */
+    links?: boolean;
     /** The text's address, as it is made. */
     uri: () => Uri;
     /** What the language needs of the open text, until the function it returns is called. */
@@ -69,7 +71,16 @@ export function CodeText<Problem>(props: CodeTextProps<Problem>) {
     const locate = useEffectEvent((text: string) => props.locate(text, problems ?? []));
 
     useEffect(() => {
-        const { value, label: ariaLabel, describedBy, readOnly: locked, language, uri, attach } = initial();
+        const {
+            value,
+            label: ariaLabel,
+            describedBy,
+            readOnly: locked,
+            language,
+            links = true,
+            uri,
+            attach,
+        } = initial();
         const model = editor.createModel(value, language, uri());
         const made = editor.create(host.current!, {
             model,
@@ -82,6 +93,7 @@ export function CodeText<Problem>(props: CodeTextProps<Problem>) {
             editContext: false,
             automaticLayout: true,
             fixedOverflowWidgets: true,
+            links,
             minimap: { enabled: false },
             scrollBeyondLastLine: false,
             // At its ends, the wheel goes on to the page.
