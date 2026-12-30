@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { approvalAsk, carryingOn, decidedOnCard, mustOpenFirst, upperStart } from '@socio/shared/approvals-view';
-import { daysBetween } from '@socio/shared/dashboards/recorded-notes';
+import { daysBetween, zoneName } from '@socio/shared/dashboards/recorded-notes';
 import type { ErdenWord } from '@socio/shared/erden/api';
 import { calledTheSame } from '@socio/shared/erden/called';
 import { compareBoardOrder, filterIssues, NO_FILTERS } from '@socio/shared/issues/issue-board';
@@ -238,5 +238,39 @@ describe('shared’s Erden words, as the app runs them', () => {
             { file: 'a.ttl', here: false, words: [4], more: 0 },
             { file: 'b.ttl', here: true, words: [6, 7, 8, 9], more: 1 },
         ]);
+    });
+});
+
+// Which names of a zone an engine has is its platform's: Android's Hermes has them all, an iPhone's
+// may refuse one, or leave it out. The line that says whose days a dashboard's are must still name one.
+describe('shared’s time zone name where the engine lacks a style', () => {
+    const original = Object.getOwnPropertyDescriptor(Intl, 'DateTimeFormat')!;
+    afterEach(() => {
+        Object.defineProperty(Intl, 'DateTimeFormat', original);
+    });
+    type Style = Intl.DateTimeFormatOptions['timeZoneName'];
+    /** Without the styles in `lacks`: refused, or with no name among the parts. */
+    const engine = (lacks: readonly Style[], how: 'refuses' | 'leaves out') => {
+        const Real = original.value as typeof Intl.DateTimeFormat;
+        const Without = function (locale?: string, options: Intl.DateTimeFormatOptions = {}) {
+            const lacking = lacks.includes(options.timeZoneName);
+            if (lacking && how === 'refuses') {
+                throw new RangeError(`Invalid timeZoneName: ${options.timeZoneName}`);
+            }
+            const { timeZoneName: _, ...rest } = options;
+            return new Real(locale, lacking ? rest : options);
+        };
+        Object.defineProperty(Intl, 'DateTimeFormat', { ...original, value: Without });
+    };
+    const said = () => ['America/New_York', 'UTC', 'Etc/UTC'].map((zone) => zoneName(zone, '2026-12-29'));
+
+    it('says the next name it has, the zone’s id at last, and never UTC for another zone', () => {
+        expect(said()).toEqual(['Eastern Time', 'UTC', 'UTC']);
+        for (const how of ['refuses', 'leaves out'] as const) {
+            engine(['longGeneric'], how);
+            expect(said()).toEqual(['Eastern Standard Time', 'UTC', 'UTC']);
+            engine(['longGeneric', 'long'], how);
+            expect(said()).toEqual(['America/New_York', 'UTC', 'UTC']);
+        }
     });
 });
