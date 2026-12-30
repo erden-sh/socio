@@ -74,6 +74,8 @@ export interface BoundedKindDefinition<T> {
     readonly itemMaxChars?: number;
     /** The path that reads one item (`/api/issues/12`). */
     path(key: string): string;
+    /** Headers its read sends, for an item the server answers by them (a language). */
+    headers?(key: string): Record<string, string> | undefined;
     /** A 200's body as the item. Throws SnapshotShapeError on a body that isn't one. */
     parse(path: string, body: unknown): T;
     /** The item's version (`updatedAt`, a revision) for cache.db's `version` column, or none. */
@@ -595,7 +597,8 @@ export function createBoundedStore<T>(options: BoundedStoreOptions<T>): BoundedS
             this.set({ refreshing: true });
             const path = definition.path(this.key);
             try {
-                const response = await fetch(path);
+                const headers = definition.headers?.(this.key);
+                const response = await (headers === undefined ? fetch(path) : fetch(path, { headers }));
                 if (!response.ok) {
                     throw await httpError(response, signal);
                 }

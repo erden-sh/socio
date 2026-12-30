@@ -31,7 +31,7 @@
 import { z } from 'zod';
 
 import type { SpecResult } from '../dataset-query/result.js';
-import type { SpecProblem } from '../dataset-query/spec.js';
+import type { DateBucket, SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
 import type { UnrecordedMetric } from '../metrics/api.js';
 import type { MetricUnit } from '../metrics/units.js';
@@ -484,7 +484,13 @@ export type DashboardRunBody = z.infer<typeof dashboardRunBody>;
 export type BlockAnswer =
     | { status: 'ok'; result: SpecResult }
     | { status: 'no_access'; source: string }
-    | { status: 'error'; code: DashboardRunCode; message?: string };
+    | {
+          status: 'error';
+          code: DashboardRunCode;
+          message?: string;
+          /** With `tooManyBuckets`, over a range the reader chose: the step that gives too many points (`tooManyLine`). */
+          step?: DateBucket;
+      };
 
 export interface DashboardRunResponse {
     schema: typeof DASHBOARDS_SCHEMA;

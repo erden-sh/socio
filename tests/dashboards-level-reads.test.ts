@@ -190,6 +190,22 @@ it('compares with the level at the end of the earlier dates', async () => {
     expect(got.totals).toMatchObject({ open_orders: 450, 'open_orders:previous': 300 });
 });
 
+it('reads both dates by the one step chosen, where the earlier ones alone would get another', async () => {
+    const f = await world();
+    const kept = { '2024-01-07': 10, '2024-01-28': 20, '2024-07-07': 30, '2025-01-05': 40, '2025-07-06': 50 };
+    for (const [day, value] of Object.entries(kept)) {
+        await f.keep(day, value);
+    }
+    // 189 days, by week; 190 the year before, with February 29.
+    const window = { between: ['2025-01-01', '2025-07-08'] };
+    const by = async (bucket: string) => f.result(await f.make({ ...open, window, bucket, compare: 'previous_year' }));
+    const [auto, week] = [await by('auto'), await by('week')];
+    expect(auto.step).toBe('week');
+    expect(auto.rows).toEqual(week.rows);
+    const levels = auto.rows.map(({ values }) => values['open_orders:previous_year']).filter((one) => one !== null);
+    expect(levels).toEqual(expect.arrayContaining([10, 20]));
+});
+
 it('keeps the values that aren’t choices apart from the empty ones, now as in the past', async () => {
     const f = await world();
     await f.keep('2026-11-30', 600);

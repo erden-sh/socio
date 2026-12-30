@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams, type To } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
@@ -15,7 +15,8 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { BothChanged } from './BothChanged';
-import { drafted, draftKind, startOf, withDraft, type Drafts } from './edits';
+import { CheckResult, NoCheck, type Checking } from './CheckResult';
+import { drafted, draftKind, lineNow, startOf, withDraft, type Drafts, type Files } from './edits';
 import { saveProject, type SaveAnswer, type Theirs } from './save-project';
 import { TurtleEditor } from './turtle-editor';
 
@@ -45,12 +46,16 @@ export function ProjectEditor({
     project,
     title,
     to,
+    seek,
+    check,
     onNewest,
 }: {
     project: ErdenProject;
     title: ReactNode;
     /** The same page with another file, or without the editor. */
-    to: (change: { file?: string; edit?: string; save?: string }) => To;
+    to: (change: { file?: string; edit?: string; save?: string; line?: string }) => To;
+    seek: { line: number } | undefined;
+    check: Checking;
     /** Told what the server has now, after a save and when someone else's came first. */
     onNewest: (project: ErdenProject) => void;
 }) {
@@ -67,7 +72,7 @@ export function ProjectEditor({
     const [aside, setAside] = useState<readonly { path: string; text: string }[]>([]);
     const [both, setBoth] = useState<{ paths: string[]; theirs: Theirs }>();
     const [saved, setSaved] = useState<Theirs>();
-    const [refused, setRefused] = useState<Extract<SaveAnswer, { status: 'refused' }>>();
+    const [refused, setRefused] = useState<Extract<SaveAnswer, { status: 'refused' }> & { sent: Files }>();
     const [busy, setBusy] = useState(false);
     /** Counts the texts that came from outside the editor: each opens it anew. */
     const [opened, setOpened] = useState(0);
@@ -91,11 +96,18 @@ export function ProjectEditor({
         return () => setDirty(false);
     }, [dirty, setDirty]);
 
+    const plain = useRef<HTMLTextAreaElement>(null);
+    // A file taken out since has no line to go to, nor has the one shown instead.
+    const goal = file === asked ? seek : undefined;
+
     const open = (path: string) =>
-        setSearch((before) => ({ ...Object.fromEntries(before), file: path }), {
-            replace: true,
-            preventScrollReset: true,
-        });
+        setSearch(
+            (before) => {
+                const { line: _, ...rest } = Object.fromEntries(before);
+                return { ...rest, file: path };
+            },
+            { replace: true, preventScrollReset: true },
+        );
     const type = (path: string, text: string) => {
         setDrafts((before) => withDraft(base.files, before, path, text));
         setSaved(undefined);
@@ -130,10 +142,10 @@ export function ProjectEditor({
         setBusy(true);
         const answer = await saveProject(base, drafts);
         setBusy(false);
-        setRefused(answer.status === 'refused' ? answer : undefined);
+        setRefused(answer.status === 'refused' ? { ...answer, sent: files } : undefined);
         setSaved(undefined);
         if (answer.status === 'refused') {
-            return;
+            return undefined;
         }
         // The text that is open came from outside, unless it is what was typed.
         const now = answer.status === 'both' ? drafted(answer.project.files, answer.drafts) : answer.project.files;
@@ -148,12 +160,41 @@ export function ProjectEditor({
             setSaved(answer.theirs ?? { revision: answer.project.revision, files: [] });
         }
         onNewest(answer.project);
+        return answer.status === 'saved' ? answer.project : undefined;
+    };
+    /** Erden checks a save, so what is typed is saved first. */
+    const saveAndCheck = async () => {
+        const now = dirty ? await save() : base;
+        if (now) {
+            // What was refused is undone by now.
+            setRefused(undefined);
+            await check.run(now.revision);
+        }
     };
 
-    const problems = refused?.problems;
+    const ofBase = check.of(base.revision);
+    // Found in the save: while someone types, only what was wrong there still helps.
+    const checked = refused || (dirty && ofBase?.answer?.status !== 'failed') ? undefined : ofBase;
+    const problems = refused ? refused.problems : checked?.answer?.problems;
     // The same list while someone types: the editor moves each mark with the text, and places a new list anew.
     const here = useMemo(() => problems?.filter((problem) => fileOf(problem) === file), [problems, file]);
     const text = (file && files[file]) ?? '';
+    /** What the lines of these problems are counted in. */
+    const origin = (file && (refused?.sent ?? base.files)[file]) ?? text;
+    const placeNow = useEffectEvent((now: string, line: number) => lineNow(origin, now, line).line);
+    // The plain text box knows no lines: the text before this one is counted.
+    useEffect(() => {
+        const box = plain.current;
+        if (box && goal) {
+            const lines = box.value.split('\n');
+            const line = placeNow(box.value, goal.line);
+            const start = lines.slice(0, line - 1).reduce((sum, { length }) => sum + length + 1, 0);
+            // A box scrolls to its selection as it gets the focus.
+            box.blur();
+            box.setSelectionRange(start, start + (lines[line - 1]?.length ?? 0));
+            box.focus();
+        }
+    }, [goal]);
     const editor = file && {
         value: text,
         readOnly: busy,
@@ -169,6 +210,15 @@ export function ProjectEditor({
                     <Button variant="ghost" asChild>
                         <Link to={to({ edit: '' })}>{dirty ? t('erden:edit.cancel') : t('erden:edit.done')}</Link>
                     </Button>
+                    {base.canCheck && (
+                        <Button
+                            variant="outline"
+                            disabled={busy || check.busy || unsettled.length > 0}
+                            onClick={() => void saveAndCheck()}
+                        >
+                            {dirty ? t('erden:check.save-and-check') : t('erden:check.check')}
+                        </Button>
+                    )}
                     <Button disabled={busy || !dirty || unsettled.length > 0} onClick={() => void save()}>
                         {t('erden:edit.save')}
                     </Button>
@@ -219,9 +269,9 @@ export function ProjectEditor({
                     )}
                     {refused && (
                         <div role="alert" data-slot="erden-refused" className="grid gap-1 text-sm text-destructive">
-                            {problems?.length ? (
+                            {refused.problems?.length ? (
                                 <ul className="grid gap-1">
-                                    {problems.map((problem) => (
+                                    {refused.problems.map((problem) => (
                                         <li key={`${problem.path} ${problem.message}`}>
                                             <button
                                                 type="button"
@@ -239,6 +289,8 @@ export function ProjectEditor({
                             <p className="text-muted-foreground">{t('erden:edit.not-saved')}</p>
                         </div>
                     )}
+                    <NoCheck project={base} />
+                    <CheckResult asked={checked} toLine={(path, line) => to({ file: path, line: String(line) })} />
                     <nav
                         aria-label={t('erden:project.files')}
                         data-slot="erden-files"
@@ -307,8 +359,10 @@ export function ProjectEditor({
                                             file={file}
                                             label={file}
                                             describedBy={hint}
+                                            origin={origin}
                                             problems={here}
                                             say={problemText}
+                                            seek={goal}
                                         />
                                     </Suspense>
                                     <p id={hint} className="text-xs text-muted-foreground">
@@ -317,6 +371,7 @@ export function ProjectEditor({
                                 </>
                             ) : (
                                 <Textarea
+                                    ref={plain}
                                     aria-label={file}
                                     {...editor}
                                     onChange={(event) => type(file, event.target.value)}

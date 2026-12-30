@@ -192,6 +192,25 @@ it('names what the figures are for when a server that doesn’t know the range a
     expect(button('Last 30 days').getAttribute('aria-current')).toBe('true');
 });
 
+it('stops only the chart a range is too long for, says what to do, and leaves the range as chosen', async () => {
+    answer = (params) => {
+        const run = ran(params);
+        const code = 'dataspace.spec_too_many_buckets' as const;
+        const by_month = { status: 'error', code, message: 'Too many days for one block.', step: 'day' } as const;
+        return Response.json({ ...run, blocks: { ...run.blocks, by_month } });
+    };
+    await choose('Last 12 months');
+    await until(() => runs.length === 2 && still() === undefined, 'the run');
+    expect(blockText('by_month')).toContain('Too many days for this chart. Choose a shorter range.');
+    expect(document.querySelector('[data-block="by_month"] .chart-legend')).toBeNull();
+    expect(document.querySelectorAll('.block-state[data-state="error"]')).toHaveLength(1);
+    // Everything else has the new range's figures.
+    expect(figures()).toEqual(NEW);
+    expect(control().textContent).toContain('Last 12 months');
+    expect(router.state.location.search).toBe('?param.range=trailing_12_months');
+    expect(document.body.textContent).not.toContain('The figures are for');
+});
+
 it('asks only once for quick choices, and cancels the run before', async () => {
     answer = () => new Promise(() => {});
     await choose('This month');

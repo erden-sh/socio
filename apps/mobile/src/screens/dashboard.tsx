@@ -32,8 +32,7 @@ import { useAnnouncement } from '../ui/use-announcement';
 import { useDashboardActions } from './dashboard-actions';
 import { DashboardBlock } from './dashboard-blocks';
 import { RangeButton, RangeSheet } from './dashboard-range';
-import { CustomWindow } from './dashboard-window';
-import { DateField } from './dataset-date-field';
+import { CustomWindow, SettingDates } from './dashboard-window';
 import { useOpenLink } from './open-link';
 import { useRouteSheet } from './route-sheet';
 import { StatusBanners, useRememberScreen } from './shell-parts';
@@ -335,31 +334,11 @@ function Settings({ rows, choose }: { rows: readonly ParamRow[]; choose: (name: 
                         <Text variant="footnote" weight="semibold" tone="muted">
                             {row.label}
                         </Text>
-                        <DateField
-                            label={say(dashboards('window.from'))}
-                            text={row.from}
-                            value={row.from}
-                            time={false}
-                            timeZone="UTC"
-                            testID={`dashboard-param-${row.name}-from`}
-                            onChange={(to) => {
-                                if (typeof to === 'string' && to <= row.to) {
-                                    choose(row.name, [to, row.to]);
-                                }
-                            }}
-                        />
-                        <DateField
-                            label={say(dashboards('window.to'))}
-                            text={row.to}
-                            value={row.to}
-                            time={false}
-                            timeZone="UTC"
-                            testID={`dashboard-param-${row.name}-to`}
-                            onChange={(to) => {
-                                if (typeof to === 'string' && to >= row.from) {
-                                    choose(row.name, [row.from, to]);
-                                }
-                            }}
+                        <SettingDates
+                            from={row.from}
+                            to={row.to}
+                            testID={`dashboard-param-${row.name}`}
+                            choose={(from, to) => choose(row.name, [from, to])}
                         />
                     </View>
                 ) : (
