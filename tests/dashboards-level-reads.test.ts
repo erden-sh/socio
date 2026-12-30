@@ -652,12 +652,14 @@ async function nights(f: Awaited<ReturnType<typeof world>>) {
 const regionOf = ({ values, other }: SpecResult['rows'][number]) => (other ? 'others' : values.region);
 const LARGEST = { groupBy: ['region'], sort: [{ field: 'open_orders', dir: 'desc' }] };
 const LARGEST_AND_REST = { ...LARGEST, limit: { rows: 1, others: true } };
+/** The same by month, the first month first. */
+const BY_MONTH = { ...LARGEST_AND_REST, bucket: 'month', sort: [{ field: 'time' }, ...LARGEST.sort] };
 
 it('shows the first groups of a level’s past in each step, chosen at its end, and all the others as one', async () => {
     const f = await world();
     await nights(f);
     const steps = async (query: Json) => {
-        const result = await f.result(await f.make({ ...open, bucket: 'month', ...LARGEST_AND_REST, ...query }));
+        const result = await f.result(await f.make({ ...open, ...BY_MONTH, ...query }));
         const rows = result.rows.map((row) => [row.values.time, regionOf(row), row.values.open_orders]);
         return { rows, totals: result.totals, limited: result.limited };
     };
@@ -695,7 +697,7 @@ it('says why the others have no figure where a step wasn’t recorded, as of any
         { group: null, value: 60 },
     ]);
     const window = { between: ['2026-10-01', '2026-11-30'] };
-    const { rows } = await f.result(await f.make({ ...open, bucket: 'month', window, ...LARGEST_AND_REST }));
+    const { rows } = await f.result(await f.make({ ...open, window, ...BY_MONTH }));
     expect(rows.map((row) => [row.values.time, regionOf(row), row.values.open_orders, row.empty])).toEqual([
         ['2026-10-01', 's', null, { open_orders: 'not_sampled' }],
         ['2026-11-01', 's', 400, undefined],
