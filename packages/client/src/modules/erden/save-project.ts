@@ -1,0 +1,101 @@
+import { readApiErrorBody } from '@socio/shared/api-error';
+import type { SpecProblem } from '@socio/shared/dataset-query/spec';
+import {
+    ERDEN_PROJECT_CODES,
+    type ErdenProject,
+    type ErdenProjectSave,
+    type SaveErdenProjectBody,
+} from '@socio/shared/erden/api';
+
+import { api, ApiError } from '../../lib/api';
+import { postWrite } from '../../lib/change-channel';
+
+import { meanwhile, type Drafts } from './edits';
+
+/** Someone else's saves since ours began. */
+export interface Theirs {
+    /** Who, when it was one person who is still here. */
+    name?: string;
+    /** Their newest. */
+    revision: number;
+    savedAt?: number;
+    /** What they changed that isn't in question. */
+    files: string[];
+}
+export type SaveAnswer =
+    | { status: 'saved'; project: ErdenProject; theirs?: Theirs }
+    /** `both`: the files each changed in a way of their own. Nothing was saved; the drafts now start from `project`. */
+    | { status: 'both'; project: ErdenProject; drafts: Drafts; both: string[]; theirs: Theirs }
+    | { status: 'refused'; error: unknown; problems?: SpecProblem[] };
+
+/** One save, as `api` sends it, but with the problems of the files, which that leaves out. */
+async function put(id: string, body: SaveErdenProjectBody) {
+    const path = `/erden/projects/${encodeURIComponent(id)}`;
+    const response = await fetch(`/api${path}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    });
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (response.ok) {
+        postWrite(path);
+        return { project: data as unknown as ErdenProject };
+    }
+    const said = readApiErrorBody(data);
+    const { status } = response;
+    const error = new ApiError(said?.error ?? `Request failed (${status}).`, status, said?.code, said?.params);
+    return { error, ...(Array.isArray(data.problems) ? { problems: data.problems as SpecProblem[] } : {}) };
+}
+
+async function whoSaved(id: string, after: number, revision: number): Promise<Omit<Theirs, 'files'>> {
+    const { saves } = await api<{ saves: ErdenProjectSave[] }>(`/erden/projects/${encodeURIComponent(id)}/saves`).catch(
+        () => ({ saves: [] }),
+    );
+    const since = saves.filter((save) => save.revision > after && save.revision <= revision);
+    const names = new Set(since.map(({ savedByName }) => savedByName));
+    const [name] = names;
+    const savedAt = since[0]?.savedAt;
+    return { revision, ...(names.size === 1 && name ? { name } : {}), ...(savedAt ? { savedAt } : {}) };
+}
+
+/**
+ * Saves these drafts of `from`. When somebody saved meanwhile and changed other
+ * files, it goes on top of theirs; it stops only for a file that both changed.
+ */
+export async function saveProject(from: ErdenProject, drafts: Drafts): Promise<SaveAnswer> {
+    let [base, mine] = [from, drafts];
+    const others = new Set<string>();
+    const theirs = async () => ({
+        ...(await whoSaved(from.id, from.revision, base.revision)),
+        files: [...others].sort(),
+    });
+    try {
+        // Somebody may save again and again: after a few times, the person decides when to go on.
+        for (let tries = 0; ; tries++) {
+            const answer = Object.keys(mine).length
+                ? await put(from.id, { baseRevision: base.revision, files: mine })
+                : { project: base };
+            if (answer.project) {
+                return {
+                    status: 'saved',
+                    project: answer.project,
+                    ...(others.size ? { theirs: await theirs() } : {}),
+                };
+            }
+            if (answer.error.code !== ERDEN_PROJECT_CODES.conflict || tries === 3) {
+                return { status: 'refused', ...answer };
+            }
+            const now = await api<ErdenProject>(`/erden/projects/${encodeURIComponent(from.id)}`);
+            const since = meanwhile(base.files, now.files, mine);
+            [base, mine] = [now, since.drafts];
+            for (const path of since.others) {
+                others.add(path);
+            }
+            if (since.both.length) {
+                return { status: 'both', project: now, drafts: mine, both: since.both, theirs: await theirs() };
+            }
+        }
+    } catch (error) {
+        return { status: 'refused', error };
+    }
+}
