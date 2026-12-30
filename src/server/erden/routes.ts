@@ -4,11 +4,12 @@
  */
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { getCookie } from 'hono/cookie';
 import type { z } from 'zod';
 
 import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
-import { normalizeTag, parseAcceptLanguage } from '@socio/i18n/negotiate';
+import { LOCALE_COOKIE, normalizeTag, parseAcceptLanguage } from '@socio/i18n/negotiate';
 import {
     archiveErdenProjectBody,
     checkErdenProjectBody,
@@ -17,8 +18,6 @@ import {
     ERDEN_PROJECT_LIMITS,
     saveErdenProjectBody,
 } from '@socio/shared/erden/api';
-
-import { requestLocaleSources } from '../i18n/request-locale.js';
 
 import { ErdenProjectError, tooLarge, type ErdenProjects } from './service.js';
 
@@ -56,8 +55,10 @@ const MOST_LANGUAGES = 5;
  * the words are the project's own.
  */
 const languagesOf = (c: Context, saved: string | null | undefined) => {
-    const { preference, cookie, acceptLanguage } = requestLocaleSources(c, saved);
-    const wanted = [preference ?? cookie ?? '', ...parseAcceptLanguage(acceptLanguage)];
+    const wanted = [
+        saved ?? getCookie(c, LOCALE_COOKIE) ?? '',
+        ...parseAcceptLanguage(c.req.header('Accept-Language')),
+    ];
     const tags = wanted.map((tag) => (tag.length > 35 ? null : normalizeTag(tag))).filter((tag) => tag !== null);
     return [...new Set(tags)].slice(0, MOST_LANGUAGES);
 };
