@@ -1333,7 +1333,7 @@ function blockView(
                     label: check.label,
                     status: check.status,
                     line: checkLine(check),
-                    dates: (ranged && checkDatesLine(def, check.name, run.params)) || null,
+                    dates: (ranged && checkDatesLine(def, check, run.params)) || null,
                 })),
                 gaps,
             };
