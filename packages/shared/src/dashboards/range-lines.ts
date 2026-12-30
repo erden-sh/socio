@@ -9,7 +9,7 @@ import { type DateBucket, NAMED_WINDOWS, type QueryWindow } from '../dataset-que
 import { daysText } from '../locale.js';
 
 import type { ReadDefinition } from './definition.js';
-import { bindingsFor, blockUnverified, type DashboardFigures } from './evaluate.js';
+import { bindingsFor, blockUnverified, type DashboardCheckResult, type DashboardFigures } from './evaluate.js';
 import {
     blockDates,
     blockHasWindow,
@@ -135,8 +135,18 @@ export function blockDatesLine(
     return others.length ? line('dates.checked-for', { dates: others }) : line('dates.checked');
 }
 
-/** In a list of checks: the dates the one named covers, when they aren't the range's. */
-export function checkDatesLine(def: ReadDefinition, name: string, params: ParamValues): RangeLine | undefined {
+/**
+ * In a list of checks: the dates one covers, when they aren't the range's. Nothing to someone who can't
+ * read its data: the definition they get leaves its dates out, which would read as all dates.
+ */
+export function checkDatesLine(
+    def: ReadDefinition,
+    { name, reasonCode }: Pick<DashboardCheckResult, 'name' | 'reasonCode'>,
+    params: ParamValues,
+): RangeLine | undefined {
+    if (reasonCode === 'no_access') {
+        return undefined;
+    }
     const check = def.checks?.find((one) => one.name === name);
     const dates = check && checkDates(def, check, params);
     return dates === undefined || dates === 'range' ? undefined : line('dates.check', { dates: datesText(dates) });
