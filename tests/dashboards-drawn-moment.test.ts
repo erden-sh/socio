@@ -296,11 +296,20 @@ describe.each(DAYS.map((day, turn) => ({ ...day, turn })))('once $changed change
             };
             const open = async (block: string, row: string, more: Json = {}) =>
                 (await f.dashboards.detail('alice', id, { block, row, ...more }, undefined, true)).answer;
+            /** How a metric of a table's opened rows is worked out, over all of them. */
+            const allOpened = async (block: string, metric: string, more: Json = {}) =>
+                (await f.dashboards.explain('alice', id, { block, metric, detail: true, ...more }, undefined, true))
+                    .answer as unknown as Json;
+            const metricsOf = (detail: string | undefined) =>
+                detail === 'sales this month' ? ['gross_sales'] : metrics;
             const label = (name: string) => (blocks[name] as { label?: { column: string } }).label?.column ?? '';
             const before = new Map<string, unknown>();
             for (const [name, { detail }] of kinds) {
                 const result = resultOf(answers[name], name);
                 minute();
+                for (const metric of detail ? metricsOf(detail) : []) {
+                    before.set(`${name} all ${metric}`, await allOpened(name, metric));
+                }
                 for (const row of detail ? some(result.rows) : []) {
                     const key = tableRowKey(result, row, label(name));
                     // A balance's bar has no detail without dates, on any day: a refusal is to be the same.
@@ -332,6 +341,17 @@ describe.each(DAYS.map((day, turn) => ({ ...day, turn })))('once $changed change
                 const recorded =
                     night !== 'missing' && !filtered && !!window && containsDay(windowRange(window, today), tonight);
                 minute();
+                for (const metric of detail ? metricsOf(detail) : []) {
+                    const was = before.get(`${name} all ${metric}`) as Json;
+                    const is = await allOpened(name, metric, { at });
+                    const right =
+                        detail === 'no dates'
+                            ? is.asOf === todayIn(timeZone, Date.now())
+                            : is.status === 'ok' && (is.value === was.value || is.empty === 'not_sampled');
+                    if (!right) {
+                        wrong.push([`${title}: all opened`, metric, was.value, is.status, is.value, is.empty]);
+                    }
+                }
                 for (const shownRow of detail ? some(result.rows) : [undefined]) {
                     const row = shownRow && tableRowKey(result, shownRow, label(name));
                     const kept = recorded && !(night === 'without a region' && shownRow?.values.region === 'n');
@@ -384,11 +404,7 @@ describe.each(DAYS.map((day, turn) => ({ ...day, turn })))('once $changed change
                         continue;
                     }
                     const [then, now] = [was.result, is.result] as Array<SpecResult | undefined>;
-                    for (const metric of was.status === 'ok'
-                        ? detail === 'sales this month'
-                            ? ['gross_sales']
-                            : metrics
-                        : []) {
+                    for (const metric of was.status === 'ok' ? metricsOf(detail) : []) {
                         const [a, b] = [then!.totals?.[metric] ?? null, now?.totals?.[metric] ?? null];
                         const unsaid = b === null && !!now?.totalsEmpty?.[metric];
                         const undated = detail === 'no dates';

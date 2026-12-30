@@ -258,8 +258,6 @@ export function recordedNotes(
         split?: string;
         /** What the total row is called, where there is one. */
         total?: string;
-        /** The days are said nowhere else (the phone's chart has no table): every one is listed, however many. */
-        listAll?: boolean;
     },
 ): RecordedNotes {
     const { today, rows, totals } = result;
@@ -445,9 +443,7 @@ export function recordedNotes(
     const listed = (key: 'on-list' | 'uses-list') => {
         const some = early.filter((one) => one.uses === (key === 'uses-list') && !(oneDay && one.shown));
         const parts = new Map(some.map(({ part }) => [JSON.stringify(part), part]));
-        return parts.size
-            ? [text(key, { parts: shown.listAll ? [...parts.values()] : atMost([...parts.values()]) })]
-            : [];
+        return parts.size ? [text(key, { parts: atMost([...parts.values()]) })] : [];
     };
     return {
         oneDay,
