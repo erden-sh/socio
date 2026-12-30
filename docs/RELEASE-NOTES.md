@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.80.0 (2026-12-29)
 
 A dashboard can have one date range that every block follows, and its tables and charts now show names instead of stored values. Dashboards send each viewer only what they can read, and the early-access Home canvas can go full screen.
 
