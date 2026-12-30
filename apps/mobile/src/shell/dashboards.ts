@@ -30,6 +30,7 @@ import {
     rowPartial,
     shownOf,
     tableRowKey,
+    chartCell,
     sumOf,
     tileCell,
     tileFigure,
@@ -446,12 +447,12 @@ export function tileChange(
     better: Better | undefined,
 ): ChangeView | null {
     const moved = change(value, previous, better);
-    if (moved === null) {
+    if (moved === null || (column?.kind === 'percent' && moved.points === null)) {
         return null;
     }
     const text: Line =
         column?.kind === 'percent'
-            ? dashboards('tile.points', { value: Math.abs(moved.difference) * 100 })
+            ? dashboards('tile.points', { value: Math.abs(moved.points!) })
             : moved.ratio === null
               ? formatFigure(Math.abs(moved.difference), column)
               : formatRatio(Math.abs(moved.ratio)).replace(/^\+/, '');
@@ -467,7 +468,7 @@ export function cellChange(
 ): ChangeView | null {
     const moved = change(value, previous, better);
     const points = column?.kind === 'percent';
-    if (moved === null || (!points && moved.ratio === null)) {
+    if (moved === null || (points ? moved.points : moved.ratio) === null) {
         return null;
     }
     const sign = moved.difference > 0 ? '+' : moved.difference < 0 ? '−' : '';
@@ -475,7 +476,7 @@ export function cellChange(
         direction: moved.direction,
         tone: moved.tone,
         text: points
-            ? dashboards('change.points', { sign, value: Math.abs(moved.difference) * 100 })
+            ? dashboards('change.points', { sign, value: Math.abs(moved.points!) })
             : formatRatio(moved.ratio!),
     };
 }
@@ -932,7 +933,7 @@ function chartColumns(
                 ...(day ? { day: uses?.[i] ? webBlocks('recorded.uses-day', { day }) : day } : {}),
             };
         };
-        const total = sumOf(model.series.map(({ values }) => values[i]));
+        const total = figure(sumOf(model.series.map((series) => chartCell(series, i))));
         return {
             title,
             partial: model.partial[i] === true,

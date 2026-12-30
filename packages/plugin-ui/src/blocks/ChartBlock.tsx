@@ -2,6 +2,8 @@ import { useMemo, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import {
+    change,
+    chartCell,
     chartModel,
     chartNote,
     columnOf,
@@ -133,19 +135,19 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
             if (!props.comparison) {
                 return null;
             }
-            const difference = current - previous;
+            const moved = change(current, previous);
             // A percent moves in points ("+10 pts"), as on tiles and in tables.
-            if (model?.column?.kind === 'percent') {
-                const sign = difference > 0 ? '+' : difference < 0 ? '−' : '';
-                const change = `${sign}${t('blocks:tile.points', { value: Math.abs(difference) * 100 })}`;
-                return t('blocks:chart.versus', { change, label: props.comparison.label });
+            const points = model?.column?.kind === 'percent';
+            if (!moved || (points ? moved.points : moved.ratio) === null) {
+                return null;
             }
-            return previous === 0
-                ? null
-                : t('blocks:chart.versus', {
-                      change: formatRatio(difference / Math.abs(previous)),
-                      label: props.comparison.label,
-                  });
+            const sign = moved.difference > 0 ? '+' : moved.difference < 0 ? '−' : '';
+            return t('blocks:chart.versus', {
+                change: points
+                    ? `${sign}${t('blocks:tile.points', { value: Math.abs(moved.points!) })}`
+                    : formatRatio(moved.ratio!),
+                label: props.comparison.label,
+            });
         },
     };
     const note = model && result ? chartNote(result, props, model) : null;
@@ -307,8 +309,9 @@ function ChartTable({
     const { t } = useTranslation(['blocks']);
     const several = model.series.length > 1;
     const show = (value: number | null | undefined) => (value === null || value === undefined ? '—' : format(value));
-    const rowTotal = (i: number) => sumOf(model.series.map((s) => s.values[i]));
-    const total = (column: string | undefined) => (column && totals ? figure(totals[column]) : null);
+    const rowTotal = (i: number) => figure(sumOf(model.series.map((s) => chartCell(s, i))));
+    const cellOf = (column: string | undefined) => (column && totals ? totals[column] : null);
+    const total = (column: string | undefined) => figure(cellOf(column));
     const seriesTotals = seriesColumns.map(total);
     const totalCell = (column: string | undefined) => {
         const day = dated && column ? sampledOn(recorded, column) : undefined;
@@ -395,7 +398,7 @@ function ChartTable({
                             {several && (
                                 <td data-numeric>
                                     {seriesTotals.every((value) => value !== null)
-                                        ? show(seriesTotals.reduce<number>((sum, v) => sum + v!, 0))
+                                        ? show(figure(sumOf(seriesColumns.map(cellOf))))
                                         : '—'}
                                 </td>
                             )}

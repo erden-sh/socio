@@ -290,7 +290,11 @@ export function conditionHolds(condition: BlockCondition, answers: DashboardFigu
         [condition.gte, (side) => side >= 0],
         [condition.eq, (side) => side === 0],
     ];
-    return tests.every(([limit, test]) => limit === undefined || test(besideLimit(cell, limit)!));
+    return tests.every(([limit, test]) => {
+        const side = limit === undefined ? undefined : besideLimit(cell, limit);
+        // Beside a limit it can't be told from, a rounded figure doesn't hold.
+        return side === undefined || (side !== null && test(side));
+    });
 }
 
 /** Whether a block takes its place in a run's answers: a callout only while its condition holds. */

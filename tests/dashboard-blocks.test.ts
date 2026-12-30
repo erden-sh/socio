@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
     chartX,
     besideLimit,
+    chartCell,
     bucketLabel,
     cellText,
     change,
@@ -17,10 +18,11 @@ import {
     tileFigure,
     worstStatus,
 } from '@socio/shared/dashboards/blocks';
+import { sameFigure } from '@socio/shared/dashboards/explain-words';
 import { revenueByWeek, salesByMonth, salesTiles } from '@socio/shared/dashboards/fixtures';
 import { BLOCK_STEPS, PAGE_STEPS, niceTicks } from '@socio/shared/dashboards/scale';
 import { bucketCuts, bucketsOf } from '@socio/shared/dataset-query/dates';
-import type { BucketCut, SpecColumn } from '@socio/shared/dataset-query/result';
+import type { BucketCut, SpecCell, SpecColumn } from '@socio/shared/dataset-query/result';
 import type { DateBucket } from '@socio/shared/dataset-query/spec';
 
 // The headless half of dashboard blocks (CB-452): figures, changes, chart
@@ -110,6 +112,7 @@ describe('figures', () => {
             series: [{ column: 'net', label: 'Net' }],
         });
         expect(series[0]!.values).toEqual([9_007_199_254_740_992]);
+        expect(chartCell(series[0]!, 0)).toBe('9007199254740993');
     });
 
     it('never shows a rounded number as if it were exact', () => {
@@ -140,18 +143,49 @@ describe('figures', () => {
         expect([limit - 1, 'West', null].map((n) => besideLimit(n, limit))).toEqual([-1, null, null]);
     });
 
+    it('leaves unknown what the rounding of a number past 2^53 could change', () => {
+        const past = Number('9007199254740993');
+        expect(besideLimit(past, 9_007_199_254_740_992)).toBeNull();
+        expect(besideLimit(past, 9_000_000_000_000_000)).toBe(1);
+        expect(besideLimit(-past, 0)).toBe(-1);
+        expect(change('9007199254740993', past)).toBeNull();
+        expect(change(past, past)).toBeNull();
+        expect(change(past * 4, '9007199254740993')?.ratio).toBeCloseTo(3, 10);
+        // A percent's points past it have rounded digits.
+        expect(change('9007199254740993', 0)).toMatchObject({ points: null, direction: 'up' });
+        expect(change(0.4, 0.3)?.points).toBeCloseTo(10, 10);
+    });
+
+    it('tells two such figures apart by their digits, and rounded ones by what they read', () => {
+        const same = (a: SpecCell | undefined, b: SpecCell) => sameFigure(a, b, { unit: 'number' });
+        expect(same('9007199254740993', '9007199254740992')).toBe(false);
+        expect(same('9007199254740993', '9007199254740993')).toBe(true);
+        expect(same(Number('9007199254740993'), '9007199254740993')).toBe(true);
+        expect(same(5, 6)).toBe(false);
+        expect(same(0.1 + 0.2, 0.3)).toBe(true);
+        expect([same(null, null), same(undefined, null), same(5, null)]).toEqual([true, false, false]);
+    });
+
     it('adds a chart’s figures up, but not where only their rounding would be left', () => {
         expect(sumOf([1, null, 2, undefined])).toBe(3);
         expect(sumOf([5, -5])).toBe(0);
         expect(sumOf([null, undefined])).toBeNull();
-        expect(sumOf([9e15, 9e15])).toBe(18e15);
+        // Whole numbers to the last digit, whatever they pass on the way.
+        const max = Number.MAX_SAFE_INTEGER;
+        expect(sumOf([9e15, 9e15])).toBe('18000000000000000');
+        expect(sumOf([max, 2, -max])).toBe(2);
+        expect(sumOf(['9007199254740993', '-9007199254740992'])).toBe(1);
+        expect(sumOf(['9007199254740993', 0.5])).toBeCloseTo(9_007_199_254_740_992, -1);
+        // One rounded already, at the edge too.
+        expect(sumOf([max + 1, -1])).toBeNull();
+        expect(sumOf([max, 0.5, -max])).toBeNull();
         expect(sumOf([Number.MAX_SAFE_INTEGER + 1, 9e15])).toBeCloseTo(18e15, -14);
         expect(sumOf([9_007_199_254_740_992, -9_007_199_254_740_990])).toBeNull();
         expect(sumOf([1e30, -1e30, 1e17])).toBeNull();
     });
 
     it('reads a change against which way is good', () => {
-        expect(change(110, 100)).toEqual({ difference: 10, ratio: 0.1, direction: 'up', tone: 'good' });
+        expect(change(110, 100)).toEqual({ difference: 10, ratio: 0.1, points: 1000, direction: 'up', tone: 'good' });
         expect(change(110, 100, 'down')?.tone).toBe('bad');
         expect(change(90, 100, 'down')?.tone).toBe('good');
         expect(change(5, 0)?.ratio).toBeNull();

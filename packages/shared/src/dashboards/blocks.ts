@@ -22,36 +22,58 @@ export const figure = (value: SpecCell | undefined): number | null => {
     return typeof number === 'number' && Number.isFinite(number) ? number : null;
 };
 
-/** The figure to its last digit, to compare or subtract: a number past 2^53 is only the nearest one. */
-const exactOf = (value: SpecCell | undefined): number | bigint | null =>
+/**
+ * The figure to its last digit, to compare, subtract or add: a whole number past 2^53 only as its digits. A
+ * number that large is rounded already (`isRounded`), and what rounding could change is left unknown (null).
+ */
+export const exactFigure = (value: SpecCell | undefined): number | bigint | null =>
     typeof value === 'string' && isPastSafe(value) ? BigInt(value) : figure(value);
+export const isRounded = (value: number | bigint) =>
+    typeof value === 'number' && Math.abs(value) > Number.MAX_SAFE_INTEGER;
+const isWhole = (value: number | bigint) => typeof value === 'bigint' || Number.isInteger(value);
 
-/** Whether a figure is under (-1), at (0) or over (1) a limit, to its last digit; null without a figure. */
+/** What arithmetic on numbers gave, unless a figure in it past 2^53, `size`, leaves little but its rounding. */
+const unlessRounding = (result: number, size: number) =>
+    size > Number.MAX_SAFE_INTEGER && Math.abs(result) <= Math.max(Number.MAX_SAFE_INTEGER, size * 1e-6)
+        ? null
+        : result;
+
+/** Whether a figure is under (-1), at (0) or over (1) a limit; null without a figure, or for a rounded one beside it. */
 export function besideLimit(value: SpecCell | undefined, limit: number): -1 | 0 | 1 | null {
-    const exact = exactOf(value);
-    return exact === null ? null : exact < limit ? -1 : exact > limit ? 1 : 0;
+    const exact = exactFigure(value);
+    if (exact === null || (isRounded(exact) && Math.abs(Number(exact) - limit) <= Math.abs(limit) * Number.EPSILON)) {
+        return null;
+    }
+    return exact < limit ? -1 : exact > limit ? 1 : 0;
 }
 
-/** `a` − `b`, whole numbers past 2^53 to their last digit: two rounded ones would differ by another number. */
-function differenceOf(a: number | bigint, b: number | bigint): number {
-    const whole = (value: number | bigint) => typeof value === 'bigint' || Number.isInteger(value);
-    return typeof a === 'number' && typeof b === 'number'
-        ? a - b
-        : whole(a) && whole(b)
-          ? Number(BigInt(a) - BigInt(b))
-          : Number(a) - Number(b);
+/** `a` − `b`, to the last digit where both are whole; null where only their rounding would be left. */
+function differenceOf(a: number | bigint, b: number | bigint): number | null {
+    if (isWhole(a) && isWhole(b) && !isRounded(a) && !isRounded(b)) {
+        return Number(BigInt(a) - BigInt(b));
+    }
+    const [x, y] = [Number(a), Number(b)];
+    return unlessRounding(x - y, Math.max(Math.abs(x), Math.abs(y)));
 }
 
 /**
- * What a chart's figures add up to; null without any, or where figures past 2^53, which are rounded, all but
- * cancel each other: what is left of them would be made of their rounding.
+ * What figures add up to, as a result gives one: past 2^53 as its digits. Null without any, or where large ones
+ * that are rounded all but cancel each other: what is left of them would be made of their rounding.
  */
-export function sumOf(values: readonly (number | null | undefined)[]): number | null {
-    const present = values.filter((value): value is number => value !== null && value !== undefined);
-    const sum = present.reduce((all, value) => all + value, 0);
-    const size = present.reduce((all, value) => all + Math.abs(value), 0);
-    const rounded = present.some((value) => Math.abs(value) > Number.MAX_SAFE_INTEGER);
-    return !present.length || (rounded && Math.abs(sum) < Math.max(Number.MAX_SAFE_INTEGER, size * 1e-6)) ? null : sum;
+export function sumOf(values: readonly (SpecCell | undefined)[]): SpecCell {
+    const present = values.map(exactFigure).filter((value) => value !== null);
+    if (!present.length) {
+        return null;
+    }
+    if (present.every((value) => isWhole(value) && !isRounded(value))) {
+        const sum = present.reduce<bigint>((all, value) => all + BigInt(value), 0n);
+        return Number.isSafeInteger(Number(sum)) ? Number(sum) : String(sum);
+    }
+    const numbers = present.map(Number);
+    return unlessRounding(
+        numbers.reduce((all, value) => all + value, 0),
+        numbers.reduce((all, value) => all + Math.abs(value), 0),
+    );
 }
 
 /** The column a result names `name`, if it has one. */
@@ -106,24 +128,36 @@ export interface Change {
     difference: number;
     /** The change as a fraction of the previous figure; null when it was 0. */
     ratio: number | null;
+    /** A percent's change in points; null past 2^53, where its digits would be rounded ones. */
+    points: number | null;
     direction: 'up' | 'down' | 'flat';
     tone: ChangeTone;
 }
 
-/** How a figure moved from `previous`, or null when either is missing. */
+/** How a figure moved from `previous`, or null when either is missing, or too large and rounded to tell. */
 export function change(
     current: SpecCell | undefined,
     previous: SpecCell | undefined,
     better: Better = 'up',
 ): Change | null {
-    const [now, before] = [exactOf(current), exactOf(previous)];
+    const [now, before] = [exactFigure(current), exactFigure(previous)];
     if (now === null || before === null) {
         return null;
     }
     const difference = differenceOf(now, before);
+    if (difference === null) {
+        return null;
+    }
+    const points = difference * 100;
     const direction = difference > 0 ? 'up' : difference < 0 ? 'down' : 'flat';
     const tone: ChangeTone = direction === 'flat' || better === 'none' ? 'flat' : direction === better ? 'good' : 'bad';
-    return { difference, ratio: before === 0 ? null : difference / Math.abs(Number(before)), direction, tone };
+    return {
+        difference,
+        ratio: before === 0 ? null : difference / Math.abs(Number(before)),
+        points: isRounded(points) ? null : points,
+        direction,
+        tone,
+    };
 }
 
 /** What a figure's format needs to know of its column. */
@@ -400,6 +434,8 @@ export interface ChartInput {
 export interface ChartSeries {
     label: string;
     values: (number | null)[];
+    /** Those past 2^53 as their digits, to add and compare (`chartCell`); absent when none is. */
+    digits?: (string | undefined)[];
     /** The day each figure is from, short, where it isn't its period's last ("Nov 28"); absent when none is. */
     days?: (string | undefined)[];
     /** Which of them only use a figure of that day: a ratio's. */
@@ -422,6 +458,9 @@ export interface ChartModel {
     /** The first series' column, for formatting every value. */
     column?: SpecColumn;
 }
+
+/** A series' figure as the result gives it. */
+export const chartCell = ({ values, digits }: ChartSeries, i: number): SpecCell => digits?.[i] ?? values[i] ?? null;
 
 /** Whether there is anything to draw: a figure of any series, or of what they are compared with. */
 export const hasPoints = ({ series, comparison }: ChartModel) =>
@@ -464,9 +503,14 @@ export function chartModel(
             const day = sampledOn(recorded, name);
             return day && recordedDay(day, result.today ?? day, 'short');
         });
+        const digits = rows.map(({ values }) => {
+            const value = values[name];
+            return typeof value === 'string' && isPastSafe(value) ? value : undefined;
+        });
         return {
             label,
             values: rows.map((row) => figure(row.values[name])),
+            ...(digits.some(Boolean) ? { digits } : {}),
             ...(days.some(Boolean) ? { days, uses: rows.map(({ recorded }) => usesDay(recorded, name)) } : {}),
         };
     };

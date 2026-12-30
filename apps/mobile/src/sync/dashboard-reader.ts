@@ -11,7 +11,7 @@ import {
     reachOf,
     unlockedSince,
 } from '@socio/shared/dashboards/api';
-import { figure, tableRowKey, tileFigure } from '@socio/shared/dashboards/blocks';
+import { tableRowKey, tileCell } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardParam, type ReadDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardExplainResponse } from '@socio/shared/dashboards/explain';
 import { isOfNow, sameFigure } from '@socio/shared/dashboards/explain-words';
@@ -1041,11 +1041,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             }
             const shows = Object.hasOwn(shown.blocks, block) ? shown.blocks[block] : undefined;
             const figures = shows?.status === 'ok' ? shownOf(shows.result, row) : undefined;
-            const before = figures && tileFigure(figures, metric);
+            const before = figures && (tileCell(figures, metric) ?? null);
             const changed =
                 before !== undefined &&
                 answer.status === 'ok' &&
-                !sameFigure(before, figure(answer.value), words?.unit ?? { unit: 'number' });
+                !sameFigure(before, answer.value, words?.unit ?? { unit: 'number' });
             // One recorded since isn't what the dashboard would show now. Figures never outlive the person's access either.
             if (
                 (changed && answer.status === 'ok' && isOfNow(answer)) ||
