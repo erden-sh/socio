@@ -15,6 +15,7 @@ import {
     type Better,
     type Bucket,
 } from '@socio/shared/dashboards/blocks';
+import { NUMBER_KINDS } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 
@@ -72,6 +73,11 @@ export function DataTable(props: DataTableProps) {
     const values = useValueWords(words);
     const { result, label, columns, loadDetail } = props;
     const expanded = props.expanded ?? own;
+    /** Figures end in line, so that they compare; text starts in line. */
+    const numeric = ({ column, show }: TableColumn) => {
+        const is = result && columnOf(result, column);
+        return show !== 'share' && (!is || is.role === 'measure' || NUMBER_KINDS.includes(is.kind));
+    };
     // The latest request for each open row; an answer to an older one is dropped.
     const requests = useRef(new Map<string, number>());
     const counter = useRef(0);
@@ -194,11 +200,7 @@ export function DataTable(props: DataTableProps) {
                             <tr>
                                 <th scope="col">{label.label}</th>
                                 {columns.map((column) => (
-                                    <th
-                                        key={column.label}
-                                        scope="col"
-                                        data-numeric={column.show !== 'share' || undefined}
-                                    >
+                                    <th key={column.label} scope="col" data-numeric={numeric(column) || undefined}>
                                         {column.label}
                                     </th>
                                 ))}
@@ -239,10 +241,7 @@ export function DataTable(props: DataTableProps) {
                                                 </span>
                                             </th>
                                             {columns.map((column) => (
-                                                <td
-                                                    key={column.label}
-                                                    data-numeric={column.show !== 'share' || undefined}
-                                                >
+                                                <td key={column.label} data-numeric={numeric(column) || undefined}>
                                                     {cell(result, row, column)}
                                                 </td>
                                             ))}
@@ -255,6 +254,7 @@ export function DataTable(props: DataTableProps) {
                                                 label={props.detailLabel}
                                                 parentLabel={label}
                                                 cell={cell}
+                                                numeric={numeric}
                                                 span={columns.length + 1}
                                                 onRetry={() => load(row, key)}
                                             />
@@ -266,7 +266,7 @@ export function DataTable(props: DataTableProps) {
                                 <tr data-total>
                                     <th scope="row">{t('blocks:table.total')}</th>
                                     {columns.map((column) => (
-                                        <td key={column.label} data-numeric={column.show !== 'share' || undefined}>
+                                        <td key={column.label} data-numeric={numeric(column) || undefined}>
                                             {column.show === 'share'
                                                 ? ''
                                                 : cell(result, { values: result.totals! }, column)}
@@ -308,6 +308,7 @@ function DetailRows({
     label,
     parentLabel,
     cell,
+    numeric,
     span,
     onRetry,
 }: {
@@ -317,6 +318,8 @@ function DetailRows({
     label: (TableColumn & { bucket?: Bucket }) | undefined;
     parentLabel: TableColumn & { bucket?: Bucket };
     cell: (source: TableResult, row: Pick<SpecRow, 'values'>, column: TableColumn) => ReactNode;
+    /** As the table's own columns are aligned. */
+    numeric: (column: TableColumn) => boolean;
     span: number;
     onRetry: () => void;
 }) {
@@ -363,7 +366,7 @@ function DetailRows({
                         </span>
                     </th>
                     {columns.map((column) => (
-                        <td key={column.label} data-numeric={column.show !== 'share' || undefined}>
+                        <td key={column.label} data-numeric={numeric(column) || undefined}>
                             {column.show === 'share' ? '' : cell(detail.result, row, column)}
                         </td>
                     ))}

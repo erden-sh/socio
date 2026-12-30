@@ -390,6 +390,27 @@ describe('charts', () => {
         expect(rows).toEqual([true, false]);
     });
 
+    it('starts text columns in line and ends figures in line, their headings and totals too', () => {
+        const mixed = result(
+            [
+                { name: 'week', kind: 'date', role: 'time' },
+                { name: 'region', kind: 'text', role: 'group' },
+                { name: 'size', kind: 'number', role: 'group' },
+                { name: 'net', kind: 'currency', role: 'measure' },
+            ],
+            [{ values: { week: '2025-11-03', region: 'North', size: 2, net: 5 } }],
+        );
+        const columns = ['region', 'size', 'net'].map((column) => ({ column, label: column }));
+        const label = { column: 'week', label: 'Week' };
+        const view = render(
+            <DataTable title="Net" result={{ ...mixed, totals: { net: 5 } }} label={label} columns={columns} />,
+        );
+        const rows = [...view.querySelectorAll('tr')].map((row) =>
+            [...row.children].map((cell) => cell.hasAttribute('data-numeric')),
+        );
+        expect(rows).toEqual([1, 2, 3].map(() => [false, false, true, true]));
+    });
+
     it('names both ends of a range that cuts its weeks, and hatches each', () => {
         const cut = result(
             [
