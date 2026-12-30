@@ -618,7 +618,7 @@ describe('where others see it', () => {
         expect(again.dashboard).toMatchObject({ status: 'published', version: 4 });
     });
 
-    it('takes no quarter as a default yet, on any way of saving, though it runs one', async () => {
+    it('takes no quarter as a default and no automatic step yet, on any way of saving, though it runs them', async () => {
         const f = await fixture();
         await published(f, flow(f.sales));
         const range = { name: 'range', label: 'Dates', kind: 'window', default: 'previous_quarter', remember: 'url' };
@@ -647,13 +647,26 @@ describe('where others see it', () => {
         // With drafts that would go live with it: the review says so, and none of it does.
         await make(f, refunds(f.ledger));
         const { id } = (await create(f, over('refunds'))).dashboard;
-        const quarterly = JSON.stringify({ ...over('refunds'), parameters: [range] });
-        f.db.prepare('UPDATE dashboards SET definition = ? WHERE id = ?').run(quarterly, id);
-        const { review, problems } = await f.dashboards.review('alice', id);
-        expect(problems).toMatchObject([{ code: 'window_not_saved' }]);
-        expect(await codes(f.dashboards.publish('alice', id, { review }))).toEqual(['window_not_saved']);
-        expect((await f.dashboards.read('alice', id)).answer.dashboard.status).toBe('draft');
-        expect((await f.service.read('alice', 'refunds')).metric.status).toBe('draft');
+        const chart = {
+            type: 'bar',
+            title: 'Refunds',
+            xLabel: 'When',
+            series: [{ column: 'refunds', label: 'Refunds' }],
+        };
+        const automatic = { ...chart, query: { ...month, metric: 'refunds', bucket: 'auto' } };
+        const metrics = { refunds: { version: 1 } };
+        for (const [definition, code] of [
+            [{ ...over('refunds'), parameters: [range] }, 'window_not_saved'],
+            [dashboard({ one: automatic }, { metrics }), 'auto_step_not_saved'],
+        ] as const) {
+            expect(await codes(create(f, definition))).toEqual([code]);
+            f.db.prepare('UPDATE dashboards SET definition = ? WHERE id = ?').run(JSON.stringify(definition), id);
+            const { review, problems } = await f.dashboards.review('alice', id);
+            expect(problems).toMatchObject([{ code }]);
+            expect(await codes(f.dashboards.publish('alice', id, { review }))).toEqual([code]);
+            expect((await f.dashboards.read('alice', id)).answer.dashboard.status).toBe('draft');
+            expect((await f.service.read('alice', 'refunds')).metric.status).toBe('draft');
+        }
     });
 
     it('takes no draft live, and says which metric and what to do', async () => {

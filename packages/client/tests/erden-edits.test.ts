@@ -1,7 +1,7 @@
 /** What someone changed in a project's files, and what somebody else saved meanwhile (`edits.ts`). */
 import { expect, it } from 'vitest';
 
-import { drafted, draftKind, meanwhile, startOf, withDraft } from '../src/modules/erden/edits';
+import { drafted, draftKind, lineNow, meanwhile, startOf, withDraft } from '../src/modules/erden/edits';
 
 const FILES = { 'a.ttl': 'a', 'b.ttl': 'b', 'c.ttl': 'c' };
 
@@ -32,6 +32,20 @@ it('tells the files both changed from those only one did', () => {
         others: [],
     });
     expect(meanwhile(FILES, { ...FILES, 'c.ttl': 'theirs' }, { 'c.ttl': null }).both).toEqual(['c.ttl']);
+});
+
+it.each([
+    ['above a change', 'a\nb\nc', 'a\nb\nC', 1, 1, true],
+    ['below lines that are new', 'a\nb\nc', 'new\nnew\na\nb\nc', 2, 4, true],
+    ['below one that is gone', 'a\nb\nc', 'b\nc', 3, 2, true],
+    ['between two changes', 'a\nb\nc\nd', 'A\nnew\nb\nc\nD', 3, 4, true],
+    ['with another line ending', 'a\r\nb\r\n', 'new\na\nb\n', 2, 3, true],
+    ['changed itself', 'a\nb\nc', 'a\nB\nc', 2, 2, false],
+    ['gone', 'a\nb', 'a', 2, 1, false],
+    ['one of several alike, between changes', 'a\nx\nx\nd', 'A\nx\nx\nx\nD', 3, 3, false],
+    ['past the end', 'a', 'a', 9, 9, false],
+])('finds a line again: %s', (_, before, now, line, at, same) => {
+    expect(lineNow(before, now, line)).toEqual({ line: at, same });
 });
 
 it('starts a file with the prefixes it will need', () => {

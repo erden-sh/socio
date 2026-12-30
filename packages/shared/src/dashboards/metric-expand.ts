@@ -40,6 +40,7 @@ import {
     type MetricQueryForm,
 } from './metric-refs.js';
 import type { SourceQuery } from './resolve.js';
+import { AUTO_STEP } from './steps.js';
 
 /** One query of a plan: a metric that reads a table, at one version. */
 export interface MetricRead extends CountedRows {
@@ -67,6 +68,8 @@ export interface MetricPlan {
     /** The fields the answer is split by; `bucket`, its steps. */
     splits: string[];
     bucket?: DateBucket;
+    /** `bucket` only stands for the step until a run's dates say which it is (`./steps.ts`). */
+    auto?: true;
     sort: QuerySort[];
     compare?: MetricComparison;
     /** With a level among its reads, whose query has no dates: the block's own, and whether it filters rows. */
@@ -180,7 +183,7 @@ function planOf(
         figures,
         splits,
         sort,
-        ...(bucket ? { bucket } : {}),
+        ...(bucket === AUTO_STEP ? { bucket: 'month' as const, auto: true as const } : bucket ? { bucket } : {}),
         ...(compare ? { compare } : {}),
         ...(dated ? { dated: { window, ...(filter ? { filtered: true } : {}) } } : {}),
     };
@@ -197,7 +200,8 @@ function shownQuery({ window, filter }: MetricQueryForm, plan: MetricPlan | Metr
     if ('missing' in plan) {
         return { source: plan.missing[0]!, measures: plan.missing.map(standIn) };
     }
-    const { reads, figures, splits, bucket } = plan;
+    const { reads, figures, splits, auto } = plan;
+    const bucket = auto ? AUTO_STEP : plan.bucket;
     return {
         source: reads[0]!.query.source,
         measures: figures.map(({ metric }) => standIn(metric)),

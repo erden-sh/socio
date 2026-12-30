@@ -15,7 +15,9 @@ export type ProblemKind =
     /** A rule, or a file, isn't one Erden can read. */
     | 'rule_invalid'
     | 'not_turtle'
-    /** A property doesn't say what it is said of, or what it holds. */
+    /** A property doesn't say what it is said of, what it holds, or either. */
+    | 'property_no_domain'
+    | 'property_no_range'
     | 'property_incomplete'
     /** A word of somebody else's, which nothing here declares. */
     | 'term_unknown'
@@ -42,7 +44,8 @@ export interface ErdenProblem {
     why?: string;
     message: string;
 }
-export type Unavailable = 'missing' | 'unconfined' | 'broken';
+/** `unknown`: it answers in a form of its report that this server doesn't know. */
+export type Unavailable = 'missing' | 'unconfined' | 'broken' | 'unknown';
 
 /**
  * What a check says, and the one rule for whoever waits on it to publish:
@@ -53,9 +56,10 @@ export type Unavailable = 'missing' | 'unconfined' | 'broken';
  *   anything in the files is wrong, and whoever tells a person has to say so.
  * - `busy`: too many wait, or the server is stopping. Refuse, and ask the person
  *   to try again: anyone can fill a queue.
- * - `unavailable`: Erden isn't here, can't be shut in, or fails the known good
- *   project too. Go on without it: Socio's own checks stand, and a broken extra
- *   program must not stop a workspace. Nothing in a project can lead here.
+ * - `unavailable`: Erden isn't here, can't be shut in, answers in a form nobody
+ *   here knows, or fails the known good project too. Go on without it: Socio's
+ *   own checks stand, and a broken extra program must not stop a workspace.
+ *   Nothing in a project can lead here.
  */
 export type ErdenAnswer =
     | { status: 'passed'; notes?: ErdenProblem[] }
