@@ -147,7 +147,8 @@ export function CodeText<Problem>(props: CodeTextProps<Problem>) {
         const tracked = made.createDecorationsCollection(
             locate(model.getValue()).map(({ start, end }) => ({
                 range: Range.fromPositions(model.getPositionAt(start), model.getPositionAt(end)),
-                options: {},
+                // What is typed right before or after it isn't part of the problem.
+                options: { stickiness: editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges },
             })),
         );
         const mark = () =>
