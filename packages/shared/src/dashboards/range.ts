@@ -4,12 +4,19 @@
  * `"window": { "$param": "range" }`, as they read any parameter; one with
  * dates of its own keeps them, and the page says so.
  */
-import { todayIn, windowRange, type ClosedRange } from '../dataset-query/dates.js';
+import { todayIn, windowLabel, windowRange, type ClosedRange } from '../dataset-query/dates.js';
 import type { QueryWindow } from '../dataset-query/spec.js';
 
-import type { DashboardCheck, DashboardParam, ReadDefinition } from './definition.js';
+import { parseBinding, type DashboardCheck, type DashboardParam, type ReadDefinition } from './definition.js';
 import { encodeWindow } from './params.js';
-import { blockSource, checkQuery, checkSideNames, type ParamValues } from './resolve.js';
+import {
+    blockSource,
+    checkQuery,
+    checkSideNames,
+    type CheckSideName,
+    type ParamValue,
+    type ParamValues,
+} from './resolve.js';
 
 export const RANGE_PARAM = 'range';
 export type RangeParam = Extract<DashboardParam, { kind: 'window' }>;
@@ -42,59 +49,184 @@ export const rangeDays = (window: QueryWindow, timeZone: string, now: number = D
 /**
  * The dates a block or a check covers beside the dashboard's range: it
  * follows it (`range`), has a window of its own, covers every date
- * (`all`), or limits its dates some other way (`own`: a filter on a date).
+ * (`all`), or limits its dates some other way (`own`: a filter on its date,
+ * or several windows).
  */
 export type Dates = 'range' | 'all' | 'own' | QueryWindow;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
     !!value && typeof value === 'object' && !Array.isArray(value);
-/** A filter that names dates: relative to today, a calendar period, or a day. */
-const NAMES_DATES = /"(?:relative|period)":|"(?:today|yesterday|tomorrow)"|"\d{4}-\d{2}-\d{2}/;
+type Query = Record<string, unknown>;
+const list = (value: unknown): readonly unknown[] =>
+    Array.isArray(value) ? value : value === undefined ? [] : [value];
 
-function queryDates(query: Record<string, unknown>, params: ParamValues): Dates {
-    const { window } = query;
-    if (isObject(window) && typeof window.$param === 'string') {
-        const name = window.$param;
-        const value = Object.hasOwn(params, name) ? params[name] : undefined;
-        return name === RANGE_PARAM
-            ? 'range'
-            : value === undefined
-              ? 'own'
-              : Array.isArray(value)
-                ? { between: value }
-                : (value as QueryWindow);
+/** A date range as one text, however its keys are ordered. */
+const datesKey = (dates: Dates) => (typeof dates === 'object' ? encodeWindow(dates) : dates);
+
+/** Some figures' dates, and what tells them from others': dates without a short name (`own`) differ too. */
+interface Scope {
+    dates: Dates;
+    key: string;
+}
+const named = (dates: Dates): Scope => ({ dates, key: datesKey(dates) });
+const unnamed = (...parts: unknown[]): Scope => ({ dates: 'own', key: `own ${JSON.stringify(parts)}` });
+
+/** A parameter's value: what the figures ran with, else its default. */
+const valueOf = (def: ReadDefinition, name: string, params: ParamValues): ParamValue | undefined =>
+    Object.hasOwn(params, name) ? params[name] : def.parameters?.find((param) => param.name === name)?.default;
+
+/** `node` with its parameters' values in their places. */
+function filled(def: ReadDefinition, node: unknown, params: ParamValues): unknown {
+    if (Array.isArray(node)) {
+        return node.map((item) => filled(def, item, params));
     }
-    if (window !== undefined) {
-        return window as QueryWindow;
+    if (!isObject(node)) {
+        return node;
     }
-    return NAMES_DATES.test(JSON.stringify(query) ?? '') ? 'own' : 'all';
+    if (typeof node.$param === 'string') {
+        // One without a value could hold dates: it stays, and counts as naming some.
+        return valueOf(def, node.$param, params) ?? node;
+    }
+    if (typeof node.$switch === 'string' && isObject(node.cases)) {
+        return node.cases[String(valueOf(def, node.$switch, params))] ?? node;
+    }
+    return Object.fromEntries(Object.entries(node).map(([key, value]) => [key, filled(def, value, params)]));
 }
 
-/** The dates a block's figures cover; undefined for one without a query. */
-export function blockDates(def: ReadDefinition, name: string, params: ParamValues): Dates | undefined {
-    const source = blockSource(def as Parameters<typeof blockSource>[0], name);
-    return source ? queryDates(source.query, params) : undefined;
+/** A window as written in a query. */
+function windowDates(def: ReadDefinition, window: unknown, params: ParamValues): Dates {
+    if (window === undefined) {
+        return 'all';
+    }
+    if (isObject(window) && window.$param === RANGE_PARAM) {
+        return 'range';
+    }
+    const value = filled(def, window, params);
+    return Array.isArray(value)
+        ? { between: value as [string, string] }
+        : isObject(value) && '$param' in value
+          ? 'own'
+          : (value as QueryWindow);
 }
 
-/** Whether a block's query says its dates itself. */
-export const blockHasWindow = (def: ReadDefinition, name: string): boolean =>
-    blockSource(def as Parameters<typeof blockSource>[0], name)?.query.window !== undefined;
+/** A filter value that names dates: relative to today, a calendar period, or a day; or a parameter without a value. */
+const NAMES_DATES = /"(?:relative|period|\$param)":|"(?:today|yesterday|tomorrow)"|"\d{4}-\d{2}-\d{2}/;
 
-/** The dates a check covers; undefined for one about how new the data is, which no range changes. */
-export function checkDates(check: DashboardCheck, params: ParamValues): Dates | undefined {
+/** The conditions of a filter that limit dates: with `fields`, only those on one of them. */
+function dateLimits(node: unknown, fields: readonly unknown[] | undefined): unknown[] {
+    if (Array.isArray(node)) {
+        return node.flatMap((item) => dateLimits(item, fields));
+    }
+    if (!isObject(node)) {
+        return [];
+    }
+    if (!('field' in node)) {
+        return Object.values(node).flatMap((item) => dateLimits(item, fields));
+    }
+    const { field, op, value } = node;
+    // A switch without a case for its value could be any field.
+    const counts = !fields?.length || typeof field !== 'string' || fields.includes(field) || fields.some(isObject);
+    return counts && NAMES_DATES.test(JSON.stringify(value) ?? '') ? [[field, op, value]] : [];
+}
+
+/**
+ * The dates of figures over `window`, which `filter` and the measures' own
+ * conditions (`wheres`) may limit further. Within a window only a condition
+ * on the date it goes by does that: another date, such as when a customer
+ * signed up, says which rows count, not which dates.
+ */
+function scopeOf(def: ReadDefinition, query: Query, window: unknown, wheres: readonly unknown[], params: ParamValues) {
+    const dates = windowDates(def, window, params);
+    const time = filled(def, isObject(query.time) ? query.time.field : undefined, params);
+    const fields =
+        window === undefined ? undefined : isObject(time) && Array.isArray(time.coalesce) ? time.coalesce : list(time);
+    const limits = dateLimits(filled(def, [query.filter, ...wheres], params), fields);
+    return limits.length || dates === 'own'
+        ? unnamed(dates === 'own' ? window : datesKey(dates), limits)
+        : named(dates);
+}
+
+/** The conditions of a query's measures; of the one named `measure` only, when it doesn't come from others. */
+function wheresOf(query: Query, measure?: string): unknown[] {
+    const measures = list(query.measures).filter(isObject);
+    const one = measures.find(({ name }) => name === measure);
+    return (one && 'op' in one ? [one] : measures).map(({ where }) => where);
+}
+
+/** A block's dates: its window's, else its one comparison window's. Several comparisons have no short name. */
+function blockScope(def: ReadDefinition, query: Query, params: ParamValues, measure?: string): Scope {
+    const windows = list(query.windows);
+    return query.window === undefined && windows.length > 1
+        ? unnamed(windows, query.filter)
+        : scopeOf(def, query, query.window ?? windows[0], wheresOf(query, measure), params);
+}
+
+/** The labels of a metric's comparison (`net:previous`), which moves with its window. */
+const COMPARED = ['previous', 'previous_year', 'previous_period'];
+
+/** The dates of one column of a block's result: a comparison's (`net:previous_year`) are its own window's. */
+function columnScope(def: ReadDefinition, query: Query, column: string, params: ParamValues): Scope {
+    const colon = column.indexOf(':');
+    const measure = colon < 0 ? column : column.slice(0, colon);
+    const label = colon < 0 ? undefined : column.slice(colon + 1);
+    if (label !== undefined) {
+        const window = list(query.windows).find((one) => {
+            const dates = windowDates(def, one, params);
+            return dates !== 'own' && dates !== 'all' && dates !== 'range' && windowLabel(dates) === label;
+        });
+        if (window !== undefined) {
+            return scopeOf(def, query, window, wheresOf(query, measure), params);
+        }
+        if (query.compare !== undefined && COMPARED.includes(label)) {
+            return unnamed(query, label);
+        }
+    }
+    return blockScope(def, query, params, measure);
+}
+
+/** The dates of one side of a check. Which rows a count or a share looks for says nothing of its dates. */
+function sideScope(def: ReadDefinition, check: DashboardCheck, side: CheckSideName, params: ParamValues): Scope {
+    const query = checkQuery(check, side);
+    return scopeOf(def, query, query.window, 'compare' in check ? wheresOf(query) : [], params);
+}
+
+/** A check's dates; with `figure`, those of that one of its figures. */
+function checkScope(
+    def: ReadDefinition,
+    check: DashboardCheck,
+    params: ParamValues,
+    figure?: string,
+): Scope | undefined {
     if ('fresh' in check) {
         return undefined;
     }
-    const sides = checkSideNames(check).map((side) => queryDates(checkQuery(check, side), params));
-    const [first, ...others] = sides;
-    return others.every((other) => JSON.stringify(other) === JSON.stringify(first)) ? first : 'own';
+    const names = checkSideNames(check);
+    const sides = names.filter((side) => side === figure);
+    const [first, ...others] = (sides.length ? sides : names).map((side) => sideScope(def, check, side, params));
+    return others.every(({ key }) => key === first!.key) ? first : unnamed(first, others);
 }
+
+const queryOf = (def: ReadDefinition, name: string): Query | undefined =>
+    blockSource(def as Parameters<typeof blockSource>[0], name)?.query;
+
+/** The dates a block's figures cover; undefined for one without a query. */
+export function blockDates(def: ReadDefinition, name: string, params: ParamValues): Dates | undefined {
+    const query = queryOf(def, name);
+    return query && blockScope(def, query, params).dates;
+}
+
+/** Whether a block's query says its dates itself. */
+export const blockHasWindow = (def: ReadDefinition, name: string): boolean => queryOf(def, name)?.window !== undefined;
+
+/** The dates a check covers; undefined for one about how new the data is, which no range changes. */
+export const checkDates = (def: ReadDefinition, check: DashboardCheck, params: ParamValues): Dates | undefined =>
+    checkScope(def, check, params)?.dates;
 
 /** Whether one of the named checks covers other dates than the dashboard's range. */
 export const checksOtherDates = (def: ReadDefinition, names: readonly string[], params: ParamValues): boolean =>
     !!rangeParam(def) &&
     (def.checks ?? []).some((check) => {
-        const dates = names.includes(check.name) ? checkDates(check, params) : undefined;
+        const dates = names.includes(check.name) ? checkDates(def, check, params) : undefined;
         return dates !== undefined && dates !== 'range';
     });
 
@@ -110,10 +242,10 @@ export function guardDates(def: ReadDefinition, name: string, params: ParamValue
     }
     const names = new Set(block.unverifiedWhen ?? []);
     const all = (def.checks ?? []).flatMap((check) => {
-        const dates = names.has(check.name) ? checkDates(check, params) : undefined;
+        const dates = names.has(check.name) ? checkDates(def, check, params) : undefined;
         return dates === undefined ? [] : [dates];
     });
-    const distinct = [...new Map(all.map((dates) => [JSON.stringify(dates), dates])).values()];
+    const distinct = [...new Map(all.map((dates) => [datesKey(dates), dates])).values()];
     return distinct.length ? distinct.sort((a, b) => Number(b === 'range') - Number(a === 'range')) : undefined;
 }
 
@@ -131,17 +263,15 @@ export function quotedDates(
 ): Exclude<Dates, 'range'> | 'mixed' | undefined {
     const found = new Map<string, Dates>();
     for (const ref of refs) {
-        const [kind, owner = ''] = ref.split('.');
-        const check = kind === 'check' ? def.checks?.find((one) => one.name === owner) : undefined;
-        const dates = check
-            ? checkDates(check, params)
-            : kind === 'tile' && !dateless(owner)
-              ? blockDates(def, owner, params)
-              : undefined;
-        if (dates !== undefined) {
-            // Dates without a short name are the same only for the same query.
-            const query = check ? owner : blockSource(def as Parameters<typeof blockSource>[0], owner)?.block;
-            found.set(dates === 'own' ? `${kind} ${query}` : JSON.stringify(dates), dates);
+        const binding = parseBinding(ref);
+        const check = binding?.kind === 'check' ? def.checks?.find(({ name }) => name === binding.check) : undefined;
+        const query = binding?.kind === 'tile' && !dateless(binding.block) ? queryOf(def, binding.block) : undefined;
+        const scope =
+            binding?.kind === 'check'
+                ? check && checkScope(def, check, params, binding.figure)
+                : binding && query && columnScope(def, query, binding.column, params);
+        if (scope) {
+            found.set(scope.key, scope.dates);
         }
     }
     const [first, ...others] = found.values();

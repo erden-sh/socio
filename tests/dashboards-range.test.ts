@@ -96,7 +96,7 @@ describe('what follows it', () => {
 
     it('says each check’s dates, one answer for its two sides, and none for how new the data is', () => {
         const [range, month, all, newest] = def.checks!;
-        expect([range, month, all, newest].map((check) => checkDates(check!, {}))).toEqual([
+        expect([range, month, all, newest].map((check) => checkDates(def, check!, {}))).toEqual([
             'range',
             'this_month',
             'all',
@@ -105,6 +105,7 @@ describe('what follows it', () => {
         const side = (window?: unknown) => ({ source: 's', measure: { op: 'count' }, ...(window ? { window } : {}) });
         const compare = (left: unknown, right: unknown) =>
             checkDates(
+                def,
                 { name: 'c', label: 'C', compare: { left: side(left), right: side(right) } } as DashboardCheck,
                 {},
             );
@@ -146,5 +147,153 @@ describe('what follows it', () => {
         // Nothing to say: no figures, how new the data is, a figure without dates.
         expect(quoted()).toBeUndefined();
         expect(quoted('check.newest.newest', 'tile.unguarded.net')).toBeUndefined();
+    });
+
+    describe('with more than a window to go by', () => {
+        const DAYS = ['2026-01-01', '2026-01-31'];
+        const last = { count: 30, unit: 'day' };
+        const limit = (field: string, value: unknown) => ({ field, op: 'on_or_after', value });
+        const more = {
+            ...def,
+            parameters: [
+                param,
+                { name: 'days', label: 'Days', kind: 'date_range', default: DAYS },
+                { name: 'channel', label: 'Channel', kind: 'choice', default: 'a', choices: [] },
+            ],
+            blocks: {
+                ...def.blocks,
+                days: table({ source: 's', filter: { field: 'day', op: 'between', value: { $param: 'days' } } }),
+                channel: table({ source: 's', filter: { field: 'channel', op: 'is', value: { $param: 'channel' } } }),
+                cut: table({ source: 's', time: { field: 'day' }, window: RANGE, filter: limit('day', '2026-06-01') }),
+                cohort: table({ source: 's', time: { field: 'day' }, window: RANGE, filter: limit('joined', 'today') }),
+                either: table({
+                    source: 's',
+                    time: { field: { coalesce: ['paid', 'day'] } },
+                    window: RANGE,
+                    filter: { all: [{ any: [limit('day', { period: 'this_year' })] }] },
+                }),
+                lastYear: table({ source: 's', windows: ['previous_year'], measures: [{ name: 'n', op: 'count' }] }),
+                several: table({ source: 's', windows: ['previous_year', { last_n: last }] }),
+                versus: table({ source: 's', window: RANGE, windows: ['previous_year', { last_n: last }] }),
+                metric: table({ metric: 'net', source: 's', window: RANGE, compare: 'previous' }),
+                measured: table({
+                    source: 's',
+                    time: { field: 'day' },
+                    window: RANGE,
+                    measures: [
+                        { name: 'n', op: 'count' },
+                        {
+                            name: 'recent',
+                            op: 'count',
+                            where: limit('day', { relative: 'past', count: 7, unit: 'day' }),
+                        },
+                    ],
+                }),
+            },
+            checks: [
+                {
+                    name: 'cut',
+                    label: 'C',
+                    count: {
+                        source: 's',
+                        window: RANGE,
+                        time: { field: 'day' },
+                        filter: limit('day', 'today'),
+                        where: {},
+                        expect: 'zero',
+                    },
+                },
+                {
+                    name: 'where',
+                    label: 'W',
+                    count: {
+                        source: 's',
+                        window: RANGE,
+                        time: { field: 'day' },
+                        where: limit('day', 'today'),
+                        expect: 'zero',
+                    },
+                },
+                {
+                    name: 'sides',
+                    label: 'S',
+                    compare: {
+                        left: { source: 's', measure: { op: 'count' }, window: RANGE },
+                        right: { source: 's', measure: { op: 'count' }, window: 'previous_year' },
+                    },
+                },
+                {
+                    name: 'order',
+                    label: 'O',
+                    compare: {
+                        left: { source: 's', measure: { op: 'count' }, window: { last_n: last } },
+                        right: {
+                            source: 's',
+                            measure: { op: 'count' },
+                            window: { last_n: { unit: 'day', count: 30 } },
+                        },
+                    },
+                },
+                {
+                    name: 'thirty',
+                    label: 'T',
+                    count: { source: 's', window: { last_n: { unit: 'day', count: 30 } }, where: {}, expect: 'zero' },
+                },
+            ],
+        } as unknown as ReadDefinition;
+        const block = (name: string, params = {}) => blockDates(more, name, params);
+        const check = (name: string) =>
+            checkDates(
+                more,
+                more.checks!.find((one) => one.name === name)!,
+                {},
+            );
+        const quoted = (...refs: string[]) => quotedDates(more, refs, {});
+
+        it('reads a date filter with its settings filled in, and leaves other settings alone', () => {
+            expect(block('days')).toBe('own');
+            expect(block('days', { days: ['2026-02-01', '2026-02-28'] })).toBe('own');
+            expect(block('channel')).toBe('all');
+            expect(block('channel', { channel: 'b' })).toBe('all');
+        });
+
+        it('doesn’t say a block or check follows the range when a filter on its date limits it further', () => {
+            expect(['cut', 'either', 'measured'].map((name) => block(name))).toEqual(['own', 'own', 'own']);
+            // Another date says which rows count, not which dates.
+            expect(block('cohort')).toBe('range');
+            expect(check('cut')).toBe('own');
+            expect(checksOtherDates(more, ['cut'], {})).toBe(true);
+            // The rows a count looks for aren't the rows it covers.
+            expect(check('where')).toBe('range');
+        });
+
+        it('goes by comparison windows when there is no other', () => {
+            expect(block('lastYear')).toBe('previous_year');
+            expect(block('several')).toBe('own');
+            expect(block('versus')).toBe('range');
+            expect(quoted('tile.lastYear.n:previous_year')).toBe('previous_year');
+        });
+
+        it('says the dates of the very column or side quoted', () => {
+            expect(quoted('tile.versus.n')).toBeUndefined();
+            expect(quoted('tile.versus.n:previous_year')).toBe('previous_year');
+            expect(quoted('tile.versus.n:last_30_day')).toEqual({ last_n: last });
+            expect(quoted('tile.versus.n', 'tile.versus.n:previous_year')).toBe('mixed');
+            expect(quoted('tile.metric.net')).toBeUndefined();
+            expect(quoted('tile.metric.net:previous')).toBe('own');
+            expect(quoted('tile.measured.n')).toBeUndefined();
+            expect(quoted('tile.measured.recent')).toBe('own');
+            expect(quoted('check.sides.left')).toBeUndefined();
+            expect(quoted('check.sides.right')).toBe('previous_year');
+            expect(quoted('check.sides.left', 'check.sides.right')).toBe('mixed');
+            expect(quoted('check.sides.difference')).toBe('own');
+        });
+
+        it('takes the same dates for the same, however their keys are ordered', () => {
+            expect(check('order')).toEqual({ last_n: last });
+            expect(quoted('check.order.left', 'check.order.right', 'check.thirty.rows')).toEqual({ last_n: last });
+            const guarded = { ...more, blocks: { b: table({ source: 's', window: RANGE }, ['order', 'thirty']) } };
+            expect(guardDates(guarded as unknown as ReadDefinition, 'b', {})).toHaveLength(1);
+        });
     });
 });

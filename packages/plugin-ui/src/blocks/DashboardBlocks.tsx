@@ -367,7 +367,7 @@ function OneBlock({
         case 'checks': {
             const checks = checksOf(block.checks, figures.checks).map((check) => {
                 const written = props.dates && props.def.checks?.find(({ name: one }) => one === check.name);
-                const dates = written && checkDates(written, props.run?.params ?? {});
+                const dates = written && checkDates(props.def, written, props.run?.params ?? {});
                 return dates && dates !== 'range'
                     ? { ...check, dates: t('dashboards:dates.check', { dates: rangeWords.within(dates) }) }
                     : check;
