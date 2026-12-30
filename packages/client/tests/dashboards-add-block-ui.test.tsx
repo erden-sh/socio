@@ -34,6 +34,8 @@ let problems: object[];
 let problemsThen: object[];
 /** What the check of the finished dashboard waits for. */
 let slowly: Promise<void> | undefined;
+/** What was scrolled to, and whether its figures were still on their way. */
+let scrolled: Array<[string, boolean]>;
 let checks: Array<{ definition: WrittenDashboard; dashboard: string }>;
 let puts: Array<{ baseVersion: number; definition: WrittenDashboard }>;
 let previews: Array<{ definition: WrittenDashboard; params: object }>;
@@ -69,7 +71,10 @@ beforeEach(() => {
     slowly = undefined;
     [problems, problemsThen, checks, puts, previews, refusals] = [[], [], [], [], [], []];
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-    Element.prototype.scrollIntoView = () => undefined;
+    scrolled = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+        scrolled.push([this.id, !!this.querySelector('[data-slot="skeleton"], .block-loading')]);
+    };
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
         const [path = '', query = ''] = url.split('?');
         const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
@@ -199,6 +204,8 @@ it('previews each choice alone, and adds the one chosen', async () => {
     expect(definition.layout.rows).toEqual([{ blocks: ['intro'] }, { blocks: ['net'] }]);
     // The person is taken to it.
     await until(() => document.activeElement?.id === 'block-net', 'the new block');
+    // Again with its figures, when the page has its height.
+    await until(() => scrolled.some(([id, loading]) => id === 'block-net' && !loading), 'the figures');
 });
 
 it('says before the button that others see it at once, and that the dashboard gets a date range', async () => {

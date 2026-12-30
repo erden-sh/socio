@@ -20,9 +20,8 @@ import { postWrite } from '../../lib/change-channel';
 
 import { FailingChecks } from './FailingChecks';
 import { MetricList } from './MetricList';
-import { useProblemLine } from './problem-line';
 import { send } from './send';
-import { ShowMetric } from './ShowMetric';
+import { Problems, ShowMetric } from './ShowMetric';
 import './add-block.css';
 
 import { Badge } from '@/components/ui/badge';
@@ -83,7 +82,6 @@ function WordedAddBlock({ open, onClose, ...props }: AddBlockProps) {
 function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlockProps, 'open'>) {
     const { t } = useTranslation(['dashboards.add', 'dashboards']);
     const errorText = useErrorText(['dashboards']);
-    const say = useProblemLine();
     const [dashboard, setDashboard] = useState<Dashboard>();
     const [failure, setFailure] = useState<unknown>();
     /** What keeps the dashboard from being saved as it is, so with anything added too. */
@@ -229,7 +227,7 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                     ) : (
                         <>
                             <p>{t('dashboards.add:stuck.problems')}</p>
-                            <Problems problems={stuck} say={say} />
+                            <Problems problems={stuck} />
                         </>
                     )}
                 </div>
@@ -266,7 +264,7 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                                         ) : refused.problems ? (
                                             <>
                                                 <p>{t('dashboards.add:not-added')}</p>
-                                                <Problems problems={refused.problems} say={say} />
+                                                <Problems problems={refused.problems} />
                                             </>
                                         ) : (
                                             <p>{refused.text}</p>
@@ -283,13 +281,5 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
         </div>
     );
 }
-
-const Problems = ({ problems, say }: { problems: readonly SpecProblem[]; say: (problem: SpecProblem) => string }) => (
-    <ul className="list-disc pl-5">
-        {[...new Set(problems.map(say))].map((line) => (
-            <li key={line}>{line}</li>
-        ))}
-    </ul>
-);
 
 export const AddBlock = onDemand(['dashboards.add'], WordedAddBlock);
