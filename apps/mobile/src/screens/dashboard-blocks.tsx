@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Animated,
@@ -23,6 +23,7 @@ import {
     type DetailView,
     type ExplainRow,
     TABLE_GAP,
+    TABLE_NAME_LINES,
     TABLE_SHADE,
     type TableLayout,
     type TableRowView,
@@ -30,7 +31,7 @@ import {
     type TableView,
     type TileView,
 } from '../shell/dashboards';
-import { FIGURE_FITS, isFigure, textWidth, tileMinWidth, wordWidth } from '../shell/figure-widths';
+import { FIGURE_FITS, isFigure, nameLines, textWidth, tileMinWidth, wordWidth } from '../shell/figure-widths';
 import { useColors, useScheme } from '../theme/scheme';
 import { AppSymbol, Button, Text } from '../ui';
 import { cx } from '../ui/cx';
@@ -232,9 +233,19 @@ function tileSpoken(tile: TileView, say: (line: Said) => string): string {
 const markSize = (fontScale: number) => Math.round(14 * Math.max(1, fontScale));
 
 /** A text style's size in points as the reader's text size makes it. */
-function useTextSize(): { readonly fontScale: number; readonly sizeOf: (style: TextStyleName) => number } {
+function useTextSize(): {
+    readonly fontScale: number;
+    readonly sizeOf: (style: TextStyleName) => number;
+    /** How high one line of it is. */
+    readonly lineOf: (style: TextStyleName) => number;
+} {
     const { fontScale } = useWindowDimensions();
-    return { fontScale, sizeOf: (style) => textMetrics(style, fontScale, Platform.OS).fontSize * fontScale };
+    const metrics = (style: TextStyleName) => textMetrics(style, fontScale, Platform.OS);
+    return {
+        fontScale,
+        sizeOf: (style) => metrics(style).fontSize * fontScale,
+        lineOf: (style) => metrics(style).lineHeight * fontScale,
+    };
 }
 
 /** Tiles side by side while each has its value on one line, else one below the other. */
@@ -367,10 +378,27 @@ function UnverifiedTag({ testID }: { testID: string }) {
     return <Tag label={say(dashboards('block.unverified'))} color={ink} testID={testID} />;
 }
 
+/** A name as it is drawn, with its asterisk. */
+const labelText = ({ label, partial }: Pick<TableRowView, 'label' | 'partial'>) => (partial ? `${label}*` : label);
+
+/** The names tapped to be read whole, by key: in rows a tap does nothing else on. */
+function useWholeNames() {
+    const [whole, setWhole] = useState<ReadonlySet<string>>(() => new Set());
+    const toggle = (key: string) =>
+        setWhole((now) => {
+            const next = new Set(now);
+            if (!next.delete(key)) {
+                next.add(key);
+            }
+            return next;
+        });
+    return { whole, toggle };
+}
+
 /**
- * A table or detail row's name: one line, cut with an ellipsis when it doesn't fit (the web's cells
- * don't wrap either), so a narrow column never breaks a word in the middle; `whole`, on a line of its
- * own, it wraps. Its Unverified tag goes under it, so the tag never squeezes the name (#349).
+ * A table or detail row's name: two lines, cut with an ellipsis when it doesn't fit those; `whole`, as many
+ * as it takes: on lines of its own at large text, or tapped. Its Unverified tag goes under it, so the tag
+ * never squeezes the name (#349).
  */
 function RowLabel(props: {
     label: string;
@@ -379,17 +407,21 @@ function RowLabel(props: {
     partial: boolean;
     unverified: boolean;
     whole: boolean;
+    /** How far down it starts, for its first line to stand beside a figure's larger one. */
+    drop?: number;
     testID: string;
 }) {
     return (
-        <View className="min-w-0 flex-1 items-start">
+        <View className="min-w-0 flex-1 items-start" {...(props.drop ? { style: { paddingTop: props.drop } } : {})}>
             <Text
                 variant={props.variant}
-                {...(props.whole ? {} : { numberOfLines: 1, ellipsizeMode: 'tail' })}
+                {...(props.whole ? {} : { numberOfLines: TABLE_NAME_LINES, ellipsizeMode: 'tail' })}
+                // A line takes the words that fit it, as `nameLines` counts them.
+                textBreakStrategy="simple"
                 className="self-stretch"
                 testID={`${props.testID}-label`}
             >
-                {props.partial ? `${props.label}*` : props.label}
+                {labelText(props)}
             </Text>
             {props.unverified ? <UnverifiedTag testID={`${props.testID}-unverified`} /> : null}
         </View>
@@ -456,11 +488,14 @@ function Line(props: {
     kind: 'head' | 'row' | 'total' | 'detail';
     /** How far the row stands in from the table's edge. */
     inset?: number;
+    /** Its name takes more than one line: its figures stand beside the first. */
+    tall?: boolean;
     /** What a screen reader says for the whole row; null where the button around it says it. */
     spoken: string | null;
 }) {
-    const { layout, scrolled, kind, inset = 0, spoken } = props;
+    const { layout, scrolled, kind, inset = 0, spoken, tall = false } = props;
     const { card } = useColors();
+    const align = tall ? 'items-start' : 'items-center';
     const said = spoken === null ? {} : { accessible: true, accessibilityLabel: spoken };
     const space = cx(
         kind === 'head' && 'border-b border-border pb-1.5',
@@ -469,9 +504,9 @@ function Line(props: {
     );
     if (!layout.stacked) {
         return (
-            <View className={cx('flex-row items-center gap-2', space)} {...said}>
+            <View className={cx('flex-row gap-2', align, space)} {...said}>
                 {scrolled === null ? (
-                    <View className="min-w-0 flex-row items-center gap-1" style={{ width: layout.label - inset }}>
+                    <View className={cx('min-w-0 flex-row gap-1', align)} style={{ width: layout.label - inset }}>
                         {props.name}
                     </View>
                 ) : (
@@ -488,7 +523,7 @@ function Line(props: {
                         testID="dashboard-table-name"
                     >
                         <View
-                            className={cx('min-w-0 flex-1 flex-row items-center gap-1', inset > 0 && 'bg-muted/50')}
+                            className={cx('min-w-0 flex-1 flex-row gap-1', align, inset > 0 && 'bg-muted/50')}
                             style={{ paddingLeft: inset, paddingRight: TABLE_GAP }}
                         >
                             {props.name}
@@ -587,6 +622,8 @@ function Detail(props: {
     scrolled: Animated.Value | null;
 }) {
     const say = useSay();
+    const { sizeOf, lineOf } = useTextSize();
+    const { whole, toggle } = useWholeNames();
     const { detail, layout, scrolled } = props;
     if (detail.kind === 'loading') {
         return (
@@ -624,29 +661,50 @@ function Detail(props: {
     }
     return (
         <View className="gap-1.5" testID={`dashboard-detail-${props.name}`}>
-            {detail.rows.map((row) => (
-                <Line
-                    key={row.key}
-                    layout={layout}
-                    scrolled={scrolled}
-                    kind="detail"
-                    inset={DETAIL_INSET}
-                    spoken={rowSpoken(row, say)}
-                    name={
-                        <RowLabel
-                            label={row.label}
-                            variant="footnote"
-                            partial={row.partial}
-                            unverified={row.unverified}
-                            whole={layout.stacked}
-                            testID={`dashboard-detail-${props.name}-${row.key}`}
-                        />
-                    }
-                    figures={row.cells.map((cell, i) => (
-                        <Cell key={i} cell={cell} width={layout.figure} />
-                    ))}
-                />
-            ))}
+            {detail.rows.map((row) => {
+                const lines = layout.stacked
+                    ? 1
+                    : nameLines(labelText(row), sizeOf('footnote'), layout.label - DETAIL_INSET);
+                const cut = lines > TABLE_NAME_LINES;
+                const spoken = rowSpoken(row, say);
+                const testID = `dashboard-detail-${props.name}-${row.key}`;
+                const line = (
+                    <Line
+                        layout={layout}
+                        scrolled={scrolled}
+                        kind="detail"
+                        inset={DETAIL_INSET}
+                        tall={lines > 1}
+                        spoken={cut ? null : spoken}
+                        name={
+                            <RowLabel
+                                label={row.label}
+                                variant="footnote"
+                                partial={row.partial}
+                                unverified={row.unverified}
+                                whole={layout.stacked || whole.has(row.key)}
+                                {...(lines > 1 ? { drop: (lineOf('subheadline') - lineOf('footnote')) / 2 } : {})}
+                                testID={testID}
+                            />
+                        }
+                        figures={row.cells.map((cell, i) => (
+                            <Cell key={i} cell={cell} width={layout.figure} />
+                        ))}
+                    />
+                );
+                return cut ? (
+                    <Pressable
+                        key={row.key}
+                        testID={`${testID}-name`}
+                        accessibilityLabel={spoken}
+                        onPress={() => toggle(row.key)}
+                    >
+                        {line}
+                    </Pressable>
+                ) : (
+                    <Fragment key={row.key}>{line}</Fragment>
+                );
+            })}
             {detail.truncated === null ? null : (
                 <DetailNote layout={layout} scrolled={scrolled}>
                     <Text variant="caption1" tone="muted">
@@ -670,7 +728,7 @@ function tableNeeds(
     say: (words: CellView['text']) => string,
     /** The calculator's size beside the names; 0 without. */
     mark: number,
-): { readonly label: number; readonly figure: number } {
+): { readonly label: number; readonly word: number; readonly figure: number } {
     const details = table.rows.flatMap(({ detail }) => (detail?.kind === 'rows' ? detail.rows : []));
     const cells = [...table.rows, ...details].flatMap((row) => row.cells);
     const all = [...cells, ...(table.excluded ?? []), ...(table.total ?? [])];
@@ -684,6 +742,7 @@ function tableNeeds(
             wordWidth(say(dashboards('table.total')), size.figure),
             ...[...table.rows, ...details].map(({ label }) => textWidth(`${label}*`, size.figure) + beside),
         ),
+        word: Math.max(0, ...[...table.rows, ...details].map((row) => wordWidth(labelText(row), size.figure) + beside)),
         figure: Math.max(
             0,
             ...figures.map((text) => (isFigure(text) ? textWidth(text, size.figure) : wordWidth(text, size.figure))),
@@ -704,7 +763,8 @@ function Table(props: {
     // Every column fits its figures (`tableLayout`); past the card's width the table scrolls sideways,
     // its details, unverified row and total with it.
     const [available, setAvailable] = useState(0);
-    const { fontScale, sizeOf } = useTextSize();
+    const { fontScale, sizeOf, lineOf } = useTextSize();
+    const { whole, toggle } = useWholeNames();
     const mark = explain === null || table.opens ? 0 : markSize(fontScale);
     const layout = tableLayout(available, table.columns.length, {
         ...tableNeeds(table, { figure: sizeOf('subheadline'), head: sizeOf('caption1') }, say, mark),
@@ -742,6 +802,10 @@ function Table(props: {
     );
     const scrolled = scrolls ? x : null;
     const row = { layout, scrolled };
+    /** What stands beside a name, and how far down for its middle to be the first line's. */
+    const icon = table.opens ? markSize(fontScale) : mark;
+    const iconTop = { marginTop: (lineOf('subheadline') - icon) / 2 };
+    const nameRoom = layout.label - (icon > 0 ? icon + 4 : 0);
     const cells = (of: readonly CellView[]) => of.map((cell, i) => <Cell key={i} cell={cell} width={layout.figure} />);
     const grid = (
         <View className="gap-1" style={{ width }}>
@@ -777,33 +841,44 @@ function Table(props: {
                 const { asks } = one;
                 const spoken = rowSpoken(one, say);
                 const isButton = table.opens || (explain !== null && asks !== null);
+                const lines =
+                    stacked || available === 0 ? 1 : nameLines(labelText(one), sizeOf('subheadline'), nameRoom);
+                const tall = lines > 1;
+                const cut = lines > TABLE_NAME_LINES;
+                /** A tap has nothing else to do there: it shows the name whole. */
+                const tapsName = cut && !isButton;
                 // Names that stay in place cover a part of the row: it would light up beside them only.
                 const pressed = cx((stacked || !scrolls) && 'active:bg-accent');
                 const body = (
                     <Line
                         {...row}
                         kind="row"
-                        spoken={isButton ? null : spoken}
+                        tall={tall}
+                        spoken={isButton || tapsName ? null : spoken}
                         name={
                             <>
-                                {table.opens ? (
-                                    <AppSymbol
-                                        name={one.open ? 'chevron-down' : 'chevron-right'}
-                                        size={markSize(fontScale)}
-                                        color="muted-foreground"
-                                    />
-                                ) : mark === 0 ? null : asks === null ? (
-                                    // Several values together have none; their name stands under the others.
-                                    <View style={{ width: mark }} />
-                                ) : (
-                                    <AppSymbol name="calculator" size={mark} color="muted-foreground" />
+                                {icon === 0 ? null : (
+                                    <View style={tall ? iconTop : undefined}>
+                                        {table.opens ? (
+                                            <AppSymbol
+                                                name={one.open ? 'chevron-down' : 'chevron-right'}
+                                                size={icon}
+                                                color="muted-foreground"
+                                            />
+                                        ) : asks === null ? (
+                                            // Several values together have none; their name stands under the others.
+                                            <View style={{ width: icon }} />
+                                        ) : (
+                                            <AppSymbol name="calculator" size={icon} color="muted-foreground" />
+                                        )}
+                                    </View>
                                 )}
                                 <RowLabel
                                     label={one.label}
                                     partial={one.partial}
                                     variant="subheadline"
                                     unverified={one.unverified}
-                                    whole={stacked}
+                                    whole={stacked || (tapsName && whole.has(one.key))}
                                     testID={`dashboard-row-${name}-${one.key}`}
                                 />
                             </>
@@ -836,6 +911,15 @@ function Table(props: {
                             >
                                 {body}
                             </Pressable>
+                        ) : tapsName ? (
+                            <Pressable
+                                testID={`dashboard-row-${name}-${one.key}`}
+                                accessibilityLabel={spoken}
+                                onPress={() => toggle(one.key)}
+                                className={pressed}
+                            >
+                                {body}
+                            </Pressable>
                         ) : (
                             body
                         )}
@@ -843,6 +927,21 @@ function Table(props: {
                             <View
                                 className={cx('mb-2 rounded-lg bg-muted/50 py-2', !stacked && !scrolls && 'ml-5 pl-2')}
                             >
+                                {cut ? (
+                                    <DetailNote {...row}>
+                                        <Text
+                                            variant="subheadline"
+                                            weight="medium"
+                                            className="pb-1.5"
+                                            // The row says it already.
+                                            accessibilityElementsHidden
+                                            importantForAccessibility="no"
+                                            testID={`dashboard-row-${name}-${one.key}-whole`}
+                                        >
+                                            {labelText(one)}
+                                        </Text>
+                                    </DetailNote>
+                                ) : null}
                                 <Detail {...row} detail={one.detail} name={name} row={one.key} actions={actions} />
                                 {explain === null || asks === null ? null : (
                                     <DetailNote {...row}>

@@ -613,6 +613,8 @@ export interface TableLayout {
 export interface TableNeeds {
     /** Its longest name, and its longest figure or word of a heading. */
     readonly label: number;
+    /** The longest single word of its names, with what stands beside them. */
+    readonly word?: number;
     readonly figure: number;
     readonly fontScale: number;
 }
@@ -622,6 +624,10 @@ export interface TableNeeds {
  * tag goes under the name, never beside it), so a two-figure table fits a 390-point phone's card.
  */
 export const TABLE_LABEL_MIN = 112;
+/** How far the label column widens for one long word, which would break in the middle otherwise. */
+export const TABLE_WORD_MAX = 148;
+/** The lines a name takes at most beside its figures; past them it is cut. */
+export const TABLE_NAME_LINES = 2;
 /** A figure column where there is room: a figure like "$1,234,567" or "+12.4 pts" at the body size. */
 export const TABLE_FIGURE_MIN = 96;
 /** The narrowest one, where its own figures are short: a heading's word still fits. */
@@ -643,7 +649,8 @@ export function tableLayout(available: number, columns: number, need: TableNeeds
     const beside = available - TABLE_GAP - TABLE_SHADE - least;
     const stacked = stacksAccessory(need.fontScale) || (available > 0 && beside < TABLE_LABEL_MIN);
     const widest = Math.min(need.label, TABLE_LABEL_MIN * need.fontScale, beside);
-    const label = stacked ? available : Math.round(Math.max(TABLE_LABEL_MIN, widest));
+    const word = Math.min(need.word ?? 0, TABLE_WORD_MAX * need.fontScale, beside);
+    const label = stacked ? available : Math.round(Math.max(TABLE_LABEL_MIN, widest, word));
     /** Where the first figure column starts. */
     const start = stacked ? 0 : label + TABLE_GAP;
     const across = (figure: number, count = columns) => count * (figure + TABLE_GAP) - TABLE_GAP;
