@@ -4,7 +4,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import type { ErdenText, ErdenWord, WriteErdenWordBody } from '@socio/shared/erden/api';
+import {
+    writeErdenWordBody,
+    type ErdenText,
+    type ErdenWord,
+    type ErdenWords,
+    type WriteErdenWordBody,
+} from '@socio/shared/erden/api';
 
 import { closeChangeChannel, refreshShown } from '../src/lib/change-channel';
 import { useDraftGuard } from '../src/modules/chat/use-draft-guard';
@@ -36,6 +42,12 @@ let sent: WriteErdenWordBody[];
 /** The next answer to a change, instead of taking it. */
 let refuse: { status: number; body: object } | undefined;
 let canEdit: boolean;
+/** What isn't as usual in the words as they are read. */
+let odd: Partial<ErdenWords> | null;
+/** What was asked for waits for it, with what there was to say at that moment. */
+let held: Promise<void> | undefined;
+/** As a change comes in. */
+let arrives: () => void;
 let host: HTMLDivElement;
 let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
@@ -74,17 +86,22 @@ beforeEach(() => {
         }),
         word('Member'),
     ];
-    [saves, sent, refuse, canEdit] = [['Ada'], [], undefined, true];
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    [saves, sent, refuse, canEdit, odd, held] = [['Ada'], [], undefined, true, {}, undefined];
+    arrives = () => {};
+    const answer = (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input), 'https://socio.example.com');
         const revision = Number(url.searchParams.get('revision') ?? saves.length);
         if (init?.method === 'PUT') {
             const body = JSON.parse(String(init.body)) as WriteErdenWordBody;
             sent.push(body);
+            arrives();
+            if (!writeErdenWordBody.safeParse(body).success) {
+                return Response.json({ error: 'Wrong.', code: 'erden.bad_request' }, { status: 400 });
+            }
             if (refuse) {
-                const { status, body: answer } = refuse;
+                const { status, body: why } = refuse;
                 refuse = undefined;
-                return Response.json(answer, { status });
+                return Response.json(why, { status });
             }
             const one = words.find(({ iri }) => iri === body.iri);
             const parts = (['label', 'meaning'] as const).filter((part) => body[part]);
@@ -94,7 +111,7 @@ beforeEach(() => {
             const texts = parts.map((part) => [part, { ...one[part], text: body[part]!.now }]);
             meanwhile('Alice', one.name, Object.fromEntries(texts) as Partial<ErdenWord>);
         } else if (url.pathname.endsWith('/words')) {
-            const read = { words, rules: [{ text: 'Has a name.' }], moreWords: 0, rest: false };
+            const read = odd && { words, rules: [{ text: 'Has a name.' }], moreWords: 0, rest: false, ...odd };
             return Response.json({ revision, words: read });
         } else if (url.pathname.endsWith('/saves')) {
             const all = saves.map((savedByName, i) => ({ revision: i + 1, savedByName, savedAt: 1 }));
@@ -112,6 +129,12 @@ beforeEach(() => {
             canEdit,
             files: { 'words.ttl': '', 'shops.ttl': '' },
         });
+    };
+    vi.stubGlobal('fetch', async (...asked: Parameters<typeof answer>) => {
+        const wait = held;
+        const said = answer(...asked);
+        await wait;
+        return said;
     });
     host = document.createElement('div');
     document.body.append(host);
@@ -164,6 +187,7 @@ it('changes a meaning where it stands, as one save, and gives the focus back', a
     await press('Save');
     expect(sent).toEqual([
         {
+            revision: 1,
             iri: 'https://example.com/words#Customer',
             meaning: { was: en('Someone who bought something.'), now: '  Someone with an account. ' },
         },
@@ -194,6 +218,8 @@ it('shows what someone else made of the same text, and lets the person decide', 
     expect([field('input')!.value, field('textarea')!.value]).toEqual(['buyer', 'Mine.']);
     await press('Save mine');
     expect(sent[1]).toEqual({
+        // The save that has what they were shown.
+        revision: 2,
         iri: 'https://example.com/words#Customer',
         meaning: { was: en('Bob’s.'), now: 'Mine.' },
     });
@@ -291,4 +317,138 @@ it('is for whoever may change the project, as it is now', async () => {
     await show();
     expect(said()).toHaveLength(2);
     expect(button(CHANGE)).toBeUndefined();
+});
+
+/** Holds every answer until the function it returns is called. */
+const hold = () => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    held = promise;
+    return () => {
+        held = undefined;
+        return act(async () => resolve());
+    };
+};
+
+it('keeps the fields when what was asked for before is answered late, whatever it says', async () => {
+    await show();
+    for (const change of [
+        () => meanwhile('Bob', 'Customer', undefined),
+        () => (canEdit = false),
+        () => vi.stubGlobal('fetch', () => Promise.reject(new Error('Down.'))),
+    ]) {
+        const [before, may, real] = [words, canEdit, fetch];
+        const release = hold();
+        change();
+        await act(() => refreshShown());
+        await press(CHANGE);
+        await type('textarea', 'Mine.');
+        await release();
+        expect(field('textarea')?.value).toBe('Mine.');
+        await press('Cancel');
+        [words, canEdit] = [before, may];
+        vi.stubGlobal('fetch', real);
+        saves.push('Bob');
+        await act(() => refreshShown());
+        expect(button(CHANGE)).toBeDefined();
+    }
+    // And shows what came once they are done.
+    const release = hold();
+    meanwhile('Bob', 'Member', undefined);
+    await act(() => refreshShown());
+    await press(CHANGE);
+    await release();
+    expect(said()).toHaveLength(2);
+    await press('Cancel');
+    expect(said()).toHaveLength(1);
+});
+
+it('goes on showing what others save after someone left the fields for another part of the page', async () => {
+    await show();
+    await press(CHANGE);
+    await press('Files');
+    expect(host.querySelectorAll('[data-slot="erden-saves"] li')).toHaveLength(1);
+    meanwhile('Bob', 'Member', undefined);
+    await act(() => refreshShown());
+    expect(host.querySelectorAll('[data-slot="erden-saves"] li')).toHaveLength(2);
+});
+
+it('says of each word the save it was read in, also before the others are read again', async () => {
+    await show();
+    await press(CHANGE);
+    await type('textarea', 'Mine.');
+    let release = async () => {};
+    arrives = () => {
+        arrives = () => {};
+        release = hold();
+    };
+    await press('Save');
+    await press('Change “Member”');
+    await type('textarea', 'Someone who joined.');
+    await press('Save');
+    expect(sent[1]).toMatchObject({ revision: 1, meaning: { was: null } });
+    await release();
+    await press(CHANGE);
+    await type('textarea', 'Mine again.');
+    await press('Save');
+    expect(sent[2]).toMatchObject({ revision: 3, meaning: { was: en('Mine.') } });
+});
+
+it('leads to the file when it can’t show all of what someone else wrote, or of the project', async () => {
+    await show();
+    await press(CHANGE);
+    await type('textarea', 'Mine.');
+    const long = { ...en('Bob’s, which goes on…'), cut: true as const };
+    const inFile = 'This can only be changed in words.ttl. What you typed is still here.';
+    meanwhile('Bob', 'Customer', { meaning: long });
+    await press('Save');
+    expect(alert()).toBe(inFile);
+    // Still from what they read, not from the part that would show.
+    await press('Save');
+    expect(sent[1]).toEqual(sent[0]);
+    expect(alert()).toBe(inFile);
+    words = words.filter(({ name }) => name !== 'Customer');
+    for (const partly of [null, { moreWords: 3 }]) {
+        odd = partly;
+        await press('Save');
+        expect(alert()).toBe(inFile);
+        expect(button('Save')!.disabled).toBe(false);
+    }
+    odd = {};
+    await press('Save');
+    expect(alert()).toContain('Someone took this word out of the project');
+    expect(field('textarea')!.value).toBe('Mine.');
+});
+
+it('leaves a word that is longer than it can be written here, and says how long that is', async () => {
+    words[1] = word('Member', { label: en('m'.repeat(150)) });
+    await show();
+    await press(`Change “${'m'.repeat(150)}”`);
+    await type('textarea', 'Someone who joined.');
+    expect(button('Save')!.disabled).toBe(false);
+    await type('input', 'm'.repeat(149));
+    expect(host.textContent).toContain('A word can have up to 100 characters here. Write a longer one in Files.');
+    expect(button('Save')!.disabled).toBe(true);
+    await type('input', 'member');
+    await press('Save');
+    expect(sent[0]).toMatchObject({ label: { now: 'member' }, meaning: { now: 'Someone who joined.' } });
+    expect(said()[1]).toContain('member');
+});
+
+it('keeps the fields when the words are read again meanwhile and can’t be shown', async () => {
+    await show();
+    await press(CHANGE);
+    await type('textarea', 'Mine.');
+    let release = async () => {};
+    arrives = () => {
+        arrives = () => {};
+        release = hold();
+        odd = null;
+    };
+    await press('Save');
+    await press('Change “Member”');
+    await type('textarea', 'Someone who joined.');
+    await release();
+    expect(field('textarea')?.value).toBe('Someone who joined.');
+    await press('Cancel');
+    expect(said()).toHaveLength(0);
 });
