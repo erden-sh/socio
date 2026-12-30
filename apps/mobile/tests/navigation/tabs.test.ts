@@ -37,6 +37,7 @@ import {
     TABS,
     type TabSpec,
 } from '../../src/navigation/tabs';
+import { erdenOn } from '../../src/shell/erden';
 import { lastScreen, SHELL_SCREENS } from '../../src/shell/last-screen';
 import { moduleEntry } from '../../src/shell/modules';
 import { navigationCore } from '../helpers/navigation-core';
@@ -163,7 +164,7 @@ describe('the tab table', () => {
 });
 
 describe('More', () => {
-    it('holds Approvals, Scheduled & activity, Schedules, Memories, Media, Dashboards, Learning, Runs and Settings, in that order', () => {
+    it('holds Approvals, Scheduled & activity, Schedules, Memories, Media, Dashboards, Erden, Learning, Runs and Settings, in that order', () => {
         expect(MORE_ITEMS).toEqual([
             MODULE_IDS.approvals,
             MODULE_IDS.activity,
@@ -171,6 +172,7 @@ describe('More', () => {
             MODULE_IDS.memories,
             MODULE_IDS.media,
             MODULE_IDS.dashboards,
+            MODULE_IDS.erden,
             MODULE_IDS.learning,
             MODULE_IDS.runs,
             MODULE_IDS.settings,
@@ -199,6 +201,20 @@ describe('More', () => {
             type: 'NAVIGATE',
             payload: { name: 'Dashboards' },
         });
+    });
+
+    it('shows Erden only with the workspace’s `erden-projects` flag, whatever the role', () => {
+        const erden = (options?: Parameters<typeof moreRows>[1]) =>
+            moreRows('member', options).find((row) => row.id === MODULE_IDS.erden);
+        expect(erden()).toBeUndefined();
+        expect(erden({ dashboards: true })).toBeUndefined();
+        const row = erden({ erden: true })!;
+        expect(row).toMatchObject({ icon: 'BookA', tone: 'emerald' });
+        expect(en(row.line)).toBe('Erden');
+        expect(moreItemAction(MODULE_IDS.erden, 'Erden')).toEqual({ type: 'NAVIGATE', payload: { name: 'Erden' } });
+        expect(erdenOn({ flags: { on: ['erden-projects'] } } as never)).toBe(true);
+        expect(erdenOn({ flags: { on: ['dashboards'] } } as never)).toBe(false);
+        expect(erdenOn(null)).toBe(false);
     });
 
     it('reads Learning as Skills for members, and for a role not known yet', () => {

@@ -27,6 +27,7 @@ import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 
 import { BlockCard, BlockState, Mark, TruncatedNote, useBlockWords, useValueWords, type BlockStatus } from './Block';
+import { explainable, ExplainCell, ExplainHead, type ExplainRow } from './ExplainButton';
 import { DatedFigure, RecordedLines, useNoteWords } from './Recorded';
 
 export interface TableColumn {
@@ -69,6 +70,8 @@ export interface DataTableProps {
     onExpandedChange?: (keys: string[]) => void;
     state?: BlockStatus;
     corner?: ReactNode;
+    /** Asks how a row's figures are worked out: a button at the end of each. */
+    onExplainRow?: ExplainRow;
     id?: string;
 }
 
@@ -89,7 +92,7 @@ export function DataTable(props: DataTableProps) {
     const regionId = useId();
     const words = useBlockWords();
     const values = useValueWords(words);
-    const { result, label, columns, loadDetail } = props;
+    const { result, label, columns, loadDetail, onExplainRow } = props;
     const expanded = props.expanded ?? own;
     const kept = ({ column }: TableColumn) => result && columnOf(result, column);
     /** Whether a total can be of the column: not of a region, where a dash would say that it is missing. */
@@ -232,6 +235,13 @@ export function DataTable(props: DataTableProps) {
             />
         );
     };
+    /** A row's name with whatever else places it: "Nov 2026, North". */
+    const titleOf = (row: SpecRow) => {
+        const others = (result?.columns ?? []).filter(({ name, role }) => role !== 'measure' && name !== label.column);
+        return [label, ...others.map(({ name }) => ({ column: name }))]
+            .map((one) => rowLabel(result!, row, one, 'full', values))
+            .join(', ');
+    };
 
     return (
         <BlockCard
@@ -254,6 +264,7 @@ export function DataTable(props: DataTableProps) {
                                         {column.label}
                                     </th>
                                 ))}
+                                {onExplainRow && <ExplainHead />}
                             </tr>
                         </thead>
                         <tbody>
@@ -295,6 +306,16 @@ export function DataTable(props: DataTableProps) {
                                                     {cell(result, row, column, !oneDay)}
                                                 </td>
                                             ))}
+                                            {onExplainRow && (
+                                                <ExplainCell
+                                                    {...(explainable(row)
+                                                        ? {
+                                                              label: titleOf(row),
+                                                              onOpen: (from) => onExplainRow(row, titleOf(row), from),
+                                                          }
+                                                        : {})}
+                                                />
+                                            )}
                                         </tr>
                                         {open && detail && (
                                             <DetailRows
@@ -305,8 +326,9 @@ export function DataTable(props: DataTableProps) {
                                                 parentLabel={label}
                                                 notesOf={notesOf}
                                                 cell={cell}
+                                                explained={!!onExplainRow}
                                                 numeric={numeric}
-                                                span={columns.length + 1}
+                                                span={columns.length + (onExplainRow ? 2 : 1)}
                                                 onRetry={() => load(row, key)}
                                             />
                                         )}
@@ -333,6 +355,7 @@ export function DataTable(props: DataTableProps) {
                                                   )}
                                         </td>
                                     ))}
+                                    {onExplainRow && <ExplainCell />}
                                 </tr>
                             )}
                             {result.excluded && result.excluded.rows > 0 && (
@@ -354,6 +377,7 @@ export function DataTable(props: DataTableProps) {
                                             </td>
                                         );
                                     })}
+                                    {onExplainRow && <ExplainCell />}
                                 </tr>
                             )}
                         </tbody>
@@ -373,6 +397,7 @@ function DetailRows({
     parentLabel,
     notesOf,
     cell,
+    explained,
     numeric,
     span,
     onRetry,
@@ -384,6 +409,8 @@ function DetailRows({
     parentLabel: LabelColumn;
     notesOf: (source: TableResult, of: LabelColumn, detail: true) => RecordedNotes;
     cell: CellOf;
+    /** The table's rows have a button at their end; these have none. */
+    explained: boolean;
     /** As the table's own columns are aligned. */
     numeric: (column: TableColumn) => boolean;
     span: number;
@@ -446,6 +473,7 @@ function DetailRows({
                             {column.show === 'share' ? '' : cell(detail.result, row, column, !oneDay)}
                         </td>
                     ))}
+                    {explained && <ExplainCell />}
                 </tr>
             ))}
             {more && (

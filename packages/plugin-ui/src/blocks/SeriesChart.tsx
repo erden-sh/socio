@@ -58,6 +58,12 @@ interface ModelProps {
     formatTick: (value: number, fractionDigits?: number) => string;
     /** The tooltip's words, in the reader's language. */
     words: TooltipWords;
+    /** Asks how a column is worked out, of one series when it is pointed at; where `can` says there is an answer. */
+    explain?: {
+        can: (index: number) => boolean;
+        open: (index: number, series: number | undefined, from: SVGSVGElement) => void;
+        words: ExplainWords;
+    };
     points?: undefined;
 }
 
@@ -67,6 +73,15 @@ export interface TooltipWords {
     unverified: string;
     /** "+6.3% vs last year", for a column's total against its comparison. */
     versus: (current: number, previous: number) => string | null;
+}
+
+export interface ExplainWords {
+    /** The tooltip's last line, for a mouse and for the keyboard, and its button on touch. */
+    click: string;
+    enter: string;
+    button: string;
+    /** What the keys do, for screen readers. */
+    keys: string;
 }
 
 /**
@@ -123,6 +138,10 @@ export function SeriesChart(props: PointsProps | ModelProps) {
     const box = useRef<HTMLDivElement>(null);
     const [width, setWidth] = useState(640);
     const [active, setActive] = useState<number | null>(null);
+    /** What chose the column: a tap's tooltip stays, with a button, until a tap elsewhere. */
+    const [by, setBy] = useState<'mouse' | 'touch' | 'keys'>('mouse');
+    /** A mouse is over the plot, not over the axes beside it. */
+    const [inside, setInside] = useState(false);
     useEffect(() => {
         const element = box.current;
         if (!element || typeof ResizeObserver === 'undefined') {
@@ -153,6 +172,20 @@ export function SeriesChart(props: PointsProps | ModelProps) {
     }, [active, block]);
     // A block's tooltip stays inside the visible part of a chart that scrolls sideways.
     const tip = useRef<HTMLDivElement>(null);
+    const drawing = useRef<SVGSVGElement>(null);
+    const tapped = by === 'touch' && active !== null;
+    useEffect(() => {
+        if (!tapped) {
+            return;
+        }
+        const elsewhere = ({ target }: Event) => {
+            if (!drawing.current?.contains(target as Node) && !tip.current?.contains(target as Node)) {
+                setActive(null);
+            }
+        };
+        document.addEventListener('pointerdown', elsewhere);
+        return () => document.removeEventListener('pointerdown', elsewhere);
+    }, [tapped]);
     const [tipLeft, setTipLeft] = useState<number | null>(null);
     const [scrolled, setScrolled] = useState(0);
     useLayoutEffect(() => {
@@ -324,8 +357,13 @@ export function SeriesChart(props: PointsProps | ModelProps) {
             kind === 'bar'
                 ? Math.floor((px - margin.left) / band)
                 : Math.round(((px - margin.left) / inner.w) * Math.max(1, count - 1));
-        setActive(Math.max(0, Math.min(count - 1, i)));
+        const index = Math.max(0, Math.min(count - 1, i));
+        setActive(index);
+        return { index, inside: px >= margin.left && px <= margin.left + inner.w };
     };
+    const explain = block ? props.explain : undefined;
+    /** The column that is chosen, when it can be asked about. */
+    const asks = explain && active !== null && explain.can(active) ? active : undefined;
     const step = (key: string) => {
         if (key === 'Home' || key === 'End') {
             setActive(key === 'Home' ? 0 : count - 1);
@@ -363,12 +401,52 @@ export function SeriesChart(props: PointsProps | ModelProps) {
             height={height}
             viewBox={`0 0 ${drawn} ${height}`}
             data-chart={kind}
-            onPointerMove={(event) => pick(event.clientX, event.currentTarget.getBoundingClientRect())}
-            onPointerLeave={() => setActive(null)}
-            onBlur={() => setActive(null)}
+            data-tapped={(explain && tapped) || undefined}
+            ref={drawing}
+            {...(explain
+                ? {
+                      'aria-describedby': `${id}-keys`,
+                      style: asks !== undefined && by === 'mouse' && inside ? { cursor: 'pointer' } : undefined,
+                  }
+                : {})}
+            onPointerMove={(event) => {
+                setBy(event.pointerType === 'touch' ? 'touch' : 'mouse');
+                setInside(pick(event.clientX, event.currentTarget.getBoundingClientRect()).inside);
+            }}
+            onPointerLeave={(event) => {
+                // A finger that lifts leaves too: what it tapped stays, to be asked about.
+                if (!explain || event.pointerType !== 'touch') {
+                    setActive(null);
+                }
+            }}
+            // The finger scrolls the page.
+            onPointerCancel={() => setActive(null)}
+            onClick={(event) => {
+                if (!explain) {
+                    return;
+                }
+                const at = pick(event.clientX, event.currentTarget.getBoundingClientRect());
+                if ((event.nativeEvent as PointerEvent).pointerType === 'touch') {
+                    setBy('touch');
+                } else if (at.inside && explain.can(at.index)) {
+                    const mark = (event.target as Element).closest('[data-series]')?.getAttribute('data-series');
+                    explain.open(at.index, mark ? Number(mark) : undefined, event.currentTarget);
+                }
+            }}
+            onBlur={() => {
+                // The tooltip's button takes the focus when it is tapped.
+                if (!tapped) {
+                    setActive(null);
+                }
+            }}
             onKeyDown={(event) => {
                 if (block && event.key === 'Escape') {
                     setActive(null);
+                    return;
+                }
+                if (event.key === 'Enter' && asks !== undefined) {
+                    event.preventDefault();
+                    explain!.open(asks, undefined, event.currentTarget);
                     return;
                 }
                 const keys = block ? ['ArrowRight', 'ArrowLeft', 'Home', 'End'] : ['ArrowRight', 'ArrowLeft'];
@@ -376,6 +454,7 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                     return;
                 }
                 event.preventDefault();
+                setBy('keys');
                 step(event.key);
             }}
         >
@@ -657,10 +736,25 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                             words={props.words}
                             formatValue={props.formatValue}
                             tipRef={tip}
+                            {...(asks === undefined || (by === 'mouse' && !inside)
+                                ? {}
+                                : by === 'touch'
+                                  ? {
+                                        ask: {
+                                            label: explain!.words.button,
+                                            open: () => explain!.open(asks, undefined, drawing.current!),
+                                        },
+                                    }
+                                  : { hint: by === 'keys' ? explain!.words.enter : explain!.words.click })}
                             style={{ left: tipLeft ?? placeTip(active), top: margin.top }}
                         />
                     )}
                 </div>
+                {explain && (
+                    <p className="sr-only" id={`${id}-keys`}>
+                        {explain.words.keys}
+                    </p>
+                )}
                 <div className="sr-only" aria-live="polite">
                     {active !== null ? tooltipText(props.model, active, stacked, props.words, props.formatValue) : ''}
                 </div>
@@ -766,6 +860,8 @@ function BlockTooltip({
     formatValue,
     style,
     tipRef,
+    hint,
+    ask,
 }: {
     model: ChartModel;
     index: number;
@@ -774,10 +870,14 @@ function BlockTooltip({
     formatValue: (value: number) => string;
     style: CSSProperties;
     tipRef: Ref<HTMLDivElement>;
+    /** How to ask about the column. */
+    hint?: string;
+    /** A button that does, once a tap holds the tooltip. */
+    ask?: { label: string; open: () => void };
 }) {
     const { rows, versus } = tooltipRows(model, index, stacked, words, formatValue);
     return (
-        <div className="series-chart-tip" aria-hidden="true" style={style} ref={tipRef}>
+        <div className="series-chart-tip" data-held={!!ask || undefined} aria-hidden={!ask} style={style} ref={tipRef}>
             <div className="tip-title">
                 <span>{model.titles[index]}</span>
                 {model.partial[index] && <span className="tip-mark">{words.partial}</span>}
@@ -797,6 +897,12 @@ function BlockTooltip({
                 </div>
             ))}
             {versus && <div className="tip-versus">{versus}</div>}
+            {hint && <div className="tip-hint">{hint}</div>}
+            {ask && (
+                <button type="button" aria-haspopup="dialog" onClick={ask.open}>
+                    {ask.label}
+                </button>
+            )}
         </div>
     );
 }
