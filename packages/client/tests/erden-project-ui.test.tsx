@@ -25,6 +25,7 @@ const WORDS: ErdenProjectWords['words'] = {
         {
             kind: 'class',
             name: 'Customer',
+            file: 'words.ttl',
             label: { text: 'cliente', lang: 'es' },
             meaning: { text: 'Someone who bought something.' },
             also: [{ file: 'shops.ttl', labels: [], meanings: [{ text: 'Someone with an account.' }] }],
@@ -35,12 +36,13 @@ const WORDS: ErdenProjectWords['words'] = {
         {
             kind: 'class',
             name: 'ActiveCustomer',
+            file: 'words.ttl',
             also: [],
             kindOf: [{ text: 'cliente', lang: 'es', word: 0 }],
             rules: [{ rule: 1 }, { rule: 0, from: { text: 'cliente', lang: 'es', word: 0 } }],
             moreRules: 2,
         },
-        { kind: 'property', name: 'price', also: [], kindOf: [], rules: [], moreRules: 0 },
+        { kind: 'property', name: 'price', file: 'words.ttl', also: [], kindOf: [], rules: [], moreRules: 0 },
     ],
     rules: [{ text: 'Has a name.' }, { text: 'Bought lately.' }],
     moreWords: 1,
@@ -147,6 +149,54 @@ it('says first what the words mean, all of it in view', async () => {
     expect(text).toContain('1 more word is in the files.');
     expect(host.textContent).not.toContain('https://example.com/words#');
     expect(host.querySelector('[data-slot="erden-words"] details, [data-slot="erden-words"] [hidden]')).toBeNull();
+});
+
+it('leads from a word to the others that are called the same, and back', async () => {
+    HTMLElement.prototype.scrollIntoView = () => {};
+    const word = (name: string, label: string | undefined, file: string) => ({
+        ...WORDS!.words[2]!,
+        name,
+        file,
+        ...(label && { label: { text: label } }),
+    });
+    const all = [
+        word('Customer', 'customer', 'sales.ttl'),
+        word('ShopCustomer', 'Customer', 'sales.ttl'),
+        word('customer', undefined, 'shops.ttl'),
+        word('Pen', 'pen', 'shops.ttl'),
+        ...Array.from({ length: 7 }, (_, i) => word(`Order${i}`, 'order', i ? 'orders.ttl' : 'shops.ttl')),
+        word('Cafe', 'CAFÉ', 'sales.ttl'),
+        word('cafe\u0301', undefined, 'shops.ttl'),
+    ];
+    words = () => Response.json({ revision: 3, words: { ...WORDS, words: all } });
+    await show('/erden/p1');
+    const said = (i: number) =>
+        [...host.querySelectorAll('[data-slot="erden-word"]')[i]!.querySelectorAll('[data-slot="erden-called"]')].map(
+            (line) => line.textContent,
+        );
+    expect(said(0)).toEqual([
+        'Another “customer” is defined in this file: ShopCustomer',
+        'Another “customer” is defined in shops.ttl',
+    ]);
+    expect(said(2)).toEqual(['Others called “customer” in sales.ttl: Customer, ShopCustomer']);
+    expect(said(3)).toEqual([]);
+    expect(said(5)[1]).toBe('Others called “order” in this file: Order2, Order3, Order4, Order5 and 1 more');
+    expect(said(4)).toEqual(['Others called “order” in orders.ttl: Order1, Order2, Order3, Order4, Order5 and 1 more']);
+    /** Follows a link of the word at `from`, and says which word that leads to. */
+    const follow = async (from: number, name: string) => {
+        const all = [...host.querySelectorAll('[data-slot="erden-word"]')];
+        const link = [...all[from]!.querySelectorAll('a')].find(({ textContent }) => textContent === name);
+        await act(async () => link!.click());
+        return all.indexOf(document.activeElement!);
+    };
+    expect(await follow(0, 'ShopCustomer')).toBe(1);
+    expect(await follow(1, 'Customer')).toBe(0);
+    expect(await follow(0, 'Another “customer” is defined in shops.ttl')).toBe(2);
+    expect(await follow(2, 'Customer')).toBe(0);
+    expect(await follow(2, 'ShopCustomer')).toBe(1);
+    // An accent of its own, and one that is part of its letter; by a short name too.
+    expect(await follow(11, 'Another “CAFÉ” is defined in shops.ttl')).toBe(12);
+    expect(await follow(12, 'Another “cafe\u0301” is defined in sales.ttl')).toBe(11);
 });
 
 it('leads from a word to the broader one, to where else it is defined and to the files', async () => {

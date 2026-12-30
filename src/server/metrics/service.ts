@@ -124,6 +124,7 @@ import { liveProblems } from './checks.js';
 import type {
     LevelAsk,
     LevelKept,
+    MetricDashboardsShape,
     MetricStanding,
     MetricUse,
     MetricUsesShape,
@@ -197,6 +198,8 @@ export interface MetricsPorts {
      * Never asked for figures or a definition. Without it, nobody may.
      */
     onDashboard?: (reader: DataReader, use: MetricPin & { versionId: string }) => Promise<boolean>;
+    /** The draft dashboards the reader sees that use one of these versions (`MetricDashboardsShape.drafts`). */
+    draftDashboards?: MetricDashboardsShape['drafts'];
     /** Erden's check before drafts go live, for whom it is `on`. */
     erden?: Pick<ErdenChecksShape, 'metrics'> & { on: (userId: string) => boolean };
     now?: () => number;
@@ -1425,10 +1428,10 @@ export class Metrics implements MetricUsesShape {
               ];
     }
 
-    /** The person's draft ratios saved over a version, those whose draft this reader sees. */
-    private async draftsOver(access: Access, versionId: string) {
+    /** Of a person's drafts, by name, those this reader sees. */
+    private async seenDrafts(access: Access, names: readonly string[]) {
         const seen: string[] = [];
-        for (const name of await this.ports.repo.draftsUsing(access.reader.userId, versionId)) {
+        for (const name of names) {
             // Its draft, not only a version of it: that is what names the part.
             const versions = await this.visible(access, name).then(
                 (metric) => metric.versions,
@@ -1844,7 +1847,7 @@ export class Metrics implements MetricUsesShape {
      * A draft thrown away: that version of a published metric, or the whole of
      * one never published, archived or not, whose name is then free. An agent or
      * a socio discards only a draft that nobody else saved. The answer names the
-     * person's other drafts that use it: it is gone from them until the person
+     * person's other drafts that use it, metrics and dashboards: it is gone from them until the person
      * saves them again, whatever has its name and number by then.
      */
     async discard(who: string | DataWriter, name: string, body: DiscardMetricBody): Promise<MetricDiscarded> {
@@ -1860,6 +1863,9 @@ export class Metrics implements MetricUsesShape {
                 return { gone: what, id };
             },
         );
+        const over = id ? await this.ports.repo.draftsUsing(reader.userId, id) : [];
+        // A dashboard is seen without its metrics' data: one over a ratio this reader can't read is lost to it too.
+        const lost = [id, ...over.map((draft) => draft.id)].filter((one) => typeof one === 'string');
         const freed = gone === 'metric';
         const pin = { metric: name, version: body.version };
         return {
@@ -1868,7 +1874,11 @@ export class Metrics implements MetricUsesShape {
             freed,
             // Whoever has a freed name since, it isn't what is left of this one.
             metric: freed ? null : await this.stillReads(reader, name),
-            usedBy: id ? await this.draftsOver(this.access(reader), id) : [],
+            usedBy: await this.seenDrafts(
+                this.access(reader),
+                over.map((draft) => draft.name),
+            ),
+            dashboards: (await this.ports.draftDashboards?.(reader, lost)) ?? [],
         };
     }
 

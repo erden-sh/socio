@@ -59,6 +59,12 @@
     "words": {
         "kind-of": "A kind of <words/>",
         "also": "Also defined in <file/>",
+        "another": "Another “<name/>” is defined in <file/>",
+        "another-here": "Another “<name/>” is defined in this file: <words/>",
+        "others": "Others called “<name/>” in <file/>: <words/>",
+        "others-here": "Others called “<name/>” in this file: <words/>",
+        "others-more_one": "and {{count, number}} more",
+        "others-more_other": "and {{count, number}} more",
         "rules": "Rules",
         "from": "from <word/>",
         "properties": "Details about them",

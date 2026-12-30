@@ -5,6 +5,7 @@ import { Layer } from 'effect';
 
 import { sqliteData } from '@socio/data/open';
 
+import type { DataReader } from '../dataspace/contract.js';
 import { Flags } from '../flags/contract.js';
 import { ColumnUses, MetricDashboards, MetricPins } from '../metrics/contract.js';
 import type { ModuleServicesAccess } from '../modules/contract.js';
@@ -21,9 +22,12 @@ export const ColumnUsesLive = (db: DatabaseSync, services: ModuleServicesAccess)
     }));
 
 export const MetricDashboardsLive = (db: DatabaseSync, services: ModuleServicesAccess) =>
-    Layer.sync(MetricDashboards, () => ({
+    Layer.sync(MetricDashboards, () => {
+        const dashboards = () => dashboardsService({ db, services });
         // Without dashboards nobody opens one, whatever a Space has.
-        shows: async (reader, versionId) =>
-            services.get(Flags).enabled('dashboards', reader.userId) &&
-            (await dashboardsService({ db, services }).shows(reader, versionId)),
-    }));
+        const on = (reader: DataReader) => services.get(Flags).enabled('dashboards', reader.userId);
+        return {
+            shows: async (reader, versionId) => on(reader) && (await dashboards().shows(reader, versionId)),
+            drafts: async (reader, versionIds) => (on(reader) ? dashboards().draftsOver(reader, versionIds) : []),
+        };
+    });

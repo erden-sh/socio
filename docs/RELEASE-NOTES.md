@@ -29,11 +29,57 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.80.0 (2026-12-29)
+
+A dashboard can have one date range that every block follows, and its tables and charts now show names instead of stored values. Dashboards send each viewer only what they can read, and the early-access Home canvas can go full screen.
+
+- One date range for a whole dashboard (analytics-19)
+- Dashboards send each viewer only what they can read (analytics-28, analytics-29)
+- Tables and charts show names, labels and yes or no instead of stored values (analytics-22)
+- You can see which option is chosen on a dashboard's switches (analytics-18)
+- Home (early access): a full-screen canvas, cards that make room, and the old Home cards (socio-196)
+
+### New
+
+- **One date range for the whole dashboard**: on a dashboard that has a range, a control at the top offers common ranges and your own dates, and every block that follows it changes with it. Blocks and checks with other dates say so. The choice is in the link. Dashboards without a range stay as they are. Ask a socio: "Give this dashboard a date range." It says what would change before it saves. (analytics-19)
+
+### Changed
+
+- Home (early access): the canvas fills the whole view and can go full screen. (socio-196)
+
+- Home (early access): moving or resizing a card pushes the others out of the way instead of overlapping them. (socio-196)
+
+- Home (early access): when you ask your socio from Home, you can see its thinking and tool calls. (socio-196)
+
+- Home (early access): the old Home cards can be added again: your socios, Apps, At a glance and recent chats. (socio-196)
+
+- Home (early access): "Pick up where you left off" lists only pages you created, saved or opened from search, not ones opened from the sidebar. Earlier page history is dropped, so that part starts empty. (socio-196)
+
+- Home (early access): Keep and Undo stay in view in the socio's answer box over the canvas in short windows. (socio-196)
+
 ### Fixed
 
-- **Dashboards over data you can't read:** a block you can't see figures in no longer names its data source, and the server sends nothing about how it is worked out. When you get access to the data, the page shows the figures at the next refresh (analytics-28).
-- **Controls above a dashboard:** a control used only by blocks you can't see figures in is no longer shown. It comes back, with what you had chosen, when you get access to the data (analytics-29).
-- **Sharing a dashboard:** the count of people who can't read all of its data covers only data you can read yourself. When it can't be given, Socio says so (analytics-23).
+- **Dashboards send each viewer only what they can read.** Where someone can't read a block's data, they see its title and "You don't have access to this data". (analytics-28, analytics-29)
+
+- **Text in dashboard tables starts on the left,** and only figures are aligned on the right. The total row no longer shows a dash where nothing is missing. (analytics-25)
+
+- **When you share a dashboard, the number of people who can't read all its data covers only data you can read yourself.** Otherwise Socio says that it can't tell. (#686)
+
+- **Dashboard tables and charts show names instead of stored values:** a choice's label, a person's name, and yes or no in words, and "No value" where a row has none. In Socio Mobile from its next build. (analytics-22)
+
+- **An opened row lists only its own months.** Opening November could also list October as an empty row. No figure was wrong. (analytics-21)
+
+- **When you lose access to a dashboard while it's open, its figures now leave the page,** whichever part finds out first. (#671)
+
+- **You can see which option is chosen** on a dashboard's switches, such as "Cash | Accrual". Since v0.63.0, all options looked almost the same, above all in light mode. (analytics-18)
+
+- **Screen readers no longer say "star"** before the note under a chart with partial periods. The star stays visible. (analytics-11, #653)
+
+### Upgrading
+
+- Pages 17 adds one empty table, `page_touches`, for the early-access Home's recent pages. It applies by itself at start, and v0.79.2 never reads it, so v0.79.2 can run alongside during the upgrade. No settings to add or change. (socio-196)
+
+- Metrics and Erden projects are still in development: leave `metrics` and `erden-projects` off.
 
 ## v0.79.2 (2026-12-29)
 
