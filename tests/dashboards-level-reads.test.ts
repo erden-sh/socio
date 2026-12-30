@@ -362,8 +362,8 @@ it('never lists today’s rows behind a past figure, nor those of a ratio over o
     };
     await published(f, ratioMetric(1, { metric: 'sold_rate', ...rate }));
     const versionId = await f.service.versionId('alice', { metric: 'sold_rate', version: 1 });
-    const ratio = async (window: Json) => {
-        const id = await f.make({ metric: 'sold_rate', window });
+    const ratio = async (window: Json, more: Json = { metric: 'sold_rate' }) => {
+        const id = await f.make({ window, ...more });
         f.db
             .prepare(
                 `INSERT INTO dashboard_metrics (dashboardId, metric, version, versionId) VALUES (?, 'sold_rate', 1, ?)`,
@@ -380,6 +380,12 @@ it('never lists today’s rows behind a past figure, nor those of a ratio over o
     expect(await listed(now, 'open_orders')).toMatchObject(rows);
     expect(await listed(await f.make(open), 'open_orders')).toMatchObject(rows);
     expect(await listed(await ratio(OCTOBER_ON), 'sold_rate', 1)).toMatchObject(rows);
+    // A month without sales beside a level its block only divides by: 0 there, and explained as 0.
+    await f.keep('2026-10-31', 300);
+    const beside = await ratio(OCTOBER_ON, { metrics: ['gross_sales', 'sold_rate'], bucket: 'month' });
+    expect((await f.result(beside)).rows[0]!.values).toMatchObject({ gross_sales: 0, sold_rate: 0 });
+    const october = { block: 'b', metric: 'gross_sales', row: '["2026-10-01"]' };
+    expect((await f.dashboards.explain('alice', beside, october)).answer).toMatchObject({ status: 'ok', value: 0 });
 });
 
 it('explains a level in the step with today in it, never in one that is over, and what stands beside either', async () => {
