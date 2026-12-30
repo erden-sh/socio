@@ -1081,12 +1081,50 @@ it('tells who may change a dashboard of a newer version, until they keep theirs'
 
     await publish(3, [leave('South', 'south')]);
     expect(await told('alice')).toEqual([{ version: 3 }, { gross_sales: 3 }]);
+    // One tab's late answer to version 2 doesn't undo another's to version 3.
+    await keep('alice', { gross_sales: 3 });
+    await keep('alice', { gross_sales: 2 });
+    expect((await told('alice'))[0]).toEqual({ version: 3, kept: true });
     // Who can't read its data isn't told, though they may change the dashboard.
     await f.share(f.sales, false);
     expect((await told('bob'))[0]).toBeUndefined();
     // Nothing may move to one that is archived.
     await f.service.archive('alice', 'gross_sales', { baseRevision: 6 });
     expect(await told('alice')).toEqual([undefined, {}]);
+});
+
+it('tells of a newer version by who reads that one’s data, whichever the dashboard’s own is over', async () => {
+    const f = await fixture();
+    // Bob reads the sales and not the ledger.
+    const all = (dataset: string) => flow(dataset, 'net_sales', { exclude: undefined });
+    await published(f, flow(f.ledger));
+    await published(f, all(f.sales));
+    const names = { gross_sales: { version: 1 }, net_sales: { version: 1 } };
+    const blocks = { a: tiles(month, 'gross_sales'), b: tiles({ ...month, metric: 'net_sales' }, 'net_sales') };
+    const saved = await create(f, dashboard(blocks, { metrics: names }));
+    goLive(f, saved);
+    const move = async (metric: string, definition: Json) => {
+        await f.service.save('alice', metric, { version: 1, baseRevision: 2, definition });
+        await f.service.publish('alice', metric, { version: 2, baseRevision: 3 });
+    };
+    await move('gross_sales', flow(f.sales));
+    await move('net_sales', all(f.ledger));
+    const { id } = saved.dashboard;
+    const newerTo = async (who: string) => {
+        const { answer } = await f.dashboards.read(who, id);
+        const told = (await shown(f, answer, who)).metrics!.names as Record<string, { newer?: unknown }>;
+        return Object.entries(told).map(([name, { newer }]) => [name, newer]);
+    };
+    expect(await newerTo('alice')).toEqual([
+        ['gross_sales', { version: 2 }],
+        ['net_sales', { version: 2 }],
+    ]);
+    expect(await newerTo('bob')).toEqual([
+        ['gross_sales', { version: 2 }],
+        ['net_sales', undefined],
+    ]);
+    await f.dashboards.keepVersions('bob', id, { keep: { gross_sales: 2, net_sales: 2 } });
+    expect((await newerTo('bob'))[0]).toEqual(['gross_sales', { version: 2, kept: true }]);
 });
 
 it('stores what was sent, and nothing more for a dashboard without metrics than the release before takes', async () => {

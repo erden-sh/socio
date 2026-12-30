@@ -332,7 +332,13 @@ export class SqliteDashboards implements DashboardRepository {
 
     keepFrom(id: string, userId: string, versions: Readonly<Record<string, number>>, at: number) {
         return this.write('keep a dashboard’s metric versions', async () => {
-            const keptFrom = { ...(await this.keptFrom(id, userId)), ...versions };
+            const before = await this.keptFrom(id, userId);
+            // A late request for an older one takes nothing back.
+            const later = Object.entries(versions).map(([metric, version]) => [
+                metric,
+                Math.max(version, before[metric] ?? 0),
+            ]);
+            const keptFrom = { ...before, ...(Object.fromEntries(later) as Record<string, number>) };
             await this.db
                 .insert(dashboardState)
                 .values({ dashboardId: id, userId, parameters: {}, open: {}, updatedAt: at, keptFrom })
