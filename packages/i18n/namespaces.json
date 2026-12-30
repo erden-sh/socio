@@ -219,6 +219,10 @@
         "label": "Dashboards · Add a block",
         "where": "The sheet that opens from a dashboard's page to add a block to it: the list of metrics to pick from, each with its figure, and how to show the one picked."
     },
+    "dashboards.newer": {
+        "label": "Dashboards · Newer versions",
+        "where": "The page that puts the figures of a dashboard's metrics beside those of their newer versions, says what changed, and moves the dashboard to them."
+    },
     "dataspace": {
         "label": "Data · Shared words",
         "where": "Words both Data pages show: the page title and crumb, the badge saying where a dataset comes from, the space-used bar, Read and write choices, and the audit trail's table (on the Data page's Audit tab and a dataset's page)."
