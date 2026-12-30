@@ -16,9 +16,20 @@
  * then checks it against the source's live fields, as for any spec, and
  * runs it as the viewer. The compiler never sees a slot.
  */
-import { coded, querySpec, specPath, zodProblems, type QuerySpec, type SpecProblem } from '../dataset-query/spec.js';
+import { todayIn, windowRange } from '../dataset-query/dates.js';
+import {
+    queryWindow,
+    coded,
+    querySpec,
+    specPath,
+    zodProblems,
+    type QuerySpec,
+    type SpecProblem,
+} from '../dataset-query/spec.js';
+import { ianaTimeZone } from '../time-zone.js';
 
 import type { BlockQuery, DashboardCheck, DashboardDefinition, DashboardParam, DateRangeValue } from './definition.js';
+import { autoStep, isAutoStep } from './steps.js';
 
 /** A parameter's value: a choice's value, a window, or a date range. */
 export type ParamValue = string | QuerySpec['window'] | DateRangeValue;
@@ -27,6 +38,8 @@ export type ParamValues = Record<string, ParamValue>;
 /** What resolving needs beyond the definition: the zone `timeZone: "workspace"` means. */
 export interface ResolveContext {
     workspaceTimeZone: string;
+    /** The time relative dates are read at, for a step chosen by their length (`autoStep`); now without one. */
+    at?: number;
 }
 
 /** A block query that names a source (not another block). */
@@ -260,6 +273,17 @@ export function resolveBlockQuery(
     const zone =
         filled.timeZone ??
         (ctx ? dashboardTimeZone(def, ctx) : def.timeZone === 'workspace' ? undefined : def.timeZone);
+    if (isAutoStep(filled)) {
+        const window = queryWindow.safeParse(filled.window);
+        const today = todayIn((typeof zone === 'string' && ianaTimeZone(zone)) || 'UTC', ctx?.at ?? Date.now());
+        // One without a window has a problem of its own; another's is the window's.
+        const bucket = window.success ? autoStep(windowRange(window.data, today)) : 'month';
+        filled.time = { ...(filled.time as object), bucket };
+        if (filled.window === undefined) {
+            const message = 'An "auto" bucket is chosen by the length of the window: give the query a window.';
+            filler.problem([...path, 'time', 'bucket'], 'auto_step_window', message);
+        }
+    }
     const candidate = { ...filled, source: resolvedSource, ...(zone ? { timeZone: zone } : {}) };
     const parsed = querySpec.safeParse(candidate);
     const within = (at: string) =>

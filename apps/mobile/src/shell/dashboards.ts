@@ -61,6 +61,7 @@ import {
     rangeFailedLine,
     rangeName,
     rangeStillLine,
+    tooManyLine,
 } from '@socio/shared/dashboards/range-lines';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -309,7 +310,7 @@ const LOADING: BlockState = { kind: 'loading' };
 const NO_ACCESS = dashboards('block.no-access');
 
 /** A block's state from its answer: none when it has figures. */
-export function answerState(answer: BlockAnswer | undefined, ran: boolean): BlockState | null {
+export function answerState(answer: BlockAnswer | undefined, ran: boolean, type = ''): BlockState | null {
     if (answer === undefined) {
         return ran ? { kind: 'error', line: RUN_COPY[DASHBOARD_RUN_CODES.queryFailed] } : LOADING;
     }
@@ -319,7 +320,7 @@ export function answerState(answer: BlockAnswer | undefined, ran: boolean): Bloc
         case 'no_access':
             return { kind: 'no-access', line: NO_ACCESS };
         case 'error':
-            return { kind: 'error', line: runCodeLine(answer.code) };
+            return { kind: 'error', line: answer.step ? tooManyLine(answer.step, type) : runCodeLine(answer.code) };
     }
 }
 
@@ -999,7 +1000,7 @@ function blockView(
     };
     const answer = run !== null && Object.hasOwn(run.blocks, name) ? run.blocks[name] : undefined;
     const failed: BlockState | null = input.failed !== null && !ran ? { kind: 'error', line: input.failed } : null;
-    const state = failed ?? answerState(answer, ran);
+    const state = failed ?? answerState(answer, ran, block.type);
     const result = answer?.status === 'ok' ? answer.result : undefined;
     const timeZone = run?.timeZone ?? 'UTC';
     switch (block.type) {

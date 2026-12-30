@@ -54,7 +54,7 @@ import {
 import {
     blockingChecks,
     checkDashboardDefinition,
-    unsavedWindows,
+    notSavedYet,
     DASHBOARD_BLOCK_TYPES,
     DASHBOARD_LIMITS,
     DASHBOARDS_SCHEMA,
@@ -150,7 +150,7 @@ import {
     type SaveOver,
     type DashboardMetrics,
 } from './metric-saves.js';
-import { DashboardRuns, detailProbes, detailProblems, tableFor, untold, type RunHow } from './runs.js';
+import { DashboardRuns, detailProbes, detailProblems, tableFor, untold, type RunHow, steppedPlans } from './runs.js';
 
 /** The other values' name for clients from before they had one of their own. */
 const OTHER_VALUES = 'Other values';
@@ -803,7 +803,7 @@ export class Dashboards {
         over?: SaveOver,
     ): Promise<(Savable & { ok: true }) | { ok: false; problems: SpecProblem[] }> {
         const checked = await this.checkedParts(who, written, over);
-        const later = checked.ok ? unsavedWindows(checked.definition as DashboardDefinition) : [];
+        const later = checked.ok ? notSavedYet(checked.definition as DashboardDefinition) : [];
         return later.length ? { ok: false, problems: later } : checked;
     }
 
@@ -833,6 +833,15 @@ export class Dashboards {
     /** A definition that saves for this reader now, or `400 dashboards.invalid`. */
     private async valid(who: string | DataReader, input: unknown, over?: SaveOver): Promise<Savable> {
         const checked = await this.checked(who, input, over);
+        if (!checked.ok) {
+            throw invalid(checked.problems);
+        }
+        return checked;
+    }
+
+    /** One that runs for this reader now, or `400 dashboards.invalid`: it may hold what isn't saved yet (`notSavedYet`). */
+    private async validParts(who: string | DataReader, input: unknown): Promise<Savable> {
+        const checked = await this.checkedParts(who, input);
         if (!checked.ok) {
             throw invalid(checked.problems);
         }
@@ -1522,8 +1531,8 @@ export class Dashboards {
         }
         const state = await this.ports.repo.state(id, readerOf(who).userId);
         const values = resolveParams(def, state?.params, params);
-        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
-        return { d, def, metrics, used, values, ctx };
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: this.now() };
+        return { d, def, metrics: steppedPlans(def, metrics, values, ctx), used, values, ctx };
     }
 
     /**
@@ -1651,14 +1660,14 @@ export class Dashboards {
             );
         }
         const values = resolveParams(def, undefined, params);
-        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
         const at = this.now();
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at };
         const { blocks, checks } = await this.runs.run(who, def, values, ctx, {
             ...(how.blocks ? { only: how.blocks } : {}),
             fresh: how.fresh ?? false,
             at,
             signal: how.signal,
-            metrics,
+            metrics: steppedPlans(def, metrics, values, ctx),
         });
         // What is told of the metrics is what may be told by then, as their figures are.
         const now = await after?.();
@@ -1685,7 +1694,7 @@ export class Dashboards {
         if (!has || !usesMetrics(written)) {
             return { def: this.inline(who, written, onPage), metrics: undefined, after: undefined };
         }
-        const saved = onPage ? await this.validPage(who, written) : await this.valid(who, written);
+        const saved = onPage ? await this.validPage(who, written) : await this.validParts(who, written);
         const read = async () => {
             const { def, metrics, used } = await this.readable(who, saved, onPage);
             if (!def) {
@@ -1736,8 +1745,16 @@ export class Dashboards {
     ): Promise<Omit<DashboardDetailResponse, 'version'>> {
         const { def, metrics, after } = await this.unsaved(who, input, unreadable === 'blocks');
         const values = resolveParams(def, undefined, body.params);
-        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
-        const answer = await this.rowDetail(who, def, values, ctx, body, metrics, signal);
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: this.now() };
+        const answer = await this.rowDetail(
+            who,
+            def,
+            values,
+            ctx,
+            body,
+            steppedPlans(def, metrics, values, ctx),
+            signal,
+        );
         const shown = after
             ? this.rowStillShown(def, body.block, answer, (await after()).metrics)
             : openedRow(answer, body.block);

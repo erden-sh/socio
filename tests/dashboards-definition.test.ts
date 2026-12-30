@@ -10,7 +10,7 @@ import {
     dashboardDefinitionJsonSchema,
     withoutSchemaRef,
     checkDashboardDefinition,
-    unsavedWindows,
+    notSavedYet,
     utf8Length,
     DASHBOARD_BLOCK_TYPES,
     readDashboardDefinition,
@@ -487,7 +487,7 @@ describe('hostile definitions', () => {
             op: 'within',
             value: { period: 'previous_quarter' },
         } as never;
-        expect(unsavedWindows(d)).toEqual([]);
+        expect(notSavedYet(d)).toEqual([]);
 
         d.parameters!.push(
             range as never,
@@ -500,7 +500,7 @@ describe('hostile definitions', () => {
         d.checks = [
             { name: 'c', label: 'C', share: { source: 'orders', where: {}, max: 0, window: 'this_quarter' } },
         ] as never;
-        expect(unsavedWindows(d).map(({ path, params }) => [path, params!.window])).toEqual([
+        expect(notSavedYet(d).map(({ path, params }) => [path, params!.window])).toEqual([
             ['$.parameters[4].default', 'this_quarter'],
             ['$.parameters[5].choices[1]', 'previous_quarter'],
             ['$.blocks.kpis.query.window', 'previous_quarter'],
