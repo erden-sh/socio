@@ -1054,6 +1054,8 @@ export interface DataSpecsShape {
      * scheduled query never waits for others: while they are at their limit, it is a 429.
      */
     longestReadMs(): number;
+    /** What tells one state of a dataset from another: it changes with every write. The same 404. */
+    version(reader: DataReader, datasetId: string): string;
     /** The time limit of one read, of whichever kind of table may take longer, as the workspace set it (ms). */
     readLimitMs(): number;
     /** One dataset's tables and fields as the reader reads them, no rows; throws the data space's 404. */

@@ -59,6 +59,7 @@ import {
 import { METRIC_COMPARISONS, type MetricComparison } from './metric-compare.js';
 import { paramValues } from './params.js';
 import { sharedBlock } from './resolve.js';
+import { limitOrder, rowLimit } from './row-limit.js';
 import { AUTO_STEP } from './steps.js';
 
 type Path = Array<string | number>;
@@ -104,6 +105,8 @@ export const metricQueryForm = z
         filter: filterNode.optional(),
         /** By a figure, a comparison (`<metric>:previous`), a split or the steps. */
         sort: z.array(querySort).max(QUERY_SPEC_LIMITS.sorts).optional(),
+        /** Only its first groups by `sort`. */
+        limit: rowLimit.optional(),
     })
     .strict();
 export type MetricQueryForm = z.infer<typeof metricQueryForm>;
@@ -542,7 +545,7 @@ function fieldProblems(
     path: Path,
 ): SpecProblem[] {
     const { problems, problem } = collector();
-    const { groupBy = [], filter, sort = [], bucket, compare } = query;
+    const { groupBy = [], filter, sort = [], bucket, compare, limit } = query;
     const names = queryMetrics(query);
     const dimensions = metrics && sharedDimensions(metrics);
     const who = names.map((name) => `"${name}"`).join(', ');
@@ -580,6 +583,13 @@ function fieldProblems(
             problem([...path, 'sort', i, 'field'], 'sort_unknown', message, { field });
         }
     });
+    if (limit) {
+        const asked = { limit, groups: groupBy.length, sort, times: [METRIC_TIME_COLUMN], figures: names, compare };
+        const by = limitOrder(asked, path);
+        if ('message' in by) {
+            problems.push(by);
+        }
+    }
     return problems;
 }
 

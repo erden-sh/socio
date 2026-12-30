@@ -31,6 +31,7 @@ import { ianaTimeZone } from '../time-zone.js';
 
 import type { BlockQuery, DashboardCheck, DashboardDefinition, DashboardParam, DateRangeValue } from './definition.js';
 import { METRIC_COMPARISONS, type MetricComparison } from './metric-compare.js';
+import { limitOrder, rowLimit, type LimitOrder, type RowLimit } from './row-limit.js';
 import { autoStep, isAutoStep } from './steps.js';
 
 /** A parameter's value: a choice's value, a window, or a date range. */
@@ -253,7 +254,14 @@ class Filler {
 
 /** `compare`: the earlier dates its figures are shown beside, which the spec knows nothing of; `sort`: the order of both, which may be by one of those. */
 export type ResolvedQuery =
-    | { ok: true; spec: QuerySpec; compare?: MetricComparison; sort?: QuerySort[] }
+    | {
+          ok: true;
+          spec: QuerySpec;
+          compare?: MetricComparison;
+          sort?: QuerySort[];
+          /** Only its first groups, and what they are chosen by. */
+          limit?: RowLimit & { by: LimitOrder };
+      }
     | { ok: false; problems: SpecProblem[] };
 
 /**
@@ -268,7 +276,7 @@ export function resolveBlockQuery(
     path: Path = [],
 ): ResolvedQuery {
     const filler = new Filler(def, values);
-    const { source, compare, ...rest } = query;
+    const { source, compare, limit, ...rest } = query;
     const filled = filler.fill(rest, path, undefined) as Record<string, unknown>;
     const resolvedSource = Object.hasOwn(def.sources, source) ? def.sources[source] : undefined;
     if (!resolvedSource) {
@@ -311,9 +319,34 @@ export function resolveBlockQuery(
             (problem) => !within(problem.path),
         ),
     ];
+    let limited: { limit?: RowLimit & { by: LimitOrder } } = {};
+    if (limit !== undefined && parsed.success) {
+        const { groupBy = [], sort = [], time, windows, measures = [] } = parsed.data;
+        const asked = {
+            ...{ limit, groups: groupBy.length, sort },
+            times: time ? (typeof time.field === 'string' ? [time.field] : time.field.coalesce) : [],
+            figures: measures.map(({ name }) => name),
+            compare: isComparison(compare) ? compare : undefined,
+        };
+        const by = limitOrder(asked, path);
+        const several = groupBy.find((one) => 'field' in one && one.each);
+        const running = measures.some((one) => 'running' in one);
+        if ('message' in by) {
+            problems.push(by);
+        } else if (several && 'field' in several) {
+            const { field } = several;
+            const message = `"${field}" can hold several values in one row, so a limit can't put the rest together: that row would count once for each. Group by another field, or take the limit out.`;
+            problems.push(coded(specPath([...path, 'limit']), 'limit_each', message, { field }));
+        } else if (windows || running || !measures.length) {
+            const message = 'A limit is of the groups of figures: it doesn\'t go with "windows" or running values.';
+            problems.push(coded(specPath([...path, 'limit']), 'limit_with', message));
+        } else {
+            limited = { limit: { ...rowLimit.parse(limit), by } };
+        }
+    }
     if (parsed.success && !problems.length && !filler.bad.length) {
         if (!isComparison(compare)) {
-            return { ok: true, spec: parsed.data };
+            return { ok: true, spec: parsed.data, ...limited };
         }
         const { sort, ...spec } = parsed.data;
         const earlier = new Set(spec.measures?.map(({ name }) => `${name}:${compare}`));
@@ -323,6 +356,7 @@ export function resolveBlockQuery(
             spec: { ...spec, ...(own?.length ? { sort: own } : {}) },
             compare,
             ...(sort ? { sort } : {}),
+            ...limited,
         };
     }
     // A switch on a value its parameter doesn't offer: the save reports the parameter itself.

@@ -46,8 +46,9 @@ export interface CountedRows {
 }
 
 /** What the runner is told of the measures of a metric's query. */
-export const figureMeasures = (def: MetricDefinition, { amounts }: CountedRows): FigureMeasures => ({
+export const figureMeasures = (def: MetricDefinition, { rows, amounts }: CountedRows): FigureMeasures => ({
     zeroFilled: zeroFilledMeasures(def),
+    rows,
     ...(amounts ? { amounts: Object.values(amounts) } : {}),
 });
 
