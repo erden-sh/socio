@@ -19,14 +19,20 @@ export type PluginHostCall = (request: {
     signal?: AbortSignal;
 }) => Promise<Response>;
 
-const empty: AsyncIterable<Uint8Array> = {
+/**
+ * An answer's bytes, read through the answer itself. Node's fetch cancels a
+ * body that nobody reads yet once its `Response` is collected as garbage, and
+ * a canceled body just ends. Handed on alone, a good chunk came out empty
+ * ("shorter than declared") when memory was collected while the store opened
+ * the chunk's file. Once it is being read, fetch leaves a body alone.
+ */
+const bodyOf = (response: Response): AsyncIterable<Uint8Array> => ({
     async *[Symbol.asyncIterator]() {
-        // No body.
+        if (response.body) {
+            yield* response.body as AsyncIterable<Uint8Array>;
+        }
     },
-};
-
-const bodyOf = (response: Response): AsyncIterable<Uint8Array> =>
-    (response.body as AsyncIterable<Uint8Array> | null) ?? empty;
+});
 
 export function httpSnapshotSource(snapshotId: string, call: PluginHostCall): PluginSnapshotSource {
     if (!PLUGIN_SNAPSHOT_ID.test(snapshotId)) {
