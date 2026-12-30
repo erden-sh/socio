@@ -113,6 +113,7 @@
     },
     "edit": {
         "edit": "Edit",
+        "edit-files": "Edit files",
         "save": "Save",
         "cancel": "Cancel",
         "done": "Done",

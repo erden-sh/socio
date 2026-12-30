@@ -40,6 +40,7 @@
     "edit.changes": "Heading over the list of files changed and not saved yet.",
     "edit.done": "Leaves editing when there is nothing to save.",
     "edit.edit": "Button for admins on a project's page: opens the editor.",
+    "edit.edit-files": "The same button as edit.edit, where the project's words show: each of those has a button of its own, so this one says that it opens the files.",
     "edit.failed": "Shown when a save fails for a reason there are no other words for.",
     "edit.keys": "Under the editor.",
     "edit.new": "Of a file added and not saved yet.",

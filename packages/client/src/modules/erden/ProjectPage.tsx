@@ -190,7 +190,8 @@ export function ProjectPage({ id }: { id: string }) {
                     {editable && (
                         <Button variant="outline" asChild>
                             <Link to={to({ edit: '1', file: file ?? '' })}>
-                                <Pencil /> {t('erden:edit.edit')}
+                                <Pencil /> {/* Each word has a pencil of its own there. */}
+                                {!asked && file ? t('erden:edit.edit-files') : t('erden:edit.edit')}
                             </Link>
                         </Button>
                     )}
