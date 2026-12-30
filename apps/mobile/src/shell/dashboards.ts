@@ -1191,7 +1191,9 @@ function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: 
         return { kind: 'loading' };
     }
     if (detail.status === 'failed') {
-        return { kind: 'failed', line: sourceErrorLine(detail.error) };
+        // No answer is said of the row, over its own Try again; the page's line says to pull.
+        const line = detail.error.kind === 'offline' ? dashboards('table.unreachable') : sourceErrorLine(detail.error);
+        return { kind: 'failed', line };
     }
     const { answer } = detail;
     if (answer.status !== 'ok') {

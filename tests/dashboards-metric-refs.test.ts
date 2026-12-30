@@ -2,6 +2,7 @@
 // the versions it pins, and what each metric lets a block ask of it.
 import { describe, expect, it } from 'vitest';
 
+import dashboardWords from '@socio/i18n/locales/en-US/dashboards.json' with { type: 'json' };
 import {
     checkDashboardDefinition,
     dashboardDefinitionJsonSchema,
@@ -84,7 +85,17 @@ const chart = (query: Json, type = 'line', more: Json = {}) => {
     def.blocks.sales = { type, title: 'Sales', xLabel: 'Day', query, series, ...more };
     return def;
 };
-const brief = (problems: ReadonlyArray<{ path: string; code?: string }>) => problems.map((p) => [p.path, p.code]);
+const WORDS: Record<string, string> = dashboardWords.problems;
+/** Each problem's place and code; every one of them has words in the app, with all they name. */
+const brief = (problems: ReadonlyArray<{ path: string; code?: string; params?: Record<string, unknown> }>) =>
+    problems.map(({ path, code, params }) => {
+        const words = WORDS[code!];
+        expect(words, code).toBeDefined();
+        for (const [, name] of words!.matchAll(/\{\{(\w+)/g)) {
+            expect(params, code).toHaveProperty(name!);
+        }
+        return [path, code];
+    });
 const formProblems = (def: Json) => brief(checkMetricDashboard(def).problems);
 function problemsOf(def: Json, metrics = METRICS) {
     const checked = checkMetricDashboard(def);
@@ -93,6 +104,21 @@ function problemsOf(def: Json, metrics = METRICS) {
 }
 const Q = '$.blocks.sales.query';
 const month = { window: 'this_month' };
+
+it('names a metric in a problem as people know it, not as it is written in code', () => {
+    const said = (query: Json) => {
+        const [{ code, params } = {} as never] = problemsOf(dashboard(query));
+        return WORDS[code!]!.replace('{{label}}', String(params!.label));
+    };
+    const [orders, turnover] = ['open_orders', 'turnover'].map((name) => METRICS.get(name)!.definition.label);
+    expect(said({ metric: 'open_orders', ...month })).toBe(
+        `${orders} can only be shown as it is now, not over dates. Change its block first.`,
+    );
+    // A ratio over one keeps its dates: only the steps have to go.
+    expect(said({ metric: 'turnover', window: 'ytd', bucket: 'month' })).toBe(
+        `${turnover} uses how much there is now, so it can’t be shown day by day or month by month, or beside earlier dates. Show one figure instead.`,
+    );
+});
 
 describe('a dashboard that names metrics', () => {
     const full = () =>
@@ -265,8 +291,10 @@ describe('what the metrics allow', () => {
         expect(over({ between: ['2026-01-01', '2026-01-31'] })).toEqual(refused);
         expect(over({ $param: 'when' }, param())).toEqual(refused);
         expect(over({ $param: 'when' }, param(['ytd', 'previous_year']))).toEqual(refused);
-        expect(brief(problemsOf(dashboard({ metric: 'turnover', window: 'ytd', bucket: 'month' })))).toEqual([
-            [`${Q}.bucket`, 'level_now'],
+        const stepped = { metric: 'turnover', window: 'ytd', bucket: 'month', compare: 'previous' };
+        expect(brief(problemsOf(dashboard(stepped)))).toEqual([
+            [`${Q}.bucket`, 'level_steps'],
+            [`${Q}.compare`, 'level_steps'],
         ]);
     });
 
