@@ -105,6 +105,7 @@
         "save-mine": "Save mine",
         "gone": "Someone took this word out of the project in the meantime. What you typed is still here.",
         "in-file": "This can only be changed in <file/>. What you typed is still here.",
+        "long-word": "A word can have up to {{max, number}} characters here. Write a longer one in Files.",
         "too-long": "This text is too long to change here. Change it in <file/>.",
         "wait": "That was a lot of saves in a minute. What you typed is still here, and you can save again in a moment.",
         "save-in_one": "Save in {{count, number}} second",
