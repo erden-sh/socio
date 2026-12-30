@@ -320,4 +320,27 @@ export class SqliteDashboards implements DashboardRepository {
             return state;
         });
     }
+
+    async keptFrom(id: string, userId: string) {
+        const row = await this.db
+            .select({ keptFrom: dashboardState.keptFrom })
+            .from(dashboardState)
+            .where(and(eq(dashboardState.dashboardId, id), eq(dashboardState.userId, userId)))
+            .get();
+        return row?.keptFrom ?? {};
+    }
+
+    keepFrom(id: string, userId: string, versions: Readonly<Record<string, number>>, at: number) {
+        return this.write('keep a dashboard’s metric versions', async () => {
+            const keptFrom = { ...(await this.keptFrom(id, userId)), ...versions };
+            await this.db
+                .insert(dashboardState)
+                .values({ dashboardId: id, userId, parameters: {}, open: {}, updatedAt: at, keptFrom })
+                .onConflictDoUpdate({
+                    target: [dashboardState.dashboardId, dashboardState.userId],
+                    set: { keptFrom },
+                })
+                .run();
+        });
+    }
 }

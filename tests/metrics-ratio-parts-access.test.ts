@@ -75,7 +75,7 @@ async function world(sharedSales: boolean) {
         const agent = { kind: 'user' as const, userId: who, agent: true as const };
         return {
             page: await dashboards.shown(who, answer.dashboard, false),
-            agents: await dashboards.written(agent, answer.dashboard),
+            agents: (await dashboards.written(agent, answer.dashboard)).definition,
             run: await dashboards.run(who, id, {} as never),
             explain: await dashboards.explain(who, id, asked),
             rows: await Promise.all([0, 1].map((read) => dashboards.explainRows(who, id, { ...asked, read } as never))),

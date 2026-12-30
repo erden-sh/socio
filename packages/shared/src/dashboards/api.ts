@@ -282,6 +282,11 @@ export interface DashboardMetricInfo {
     archived?: true;
     /** Its columns no longer say `unit`: no figures until its owner confirms a new version. */
     unitChanged?: true;
+    /**
+     * The newest version published since, for who may change the dashboard and reads that one's data; not of
+     * one that is archived, which nothing may move to. `kept`: they chose not to be told of it (`keepVersionsBody`).
+     */
+    newer?: { version: number; kept?: true };
     /** What a ratio divides, and by what. Told only to who reads its data. */
     parts?: Array<Pick<DashboardMetricInfo, 'version' | 'label' | 'meaning' | 'ownerUserId'> & { metric: string }>;
 }
@@ -545,6 +550,16 @@ export interface DashboardDetailResponse {
     version: number;
     answer: BlockAnswer;
 }
+
+/** By metric, the newer version a person was told of and doesn't move to now: they are told again of one after it. */
+export const keepVersionsBody = z
+    .object({
+        keep: z
+            .record(dashboardName, z.number().int().min(1))
+            .refine((o) => Object.keys(o).length <= 20, 'Too many metrics.'),
+    })
+    .strict();
+export type KeepVersionsBody = z.infer<typeof keepVersionsBody>;
 
 export const dashboardStateBody = z
     .object({

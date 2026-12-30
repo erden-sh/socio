@@ -387,7 +387,7 @@ export function dataReads({ specs, dashboards }: { specs: DataSpecsShape; dashbo
         readDashboard: (reader: DataReader, id: string) =>
             guarded(async () => {
                 const { dashboard } = (await dashboards.read(reader, id)).answer;
-                const definition = await dashboards.written(reader, dashboard);
+                const { definition, newer } = await dashboards.written(reader, dashboard);
                 const { definition: _, ...summary } = dashboard;
                 return {
                     dashboard: {
@@ -399,6 +399,7 @@ export function dataReads({ specs, dashboards }: { specs: DataSpecsShape; dashbo
                         updatedAt: new Date(summary.updatedAt).toISOString(),
                     },
                     definition,
+                    ...(Object.keys(newer).length ? { newerMetricVersions: newer } : {}),
                     untrusted: DATA_UNTRUSTED,
                 };
             }),
