@@ -65,7 +65,7 @@ vi.mock('react-native-safe-area-context', () => ({
 vi.mock('../../src/theme/scheme', () => ({ useColors: () => ({}), useScheme: () => 'light' }));
 vi.mock('../../src/ui/text', () => ({ Text: 'Text' }));
 vi.mock('../../src/ui/use-announcement', () => ({ useAnnouncement: () => {} }));
-vi.mock('../../src/ui', () => ({ Text: 'Text', keyboardScroll: () => ({}) }));
+vi.mock('../../src/ui', () => ({ Text: 'Text', keyboardScroll: () => ({}), BAR_TITLE_MAX_SCALE: 1.35 }));
 const keyboard = vi.hoisted(() => ({
     height: 0,
     listeners: new Map<string, Set<(event: { height: number }) => void>>(),
@@ -244,6 +244,15 @@ describe('a field that grows with its text', () => {
             'value',
         ]);
     });
+});
+
+it('keeps its title to the size a bar’s stops at, and leaves what it holds alone', () => {
+    open(share(NORMAL, 2), true, h('Text' as never, null, 'A row'));
+    const texts = trees.at(-1)!.root.findAllByType('Text' as never);
+    expect(texts.map(({ props }) => [props.children, props.maxFontSizeMultiplier])).toEqual([
+        ['Share', 1.35],
+        ['A row', undefined],
+    ]);
 });
 
 describe('a part that opens in a sheet', () => {
