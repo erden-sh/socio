@@ -37,7 +37,10 @@ const part = (make: () => Json, unit: MetricUnit, edit?: (def: Json) => void): R
     version: 3,
 });
 const net = part(netSales, usd);
-const refunds = part(netSales, usd, (def) => Object.assign(def, { metric: 'refunds', dimensions: ['channel'] }));
+const refunds = part(netSales, usd, (def) => {
+    Object.assign(def, { metric: 'refunds', value: 'charges', dimensions: ['channel'] });
+    def.measures.pop();
+});
 const open = part(openOrders, { ...usd, basis: 'booked' }, (def) => (def.dimensions = ['region']));
 const ratio = (metric: string, numerator: ResolvedPart, denominator: ResolvedPart): DashboardMetric => ({
     ...part(refundRate, { unit: 'percent' }, (def) => {
@@ -137,8 +140,11 @@ describe('how a metric may be shown', () => {
     });
 
     it('is not split by a field named as another of the block’s columns', () => {
-        const named = part(netSales, usd, (def) => (def.dimensions = ['time', 'net_sales', 'region']));
+        const named = part(netSales, usd, (def) => (def.dimensions = ['time', 'region']));
         expect(metricChoices(named, () => ({ kind: 'text' })).splits.map(({ field }) => field)).toEqual(['region']);
+        // Its parts' fields aren't held to a ratio's name.
+        const rate = metricChoices(ratio('channel', refunds, net), () => ({ kind: 'text' }));
+        expect(rate.splits).toEqual([]);
     });
 });
 
