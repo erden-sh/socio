@@ -80,6 +80,9 @@
         "direction_down": "Down",
         "direction_flat": "No change"
     },
+    "explain": {
+        "offline": "Couldn’t reach the server. Showing how this is worked out needs a connection."
+    },
     "versus": {
         "previous_year": "previous year",
         "previous_period": "previous period",
