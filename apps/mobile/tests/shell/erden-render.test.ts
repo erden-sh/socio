@@ -2,8 +2,9 @@ import { createElement as h, Fragment, type ReactElement, type ReactNode, useImp
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ErdenProject, ErdenProjectWords, ErdenWords } from '@socio/shared/erden/api';
+import type { ErdenProject, ErdenProjectSummary, ErdenProjectWords, ErdenWords } from '@socio/shared/erden/api';
 
+import { dropKeptErden, LAST_SCREEN_KEY } from '../../src/shell/last-screen';
 import type { BoundedItem, BoundedItemState } from '../../src/sync/bounded-kind';
 
 // The Erden screens rendered over copies the test holds: a word is read in order (its name, what it
@@ -23,6 +24,7 @@ const spies = vi.hoisted(() => ({
 }));
 let language = 'en-US';
 let copies: Record<string, unknown> = {};
+let flags: string[] = [];
 
 const { hosts } = await vi.hoisted(async () => {
     const react = await import('react');
@@ -85,8 +87,11 @@ vi.mock('../../src/navigation/native-bar', () => ({ useNativeBar: spies.bar }));
 vi.mock('../../src/navigation/tabs', () => ({ erdenProjectAction: (id: string) => id }));
 vi.mock('../../src/live', async () => {
     const { useSyncExternalStore } = await import('react');
+    const { WORKSPACE_KEY } = await import('../../src/sync/shell');
     return {
         useHasWorkspaceScope: () => true,
+        useCollections: () => ({}),
+        useLiveQuery: () => ({ data: [{ id: WORKSPACE_KEY, value: { flags: { on: flags } } }] }),
         useWorkspaceScope: () => ({ erdenProjects: copies }),
         useBoundedState: (item: BoundedItem<unknown>) =>
             useSyncExternalStore(
@@ -188,6 +193,7 @@ let renderer: ReactTestRenderer | null = null;
 beforeEach(() => {
     language = 'en-US';
     vi.clearAllMocks();
+    flags = ['erden-projects'];
 });
 afterEach(() => {
     act(() => renderer?.unmount());
@@ -334,6 +340,48 @@ describe('the list', () => {
         act(() => current.becomes({ failed: true }));
         expect(textOf(byId('erden-offline')[0]!)).toMatch(/^Offline\. Updated Dec 30/);
         expect(byId('erden-project-p1')).toHaveLength(1);
+    });
+
+    it('says when the archived ones weren’t read, or when the older of the two reads was', async () => {
+        const archived = held<ErdenProjectSummary[]>({ failed: true });
+        copies = { list: (old?: boolean) => (old === true ? archived : read([project()])) };
+        drawn(h(ErdenScreen));
+        expect(byId('erden-project-p1')).toHaveLength(1);
+        expect(byId('erden-updated')).toHaveLength(0);
+        await act(async () => byId('erden-failed')[0]!.props.action.onPress());
+        expect(archived.refresh).toHaveBeenCalledTimes(1);
+        act(() => archived.becomes({ value: [], failed: false, fetchedAt: READ_AT - 864e5 }));
+        expect(textOf(byId('erden-updated')[0]!)).toMatch(/^Updated Dec 29/);
+        act(() => archived.becomes({ failed: true }));
+        expect(textOf(byId('erden-offline')[0]!)).toMatch(/^Offline\. Updated Dec 29/);
+    });
+
+    it('shows nothing the phone kept once the flag is off, and a start opens Home', () => {
+        flags = [];
+        const list = vi.fn(() => read([project()]));
+        copies = { list };
+        drawn(h(ErdenScreen));
+        expect(byId('erden-off')).toHaveLength(1);
+        expect(byId('erden-screen')).toHaveLength(0);
+        expect(list).not.toHaveBeenCalled();
+        const start = (kept: string, on: boolean) => {
+            const values = new Map([[LAST_SCREEN_KEY, kept]]);
+            dropKeptErden({ get: (key) => values.get(key), set: (key, value) => void values.set(key, value) }, on);
+            return values.get(LAST_SCREEN_KEY);
+        };
+        expect(start('Erden', false)).toBe('Home');
+        expect(start('Erden/p1', false)).toBe('Home');
+        expect(start('Erden', true)).toBe('Erden');
+        expect(start('Dashboards', false)).toBe('Dashboards');
+    });
+
+    it('reads a refused list again from the copy the store still has', async () => {
+        // The store keeps the list that was refused itself, and hands out the same one.
+        const refused = held<ErdenProjectSummary[]>({ gone: true });
+        copies = { list: (old?: boolean) => (old === true ? read([]) : refused) };
+        drawn(h(ErdenScreen));
+        await act(async () => byId('erden-failed')[0]!.props.action.onPress());
+        expect(refused.refresh).toHaveBeenCalledTimes(1);
     });
 
     it('says what a project is when there is none, and starts with a new copy after a refused one', async () => {

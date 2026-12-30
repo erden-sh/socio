@@ -2702,8 +2702,8 @@ Account sheet is a root stack route over them:
   issue" opens FileIssue with `runId` (above). `tests/shell/runs.test.ts`,
   `tests/sync/run-traces.test.ts` and `tests/sync/scope.test.ts` (no `/trace` while Runs shows; a tap
   keeps only the person's own).
-- **Erden** (behind the `erden-projects` flag, `erdenOn`: with it off, More and Search have no row) is the
-  `Erden` route at `/erden` (`screens/erden.tsx`: the projects, then the archived ones) and `ErdenProject` at
+- **Erden** (behind the `erden-projects` flag, `erdenOn`: with it off, More and Search have no row, a link
+  says the page isn't available (`WithErden`) and a kept screen opens Home) is the `Erden` route at `/erden` (`screens/erden.tsx`: the projects, then the archived ones) and `ErdenProject` at
   `/erden/:id` (`screens/erden-project.tsx`), over the scope's `erdenProjects` (Sync). To read only: whoever may
   change a project has "Edit on the web" in the bar's ⋯. `useErdenCopy` (`erden-parts.tsx`) holds a copy while a
   screen shows it, and `CopyLine` says when it was read or that it wasn't. A project's words are rows of a

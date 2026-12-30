@@ -21,7 +21,7 @@ import { MENU_TAKES_TAP } from '../shell/native-menu';
 import { Text, usePullToRefresh } from '../ui';
 import { EmptyState, useWayBack } from '../ui/empty-state';
 
-import { type Copy, CopyLine, useErdenCopy } from './erden-parts';
+import { type Copy, CopyLine, useErdenCopy, WithErden } from './erden-parts';
 import { WordsRowView } from './erden-words';
 import { useOpenLink } from './open-link';
 import { StatusBanners, useRememberScreen } from './shell-parts';
@@ -36,7 +36,11 @@ const MODULE = moduleEntry(MODULE_IDS.erden);
 export function ErdenProjectScreen({ route }: StaticScreenProps<{ id: string }>) {
     const { id } = route.params;
     // A link to another project reuses this screen: keyed, so nothing of one is left over the next.
-    return useHasWorkspaceScope() ? <Project key={id} id={id} /> : null;
+    return useHasWorkspaceScope() ? (
+        <WithErden route="ErdenProject">
+            <Project key={id} id={id} />
+        </WithErden>
+    ) : null;
 }
 
 function Project({ id }: { id: string }) {

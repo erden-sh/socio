@@ -162,6 +162,14 @@ export async function preloadKeptSpace(scope: KeptSpaceScope, onError: (error: u
     }
 }
 
+/** A cold start with the `erden-projects` flag off (`on`) opens Home, not the Erden screen left open. */
+export function dropKeptErden(viewState: KeptDashboardScope['viewState'], on: boolean) {
+    const kept = viewState.get(LAST_SCREEN_KEY);
+    if (!on && (kept === 'Erden' || keptErdenProject(kept) !== null)) {
+        viewState.set(LAST_SCREEN_KEY, 'Home');
+    }
+}
+
 const DASHBOARD_SCREEN = 'Dashboard/';
 
 /** What a dashboard keeps as the last screen: its id. */

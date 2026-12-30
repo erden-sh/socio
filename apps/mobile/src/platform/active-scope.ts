@@ -1,7 +1,9 @@
 import { setFileProtection } from '../../modules/socio-device';
 import { cacheSize, prepareWorkspaceFolders, type Store, workspaceLayout, type WorkspaceSummary } from '../data';
 import { rootGate, rootState } from '../navigation/root-gate';
+import { erdenOn } from '../shell/erden';
 import {
+    dropKeptErden,
     preloadKeptChat,
     preloadKeptDashboard,
     preloadKeptErdenProject,
@@ -9,6 +11,7 @@ import {
     preloadKeptPage,
     preloadKeptSpace,
 } from '../shell/last-screen';
+import { shellRows } from '../shell/queries';
 import { createActiveScope } from '../sync/active-scope';
 import { followBackgroundGrace } from '../sync/background-grace';
 import { chatManageKinds } from '../sync/chat-manage';
@@ -212,6 +215,7 @@ export const activeScope = createActiveScope({
         await preloadKeptPage(scope, (error) => console.warn('[pages] the kept page did not load', error));
         await preloadKeptSpace(scope, (error) => console.warn('[pages] the kept Space did not load', error));
         await preloadKeptDashboard(scope, (error) => console.warn('[dashboards] the kept one did not load', error));
+        dropKeptErden(scope.viewState, erdenOn(shellRows(scope.collections.shell.toArray).workspace));
         await preloadKeptErdenProject(scope, (error) => console.warn('[erden] the kept project did not load', error));
         await preloadKeptIssue(scope, (error) => console.warn('[issues] the kept issue did not load', error));
         return scope;
