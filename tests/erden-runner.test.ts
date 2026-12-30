@@ -384,6 +384,36 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
         expect(left()).toEqual([]);
     });
 
+    it('calls no name a mistake that nobody could look for in time, and lets the next check go meanwhile', async () => {
+        const shape = { targetCount: 0, targetKind: 'targetClass', targetTerm: 'https://example.com/w#Produkt' };
+        const report = { outcome: 'passed', stages: { shacl: { details: { shapes: [shape] } } } };
+        const asked: (readonly string[])[] = [];
+        const answers: ((known?: ReadonlySet<string>) => void)[] = [];
+        const one = runner({
+            bin: program(`echo '${JSON.stringify(report)}'`),
+            names: (files, names) => {
+                expect(Object.keys(files)).not.toContain('erden.config.json');
+                asked.push(names);
+                return new Promise((resolve) => answers.push(resolve));
+            },
+        });
+        const kinds = async (check: ReturnType<typeof one.check>) => {
+            const answer = await check;
+            return answer.status === 'passed' && answer.notes?.map(({ kind }) => kind);
+        };
+        const first = kinds(one.check(good(), { notes: true }));
+        await expect.poll(() => answers.length).toBe(1);
+        // Its notes wait for the names, and nobody for them.
+        expect(await one.check(good(), { urgent: true })).toEqual({ status: 'passed' });
+        const second = kinds(one.check(good(), { notes: true }));
+        await expect.poll(() => answers.length).toBe(2);
+        answers[0]!();
+        answers[1]!(new Set());
+        expect(await first).toEqual(['rule_idle']);
+        expect(await second).toEqual(['class_undeclared']);
+        expect(asked).toEqual([['Produkt'], ['Produkt']]);
+    });
+
     it('is unavailable where erden is missing or never works, and says why once', async () => {
         const lines: string[] = [];
         const log = (line: string) => void lines.push(line);
