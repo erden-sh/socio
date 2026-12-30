@@ -68,6 +68,7 @@ import {
     type FigureMeasures,
     type QueryMeasure,
 } from '@socio/shared/dataset-query/spec';
+import { canonicalJson } from '@socio/shared/metrics/definition';
 import { readFigure } from '@socio/shared/metrics/figure';
 import { behindFigure, ROWS_BEHIND_LIMIT, rowsBehind, type RowsBehind } from '@socio/shared/metrics/rows-behind';
 import { ianaTimeZone } from '@socio/shared/time-zone';
@@ -77,6 +78,7 @@ import { engineBusy, type DataReader, type DataSpecsShape, type RanStatement } f
 import { compareResults, placesOf } from './compare-results.js';
 import { levelBlock, readLevel, type BlockDates, type LevelBlock, type LevelSource } from './level-reads.js';
 import type { MetricRun, MetricRuns, NotRun } from './metric-reads.js';
+import { newestDay, newestOf, newestRowQuery, readsWithout } from './newest-row.js';
 
 /**
  * How long a run takes at most, all its queries together: what isn't read by
@@ -107,6 +109,9 @@ export interface RunPorts {
     /** Where levels' past is kept. */
     levels?: LevelSource | undefined;
 }
+
+/** How many questions for a newest row (`SpecResult.newest`) one run asks at most, beside its own queries. */
+const NEWEST_READS = 8;
 
 /**
  * Runs `work` over `items`, `PARALLEL` at a time, answers in order. One that
@@ -1142,9 +1147,16 @@ export class DashboardRuns {
 
         const blocks: Record<string, BlockAnswer> = {};
         let next = 0;
-        for (const { for: names, reads, plan, reading, notRun } of queries) {
+        const merged = queries.map(({ reads, plan, reading, notRun }) => {
             const mine = answers.slice(next, (next += reads.length));
-            const answer = notRun ?? (plan ? mergedAnswer(plan, mine, reading?.earlier, reading?.choices()) : mine[0]!);
+            return notRun ?? (plan ? mergedAnswer(plan, mine, reading?.earlier, reading?.choices()) : mine[0]!);
+        });
+        const told = await this.withNewest(
+            merged.map((answer, i) => ({ answer, plan: queries[i]!.plan })),
+            (query, free) => this.query(who, def, query, values, ctx, options, {}, free),
+        );
+        for (const [i, { for: names, notRun }] of queries.entries()) {
+            const answer = told[i]!;
             for (const name of names) {
                 blocks[name] = notRun ? answer : untold(answer, def.blocks[name]?.title);
             }
@@ -1157,6 +1169,48 @@ export class DashboardRuns {
             return this.checkResult(check, mine, options.at);
         });
         return { blocks, checks: results };
+    }
+
+    /**
+     * The answers, and in those with figures that have no rows in their dates, the day of the newest
+     * row before (`SpecResult.newest`). Read as the person asking; one that can't be read isn't told of.
+     * Each question is asked once, and at most `NEWEST_READS` of them, since they count toward the person's queries.
+     */
+    private async withNewest(
+        asked: ReadonlyArray<{ answer: Answer; plan: MetricPlan | undefined }>,
+        ask: (query: SourceQuery, free: () => void) => Promise<Answer>,
+    ): Promise<Answer[]> {
+        const jobs = asked.flatMap(({ answer, plan }, i) =>
+            answer.status === 'ok' && plan
+                ? readsWithout(plan, answer.result).flatMap((read) => {
+                      const query = newestRowQuery(plan.reads[read]!, answer.result.window!.to);
+                      return query ? [{ i, read, query, key: canonicalJson(query) }] : [];
+                  })
+                : [],
+        );
+        if (!jobs.length) {
+            return asked.map(({ answer }) => answer);
+        }
+        const questions = [...new Map(jobs.map(({ key, query }) => [key, query])).entries()].slice(0, NEWEST_READS);
+        const answers = await pooled(questions, ([, query], free) => ask(query, free));
+        const days = new Map(questions.map(([key], n) => [key, answers[n]!]));
+        return asked.map(({ answer, plan }, i) => {
+            if (answer.status !== 'ok' || !plan) {
+                return answer;
+            }
+            const found = new Map(
+                jobs.flatMap((job) => {
+                    const answered = job.i === i ? days.get(job.key) : undefined;
+                    const day =
+                        answered?.status === 'ok' && !answered.result.truncated
+                            ? newestDay(answered.result)
+                            : undefined;
+                    return day === undefined ? [] : [[job.read, day] as const];
+                }),
+            );
+            const newest = newestOf(plan, answer.result, found);
+            return Object.keys(newest).length ? { ...answer, result: { ...answer.result, newest } } : answer;
+        });
     }
 
     private checkResult(

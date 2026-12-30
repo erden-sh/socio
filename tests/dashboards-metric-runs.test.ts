@@ -666,11 +666,13 @@ it('runs one query per table and period, however many blocks show them', async (
         const date = `2025-${String(month)}-${String(i + 1).padStart(2, '0')}`;
         return { between: [date, date] };
     };
-    expect(await cost(twenty((i) => ({ metric: 'sales', window: day(10)(i) })))).toBe(20);
-    expect(await cost(twenty((i) => ({ metric: 'refund_rate', window: day(11)(i) })))).toBe(40);
+    // Most of these days are empty: for those it also asks for the newest row before, eight times at most.
+    const newest = 8;
+    expect(await cost(twenty((i) => ({ metric: 'sales', window: day(10)(i) })))).toBe(20 + newest);
+    expect(await cost(twenty((i) => ({ metric: 'refund_rate', window: day(11)(i) })))).toBe(40 + newest);
     // Beside the days before, each is asked again for those.
     const beside = (i: number) => ({ metric: 'refund_rate', window: day(12)(i), compare: 'previous_year' });
-    expect(await cost(twenty(beside))).toBe(80);
+    expect(await cost(twenty(beside))).toBe(80 + newest);
     // The same period: one query each for sales, refunds and buyers.
     const same = { between: ['2025-10-01', '2025-12-24'] };
     expect(await cost(twenty((i) => ({ metric: ALL[i % 4]!, window: same })))).toBe(3);

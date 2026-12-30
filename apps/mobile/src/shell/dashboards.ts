@@ -24,6 +24,7 @@ import {
     formatMoment,
     formatRatio,
     formatShare,
+    hasPoints,
     NO_WORDS,
     rowLabel,
     rowPartial,
@@ -65,11 +66,13 @@ import {
     tooManyLine,
 } from '@socio/shared/dashboards/range-lines';
 import {
+    missingAmounts,
     recordedDay,
     recordedNotes,
     type RecordedNotes,
     type RecordedText,
     sampledOn,
+    saysWhy,
     tileRecorded,
     usesDay,
     zoneName,
@@ -481,7 +484,7 @@ export interface TileView {
     readonly value: string;
     /** No figure in the period. */
     readonly empty: boolean;
-    /** Why there is none, for a balance's past; null for any other reason. */
+    /** Why there is none; null when that isn't known. */
     readonly none: Words | null;
     /** The day its figure is from, and that of the one it is compared with, where that isn't its period's last. */
     readonly recorded: readonly Words[];
@@ -513,7 +516,7 @@ export interface ChartColumn {
         readonly value: string;
         readonly day?: Line;
     }[];
-    /** Why a balance's past figure is missing. */
+    /** Why a figure is missing. */
     readonly reasons: readonly Words[];
 }
 
@@ -555,7 +558,7 @@ export interface TableRowView {
 export type DetailView =
     | { readonly kind: 'loading' }
     | { readonly kind: 'failed'; readonly line: Words }
-    /** `lines`: why, for a balance's past; empty for no other reason than that there are no rows. */
+    /** `lines`: why; empty when all that is known is that there are no rows. */
     | { readonly kind: 'empty'; readonly lines: readonly Words[] }
     | {
           readonly kind: 'rows';
@@ -688,6 +691,8 @@ export type BlockView =
           readonly kind: 'tiles';
           readonly state: BlockState | null;
           readonly tiles: readonly TileView[];
+          /** Said once under them all: that rows without an amount aren't in their figures. */
+          readonly recorded: readonly Words[];
       })
     | (Base & {
           readonly kind: 'chart';
@@ -939,11 +944,11 @@ function noteWords(
     return line(key, Object.fromEntries(filled));
 }
 
-/** What is said of a balance's past figures (`recorded-notes.ts`), in the web's words. */
+/** What is said of a block's figures (`recorded-notes.ts`), in the web's words. */
 export const recordedWords = (note: RecordedText): Words =>
     noteWords(note, (key, values) => webBlocks(`recorded.${key}`, values));
 
-/** A chart or table without any row: why, where a balance's past has none, else that there is nothing. */
+/** A chart or table without any row: why, where that is known, else that there is nothing. */
 function emptyState(reasons: readonly RecordedText[]): BlockState {
     const [line, ...more] = reasons.map(recordedWords);
     return { kind: 'empty', line: line ?? dashboards('block.empty'), ...(more.length ? { more } : {}) };
@@ -974,8 +979,9 @@ function chartSummary(block: ChartBlock, result: SpecResult, model: ChartModel):
     // The reason of a figure it is compared with names the earlier period, not this one.
     const reasoned = (i: number) =>
         block.series.some(({ column }) => {
-            const recorded = result.rows[i]?.recorded?.[column];
-            return recorded !== undefined && 'notSampled' in recorded;
+            const { recorded, empty } = result.rows[i] ?? {};
+            const note = recorded?.[column];
+            return !!empty?.[column] || (note !== undefined && 'notSampled' in note);
         });
     const unsaid = missing.filter((i) => !reasoned(i)).map((i) => model.titles[i]!);
     const values = {
@@ -1314,21 +1320,40 @@ function blockView(
     const timeZone = run?.timeZone ?? 'UTC';
     switch (block.type) {
         case 'tiles':
-            return { ...base, kind: 'tiles', state, tiles: tilesView(block, result, figures, ran, base.explains) };
+            return {
+                ...base,
+                kind: 'tiles',
+                state,
+                tiles: tilesView(block, result, figures, ran, base.explains),
+                recorded: result
+                    ? missingAmounts(
+                          result,
+                          new Map(block.tiles.map(({ measure, label }) => [measure, label])),
+                          (measure) => tileFigure(result, measure) !== null,
+                      ).map(recordedWords)
+                    : [],
+            };
         case 'bar':
-        case 'line':
+        case 'line': {
+            const chart = result && result.rows.length > 0 ? chartView(block, result, words) : null;
+            const reasons = result ? chartNotes(block, result, chart?.model.titles ?? [], words).reasons : [];
+            // Without a single point it says why instead of drawing an empty chart.
+            const bare =
+                chart !== null &&
+                !hasPoints(chart.model) &&
+                saysWhy(
+                    result!,
+                    block.series.map(({ column }) => column),
+                );
             return {
                 ...base,
                 kind: 'chart',
                 type: block.type,
-                state:
-                    state ??
-                    (result && result.rows.length === 0
-                        ? emptyState(chartNotes(block, result, [], words).reasons)
-                        : null),
-                chart: result && result.rows.length > 0 ? chartView(block, result, words) : null,
+                state: state ?? (result && (chart === null || bare) ? emptyState(reasons) : null),
+                chart: bare ? null : chart,
                 unverified: blockUnverified(block, figures),
             };
+        }
         case 'table':
             return {
                 ...base,
