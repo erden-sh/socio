@@ -7,11 +7,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { DashboardResponse } from '@socio/shared/dashboards/api';
 import type { WrittenDashboard } from '@socio/shared/dashboards/metric-block';
-import type { MetricSummary } from '@socio/shared/metrics/api';
 import type { WorkspaceState } from '@socio/shared/types';
 
 import { DashboardPage } from '../src/modules/dashboards/DashboardPage';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
+
+import { choices, drawn, net, range, run, written } from './helpers/add-block';
 
 // Adding a block to a dashboard by picking a metric: how to show it, what it
 // will look like, and the save, as any other change of the dashboard.
@@ -25,38 +26,10 @@ globalThis.ResizeObserver ??= class {
     disconnect() {}
 } as unknown as typeof ResizeObserver;
 
-const usd = { unit: 'money', basis: 'collected', currency: 'USD', minorUnits: true } as const;
-const net: MetricSummary = {
-    ...{ metric: 'net', label: 'Net sales', meaning: 'Payments minus refunds.', kind: 'flow', version: 3 },
-    ...{ status: 'published', unit: usd, ownerUserId: 'u-bob', canEdit: false },
-};
-const choices = {
-    ...{ metric: 'net', version: 3, kind: 'flow', label: 'Net sales', dates: 'any', overTime: true },
-    splits: [{ field: 'region', label: 'Region' }],
-};
-const written = (extra: object = {}): WrittenDashboard => ({
-    ...{ schema: 1, title: 'Acme', sources: {} },
-    layout: { rows: [{ blocks: ['intro'] }] },
-    blocks: { intro: { type: 'text', title: 'About', markdown: 'Sales.' } },
-    ...extra,
-});
-const range = {
-    parameters: [
-        {
-            name: 'range',
-            label: 'Date range',
-            kind: 'window' as const,
-            default: 'ytd' as const,
-            remember: 'url' as const,
-        },
-    ],
-};
-
 let host: HTMLDivElement;
 let root: Root;
 let stored: { definition: WrittenDashboard; version: number; status: 'draft' | 'published' };
 let problems: object[];
-let rows: number;
 let puts: Array<{ baseVersion: number; definition: WrittenDashboard }>;
 let previews: Array<{ definition: WrittenDashboard; params: object }>;
 /** What answers the next saves, before one works. */
@@ -79,64 +52,6 @@ const answered = (whole: boolean): DashboardResponse => ({
     },
     state: null,
 });
-/** As the server fills its metrics in. */
-const drawn = ({ metrics: _, ...def }: WrittenDashboard) => ({
-    ...def,
-    sources: { payments: { dataset: 'd1', table: 'payments' } },
-    blocks: Object.fromEntries(
-        Object.entries(def.blocks as Record<string, Record<string, unknown>>).map(([name, block]) => [
-            name,
-            {
-                ...block,
-                ...(block.query ? { query: { source: 'payments', measures: [{ name: 'net', op: 'count' }] } } : {}),
-                ...(block.tiles ? { tiles: [{ measure: 'net', label: 'Net sales' }] } : {}),
-                ...(block.series ? { series: [{ column: 'net', label: 'Net sales' }] } : {}),
-                ...(block.type === 'table' ? { columns: [{ column: 'net', label: 'Net sales' }] } : {}),
-            },
-        ]),
-    ),
-});
-const run = (def: WrittenDashboard) => ({
-    ...{ schema: 1, version: stored.version, params: {}, timeZone: 'UTC', checks: [], at: 1 },
-    blocks: Object.fromEntries(
-        Object.entries(def.blocks as Record<string, { type: string }>).flatMap(([name, { type }]) =>
-            type === 'text'
-                ? []
-                : [
-                      [
-                          name,
-                          {
-                              status: 'ok',
-                              result: {
-                                  engine: 'sqlite',
-                                  columns: [
-                                      ...(type === 'table' ? [{ name: 'region', role: 'group', kind: 'text' }] : []),
-                                      ...(type === 'bar' ? [{ name: 'time', role: 'time', kind: 'date' }] : []),
-                                      {
-                                          name: 'net',
-                                          role: 'measure',
-                                          kind: 'currency',
-                                          currency: 'USD',
-                                          minorUnits: true,
-                                      },
-                                  ],
-                                  rows: Array.from({ length: type === 'tiles' ? 1 : rows }, (_, i) => ({
-                                      values: { region: `Region ${i}`, time: `2026-11-0${(i % 9) + 1}`, net: 12_300 },
-                                  })),
-                                  ...{
-                                      totals: { net: 12_300 },
-                                      truncated: false,
-                                      timeZone: 'UTC',
-                                      today: '2026-12-30',
-                                  },
-                                  ...{ sourceRange: { from: null, to: null }, at: 1, cached: false },
-                              },
-                          },
-                      ],
-                  ],
-        ),
-    ),
-});
 const conflict = () =>
     Response.json(
         { error: 'Saved since.', code: 'dashboards.conflict', current: answered(true).dashboard },
@@ -146,7 +61,7 @@ const conflict = () =>
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     stored = { definition: written(range), version: 1, status: 'draft' };
-    [problems, puts, previews, refusals, rows] = [[], [], [], [], 2];
+    [problems, puts, previews, refusals] = [[], [], [], []];
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     Element.prototype.scrollIntoView = () => undefined;
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
@@ -167,7 +82,7 @@ beforeEach(() => {
         }
         const answers: Record<string, () => object> = {
             '/api/dashboards/db1': () => answered(query.includes('form=edit')),
-            '/api/dashboards/db1/run': () => run(stored.definition),
+            '/api/dashboards/db1/run': () => run(stored.definition, 2, stored.version),
             '/api/dashboards/validate': () => ({ ok: !problems.length, problems }),
             '/api/metrics': () => ({ schema: 1, metrics: [net] }),
             '/api/metrics/net/query': () => ({ metric: net, value: 12_300, range: null, timeZone: 'UTC', at: 1 }),
@@ -279,19 +194,6 @@ it('says before the button that others see it at once, and that the dashboard ge
         'This gives the dashboard a date range, the last 90 days. Blocks already on it keep their own dates. Everyone who can open it sees the new block right away.',
     );
     expect(button('Add and publish', sheet()!)).toBeDefined();
-});
-
-it('adds no table with more rows than anyone reads', async () => {
-    rows = 51;
-    page();
-    await pick();
-    choose('Split by Region');
-    await until(() => text().includes('more than 50 rows'), 'the refusal');
-    const blocked = button('Add to dashboard', sheet()!)!;
-    expect(blocked.getAttribute('aria-disabled')).toBe('true');
-    expect(document.getElementById(blocked.getAttribute('aria-describedby')!)).not.toBeNull();
-    add('Add to dashboard');
-    expect(puts).toEqual([]);
 });
 
 it('puts the block on what someone else saved meanwhile', async () => {

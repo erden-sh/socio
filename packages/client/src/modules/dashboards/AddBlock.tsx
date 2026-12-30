@@ -1,5 +1,5 @@
 import { ChevronLeft } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import {
@@ -7,34 +7,22 @@ import {
     DASHBOARD_ROUTE_CODES,
     type DashboardResponse,
     type DashboardValidation,
-    type UnsavedRunResponse,
 } from '@socio/shared/dashboards/api';
-import { readDashboardDefinition, type ReadDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardCheckResult } from '@socio/shared/dashboards/evaluate';
-import {
-    addMetricBlock,
-    onlyBlock,
-    versionOn,
-    type AddedBlock,
-    type MetricBlockWords,
-    type MetricChoices,
-    type MetricShow,
-    type WrittenDashboard,
-} from '@socio/shared/dashboards/metric-block';
-import { RANGE_PARAM } from '@socio/shared/dashboards/range';
+import { versionOn, type AddedBlock, type WrittenDashboard } from '@socio/shared/dashboards/metric-block';
 import type { QueryWindow, SpecProblem } from '@socio/shared/dataset-query/spec';
-import type { MetricChoicesResponse, MetricSummary } from '@socio/shared/metrics/api';
+import type { MetricSummary } from '@socio/shared/metrics/api';
 
 import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { postWrite } from '../../lib/change-channel';
 
-import { DashboardBlocks } from './DashboardBlocks';
 import { FailingChecks } from './FailingChecks';
 import { MetricList } from './MetricList';
 import { useProblemLine } from './problem-line';
 import { send } from './send';
+import { ShowMetric } from './ShowMetric';
 import './add-block.css';
 
 import { Badge } from '@/components/ui/badge';
@@ -42,9 +30,6 @@ import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useIsMobile } from '@/hooks/use-mobile';
-
-/** The most rows a split is added with: more are no answer to read, and a block can't leave the smallest out yet. */
-const MOST_ROWS = 50;
 
 type Dashboard = DashboardResponse['dashboard'];
 /** A metric picked from the list, at the version a block would use. */
@@ -105,6 +90,12 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
     const [stuck, setStuck] = useState<SpecProblem[]>();
     const [tries, setTries] = useState(0);
     const [picked, setPicked] = useState<Picked>();
+    const [busy, setBusy] = useState(false);
+    const [refused, setRefused] = useState<{
+        checks?: DashboardCheckResult[];
+        problems?: SpecProblem[];
+        text?: string;
+    }>();
     const title = useRef<HTMLHeadingElement>(null);
     const path = `/dashboards/${encodeURIComponent(dashboardId)}`;
 
@@ -133,9 +124,65 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
         return () => ended.abort();
     }, [path, dashboardId, tries]);
 
+    const add = async (block: (definition: WrittenDashboard) => AddedBlock) => {
+        setBusy(true);
+        setRefused(undefined);
+        const picks = picked!;
+        const from = dashboard!;
+        let on = from;
+        // Someone else's save in between changes nothing here: the block goes on theirs, a few times at most.
+        for (let tried = 0; tried < 3; tried++) {
+            const next = block(on.definition as WrittenDashboard);
+            if (!next.ok) {
+                break;
+            }
+            const answered = await send<DashboardResponse>(`${path}?${DASHBOARD_EDIT_FORM}`, 'PUT', {
+                baseVersion: on.version,
+                definition: next.definition,
+            });
+            if (answered.ok) {
+                postWrite(path);
+                setBusy(false);
+                onAdded(next.block);
+                return;
+            }
+            const { current, checks, problems, error } = answered;
+            if (!(error instanceof ApiError && error.code === DASHBOARD_ROUTE_CODES.conflict && current)) {
+                setBusy(false);
+                setRefused(
+                    checks
+                        ? { checks }
+                        : problems
+                          ? { problems }
+                          : { text: errorText(error, t('dashboards.add:not-added')) },
+                );
+                return;
+            }
+            on = current;
+            // What the person read on the button and beside it isn't so any more: they look again.
+            const used = versionOn(on.definition as WrittenDashboard, picks.metric.metric);
+            const again = block(on.definition as WrittenDashboard);
+            if (
+                on.status !== from.status ||
+                (used !== undefined && used !== picks.version) ||
+                (again.ok && !!again.newRange !== !!next.newRange)
+            ) {
+                break;
+            }
+        }
+        setBusy(false);
+        setDashboard(on);
+        const used = versionOn(on.definition as WrittenDashboard, picks.metric.metric);
+        if (used !== undefined) {
+            setPicked({ ...picks, version: used });
+        }
+        setRefused({ text: t('dashboards.add:changed') });
+    };
+
     const def = dashboard?.definition as WrittenDashboard | undefined;
     const go = (to: Picked | undefined) => {
         setPicked(to);
+        setRefused(undefined);
         // The step changed under the person: they go on from its title.
         requestAnimationFrame(() => title.current?.focus());
     };
@@ -199,13 +246,30 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                     {picked && (
                         <ShowMetric
                             key={`${picked.metric.metric} ${picked.version}`}
-                            path={path}
                             dashboard={dashboard}
-                            picked={picked}
+                            metric={picked.metric}
+                            version={picked.version}
                             range={range}
                             timeZone={timeZone}
-                            onNewer={setDashboard}
-                            onAdded={onAdded}
+                            busy={busy}
+                            refused={
+                                refused && (
+                                    <div role="alert" className="text-sm">
+                                        {refused.checks ? (
+                                            <FailingChecks action="save" checks={refused.checks} />
+                                        ) : refused.problems ? (
+                                            <>
+                                                <p>{t('dashboards.add:not-added')}</p>
+                                                <Problems problems={refused.problems} say={say} />
+                                            </>
+                                        ) : (
+                                            <p>{refused.text}</p>
+                                        )}
+                                    </div>
+                                )
+                            }
+                            onChoose={() => setRefused(undefined)}
+                            onAdd={(block) => void add(block)}
                         />
                     )}
                 </>
@@ -221,262 +285,5 @@ const Problems = ({ problems, say }: { problems: readonly SpecProblem[]; say: (p
         ))}
     </ul>
 );
-
-/** The words a block is written with, in the language of who adds it. */
-function useBlockWords(): MetricBlockWords {
-    const { t } = useTranslation(['dashboards.add']);
-    return {
-        range: t('dashboards.add:block.range'),
-        time: t('dashboards.add:block.time'),
-        share: t('dashboards.add:block.share'),
-        overTime: (metric, step) => t(`dashboards.add:block.by-${step}`, { metric }),
-        splitBy: (metric, field) => t('dashboards.add:block.split', { metric, field }),
-    };
-}
-
-type Preview = { run: UnsavedRunResponse; def: ReadDefinition } | { failure: unknown };
-
-/** One metric: how to show it, how that looks, and the button that adds it. */
-function ShowMetric({
-    path,
-    dashboard,
-    picked: { metric, version },
-    range,
-    timeZone,
-    onNewer,
-    onAdded,
-}: Pick<AddBlockProps, 'range' | 'timeZone' | 'onAdded'> & {
-    path: string;
-    dashboard: Dashboard;
-    picked: Picked;
-    onNewer: (dashboard: Dashboard) => void;
-}) {
-    const { t } = useTranslation(['dashboards.add', 'dashboards']);
-    const errorText = useErrorText(['dashboards', 'metrics', 'dataspace']);
-    const say = useProblemLine();
-    const words = useBlockWords();
-    const [choices, setChoices] = useState<MetricChoices>();
-    const [failure, setFailure] = useState<unknown>();
-    const [tries, setTries] = useState(0);
-    const [show, setShow] = useState<MetricShow>('figure');
-    const [previews, setPreviews] = useState<Record<string, Preview>>({});
-    const [busy, setBusy] = useState(false);
-    const [refused, setRefused] = useState<{
-        checks?: DashboardCheckResult[];
-        problems?: SpecProblem[];
-        text?: string;
-    }>();
-    const why = useId();
-    const live = dashboard.status === 'published';
-    const at = `/metrics/${encodeURIComponent(metric.metric)}/choices?version=${version}`;
-
-    useEffect(() => {
-        const ended = new AbortController();
-        setFailure(undefined);
-        api<MetricChoicesResponse>(at, 'GET', undefined, ended.signal).then(
-            (answer) => !ended.signal.aborted && setChoices(answer.choices),
-            (error: unknown) => !ended.signal.aborted && setFailure(error),
-        );
-        return () => ended.abort();
-    }, [at, tries]);
-
-    const added = useCallback(
-        (to: Dashboard): AddedBlock | undefined =>
-            choices && addMetricBlock(to.definition as WrittenDashboard, choices, show, words, { timeZone }),
-        // The words change only with the language, which reads the page again.
-        // oxlint-disable-next-line react-hooks/exhaustive-deps
-        [choices, show, timeZone],
-    );
-    const now = added(dashboard);
-    const chosen = JSON.stringify(show);
-    const alone = now?.ok ? onlyBlock(now.definition, now.block, metric.metric) : undefined;
-    const body =
-        alone && JSON.stringify({ definition: alone, params: 'parameters' in alone ? { [RANGE_PARAM]: range } : {} });
-    const has = chosen in previews;
-    useEffect(() => {
-        if (!body || has) {
-            return;
-        }
-        const ended = new AbortController();
-        const keep = (preview: Preview) =>
-            !ended.signal.aborted && setPreviews((others) => ({ ...others, [chosen]: preview }));
-        api<UnsavedRunResponse>('/dashboards/preview', 'POST', JSON.parse(body), ended.signal).then(
-            (run) => {
-                const def = readDashboardDefinition(run.definition);
-                keep(def ? { run, def } : { failure: undefined });
-            },
-            (error: unknown) => keep({ failure: error }),
-        );
-        return () => ended.abort();
-    }, [body, has, chosen]);
-
-    if (failure) {
-        return (
-            <div role="alert" className="grid justify-items-start gap-2 text-sm">
-                <p className="text-destructive">{errorText(failure, t('dashboards.add:error'))}</p>
-                <Button variant="outline" size="sm" onClick={() => setTries((n) => n + 1)}>
-                    {t('dashboards:page.retry')}
-                </Button>
-            </div>
-        );
-    }
-    if (!choices || !now) {
-        return <Skeleton className="h-40" />;
-    }
-    if (!now.ok) {
-        return <p className="text-sm">{t(`dashboards.add:full.${now.full}`)}</p>;
-    }
-
-    const preview = previews[chosen];
-    const ran = preview && 'run' in preview ? preview : undefined;
-    const answer = ran?.run.blocks[now.block];
-    const rows = answer?.status === 'ok' ? answer.result : undefined;
-    const tooMany = typeof show === 'object' && !!rows && (rows.truncated || rows.rows.length > MOST_ROWS);
-    /** Whether a split has too many rows is known only once it was read. */
-    const wait = typeof show === 'object' && !preview;
-
-    const add = async () => {
-        setBusy(true);
-        setRefused(undefined);
-        let on = dashboard;
-        // Someone else's save in between changes nothing here: the block goes on theirs, a few times at most.
-        for (let tried = 0; tried < 3; tried++) {
-            const next = added(on);
-            if (!next?.ok) {
-                break;
-            }
-            const answered = await send<DashboardResponse>(`${path}?${DASHBOARD_EDIT_FORM}`, 'PUT', {
-                baseVersion: on.version,
-                definition: next.definition,
-            });
-            if (answered.ok) {
-                postWrite(path);
-                setBusy(false);
-                onAdded(next.block);
-                return;
-            }
-            const { current, checks, problems, error } = answered;
-            if (!(error instanceof ApiError && error.code === DASHBOARD_ROUTE_CODES.conflict && current)) {
-                setBusy(false);
-                setRefused(
-                    checks
-                        ? { checks }
-                        : problems
-                          ? { problems }
-                          : { text: errorText(error, t('dashboards.add:not-added')) },
-                );
-                return;
-            }
-            on = current;
-            // What the person read on the button and beside it isn't so any more: they look again.
-            const used = versionOn(on.definition as WrittenDashboard, metric.metric);
-            const again = added(on);
-            if (
-                on.status !== dashboard.status ||
-                (used !== undefined && used !== version) ||
-                (again?.ok && !!again.newRange !== !!next.newRange)
-            ) {
-                break;
-            }
-        }
-        setBusy(false);
-        onNewer(on);
-        setPreviews({});
-        setRefused({ text: t('dashboards.add:changed') });
-    };
-
-    const options: Array<{ show: MetricShow; label: string }> = [
-        { show: 'figure', label: t('dashboards.add:show.figure') },
-        ...(choices.overTime ? [{ show: 'time' as const, label: t('dashboards.add:show.time') }] : []),
-        ...choices.splits.map(({ field, label }) => ({
-            show: { split: field },
-            label: t('dashboards.add:show.split', { field: label }),
-        })),
-    ];
-    return (
-        <>
-            {metric.meaning && <p className="text-sm text-muted-foreground">{metric.meaning}</p>}
-            <fieldset className="add-block-shows">
-                <legend>{t('dashboards.add:show.label')}</legend>
-                {options.map((option) => (
-                    <label key={JSON.stringify(option.show)}>
-                        <input
-                            type="radio"
-                            name={why}
-                            checked={JSON.stringify(option.show) === chosen}
-                            onChange={() => {
-                                setShow(option.show);
-                                setRefused(undefined);
-                            }}
-                        />
-                        <span>{option.label}</span>
-                    </label>
-                ))}
-            </fieldset>
-            {choices.dates !== 'any' && (
-                <p className="text-[13px] text-muted-foreground">
-                    {t(choices.dates === 'none' ? 'dashboards.add:dates.none' : 'dashboards.add:dates.to-today')}
-                </p>
-            )}
-            <section aria-label={t('dashboards.add:preview.label')} aria-busy={!preview}>
-                <p className="mb-1 text-[13px] text-muted-foreground">{t('dashboards.add:preview.label')}</p>
-                <p role="status" className="sr-only">
-                    {preview ? t('dashboards.add:preview.ready') : t('dashboards.add:preview.loading')}
-                </p>
-                {preview && 'failure' in preview ? (
-                    <div className="grid justify-items-start gap-2 text-sm">
-                        <p className="text-destructive">
-                            {errorText(preview.failure, t('dashboards.add:preview.error'))}
-                        </p>
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setPreviews(({ [chosen]: _, ...others }) => others)}
-                        >
-                            {t('dashboards:page.retry')}
-                        </Button>
-                    </div>
-                ) : tooMany ? (
-                    <p id={why} className="text-sm">
-                        {t('dashboards.add:preview.too-many', { max: MOST_ROWS })}
-                    </p>
-                ) : ran ? (
-                    <DashboardBlocks def={ran.def} run={ran.run} />
-                ) : (
-                    <Skeleton className="h-36" />
-                )}
-            </section>
-            {refused && (
-                <div role="alert" className="text-sm">
-                    {refused.checks ? (
-                        <FailingChecks action="save" checks={refused.checks} />
-                    ) : refused.problems ? (
-                        <>
-                            <p>{t('dashboards.add:not-added')}</p>
-                            <Problems problems={refused.problems} say={say} />
-                        </>
-                    ) : (
-                        <p>{refused.text}</p>
-                    )}
-                </div>
-            )}
-            {(live || now.newRange) && (
-                <p className="add-block-notice">
-                    {now.newRange && <>{t('dashboards.add:notice.range')} </>}
-                    {live && t('dashboards.add:notice.live')}
-                </p>
-            )}
-            <Button
-                className="w-full aria-disabled:opacity-50 max-[700px]:h-11"
-                disabled={busy || wait}
-                aria-disabled={tooMany || undefined}
-                aria-describedby={tooMany ? why : undefined}
-                onClick={() => !tooMany && void add()}
-            >
-                {live ? t('dashboards.add:add-live') : t('dashboards.add:add')}
-            </Button>
-        </>
-    );
-}
 
 export const AddBlock = onDemand(['dashboards.add'], WordedAddBlock);
