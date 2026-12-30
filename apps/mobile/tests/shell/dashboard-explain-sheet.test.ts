@@ -33,6 +33,13 @@ vi.mock('react-native', () => {
         useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
     };
 });
+vi.mock('react-native-svg', () => ({
+    default: 'Svg',
+    Defs: 'Defs',
+    LinearGradient: 'LinearGradient',
+    Rect: 'Rect',
+    Stop: 'Stop',
+}));
 vi.mock('../../src/ui', () => {
     const host =
         (name: string) =>

@@ -7,8 +7,10 @@
         "loading": "Opening the project…",
         "gone": "Project not found",
         "edit": "Edit on the web",
-        "too-long": "Putting this project in words takes too long. You can read its files on the web.",
-        "rest": "There is more in the files. You can read them on the web.",
         "go-to": "Goes to that word on this page"
+    },
+    "file": {
+        "copy": "Copy file",
+        "open": "Opens the file"
     }
 }

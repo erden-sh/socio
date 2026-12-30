@@ -13,14 +13,7 @@ import { createAppI18n } from '../../src/i18n/instance';
 import { dashboards, say, webBlocks, type Words } from '../../src/i18n/words';
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
 import { chartGeometry } from '../../src/shell/dashboard-chart';
-import {
-    type BlockView,
-    type TileView,
-    dashboardBlocks,
-    TABLE_FIGURE_MIN,
-    TABLE_GAP,
-    TABLE_LABEL_MIN,
-} from '../../src/shell/dashboards';
+import { type BlockView, type TileView, dashboardBlocks } from '../../src/shell/dashboards';
 
 // A dashboard's table and chart, rendered (CB-452): a table row and a detail
 // row holding unverified figures say "Unverified", and a chart marks each
@@ -29,13 +22,28 @@ import {
 // react-native-svg's shapes are stood in for by host elements of the same
 // names, with their props as given.
 
-const phone = vi.hoisted(() => ({ fontScale: 1 }));
+const phone = vi.hoisted(() => ({ fontScale: 1, scrolledTo: [] as number[] }));
 vi.mock('react-native', () => {
     const host =
         (name: string) =>
         (props: Record<string, unknown>): ReactNode =>
             h(name, props);
+    /** As the native driver does: the listener hears of each scroll. */
+    const Animated = {
+        View: host('View'),
+        ScrollView: ({ ref, ...props }: Record<string, unknown>) => {
+            if (ref) {
+                (ref as { current: object }).current = { scrollTo: ({ x }: { x: number }) => phone.scrolledTo.push(x) };
+            }
+            return h('ScrollView', props);
+        },
+        Value: class {
+            setValue() {}
+        },
+        event: (_: unknown, options: { listener: (event: object) => void }) => options.listener,
+    };
     return {
+        Animated,
         View: host('View'),
         Pressable: host('Pressable'),
         ActivityIndicator: host('ActivityIndicator'),
@@ -52,6 +60,8 @@ vi.mock('react-native-svg', () => {
             h(name, props);
     return {
         default: host('Svg'),
+        LinearGradient: host('LinearGradient'),
+        Stop: host('Stop'),
         Circle: host('Circle'),
         Defs: host('Defs'),
         G: host('G'),
@@ -116,6 +126,7 @@ const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {}, ex
 const rendered: ReactTestRenderer[] = [];
 afterEach(() => {
     phone.fontScale = 1;
+    phone.scrolledTo = [];
     for (const renderer of rendered.splice(0)) {
         act(() => renderer.unmount());
     }
@@ -529,6 +540,8 @@ describe('unverified figures, rendered', () => {
             (node) =>
                 String(node.type) === 'Text' &&
                 typeof node.props.numberOfLines === 'number' &&
+                // On its one line a figure shrinks before it would be cut.
+                node.props.adjustsFontSizeToFit !== true &&
                 node.props.className === 'text-right',
         );
         expect(cut).toEqual([]);
@@ -602,7 +615,9 @@ describe('a table at a phone’s width (#349)', () => {
             (node) => String(node.type) === 'ScrollView' && node.props.testID === 'dashboard-table-by_region-scroll',
         );
         const grid = scroll.findAll((node) => String(node.type) === 'View')[0]!;
-        expect(grid.props.style.width).toBe(TABLE_LABEL_MIN + columns * (TABLE_FIGURE_MIN + TABLE_GAP));
+        // Its end, with every column whole, is where the last stop shows it.
+        expect(scroll.props.snapToOffsets.at(-1) + 323).toBeCloseTo(grid.props.style.width);
+        expect(grid.props.style.width).toBeGreaterThan(323);
     });
 
     it('scrolls sideways, with a scroll bar that stays, when the columns don’t fit', () => {
@@ -692,10 +707,10 @@ describe('a table at a phone’s width (#349)', () => {
 describe('figures at the reader’s text size', () => {
     /** The points a phone 390 points wide leaves within a card. */
     const ROOM = 326;
-    const layOut = (renderer: ReactTestRenderer, testID: string) =>
+    const layOut = (renderer: ReactTestRenderer, testID: string, width = ROOM) =>
         act(() => {
             const box = renderer.root.find((node) => node.type === ('View' as never) && node.props.testID === testID);
-            (box.props.onLayout as (event: object) => void)({ nativeEvent: { layout: { width: ROOM } } });
+            (box.props.onLayout as (event: object) => void)({ nativeEvent: { layout: { width } } });
         });
     const flat = (style: unknown): Record<string, unknown> =>
         Object.assign({}, ...([style].flat(9).filter(Boolean) as object[])) as Record<string, unknown>;
@@ -753,6 +768,98 @@ describe('figures at the reader’s text size', () => {
         for (const { props } of tiles(['$1,234,567,890']).texts) {
             expect(props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true });
         }
+    });
+
+    /** A table of `columns` figures with an opened row, laid out. */
+    const tableOf = (columns: string[], opened?: object) => {
+        const row = (key: string, text: string, more = {}) => ({
+            ...{ key, label: key, partial: false, unverified: false, cells: columns.map(() => ({ text })) },
+            ...more,
+        });
+        const detail = opened ?? { kind: 'rows', rows: [row('Front', '$82,000')], truncated: null, recorded: [] };
+        const table = {
+            ...{ label: 'Region', columns, total: columns.map(() => ({ text: '$1,293,265' })), excluded: null },
+            ...{
+                truncated: null,
+                recorded: [],
+                opens: true,
+                rows: [row('October 2026', '$123,500', { open: true, detail })],
+            },
+        };
+        const base = { name: 't', title: 'T', description: null, kept: null, dates: null, unverified: false };
+        const renderer = render({ ...base, kind: 'table', state: null, table } as never);
+        layOut(renderer, 'dashboard-table-t');
+        return renderer;
+    };
+    const hosts = (renderer: ReactTestRenderer, testID: string) =>
+        renderer.root.findAll((node) => typeof node.type === 'string' && node.props.testID === testID);
+    const COLUMNS = ['Net sales', 'Orders', 'Open orders', 'Refund rate'];
+
+    it('stands a name over its figures at large text, whole, and cuts it on one line below that', () => {
+        for (const [scale, lines] of [
+            [1, 1],
+            [3.1, undefined],
+        ] as const) {
+            phone.fontScale = scale;
+            const renderer = tableOf(COLUMNS);
+            for (const id of ['dashboard-row-t-October 2026-label', 'dashboard-detail-t-Front-label']) {
+                expect(hosts(renderer, id)[0]!.props.numberOfLines).toBe(lines);
+            }
+        }
+    });
+
+    it.each([1, 3.1])('keeps what an opened row says besides its figures within the card, at %s times', (scale) => {
+        phone.fontScale = scale;
+        const line = { key: 'app.dashboards:table.detail-empty' };
+        for (const detail of [
+            { kind: 'loading' },
+            { kind: 'empty', lines: [line] },
+            { kind: 'failed', line },
+            { kind: 'rows', rows: [], truncated: line, recorded: [] },
+            { kind: 'rows', rows: [], truncated: null, recorded: [line] },
+        ]) {
+            const [note, ...more] = hosts(tableOf(COLUMNS, detail), 'dashboard-detail-note');
+            expect(more).toEqual([]);
+            const { width, transform } = flat(note!.props.style);
+            expect(width).toBe(ROOM);
+            // It moves with the scroll, as the names do.
+            expect(transform).toEqual([{ translateX: expect.anything() }]);
+        }
+    });
+
+    it('shades nothing on a table that shows whole, and lights a pressed row up whole or not at all', () => {
+        const pressed = (renderer: ReactTestRenderer) =>
+            String(hosts(renderer, 'dashboard-row-t-October 2026')[0]!.props.className).includes('active:bg-accent');
+        const whole = tableOf(['Net sales']);
+        expect(hosts(whole, 'dashboard-table-t-shade')).toEqual([]);
+        expect(pressed(whole)).toBe(true);
+        expect(pressed(tableOf(COLUMNS))).toBe(false);
+    });
+
+    it('stays at its column when the columns get wider', () => {
+        phone.fontScale = 3.1;
+        const renderer = tableOf(COLUMNS, { kind: 'loading' });
+        const scroll = () => hosts(renderer, 'dashboard-table-t-scroll')[0]!.props;
+        const stops = () => scroll().snapToOffsets as number[];
+        const x = stops()[2]!;
+        act(() => (scroll().onScroll as (event: object) => void)({ nativeEvent: { contentOffset: { x } } }));
+        expect(phone.scrolledTo).toEqual([]);
+        // The card gets wider: every column with it.
+        layOut(renderer, 'dashboard-table-t', ROOM + 60);
+        expect(stops()[2]).toBeGreaterThan(x);
+        expect(phone.scrolledTo).toEqual([stops()[2]]);
+    });
+
+    it.each([1, 3.1])('shades the edge while the table goes on behind it, at %s times', (scale) => {
+        phone.fontScale = scale;
+        const renderer = tableOf(COLUMNS);
+        const scroll = hosts(renderer, 'dashboard-table-t-scroll')[0]!;
+        const stops = scroll.props.snapToOffsets as number[];
+        const shades = [0, stops[1]!, stops.at(-1)!].map((x) => {
+            act(() => (scroll.props.onScroll as (event: object) => void)({ nativeEvent: { contentOffset: { x } } }));
+            return hosts(renderer, 'dashboard-table-t-shade').length;
+        });
+        expect(shades).toEqual([1, 1, 0]);
     });
 });
 

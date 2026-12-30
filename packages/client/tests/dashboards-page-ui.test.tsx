@@ -85,7 +85,7 @@ let server: {
     dashboard: () => DashboardResponse | Response | Promise<DashboardResponse | Response>;
     state: () => Promise<unknown> | unknown;
     run: (body: { params: Record<string, unknown> }) => DashboardRunResponse | Promise<DashboardRunResponse>;
-    detail: () => typeof salesDetail | Response;
+    detail: () => typeof salesDetail | Response | Promise<Response>;
     publish: () => Response;
     move: () => Response;
     audience: () => Response;
@@ -131,7 +131,7 @@ beforeEach(() => {
             : url.pathname.endsWith('/run')
               ? await server.run(body as { params: Record<string, unknown> })
               : url.pathname.endsWith('/detail')
-                ? server.detail()
+                ? await server.detail()
                 : {};
         return answer instanceof Response ? answer : Response.json(answer);
     });
@@ -706,9 +706,48 @@ it('asks a row’s detail with the settings its totals were run with', async () 
     expect(detail.body).toMatchObject({
         block: 'by_region',
         params: { basis: 'accrual', period: 'ytd', channel: 'online' },
+        // As of when they were read: the day may have changed since.
+        at: salesRun.at,
     });
     // Both say that this page shows which day a level's past figure is from.
     expect([runs()[0]!.search, detail.search]).toEqual(['?levels=dated', '?levels=dated']);
+});
+
+it('reads its figures again when a row of ones from too long ago is opened, and then opens it', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    const later = salesRun.at + 8 * 86_400_000;
+    server.run = () => ({ ...salesRun, at: later });
+    const code = 'dashboards.drawn_too_long_ago';
+    const opened = () => requests.flatMap((r) => (r.path.endsWith('/detail') ? [(r.body as { at?: number }).at] : []));
+    const answered = server.detail;
+    server.detail = () =>
+        opened().at(-1) === later ? answered() : Response.json({ error: 'Too long ago.', code }, { status: 409 });
+    await act(async () =>
+        document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click(),
+    );
+    await until(() => opened().length === 2, 'the row asked for again');
+    expect(opened()).toEqual([salesRun.at, later]);
+    expect(runs()).toHaveLength(2);
+});
+
+it('leaves the figures of a setting chosen since alone when an older row turns out to be too old', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    let refuse = (_: Response) => {};
+    server.detail = () => new Promise<Response>((resolve) => (refuse = resolve));
+    await act(async () =>
+        document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click(),
+    );
+    await until(() => requests.some((r) => r.path.endsWith('/detail')), 'the detail');
+    server.run = () => new Promise(() => {});
+    await press('basis', 'Accrual');
+    await until(() => runs().length === 2, 'the run of the other setting');
+    const code = 'dashboards.drawn_too_long_ago';
+    await act(async () => refuse(Response.json({ error: 'Too long ago.', code }, { status: 409 })));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(runs()).toHaveLength(2);
+    expect(runs()[1]!.signal!.aborted).toBe(false);
 });
 
 it('reads settings kept in the link in the shared format', async () => {

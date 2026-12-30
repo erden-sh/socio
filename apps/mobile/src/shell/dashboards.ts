@@ -90,6 +90,7 @@ import type { DashboardReadState, RangeFailed, RowDetail } from '../sync/dashboa
 import { detailKey } from '../sync/dashboard-reader';
 import type { DashboardSourceError } from '../sync/dashboard-source';
 import type { ShellWorkspace } from '../sync/shell';
+import { stacksAccessory } from '../ui/type-scale';
 
 // Dashboards on the phone (CB-452), under Node: whether the
 // workspace has them, the list's groups, every block's view model from a
@@ -576,16 +577,29 @@ export interface TableView {
     readonly opens: boolean;
 }
 
-/** A table's column widths on the phone: each at least usable, scrolled sideways past the screen. */
+/** A table's columns on the phone: none narrower than its figures, scrolled sideways past the screen. */
 export interface TableLayout {
+    /** At large text a name stands over its row's figures, as wide as the card. */
+    readonly stacked: boolean;
     /** The label column's width. */
     readonly label: number;
     /** Each figure column's width. */
     readonly figure: number;
-    /** The whole table's width: the space it has, or more when it scrolls. */
+    /** The space it has. */
+    readonly available: number;
+    /** The whole table's width: that space, or more when it scrolls. */
     readonly width: number;
     /** Whether the columns need more than the space: the table scrolls sideways. */
     readonly scrolls: boolean;
+    /** Where a scroll of the figures comes to rest: a whole column on, so that the names have whole ones beside them. */
+    readonly stops: readonly number[];
+}
+/** What a table's texts need at the reader's text size, in points. */
+export interface TableNeeds {
+    /** Its longest name, and its longest figure or word of a heading. */
+    readonly label: number;
+    readonly figure: number;
+    readonly fontScale: number;
 }
 
 /**
@@ -593,28 +607,51 @@ export interface TableLayout {
  * tag goes under the name, never beside it), so a two-figure table fits a 390-point phone's card.
  */
 export const TABLE_LABEL_MIN = 112;
-/** The narrowest figure column: a figure like "$1,234,567" or "+12.4 pts" at the body size. */
+/** A figure column where there is room: a figure like "$1,234,567" or "+12.4 pts" at the body size. */
 export const TABLE_FIGURE_MIN = 96;
+/** The narrowest one, where its own figures are short: a heading's word still fits. */
+export const TABLE_FIGURE_LEAST = 72;
 /** The gap before each figure column (the rows' `gap-2`). */
 export const TABLE_GAP = 8;
+/** The shade at the edge of a table that goes on: whole figures end before it. */
+export const TABLE_SHADE = 14;
 
 /**
- * The widths of a table of `columns` figure columns in `available` points: every column at least its
- * minimum; the space left over shared out (the label's share 1.6 a figure's); past the screen, the
- * minimums and a sideways scroll (CB-452: up to 20 columns). Before the space is known (0), it scrolls.
+ * The widths of a table of `columns` figure columns in `available` points: every column at least what its
+ * figures need; the space left over shared out (the label's share 1.6 a figure's). Past the screen it
+ * scrolls sideways (CB-452: up to 20 columns) under the names, which stay. As many whole columns as fit
+ * take the space beside them, short of the shade at the edge, so that at rest none is cut: "$123" of "$123,500" reads as an amount.
  */
-export function tableLayout(available: number, columns: number): TableLayout {
-    const need = TABLE_LABEL_MIN + columns * (TABLE_FIGURE_MIN + TABLE_GAP);
-    if (available < need) {
-        return { label: TABLE_LABEL_MIN, figure: TABLE_FIGURE_MIN, width: need, scrolls: true };
+export function tableLayout(available: number, columns: number, need: TableNeeds): TableLayout {
+    const least = Math.ceil(Math.max(TABLE_FIGURE_LEAST, need.figure));
+    // Beside the narrowest names, a figure this long would be cut: they go over the figures as well.
+    const beside = available - TABLE_GAP - TABLE_SHADE - least;
+    const stacked = stacksAccessory(need.fontScale) || (available > 0 && beside < TABLE_LABEL_MIN);
+    const widest = Math.min(need.label, TABLE_LABEL_MIN * need.fontScale, beside);
+    const label = stacked ? available : Math.round(Math.max(TABLE_LABEL_MIN, widest));
+    /** Where the first figure column starts. */
+    const start = stacked ? 0 : label + TABLE_GAP;
+    const across = (figure: number, count = columns) => count * (figure + TABLE_GAP) - TABLE_GAP;
+    if (stacked && available > 0 && across(least) <= available) {
+        const figure = (available + TABLE_GAP) / columns - TABLE_GAP;
+        return { stacked, label, figure, available, width: available, scrolls: false, stops: [] };
     }
-    const share = (available - need) / (columns + 1.6);
-    return {
-        label: TABLE_LABEL_MIN + share * 1.6,
-        figure: TABLE_FIGURE_MIN + share,
-        width: available,
-        scrolls: false,
-    };
+    const wanted = Math.max(TABLE_FIGURE_MIN, least);
+    const figureOf = start + across(wanted) <= available ? wanted : least;
+    if (!stacked && start + across(figureOf) <= available) {
+        const share = (available - start - across(figureOf)) / (columns + 1.6);
+        return {
+            ...{ stacked, label: label + share * 1.6, figure: figureOf + share },
+            ...{ available, width: available, scrolls: false, stops: [] },
+        };
+    }
+    // One wider than the whole card is as wide as that: its figures shrink.
+    const space = available > 0 ? available - start - TABLE_SHADE : least;
+    const whole = Math.max(1, Math.min(columns, Math.floor((space + TABLE_GAP) / (least + TABLE_GAP))));
+    const figure = (space + TABLE_GAP) / whole - TABLE_GAP;
+    const width = start + across(figure) + TABLE_SHADE;
+    const stops = Array.from({ length: columns - whole + 1 }, (_, i) => i * (figure + TABLE_GAP));
+    return { stacked, label, figure, available, width, scrolls: true, stops };
 }
 
 export interface CheckView {

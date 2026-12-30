@@ -1,10 +1,19 @@
-import { type ReactNode, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, useWindowDimensions, View } from 'react-native';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import {
+    ActivityIndicator,
+    Animated,
+    Platform,
+    Pressable,
+    type ScrollViewInstance,
+    useWindowDimensions,
+    View,
+} from 'react-native';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import type { CheckStatus } from '@socio/shared/dashboards/blocks';
 
 import { useSay } from '../i18n/use-t';
-import { dashboards, type Line, webBlocks, type Words } from '../i18n/words';
+import { dashboards, type Line as Said, webBlocks, type Words } from '../i18n/words';
 import { CHART_COLORS, STATUS_COLORS } from '../shell/dashboard-chart';
 import {
     type BlockState,
@@ -12,16 +21,18 @@ import {
     type CellView,
     type ChangeView,
     type DetailView,
+    TABLE_GAP,
+    TABLE_SHADE,
     type TableLayout,
     tableLayout,
     type TableView,
     type TileView,
 } from '../shell/dashboards';
-import { FIGURE_FITS, tileMinWidth } from '../shell/figure-widths';
+import { FIGURE_FITS, isFigure, textWidth, tileMinWidth, wordWidth } from '../shell/figure-widths';
 import { useColors, useScheme } from '../theme/scheme';
 import { AppSymbol, Button, Text } from '../ui';
 import { cx } from '../ui/cx';
-import { textMetrics } from '../ui/type-scale';
+import { textMetrics, type TextStyleName } from '../ui/type-scale';
 
 import { MarkdownBlock } from './chat-markdown';
 import { DashboardChart, Sparkline } from './dashboard-chart';
@@ -195,7 +206,7 @@ function Change({ change }: { change: ChangeView }) {
 }
 
 /** All a tile says, as one line for a screen reader: a button takes the place of what is in it. */
-function tileSpoken(tile: TileView, say: (line: Line) => string): string {
+function tileSpoken(tile: TileView, say: (line: Said) => string): string {
     return [
         tile.label,
         ...(tile.empty ? [tile.none ?? dashboards('tile.empty')] : [tile.value]),
@@ -215,14 +226,19 @@ function tileSpoken(tile: TileView, say: (line: Line) => string): string {
         .join(', ');
 }
 
+/** A text style's size in points as the reader's text size makes it. */
+function useTextSize(): { readonly fontScale: number; readonly sizeOf: (style: TextStyleName) => number } {
+    const { fontScale } = useWindowDimensions();
+    return { fontScale, sizeOf: (style) => textMetrics(style, fontScale, Platform.OS).fontSize * fontScale };
+}
+
 /** Tiles side by side while each has its value on one line, else one below the other. */
 function Tiles(props: { tiles: readonly TileView[]; name: string; explain: (metric: string) => void }) {
     const { tiles, name, explain } = props;
-    const { fontScale } = useWindowDimensions();
+    const { fontScale, sizeOf } = useTextSize();
     const [available, setAvailable] = useState(0);
-    const size = textMetrics('title2', fontScale, Platform.OS).fontSize * fontScale;
     const values = tiles.map(({ value, empty }) => (empty ? '—' : value));
-    const minWidth = tileMinWidth(available, values, size, fontScale);
+    const minWidth = tileMinWidth(available, values, sizeOf('title2'), fontScale);
     return (
         <View
             className="flex-row flex-wrap gap-2"
@@ -352,8 +368,8 @@ function UnverifiedTag({ testID }: { testID: string }) {
 
 /**
  * A table or detail row's name: one line, cut with an ellipsis when it doesn't fit (the web's cells
- * don't wrap either), so a narrow column never breaks a word in the middle; its Unverified tag goes
- * under it, so the tag never squeezes the name (#349).
+ * don't wrap either), so a narrow column never breaks a word in the middle; `whole`, on a line of its
+ * own, it wraps. Its Unverified tag goes under it, so the tag never squeezes the name (#349).
  */
 function RowLabel(props: {
     label: string;
@@ -361,6 +377,7 @@ function RowLabel(props: {
     /** Its period isn't whole: an asterisk, which a screen reader says as a word. */
     partial: boolean;
     unverified: boolean;
+    whole: boolean;
     testID: string;
 }) {
     const say = useSay();
@@ -368,8 +385,7 @@ function RowLabel(props: {
         <View className="min-w-0 flex-1 items-start">
             <Text
                 variant={props.variant}
-                numberOfLines={1}
-                ellipsizeMode="tail"
+                {...(props.whole ? {} : { numberOfLines: 1, ellipsizeMode: 'tail' })}
                 className="self-stretch"
                 testID={`${props.testID}-label`}
                 accessibilityLabel={
@@ -383,11 +399,12 @@ function RowLabel(props: {
     );
 }
 
-/** A figure: its column's width, never cut (a long one wraps), so every value reads whole. */
+/** A figure: its column's width, on one line and never cut, so every value reads whole; words may wrap. */
 function Cell({ cell, width }: { cell: CellView; width: number }) {
     const say = useSay();
     const color = useChangeColor(cell.tone ?? 'flat');
     const scheme = useScheme();
+    const text = say(cell.text);
     return (
         <View
             className="items-end gap-0.5"
@@ -395,8 +412,13 @@ function Cell({ cell, width }: { cell: CellView; width: number }) {
             // The small day alone would say nothing of whose it is.
             {...(cell.spoken === undefined ? {} : { accessible: true, accessibilityLabel: say(cell.spoken) })}
         >
-            <Text variant="subheadline" className="text-right" style={cell.tone === undefined ? undefined : { color }}>
-                {say(cell.text)}
+            <Text
+                variant="subheadline"
+                className="text-right"
+                style={cell.tone === undefined ? undefined : { color }}
+                {...(isFigure(text) ? FIGURE_FITS : {})}
+            >
+                {text}
             </Text>
             {cell.day === undefined ? null : (
                 <Text variant="caption1" tone="muted" className="text-right">
@@ -415,88 +437,287 @@ function Cell({ cell, width }: { cell: CellView; width: number }) {
     );
 }
 
-/** A detail's box sits in from the row (`ml-5`) with its padding (`p-2`): its label column gives that up. */
-const DETAIL_INSET = 20 + 16;
+/**
+ * A row's name and its figures: beside each other, or at large text the name over them, as wide as the
+ * card. It stays where it is while the figures scroll (`scrolled`), under it where it is beside them: each
+ * figure has its name in sight.
+ */
+function Line(props: {
+    name: ReactNode;
+    figures: ReactNode;
+    layout: TableLayout;
+    scrolled: Animated.Value | null;
+    /** Which of the table's rows it is; a detail's stand close, without space of their own. */
+    kind: 'head' | 'row' | 'total' | 'detail';
+    /** How far the row stands in from the table's edge. */
+    inset?: number;
+}) {
+    const { layout, scrolled, kind, inset = 0 } = props;
+    const { card } = useColors();
+    const space = cx(
+        kind === 'head' && 'border-b border-border pb-1.5',
+        kind === 'row' && 'py-1.5',
+        kind === 'total' && 'pt-1.5',
+    );
+    if (!layout.stacked) {
+        return (
+            <View className={cx('flex-row items-center gap-2', space)}>
+                {scrolled === null ? (
+                    <View className="min-w-0 flex-row items-center gap-1" style={{ width: layout.label - inset }}>
+                        {props.name}
+                    </View>
+                ) : (
+                    // On the card's own color, over the gap to the first figure too.
+                    <Animated.View
+                        style={{
+                            zIndex: 1,
+                            alignSelf: 'stretch',
+                            width: layout.label + TABLE_GAP,
+                            marginRight: -TABLE_GAP,
+                            backgroundColor: card,
+                            transform: [{ translateX: scrolled }],
+                        }}
+                        testID="dashboard-table-name"
+                    >
+                        <View
+                            className={cx('min-w-0 flex-1 flex-row items-center gap-1', inset > 0 && 'bg-muted/50')}
+                            style={{ paddingLeft: inset, paddingRight: TABLE_GAP }}
+                        >
+                            {props.name}
+                        </View>
+                    </Animated.View>
+                )}
+                {props.figures}
+            </View>
+        );
+    }
+    return (
+        <View className={cx('gap-1', space)}>
+            <Animated.View style={[{ width: layout.label }, scrolled && { transform: [{ translateX: scrolled }] }]}>
+                <View className={cx('min-w-0 flex-row items-center gap-1', inset > 0 && 'px-2')}>{props.name}</View>
+            </Animated.View>
+            <View className="flex-row gap-2">{props.figures}</View>
+        </View>
+    );
+}
 
-function Detail(props: { detail: DetailView; name: string; row: string; actions: BlockActions; layout: TableLayout }) {
+/** The shade over the right edge of a table that goes on behind it, as on the web: what it covers is cut, not whole. */
+function EdgeShade({ name }: { name: string }) {
+    const { foreground } = useColors();
+    const id = `dashboard-table-${name}-shade`;
+    return (
+        <View
+            pointerEvents="none"
+            className="absolute top-0 right-0 bottom-0"
+            style={{ width: TABLE_SHADE }}
+            testID={id}
+        >
+            <Svg width="100%" height="100%">
+                <Defs>
+                    <LinearGradient id={id} x1="0" y1="0" x2="1" y2="0">
+                        <Stop offset="0" stopColor={foreground} stopOpacity={0} />
+                        <Stop offset="1" stopColor={foreground} stopOpacity={0.16} />
+                    </LinearGradient>
+                </Defs>
+                <Rect width="100%" height="100%" fill={`url(#${id})`} />
+            </Svg>
+        </View>
+    );
+}
+
+/** What an opened row says besides its figures: as wide as the card, and in sight wherever they are scrolled to. */
+function DetailNote(props: { layout: TableLayout; scrolled: Animated.Value | null; children: ReactNode }) {
+    const { layout, scrolled } = props;
+    if (!layout.stacked && scrolled === null) {
+        return props.children;
+    }
+    return (
+        <Animated.View
+            style={[
+                { width: layout.available, paddingLeft: layout.stacked ? 8 : DETAIL_INSET, paddingRight: TABLE_SHADE },
+                scrolled && { transform: [{ translateX: scrolled }] },
+            ]}
+            testID="dashboard-detail-note"
+        >
+            {props.children}
+        </Animated.View>
+    );
+}
+
+/** A detail's names stand in from the row's (its box's `ml-5` and `pl-2`): their column gives that up, so its figures stand under the row's. */
+const DETAIL_INSET = 20 + 8;
+
+function Detail(props: {
+    detail: DetailView;
+    name: string;
+    row: string;
+    actions: BlockActions;
+    layout: TableLayout;
+    scrolled: Animated.Value | null;
+}) {
     const say = useSay();
-    const { detail } = props;
+    const { detail, layout, scrolled } = props;
     if (detail.kind === 'loading') {
-        return <ActivityIndicator size="small" />;
+        return (
+            <DetailNote layout={layout} scrolled={scrolled}>
+                <ActivityIndicator size="small" />
+            </DetailNote>
+        );
     }
     if (detail.kind === 'empty') {
         return (
-            <Text variant="footnote" tone="muted">
-                {detail.lines.length === 0
-                    ? say(dashboards('table.detail-empty'))
-                    : detail.lines.map((line) => say(line)).join(' ')}
-            </Text>
+            <DetailNote layout={layout} scrolled={scrolled}>
+                <Text variant="footnote" tone="muted">
+                    {detail.lines.length === 0
+                        ? say(dashboards('table.detail-empty'))
+                        : detail.lines.map((line) => say(line)).join(' ')}
+                </Text>
+            </DetailNote>
         );
     }
     if (detail.kind === 'failed') {
         return (
-            <View className="gap-2">
-                <Text variant="footnote" tone="muted">
-                    {say(detail.line)}
-                </Text>
-                <Button
-                    variant="secondary"
-                    label={say(dashboards('table.retry'))}
-                    onPress={() => props.actions.retryRow(props.name, props.row)}
-                />
-            </View>
+            <DetailNote layout={layout} scrolled={scrolled}>
+                <View className="gap-2">
+                    <Text variant="footnote" tone="muted">
+                        {say(detail.line)}
+                    </Text>
+                    <Button
+                        variant="secondary"
+                        label={say(dashboards('table.retry'))}
+                        onPress={() => props.actions.retryRow(props.name, props.row)}
+                    />
+                </View>
+            </DetailNote>
         );
     }
     return (
         <View className="gap-1.5" testID={`dashboard-detail-${props.name}`}>
             {detail.rows.map((row) => (
-                <View key={row.key} className="flex-row gap-2">
-                    <View className="flex-row items-center" style={{ width: props.layout.label - DETAIL_INSET }}>
+                <Line
+                    key={row.key}
+                    layout={layout}
+                    scrolled={scrolled}
+                    kind="detail"
+                    inset={DETAIL_INSET}
+                    name={
                         <RowLabel
                             label={row.label}
                             variant="footnote"
                             partial={row.partial}
                             unverified={row.unverified}
+                            whole={layout.stacked}
                             testID={`dashboard-detail-${props.name}-${row.key}`}
                         />
-                    </View>
-                    {row.cells.map((cell, i) => (
-                        <Cell key={i} cell={cell} width={props.layout.figure} />
+                    }
+                    figures={row.cells.map((cell, i) => (
+                        <Cell key={i} cell={cell} width={layout.figure} />
                     ))}
-                </View>
+                />
             ))}
             {detail.truncated === null ? null : (
-                <Text variant="caption1" tone="muted">
-                    {say(detail.truncated)}
-                </Text>
+                <DetailNote layout={layout} scrolled={scrolled}>
+                    <Text variant="caption1" tone="muted">
+                        {say(detail.truncated)}
+                    </Text>
+                </DetailNote>
             )}
-            <RecordedLines lines={detail.recorded} testID={`dashboard-detail-${props.name}-recorded`} />
+            {detail.recorded.length === 0 ? null : (
+                <DetailNote layout={layout} scrolled={scrolled}>
+                    <RecordedLines lines={detail.recorded} testID={`dashboard-detail-${props.name}-recorded`} />
+                </DetailNote>
+            )}
         </View>
     );
 }
 
+/** The room a table's names and figures take, those of its open rows too. */
+function tableNeeds(
+    table: TableView,
+    size: { readonly figure: number; readonly head: number },
+    say: (words: CellView['text']) => string,
+): { readonly label: number; readonly figure: number } {
+    const details = table.rows.flatMap(({ detail }) => (detail?.kind === 'rows' ? detail.rows : []));
+    const cells = [...table.rows, ...details].flatMap((row) => row.cells);
+    const all = [...cells, ...(table.excluded ?? []), ...(table.total ?? [])];
+    const figures = all.map(({ text }) => say(text));
+    /** Under a figure, in a heading's size: the day it is from. */
+    const days = all.flatMap(({ day }) => (day === undefined ? [] : [say(day)]));
+    /** The chevron and the asterisk beside a name, or a detail's inset. */
+    const beside = table.opens ? DETAIL_INSET : 0;
+    return {
+        label: Math.max(
+            wordWidth(say(dashboards('table.total')), size.figure),
+            ...[...table.rows, ...details].map(({ label }) => textWidth(`${label}*`, size.figure) + beside),
+        ),
+        figure: Math.max(
+            0,
+            ...figures.map((text) => (isFigure(text) ? textWidth(text, size.figure) : wordWidth(text, size.figure))),
+            ...[...table.columns, ...days].map((text) => wordWidth(text, size.head)),
+        ),
+    };
+}
+
 function Table({ table, name, actions }: { table: TableView; name: string; actions: BlockActions }) {
     const say = useSay();
-    // Every column at least usable (`tableLayout`); past the card's width the table scrolls sideways,
+    // Every column fits its figures (`tableLayout`); past the card's width the table scrolls sideways,
     // its details, unverified row and total with it.
     const [available, setAvailable] = useState(0);
-    const layout = tableLayout(available, table.columns.length);
-    const labelColumn = { width: layout.label };
+    const { fontScale, sizeOf } = useTextSize();
+    const layout = tableLayout(available, table.columns.length, {
+        ...tableNeeds(table, { figure: sizeOf('subheadline'), head: sizeOf('caption1') }, say),
+        fontScale,
+    });
+    const { scrolls, stacked, width } = layout;
+    const [x] = useState(() => new Animated.Value(0));
+    const [from, setFrom] = useState(0);
+    // Once its columns change, such as when a row opens, it stays at the column it was at.
+    const scroller = useRef<ScrollViewInstance>(null);
+    const offset = useRef(from);
+    useEffect(() => {
+        offset.current = from;
+    }, [from]);
+    const step = layout.figure + TABLE_GAP;
+    const stepBefore = useRef(step);
+    useEffect(() => {
+        const column = Math.round(offset.current / stepBefore.current);
+        stepBefore.current = step;
+        if (!scrolls) {
+            x.setValue(0);
+            setFrom(0);
+        } else if (column > 0) {
+            scroller.current?.scrollTo({ x: column * step, animated: false });
+        }
+    }, [x, scrolls, step]);
+    const onScroll = useMemo(
+        () =>
+            Animated.event([{ nativeEvent: { contentOffset: { x } } }], {
+                useNativeDriver: true,
+                listener: (event: { nativeEvent: { contentOffset: { x: number } } }) =>
+                    setFrom(Math.round(event.nativeEvent.contentOffset.x)),
+            }),
+        [x],
+    );
+    const scrolled = scrolls ? x : null;
+    const row = { layout, scrolled };
+    const cells = (of: readonly CellView[]) => of.map((cell, i) => <Cell key={i} cell={cell} width={layout.figure} />);
     const grid = (
-        <View className="gap-1" style={{ width: layout.width }}>
-            <View className="flex-row gap-2 border-b border-border pb-1.5">
-                <Text
-                    variant="caption1"
-                    weight="medium"
-                    tone="muted"
-                    numberOfLines={1}
-                    ellipsizeMode="tail"
-                    className="min-w-0"
-                    style={labelColumn}
-                >
-                    {table.label}
-                </Text>
-                {table.columns.map((column) => (
+        <View className="gap-1" style={{ width }}>
+            <Line
+                {...row}
+                kind="head"
+                name={
+                    <Text
+                        variant="caption1"
+                        weight="medium"
+                        tone="muted"
+                        {...(stacked ? {} : { numberOfLines: 1, ellipsizeMode: 'tail' })}
+                        className="min-w-0 flex-1"
+                    >
+                        {table.label}
+                    </Text>
+                }
+                figures={table.columns.map((column) => (
                     <Text
                         key={column}
                         variant="caption1"
@@ -508,79 +729,87 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
                         {column}
                     </Text>
                 ))}
-            </View>
-            {table.rows.map((row) => {
+            />
+            {table.rows.map((one) => {
                 const body = (
-                    <View className="flex-row items-center gap-2 py-1.5">
-                        <View className="min-w-0 flex-row items-center gap-1" style={labelColumn}>
-                            {table.opens ? (
-                                <AppSymbol
-                                    name={row.open ? 'chevron-down' : 'chevron-right'}
-                                    size={14}
-                                    color="muted-foreground"
+                    <Line
+                        {...row}
+                        kind="row"
+                        name={
+                            <>
+                                {table.opens ? (
+                                    <AppSymbol
+                                        name={one.open ? 'chevron-down' : 'chevron-right'}
+                                        size={14}
+                                        color="muted-foreground"
+                                    />
+                                ) : null}
+                                <RowLabel
+                                    label={one.label}
+                                    partial={one.partial}
+                                    variant="subheadline"
+                                    unverified={one.unverified}
+                                    whole={stacked}
+                                    testID={`dashboard-row-${name}-${one.key}`}
                                 />
-                            ) : null}
-                            <RowLabel
-                                label={row.label}
-                                partial={row.partial}
-                                variant="subheadline"
-                                unverified={row.unverified}
-                                testID={`dashboard-row-${name}-${row.key}`}
-                            />
-                        </View>
-                        {row.cells.map((cell, i) => (
-                            <Cell key={i} cell={cell} width={layout.figure} />
-                        ))}
-                    </View>
+                            </>
+                        }
+                        figures={cells(one.cells)}
+                    />
                 );
                 return (
-                    <View key={row.key} className="border-b border-border">
+                    <View key={one.key} className="border-b border-border">
                         {table.opens ? (
                             <Pressable
-                                testID={`dashboard-row-${name}-${row.key}`}
+                                testID={`dashboard-row-${name}-${one.key}`}
                                 accessibilityRole="button"
-                                accessibilityState={{ expanded: row.open }}
-                                accessibilityHint={say(dashboards(row.open ? 'table.close' : 'table.open'))}
-                                onPress={() => actions.toggleRow(name, row.key)}
-                                className="active:bg-accent"
+                                accessibilityState={{ expanded: one.open }}
+                                accessibilityHint={say(dashboards(one.open ? 'table.close' : 'table.open'))}
+                                onPress={() => actions.toggleRow(name, one.key)}
+                                // Names that stay in place cover a part of the row: it would light up beside them only.
+                                className={cx((stacked || !scrolls) && 'active:bg-accent')}
                             >
                                 {body}
                             </Pressable>
                         ) : (
                             body
                         )}
-                        {row.detail === null ? null : (
-                            <View className="mb-2 ml-5 rounded-lg bg-muted/50 p-2">
-                                <Detail
-                                    detail={row.detail}
-                                    name={name}
-                                    row={row.key}
-                                    actions={actions}
-                                    layout={layout}
-                                />
+                        {one.detail === null ? null : (
+                            <View
+                                className={cx('mb-2 rounded-lg bg-muted/50 py-2', !stacked && !scrolls && 'ml-5 pl-2')}
+                            >
+                                <Detail {...row} detail={one.detail} name={name} row={one.key} actions={actions} />
                             </View>
                         )}
                     </View>
                 );
             })}
             {table.excluded === null ? null : (
-                <View className="flex-row gap-2 py-1.5" testID={`dashboard-table-${name}-excluded`}>
-                    <Text variant="footnote" tone="muted" className="min-w-0" style={labelColumn}>
-                        {say(dashboards('table.excluded'))}
-                    </Text>
-                    {table.excluded.map((cell, i) => (
-                        <Cell key={i} cell={cell} width={layout.figure} />
-                    ))}
+                <View testID={`dashboard-table-${name}-excluded`}>
+                    <Line
+                        {...row}
+                        kind="row"
+                        name={
+                            <Text variant="footnote" tone="muted" className="min-w-0 flex-1">
+                                {say(dashboards('table.excluded'))}
+                            </Text>
+                        }
+                        figures={cells(table.excluded)}
+                    />
                 </View>
             )}
             {table.total === null ? null : (
-                <View className="flex-row gap-2 pt-1.5" testID={`dashboard-table-${name}-total`}>
-                    <Text variant="subheadline" weight="semibold" className="min-w-0" style={labelColumn}>
-                        {say(dashboards('table.total'))}
-                    </Text>
-                    {table.total.map((cell, i) => (
-                        <Cell key={i} cell={cell} width={layout.figure} />
-                    ))}
+                <View testID={`dashboard-table-${name}-total`}>
+                    <Line
+                        {...row}
+                        kind="total"
+                        name={
+                            <Text variant="subheadline" weight="semibold" className="min-w-0 flex-1">
+                                {say(dashboards('table.total'))}
+                            </Text>
+                        }
+                        figures={cells(table.total)}
+                    />
                 </View>
             )}
         </View>
@@ -591,15 +820,24 @@ function Table({ table, name, actions }: { table: TableView; name: string; actio
             testID={`dashboard-table-${name}`}
             onLayout={(event) => setAvailable(Math.floor(event.nativeEvent.layout.width))}
         >
-            {layout.scrolls ? (
-                <ScrollView
-                    horizontal
-                    testID={`dashboard-table-${name}-scroll`}
-                    showsHorizontalScrollIndicator
-                    persistentScrollbar
-                >
-                    {grid}
-                </ScrollView>
+            {scrolls ? (
+                <View>
+                    <Animated.ScrollView
+                        ref={scroller}
+                        horizontal
+                        testID={`dashboard-table-${name}-scroll`}
+                        showsHorizontalScrollIndicator
+                        persistentScrollbar
+                        // It comes to rest with whole figures in sight.
+                        snapToOffsets={[...layout.stops]}
+                        decelerationRate="fast"
+                        onScroll={onScroll}
+                        scrollEventThrottle={16}
+                    >
+                        {grid}
+                    </Animated.ScrollView>
+                    {available > 0 && from + available < width - 1 ? <EdgeShade name={name} /> : null}
+                </View>
             ) : (
                 grid
             )}

@@ -426,7 +426,7 @@ export function bothFilters(
 }
 
 /** The windows that end today. A balance is known only as it is now, so nothing divides by it for any other. */
-const endsToday = (window: unknown) =>
+export const endsToday = (window: unknown) =>
     window === 'ytd' ||
     window === 'this_month' ||
     window === 'this_quarter' ||
