@@ -1146,6 +1146,7 @@ describe('smoke readiness (smoke-ready.sh)', () => {
                     `serve() { exec node -e "require('http').createServer((q,r)=>r.end('ok')).listen($1,'127.0.0.1')"; }`,
                     `listen() { exec node -e "require('net').createServer().listen($1,'127.0.0.1')"; }`,
                     'p1="$(free_port)"; p2="$(free_port)"',
+                    'while [ "$p2" = "$p1" ]; do p2="$(free_port)"; done',
                     script,
                 ].join('\n'),
             ],
