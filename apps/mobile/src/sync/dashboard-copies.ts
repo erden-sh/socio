@@ -51,6 +51,9 @@ export const DASHBOARD_COPIES_KEPT = 30;
 /** About how many characters are kept on disk at most. */
 export const DASHBOARD_COPIES_CHARS = 10_000_000;
 
+/** The keys of tables' open rows, by table. */
+export type OpenRows = Readonly<Record<string, readonly string[]>>;
+
 /** One dashboard as the phone last read it. */
 export interface StoredDashboard {
     /**
@@ -70,6 +73,11 @@ export interface StoredDashboard {
     readonly asked: ParamValues | null;
     /** When the phone stored the run, by its own clock: the rate limit's "ran just now". */
     readonly ranAt: number | null;
+    /**
+     * The open rows the server hasn't taken yet, by table: its answer doesn't rule them, and they are sent again.
+     * Every reader's: only `toggled` and `saved` change them.
+     */
+    readonly unsaved?: OpenRows | undefined;
     readonly storedAt: number;
 }
 
@@ -187,6 +195,10 @@ export interface DashboardCopies {
      * it was just answered. Nothing else changes the run kept: a reader has only the last one it saw itself.
      */
     keep(copy: StoredDashboard, ran?: 'ran'): void;
+    /** The person left a table with these rows open: unsaved until `saved`. */
+    toggled(id: string, table: string, rows: readonly string[]): void;
+    /** The server took these open rows, or refused them for good: they are saved, but for a table changed since. */
+    saved(id: string, sent: OpenRows): void;
     /** Calls `listener` with each change, as it happens. */
     onChange(listener: (change: DashboardChange) => void): () => void;
     /** The person is no longer in a Space: its dashboards go. */
@@ -213,6 +225,18 @@ const withRunOf = (held: StoredDashboard | undefined, copy: StoredDashboard): St
     asked: held?.asked ?? null,
     ranAt: held?.ranAt ?? null,
 });
+
+/** The copy with these open rows unsaved, which show whatever else it says of their tables. */
+const withUnsaved = (copy: StoredDashboard, unsaved: OpenRows | undefined): StoredDashboard => {
+    if (unsaved === undefined || Object.keys(unsaved).length === 0) {
+        return { ...copy, unsaved: undefined };
+    }
+    const { state } = copy.dashboard;
+    const open = Object.fromEntries(
+        Object.entries({ ...state?.open, ...unsaved }).map(([table, rows]) => [table, [...rows]]),
+    );
+    return { ...copy, unsaved, dashboard: { ...copy.dashboard, state: { params: state?.params ?? {}, open } } };
+};
 
 const keyOf = ({ dashboard: { dashboard } }: StoredDashboard) => dashboardCopyKey(dashboard.spaceId, dashboard.id);
 
@@ -330,6 +354,12 @@ export function createDashboardCopies(options: DashboardCopiesOptions = {}): Das
                   ])
               ).map(({ key }) => key);
 
+    const put = (copy: StoredDashboard) => {
+        copies.set(copy.dashboard.dashboard.id, copy);
+        write(keyOf(copy), copy);
+        void work();
+    };
+
     const storedCopy = async (id: string) => {
         const key = (await keys()).find((kept) => idOfKey(kept) === id);
         return key === undefined ? null : checkDashboard(await onDisk(key));
@@ -350,10 +380,9 @@ export function createDashboardCopies(options: DashboardCopiesOptions = {}): Das
             const decision = decide(known, answer, asked);
             known = decision.known;
             const given = decision.stands ? (more.copy ?? null) : null;
+            const held = given === null ? undefined : copies.get(given.dashboard.dashboard.id);
             const copy =
-                given === null || answer.kind === 'stored'
-                    ? given
-                    : withRunOf(copies.get(given.dashboard.dashboard.id), given);
+                given === null || answer.kind === 'stored' ? given : withUnsaved(withRunOf(held, given), held?.unsaved);
             const gone = (id: string, spaceId: string | null) =>
                 decision.remove.some((removal) => goes(removal, id, spaceId));
             if (decision.remove.length > 0) {
@@ -414,10 +443,23 @@ export function createDashboardCopies(options: DashboardCopiesOptions = {}): Das
             const { id, version } = next.dashboard.dashboard;
             const held = copies.get(id);
             if (held?.dashboard.dashboard.version === version) {
-                const copy = ran === undefined ? withRunOf(held, next) : next;
-                copies.set(id, copy);
-                write(keyOf(copy), copy);
-                void work();
+                put(withUnsaved(ran === undefined ? withRunOf(held, next) : next, held.unsaved));
+            }
+        },
+        toggled(id, table, rows) {
+            const held = copies.get(id);
+            if (held !== undefined) {
+                put(withUnsaved(held, { ...held.unsaved, [table]: rows }));
+            }
+        },
+        saved(id, sent) {
+            const held = copies.get(id);
+            if (held?.unsaved !== undefined) {
+                const left = Object.entries(held.unsaved).filter(
+                    ([table, rows]) =>
+                        !Object.hasOwn(sent, table) || JSON.stringify(sent[table]) !== JSON.stringify(rows),
+                );
+                put(withUnsaved(held, Object.fromEntries(left)));
             }
         },
         onChange(listener) {

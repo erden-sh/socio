@@ -97,6 +97,7 @@ import {
     Text,
     usePullToRefresh,
 } from '../ui';
+import { ChoicePill } from '../ui/choice-pill';
 import { cx } from '../ui/cx';
 import { SearchEmptyState } from '../ui/empty-state';
 import type { SymbolName } from '../ui/symbols';
@@ -1050,30 +1051,9 @@ function SectionHeader({ row, edge, onOpen }: { row: BoardSectionRow; edge: stri
 const FIRST_SECTION = { borderTopLeftRadius: 12, borderTopRightRadius: 12 } as const;
 
 /** A choice in the filter sheet: a chip that toggles, its state said to screen readers. */
-function Chip(props: { label: string; on: boolean; onPress: () => void; testID: string; count?: number }) {
-    return (
-        <Pressable
-            testID={props.testID}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: props.on }}
-            accessibilityLabel={props.count === undefined ? props.label : `${props.label}, ${props.count}`}
-            onPress={props.onPress}
-            className={cx(
-                'min-h-11 flex-row items-center gap-2 rounded-full border px-4',
-                props.on ? 'border-primary bg-primary/10' : 'border-border active:bg-accent/50',
-            )}
-        >
-            <Text variant="subheadline" weight={props.on ? 'medium' : 'normal'} tone={props.on ? 'default' : 'muted'}>
-                {props.label}
-            </Text>
-            {props.count === undefined ? null : (
-                <Text variant="footnote" tone="muted">
-                    {props.count}
-                </Text>
-            )}
-        </Pressable>
-    );
-}
+const Chip = (props: { label: string; on: boolean; onPress: () => void; testID: string; count?: number }) => (
+    <ChoicePill role="checkbox" {...props} />
+);
 
 /**
  * The filter sheet (CB-421: a native sheet, medium then large): the lane, Most votes, won't fix,
