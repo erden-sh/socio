@@ -23,6 +23,7 @@ import {
     querySpec,
     specPath,
     zodProblems,
+    type DateBucket,
     type QuerySpec,
     type SpecProblem,
 } from '../dataset-query/spec.js';
@@ -41,6 +42,8 @@ export interface ResolveContext {
     workspaceTimeZone: string;
     /** The time relative dates are read at, for a step chosen by their length (`autoStep`); now without one. */
     at?: number;
+    /** The step the answer asked about named (`SpecResult.step`): dates by today may have another length since. */
+    step?: DateBucket;
 }
 
 /** A block query that names a source (not another block). */
@@ -281,7 +284,7 @@ export function resolveBlockQuery(
         const window = queryWindow.safeParse(filled.window);
         const today = todayIn((typeof zone === 'string' && ianaTimeZone(zone)) || 'UTC', ctx?.at ?? Date.now());
         // One without a window has a problem of its own; another's is the window's.
-        const bucket = window.success ? autoStep(windowRange(window.data, today)) : 'month';
+        const bucket = ctx?.step ?? (window.success ? autoStep(windowRange(window.data, today)) : 'month');
         filled.time = { ...(filled.time as object), bucket };
         if (filled.window === undefined) {
             const message = 'An "auto" bucket is chosen by the length of the window: give the query a window.';

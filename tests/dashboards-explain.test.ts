@@ -148,7 +148,7 @@ it('gives the rows behind a block’s figure as the person asking, in one audite
     const all = await f.make(['net_sales'], { metric: 'net_sales', window: NOVEMBER, groupBy: ['region'] });
     const some = await f.make(['net_sales'], { metric: 'net_sales', window: NOVEMBER, filter: south });
     const behind = async (id: string, who = 'alice') => {
-        const { def, metrics, values, ctx } = await f.dashboards['runnable']('alice', id, undefined);
+        const { def, metrics, values, ctx } = await f.dashboards['runnable']('alice', id, {});
         const { reads } = metrics!.get('b') as MetricPlan;
         return f.dashboards['runs'].rowsBehind(who, def, reads[0]!, values, ctx, { fresh: true, at: Date.now() });
     };

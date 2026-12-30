@@ -4,7 +4,7 @@
  * most points a named step gives over a range the reader chose. It runs, and
  * isn't saved yet.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { UnsavedRunResponse } from '@socio/shared/dashboards/api';
 import { chartModel, chartX } from '@socio/shared/dashboards/blocks';
@@ -13,22 +13,23 @@ import { autoStep } from '@socio/shared/dashboards/steps';
 import { addDays, bucketsOf } from '@socio/shared/dataset-query/dates';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
-import { flowMetric, published } from './helpers/metrics-world.js';
+import { flowMetric, published, ratioMetric, refundsMetric } from './helpers/metrics-world.js';
 import { between, payment, RANGE, rangeWorld, resultOf, type Json } from './helpers/range-world.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
+    vi.useRealTimers();
     for (const fn of cleanup.splice(0).reverse()) {
         await fn();
     }
 });
 
-const fixture = () =>
-    rangeWorld(cleanup, [
-        payment('p1', '2026-01-05', 1000),
-        payment('p2', '2026-01-06', 500),
-        payment('p3', '2026-03-20', 300),
-    ]);
+const PAYMENTS = [
+    payment('p1', '2026-01-05', 1000),
+    payment('p2', '2026-01-06', 500),
+    payment('p3', '2026-03-20', 300),
+];
+const fixture = (rows = PAYMENTS) => rangeWorld(cleanup, rows);
 
 describe('the step for some dates', () => {
     const days = (count: number, from = '2024-01-01') => autoStep({ from, to: addDays(from, count - 1) });
@@ -100,6 +101,62 @@ describe('a block that says "auto"', () => {
                 ['2026-03-01', 300],
             ],
         ]);
+    });
+
+    it('keeps one step for the dates and those they are compared with, where these alone would get another', async () => {
+        const f = await fixture([
+            payment('a', '2024-01-05', 700),
+            payment('b', '2024-01-20', 800),
+            payment('c', '2024-07-08', 40),
+            payment('d', '2025-01-05', 1000),
+            payment('e', '2025-12-10', 9),
+            { ...payment('f', '2024-01-06', 70), kind: 'refund' },
+            { ...payment('g', '2024-01-21', 400), kind: 'refund' },
+            { ...payment('h', '2025-01-06', 10), kind: 'refund' },
+        ]);
+        await published(f, flowMetric(f.sales));
+        await published(f, refundsMetric(f.sales));
+        await published(f, ratioMetric());
+        // Both parts of the ratio by the same step, too.
+        const names = ['gross_sales', 'refund_rate'];
+        const metric = (name: string, bucket: string, compare: string) =>
+            f.chart({ metric: name, window: RANGE, bucket, compare });
+        // 189 days, and 190 a year before with its February 29; then 31 days, and 32 or 190 for whole periods.
+        for (const [from, to, step] of [
+            ['2025-01-01', '2025-07-08', 'week'],
+            ['2024-01-01', '2024-07-07', 'week'],
+            ['2025-12-01', '2025-12-31', 'day'],
+        ] as const) {
+            const pairs = names.flatMap((name) =>
+                ['previous', 'previous_year'].map((compare) => [name, compare] as const),
+            );
+            const blocks = Object.fromEntries(
+                pairs.flatMap(([name, compare]) => [
+                    [`auto_${name}_${compare}`, metric(name, 'auto', compare)],
+                    [`named_${name}_${compare}`, metric(name, step, compare)],
+                ]),
+            );
+            const metrics = { gross_sales: { version: 1 }, refund_rate: { version: 1 } };
+            const run = await f.dashboards.preview('alice', f.definition(blocks, { metrics }), between(from, to));
+            for (const [name, compare] of pairs) {
+                const auto = resultOf(run, `auto_${name}_${compare}`);
+                const named = resultOf(run, `named_${name}_${compare}`);
+                expect(auto.step).toBe(step);
+                expect([auto.rows, auto.totals, auto.windows], `${from} ${name} ${compare}`).toEqual([
+                    named.rows,
+                    named.totals,
+                    named.windows,
+                ]);
+            }
+            if (from === '2025-01-01') {
+                const earlier = (name: string) =>
+                    resultOf(run, `auto_${name}_previous_year`)
+                        .rows.map(({ values }) => values[`${name}:previous_year`])
+                        .filter(Boolean);
+                expect(earlier('gross_sales')).toEqual([700, 800, 40]);
+                expect(earlier('refund_rate')).toEqual([0.1, 0.5]);
+            }
+        }
     });
 
     it('is a chart a client from before can read and draw, with its dates as labels', async () => {
@@ -204,6 +261,64 @@ describe('a block that says "auto"', () => {
     });
 });
 
+it('explains a bar, and opens a row, by the step they were drawn with, though it would be another by now', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-01-31T12:00:00Z') });
+    const f = await fixture([payment('a', '2026-01-19', 100), payment('b', '2026-01-21', 40)]);
+    await published(f, flowMetric(f.sales));
+    const query = { metric: 'gross_sales', window: 'this_quarter' };
+    const table = (bucket: string) => ({
+        type: 'table',
+        title: 'T',
+        query: { ...query, bucket },
+        label: { column: 'date', label: 'When' },
+        columns: [{ column: 'gross_sales' }],
+        detail: { query: { ...query, groupBy: ['region'] } },
+    });
+    const stored = (definition: Json) =>
+        f.definition({ one: definition }, { metrics: { gross_sales: { version: 1 } } });
+    const month = {
+        type: 'bar',
+        title: 'T',
+        query: { ...query, window: 'this_month', bucket: 'month' },
+        xLabel: 'When',
+    };
+    const { dashboard } = await f.dashboards.create('alice', {
+        definition: stored({ ...month, series: [{ column: 'gross_sales' }] }),
+    });
+    // Saves refuse it still.
+    f.db
+        .prepare('UPDATE dashboards SET definition = ? WHERE id = ?')
+        .run(JSON.stringify(stored(table('auto'))), dashboard.id);
+    const drawn = resultOf(await f.dashboards.run('alice', dashboard.id, {}));
+    expect(drawn.step).toBe('day');
+    // A Monday: it starts a day and a week alike.
+    const row = JSON.stringify(['2026-01-19']);
+    // On February 1 this quarter has 32 days.
+    vi.setSystemTime(Date.parse('2026-02-01T12:00:00Z'));
+    expect(resultOf(await f.dashboards.run('alice', dashboard.id, {})).step).toBe('week');
+    const asked = { block: 'one', row, params: {} };
+    const explained = async (more: object) =>
+        (await f.dashboards.explain('alice', dashboard.id, { ...asked, metric: 'gross_sales', ...more })).answer;
+    expect(await explained({ step: drawn.step })).toMatchObject({
+        status: 'ok',
+        value: 100,
+        range: { from: '2026-01-19', to: '2026-01-19' },
+    });
+    expect(await explained({})).toMatchObject({ value: 140, range: { from: '2026-01-19', to: '2026-01-25' } });
+    const rows = await f.dashboards.explainRows('alice', dashboard.id, {
+        ...asked,
+        metric: 'gross_sales',
+        step: 'day',
+    });
+    expect(rows.answer).toMatchObject({ status: 'ok', total: { rows: 1 } });
+    const opened = async (more: object) => {
+        const { answer } = await f.dashboards.detail('alice', dashboard.id, { ...asked, ...more });
+        return resultOf({ blocks: { one: answer } } as unknown as UnsavedRunResponse).totals;
+    };
+    expect(await opened({ step: 'day' })).toEqual({ gross_sales: 100 });
+    expect(await opened({})).toEqual({ gross_sales: 140 });
+});
+
 it('asks for a shorter range where a named step gives more than 400 points over the one chosen, and only there', async () => {
     const f = await fixture();
     await published(f, flowMetric(f.sales));
@@ -228,6 +343,13 @@ it('asks for a shorter range where a named step gives more than 400 points over 
         });
     }
     expect(resultOf(long, 'auto').step).toBe('month');
+    // What counts are the dates chosen: a year before, these 400 days are 401.
+    const compared = f.definition(
+        { one: f.chart({ metric: 'gross_sales', window: RANGE, bucket: 'day', compare: 'previous_year' }) },
+        { metrics: { gross_sales: { version: 1 } } },
+    );
+    const leap = await f.dashboards.preview('alice', compared, between('2025-01-01', '2026-02-04'));
+    expect(resultOf(leap).rows).toHaveLength(400);
     // Its author chose those dates and that step: it is cut short as before.
     expect(resultOf(long, 'own')).toMatchObject({ truncated: true });
 });

@@ -18,15 +18,15 @@ afterEach(async () => {
     }
 });
 
-const fixture = () =>
-    rangeWorld(cleanup, [
-        payment('a', '2025-01-10', 70, 'West'),
-        payment('b', '2025-12-30', 5, 'East'),
-        payment('c', '2026-01-05', 100, 'West'),
-        payment('d', '2026-01-31', 40, 'East'),
-        payment('e', '2026-02-05', 300, 'West'),
-        payment('f', '2026-02-07', 20, 'North'),
-    ]);
+const PAYMENTS = [
+    payment('a', '2025-01-10', 70, 'West'),
+    payment('b', '2025-12-30', 5, 'East'),
+    payment('c', '2026-01-05', 100, 'West'),
+    payment('d', '2026-01-31', 40, 'East'),
+    payment('e', '2026-02-05', 300, 'West'),
+    payment('f', '2026-02-07', 20, 'North'),
+];
+const fixture = (rows = PAYMENTS) => rangeWorld(cleanup, rows);
 const cells = ({ rows }: SpecResult, ...names: string[]) =>
     rows.map(({ values }) => names.map((name) => values[name] ?? null));
 
@@ -101,6 +101,23 @@ describe('a query over a table that compares', () => {
                 expect(drawn(table, 'sum'), name).toEqual(drawn(metric, 'gross_sales'));
             }
         }
+    });
+
+    it('keeps one step for both dates, where the earlier ones alone would get another', async () => {
+        const f = await fixture([
+            payment('a', '2024-01-05', 700),
+            payment('b', '2024-01-20', 800),
+            payment('c', '2025-01-05', 1000),
+        ]);
+        const by = (bucket: string) => f.chart({ ...f.plain(bucket), compare: 'previous_year' });
+        const definition = f.definition({ auto: by('auto'), week: by('week') });
+        // 189 days, by week; 190 the year before, with February 29.
+        const run = await f.dashboards.preview('alice', definition, between('2025-01-01', '2025-07-08'));
+        const [auto, week] = [resultOf(run, 'auto'), resultOf(run, 'week')];
+        expect(auto.step).toBe('week');
+        expect([auto.rows, auto.windows]).toEqual([week.rows, week.windows]);
+        const earlier = cells(auto, 'sum:previous_year').flat();
+        expect(earlier.filter(Boolean)).toEqual([700, 800]);
     });
 
     it('sets each day beside the same one of the period before, and says how much is cut', async () => {
