@@ -43,6 +43,7 @@ import { isRowGone, isTooLongAgo, type FigureAsked } from './explain-asked';
 import { ExplainQuery } from './ExplainQuery';
 import { RecordedFigure, RecordedPart, useExplainWords } from './ExplainRecorded';
 import { ExplainRows } from './ExplainRows';
+import { CompareLink } from './NewerVersions';
 import './explain.css';
 
 import { Badge } from '@/components/ui/badge';
@@ -331,6 +332,12 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 )}
             </div>
             {words?.meaning && <p>{words.meaning}</p>}
+            {known && 'newer' in known && known.newer && (
+                <p className="explain-quiet">
+                    {t('dashboards:newer.since', { version: known.newer.version })}{' '}
+                    <CompareLink dashboardId={dashboardId} />
+                </p>
+            )}
             {result?.status === 'no_access' && words && (
                 <dl>
                     <Row label={t('dashboards:explain.version')}>{words.version}</Row>

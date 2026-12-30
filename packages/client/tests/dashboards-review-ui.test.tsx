@@ -171,6 +171,7 @@ it('shows the checks, what goes live and that it stays, what is live, and who wi
     expect(text('review-stays')).toContain('on other dashboards too');
     expect(text('review-live')).toContain('US dollars, collected');
     expect(text('review-live')).toContain('Version 3 has been published since. This dashboard stays on version 2.');
+    expect(part('review-live')!.querySelector('a[href="/dashboards/db1/compare"]')!.textContent).toBe('Compare');
     expect(text('review-audience')).toContain('11 other people in Sales will see it.');
     expect(text('review-audience')).toContain('2 of them can’t read all of its data.');
     expect(text('review-audience')).toContain('can read what its metrics mean');

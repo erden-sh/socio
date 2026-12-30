@@ -24,6 +24,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 import { usePeopleNames } from '../dataspace/views/people';
 
 import { ExplainPanel } from './ExplainPanel';
+import { CompareLink } from './NewerVersions';
 import { useProblemLine } from './problem-line';
 import { PublishAudience } from './PublishAudience';
 import { send } from './send';
@@ -239,7 +240,7 @@ export function PublishReview({ id }: { id: string }) {
     const list = (ones: readonly ReviewedMetric[]) => (
         <ul className="grid gap-4">
             {ones.map((one) => (
-                <Metric key={one.metric} metric={one} was={was(one)} how={how(one.metric)} />
+                <Metric key={one.metric} dashboardId={id} metric={one} was={was(one)} how={how(one.metric)} />
             ))}
         </ul>
     );
@@ -393,10 +394,12 @@ function Changed() {
 
 /** What it says, its unit and whose it is; a ratio with those of its parts the person may read. `how` opens how its figure is worked out. */
 function Metric({
+    dashboardId,
     metric,
     was,
     how,
 }: {
+    dashboardId: string;
     metric: ReviewedMetric;
     /** What they had looked at in its place, once that isn't what is there: nothing, for one that wasn't. */
     was: { metric: ReviewedMetric | undefined } | undefined;
@@ -423,7 +426,8 @@ function Metric({
             </div>
             {metric.newer !== undefined && (
                 <p className="text-muted-foreground">
-                    {t('dashboards:review.newer', { newer: metric.newer, version: metric.version })}
+                    {t('dashboards:review.newer', { newer: metric.newer, version: metric.version })}{' '}
+                    <CompareLink dashboardId={dashboardId} />
                 </p>
             )}
             {metric.parts && (

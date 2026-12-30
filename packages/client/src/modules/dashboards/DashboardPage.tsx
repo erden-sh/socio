@@ -53,6 +53,7 @@ import { FailingChecks } from './FailingChecks';
 import { ago } from './format';
 import { KeptLine } from './KeptLine';
 import { listPrefsSession, noteOpened } from './list-prefs';
+import { NewerVersions } from './NewerVersions';
 import { ParamBar } from './ParamBar';
 import { PublishDialog } from './PublishDialog';
 import { RangeFailedLine, type RangeFailed } from './RangeFailedLine';
@@ -829,6 +830,7 @@ function OpenDashboard({ id }: { id: string }) {
                     run={runError || older ? undefined : run}
                 />
             )}
+            {dashboard.metrics && <NewerVersions dashboardId={id} info={dashboard.metrics} />}
             {failing && <FailingChecks {...failing} />}
             {range && (
                 <DateRange
