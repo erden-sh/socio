@@ -565,6 +565,40 @@ describe('a project', () => {
         expect(byId('erden-project-offline')).toHaveLength(1);
     });
 
+    it('shows no other save’s words while the chosen one’s are read, whichever way it goes', async () => {
+        const waiting = new Set<number>();
+        const none = held<ErdenProjectWords>({ failed: true });
+        const listed = [3, 2, 1].map((revision) => ({ revision, savedByName: 'Ada', savedAt: READ_AT }));
+        const [now, words] = [read(project()), read(said(WORDS))];
+        const saves = new Map([2, 1].map((revision) => [revision, read(project({ revision }))]));
+        copies = {
+            project: () => now,
+            words: (_: string, revision: number) => (waiting.has(revision) ? none : words),
+            saves: () => read(listed),
+            save: (_: string, revision: number) => saves.get(revision),
+        };
+        const choose = async (revision: number) => {
+            act(() => byId('erden-parts')[0]!.props.onSelect('saves'));
+            await act(async () => byId(`erden-save-${revision}`)[0]!.props.onPress());
+        };
+        /** From words that show to a save whose files are there and whose words aren't. */
+        const without = async (revision: number, go: () => Promise<void>) => {
+            expect(byId('erden-word-0')).toHaveLength(1);
+            waiting.add(revision);
+            await go();
+            expect(byId('erden-no-files')).toHaveLength(0);
+            expect(byId('erden-words-failed')).toHaveLength(1);
+            expect(byId('erden-word-0')).toHaveLength(0);
+            waiting.clear();
+        };
+        openProject();
+        await without(2, () => choose(2)); // from the project to a save
+        await choose(1);
+        await without(2, () => choose(2)); // from a save to another
+        await choose(1);
+        await without(3, () => act(async () => byId('erden-earlier-back')[0]!.props.onPress())); // and back to the project
+    });
+
     it('never shows one save’s words as another’s, and says when a save or the list couldn’t be read', async () => {
         const unread = held<ErdenProject>({ failed: true });
         const none = held<ErdenProjectWords>();
