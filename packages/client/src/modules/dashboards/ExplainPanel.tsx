@@ -18,8 +18,10 @@ import {
 import type { DashboardExplainResponse, ExplainedFigure, ExplainedRead } from '@socio/shared/dashboards/explain';
 import { figureLines, unitColumn, type FigureLine } from '@socio/shared/dashboards/explain-lines';
 import {
+    changedText,
     filterText,
     hasRecorded,
+    isOfNow,
     isPlainRead,
     lackingTexts,
     noFigureText,
@@ -36,7 +38,7 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { api, ApiError } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
-import { isRowGone, type FigureAsked } from './explain-asked';
+import { isRowGone, isTooLongAgo, type FigureAsked } from './explain-asked';
 import { ExplainQuery } from './ExplainQuery';
 import { RecordedFigure, RecordedPart, useExplainWords } from './ExplainRecorded';
 import { ExplainRows } from './ExplainRows';
@@ -59,6 +61,8 @@ export interface ExplainPanelProps {
     waiting: boolean;
     /** The figure the page shows, in the row with this key if there is one, or undefined when it shows none to compare with. */
     shown: (block: string, metric: string, row?: string) => number | null | undefined;
+    /** When the block's figures on the page were read; undefined when it shows none. */
+    readAt: (block: string) => number | undefined;
     /** The block's figure has changed since. */
     onChanged: (block: string) => void;
     /** Someone saved the dashboard since. */
@@ -127,7 +131,8 @@ export function ExplainPanel(props: ExplainPanelProps) {
     );
 }
 
-type Answer = { response: DashboardExplainResponse; changed: boolean } | { failure: unknown };
+/** `at`: the moment it was asked about, which its rows and its query are of too. */
+type Answer = { response: DashboardExplainResponse; changed: boolean; at: number | undefined } | { failure: unknown };
 
 function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: ExplainAsked; open: boolean }) {
     const { t } = useTranslation(['dashboards']);
@@ -155,11 +160,14 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
         // Closing the panel, leaving the page or choosing another figure ends the request.
         const ended = new AbortController();
         const { shown, onChanged, onNewer } = page.current;
+        // What was on the page then is what is asked about, though the day may have changed since.
+        const at = page.current.readAt(block);
         const body = {
             block,
             metric,
             ...(detail ? { detail } : {}),
             ...(row === undefined ? {} : { row }),
+            ...(at === undefined ? {} : { at }),
             params: JSON.parse(settings) as ParamValues,
         };
         api<DashboardExplainResponse>(
@@ -179,14 +187,14 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 const newer = version !== undefined && response.version !== version;
                 const changed =
                     !newer && before !== undefined && figure !== undefined && !sameFigure(before, figure, unit);
-                setAnswer({ response, changed });
+                setAnswer({ response, changed, at });
                 if (newer) {
                     // The page loads and runs it, and then this asks again with its settings.
                     if (loadedFor.current !== response.version) {
                         loadedFor.current = response.version;
                         onNewer();
                     }
-                } else if (changed) {
+                } else if (changed && response.answer.status === 'ok' && isOfNow(response.answer)) {
                     onChanged(block);
                 }
             },
@@ -213,7 +221,8 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
         (known && !('gone' in known) ? known : undefined);
     const owner = words?.ownerUserId;
     const ownerName = usePeopleNames(owner ? [owner] : [], {})[owner ?? '']?.name;
-    const result = answer && 'response' in answer ? answer.response.answer : undefined;
+    const { response, at } = answer && 'response' in answer ? answer : {};
+    const result = response?.answer;
     const again = () => setTries((n) => n + 1);
     /** Asked again for its rows' sake once while it is open, never in a loop. */
     const caughtUp = useRef(false);
@@ -266,6 +275,8 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     </div>
                 ) : 'failure' in answer && asked.row && isRowGone(answer.failure) ? (
                     <p className="explain-empty">{t('dashboards:explain.row-gone', { row: asked.row.title })}</p>
+                ) : 'failure' in answer && isTooLongAgo(answer.failure) ? (
+                    <p className="explain-empty">{t('dashboards:explain.too-long-ago')}</p>
                 ) : 'failure' in answer ? (
                     <BlockState
                         compact
@@ -326,9 +337,10 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                             metric,
                             ...(detail ? { detail } : {}),
                             ...(row === undefined ? {} : { row }),
+                            ...(at === undefined ? {} : { at }),
                             params: props.params,
                         },
-                        version: (answer as { response: DashboardExplainResponse }).response.version,
+                        version: response!.version,
                         onStale,
                         onRefused: props.onRefused,
                     }}
@@ -396,6 +408,7 @@ function Figure({
     const value = numberOf(figure.value);
     const text = formatFigure(value, unitColumn(unit));
     const days = range && formatDays(range.from, range.to);
+    const why = changed && changedText(figure, text, shownToo);
     return (
         <>
             {value === null ? (
@@ -406,13 +419,7 @@ function Figure({
             {days && <p className="explain-quiet">{range.partial ? t('dashboards:explain.so-far', { days }) : days}</p>}
             {/* Beside a period too: a ratio may divide what a period had by what there is on a day. */}
             {asOf && <p className="explain-quiet">{t('dashboards:explain.as-of', { day: formatMoment(asOf) })}</p>}
-            {changed && (
-                <p className="explain-note">
-                    {value === null
-                        ? t('dashboards:explain.now-empty')
-                        : t(shownToo ? 'dashboards:explain.now-shown' : 'dashboards:explain.now', { value: text })}
-                </p>
-            )}
+            {why && <p className="explain-note">{said(why)}</p>}
             <RecordedFigure figure={figure} />
             {value === null && <Lacking figure={figure} />}
         </>

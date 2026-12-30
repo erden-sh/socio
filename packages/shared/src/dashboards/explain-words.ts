@@ -124,6 +124,24 @@ export function recordedTexts(figure: ExplainedFigure): ExplainText[] {
     ];
 }
 
+/** Whether it is the figure by now: not one with a level that was recorded, or that no record says any more. */
+export const isOfNow = ({ reads, empty }: ExplainedFigure): boolean =>
+    empty !== 'not_sampled' && !reads.some(({ recorded }) => recorded);
+
+/**
+ * Under a figure that isn't the one on the screen, why. `shownToo`: the screen has it by now. Nothing where
+ * there is no figure of that night: why there is none says all.
+ */
+export function changedText(figure: ExplainedFigure, value: string, shownToo: boolean): ExplainText | undefined {
+    const { reads, value: is } = figure;
+    if (!isOfNow(figure)) {
+        return is === null || !reads.some(hasRecorded)
+            ? undefined
+            : say(reads.length > 1 ? 'recorded.not-shown-ratio' : 'recorded.not-shown');
+    }
+    return is === null ? say('now-empty') : say(shownToo ? 'now-shown' : 'now', { value });
+}
+
 /** Whose days a figure's levels are recorded by, where they aren't the dashboard's. */
 export function recordedZoneText(figure: ExplainedFigure): ExplainText | undefined {
     const { timeZone, recordedZone } = figure;

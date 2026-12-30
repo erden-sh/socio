@@ -706,9 +706,29 @@ it('asks a row’s detail with the settings its totals were run with', async () 
     expect(detail.body).toMatchObject({
         block: 'by_region',
         params: { basis: 'accrual', period: 'ytd', channel: 'online' },
+        // As of when they were read: the day may have changed since.
+        at: salesRun.at,
     });
     // Both say that this page shows which day a level's past figure is from.
     expect([runs()[0]!.search, detail.search]).toEqual(['?levels=dated', '?levels=dated']);
+});
+
+it('reads its figures again when a row of ones from too long ago is opened, and then opens it', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    const later = salesRun.at + 8 * 86_400_000;
+    server.run = () => ({ ...salesRun, at: later });
+    const code = 'dashboards.drawn_too_long_ago';
+    const opened = () => requests.flatMap((r) => (r.path.endsWith('/detail') ? [(r.body as { at?: number }).at] : []));
+    const answered = server.detail;
+    server.detail = () =>
+        opened().at(-1) === later ? answered() : Response.json({ error: 'Too long ago.', code }, { status: 409 });
+    await act(async () =>
+        document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click(),
+    );
+    await until(() => opened().length === 2, 'the row asked for again');
+    expect(opened()).toEqual([salesRun.at, later]);
+    expect(runs()).toHaveLength(2);
 });
 
 it('reads settings kept in the link in the shared format', async () => {

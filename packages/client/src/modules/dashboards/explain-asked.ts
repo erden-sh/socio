@@ -9,7 +9,7 @@ import { api, ApiError } from '../../lib/api';
 /** What to ask with for a figure's rows or its query: what the figure above them was asked with. */
 export interface FigureAsked {
     dashboardId: string;
-    body: Pick<DashboardExplainRowsBody, 'block' | 'metric' | 'detail' | 'row'> & { params: ParamValues };
+    body: Pick<DashboardExplainRowsBody, 'block' | 'metric' | 'detail' | 'row' | 'at'> & { params: ParamValues };
     /** The panel is open; while it slides away what it shows stays, and nothing is asked for. */
     open: boolean;
     /** The dashboard's version the figure is of. */
@@ -23,6 +23,10 @@ export interface FigureAsked {
 /** The one row of a block that was asked about isn't in it any more. */
 export const isRowGone = (failure: unknown) =>
     failure instanceof ApiError && failure.code === DASHBOARD_ROUTE_CODES.rowNotFound;
+
+/** The page was loaded too long ago for the server to say what its figures were made of. */
+export const isTooLongAgo = (failure: unknown) =>
+    failure instanceof ApiError && failure.code === DASHBOARD_ROUTE_CODES.drawnTooLongAgo;
 
 /** One read's rows or query. Asked for when they show, and no longer once they don't. */
 export function useExplained<Response extends { version: number; answer: { status: string } }>(
