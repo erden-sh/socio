@@ -10,9 +10,71 @@ import { dateTimeFormat, numberFormat, daysText } from '../locale.js';
 
 import { recordedDay, sampledOn, usesDay } from './recorded-notes.js';
 
-/** A figure as a number: numbers only; anything else is no figure. */
-export const figure = (value: SpecCell | undefined): number | null =>
-    typeof value === 'number' && Number.isFinite(value) ? value : null;
+/** A whole number past 2^53, which a result gives as its digits: a number in JSON would lose the last ones. */
+const isPastSafe = (value: string) => /^-?[1-9]\d{15,}$/.test(value) && !Number.isSafeInteger(Number(value));
+
+/**
+ * A figure as a number, the nearest one for a whole number past 2^53, which is closer than `formatFigure`
+ * shows. Anything else is no figure.
+ */
+export const figure = (value: SpecCell | undefined): number | null => {
+    const number = typeof value === 'string' && isPastSafe(value) ? Number(value) : value;
+    return typeof number === 'number' && Number.isFinite(number) ? number : null;
+};
+
+/**
+ * The figure to its last digit, to compare, subtract or add: a whole number past 2^53 only as its digits. A
+ * number that large is rounded already (`isRounded`), and what rounding could change is left unknown (null).
+ */
+export const exactFigure = (value: SpecCell | undefined): number | bigint | null =>
+    typeof value === 'string' && isPastSafe(value) ? BigInt(value) : figure(value);
+export const isRounded = (value: number | bigint) =>
+    typeof value === 'number' && Math.abs(value) > Number.MAX_SAFE_INTEGER;
+const isWhole = (value: number | bigint) => typeof value === 'bigint' || Number.isInteger(value);
+
+/** What arithmetic on numbers gave, unless a figure in it past 2^53, `size`, leaves little but its rounding. */
+const unlessRounding = (result: number, size: number) =>
+    size > Number.MAX_SAFE_INTEGER && Math.abs(result) <= Math.max(Number.MAX_SAFE_INTEGER, size * 1e-6)
+        ? null
+        : result;
+
+/** Whether a figure is under (-1), at (0) or over (1) a limit; null without a figure, or for a rounded one beside it. */
+export function besideLimit(value: SpecCell | undefined, limit: number): -1 | 0 | 1 | null {
+    const exact = exactFigure(value);
+    if (exact === null || (isRounded(exact) && Math.abs(Number(exact) - limit) <= Math.abs(limit) * Number.EPSILON)) {
+        return null;
+    }
+    return exact < limit ? -1 : exact > limit ? 1 : 0;
+}
+
+/** `a` − `b`, to the last digit where both are whole; null where only their rounding would be left. */
+function differenceOf(a: number | bigint, b: number | bigint): number | null {
+    if (isWhole(a) && isWhole(b) && !isRounded(a) && !isRounded(b)) {
+        return Number(BigInt(a) - BigInt(b));
+    }
+    const [x, y] = [Number(a), Number(b)];
+    return unlessRounding(x - y, Math.max(Math.abs(x), Math.abs(y)));
+}
+
+/**
+ * What figures add up to, as a result gives one: past 2^53 as its digits. Null without any, or where large ones
+ * that are rounded all but cancel each other: what is left of them would be made of their rounding.
+ */
+export function sumOf(values: readonly (SpecCell | undefined)[]): SpecCell {
+    const present = values.map(exactFigure).filter((value) => value !== null);
+    if (!present.length) {
+        return null;
+    }
+    if (present.every((value) => isWhole(value) && !isRounded(value))) {
+        const sum = present.reduce<bigint>((all, value) => all + BigInt(value), 0n);
+        return Number.isSafeInteger(Number(sum)) ? Number(sum) : String(sum);
+    }
+    const numbers = present.map(Number);
+    return unlessRounding(
+        numbers.reduce((all, value) => all + value, 0),
+        numbers.reduce((all, value) => all + Math.abs(value), 0),
+    );
+}
 
 /** The column a result names `name`, if it has one. */
 export const columnOf = (result: Pick<SpecResult, 'columns'>, name: string) =>
@@ -32,12 +94,12 @@ export function chartX(result: Pick<SpecResult, 'columns'>, x: string | undefine
  * One measure's figure for a tile: the database's total when the result
  * has one, else the first row's value (an ungrouped query has one row).
  */
-export function tileFigure(result: Pick<SpecResult, 'totals' | 'rows'>, column: string): number | null {
-    if (result.totals && column in result.totals) {
-        return figure(result.totals[column]);
-    }
-    return figure(result.rows[0]?.values[column]);
-}
+export const tileFigure = (result: Pick<SpecResult, 'totals' | 'rows'>, column: string): number | null =>
+    figure(tileCell(result, column));
+
+/** `tileFigure` as the result gives it, a whole number past 2^53 as its digits. */
+export const tileCell = (result: Pick<SpecResult, 'totals' | 'rows'>, column: string): SpecCell | undefined =>
+    result.totals && column in result.totals ? result.totals[column] : result.rows[0]?.values[column];
 
 /**
  * A table row's key, as a table's open rows hold it: the row's own key,
@@ -66,19 +128,36 @@ export interface Change {
     difference: number;
     /** The change as a fraction of the previous figure; null when it was 0. */
     ratio: number | null;
+    /** A percent's change in points; null past 2^53, where its digits would be rounded ones. */
+    points: number | null;
     direction: 'up' | 'down' | 'flat';
     tone: ChangeTone;
 }
 
-/** How a figure moved from `previous`, or null when either is missing. */
-export function change(current: number | null, previous: number | null, better: Better = 'up'): Change | null {
-    if (current === null || previous === null) {
+/** How a figure moved from `previous`, or null when either is missing, or too large and rounded to tell. */
+export function change(
+    current: SpecCell | undefined,
+    previous: SpecCell | undefined,
+    better: Better = 'up',
+): Change | null {
+    const [now, before] = [exactFigure(current), exactFigure(previous)];
+    if (now === null || before === null) {
         return null;
     }
-    const difference = current - previous;
+    const difference = differenceOf(now, before);
+    if (difference === null) {
+        return null;
+    }
+    const points = difference * 100;
     const direction = difference > 0 ? 'up' : difference < 0 ? 'down' : 'flat';
     const tone: ChangeTone = direction === 'flat' || better === 'none' ? 'flat' : direction === better ? 'good' : 'bad';
-    return { difference, ratio: previous === 0 ? null : difference / Math.abs(previous), direction, tone };
+    return {
+        difference,
+        ratio: before === 0 ? null : difference / Math.abs(Number(before)),
+        points: isRounded(points) ? null : points,
+        direction,
+        tone,
+    };
 }
 
 /** What a figure's format needs to know of its column. */
@@ -109,7 +188,8 @@ function formatHuge(amount: number, style: Intl.NumberFormatOptions) {
 
 /**
  * A figure as text, by its column's kind: `full` in tiles, tables and
- * tooltips ($142,600; cents only under 1,000, and not on whole amounts; from 1e15 compact, or scientific when that stays long), `short` on
+ * tooltips ($142,600; cents only under 1,000, and not on whole amounts; from 1e15, and past 2^53 cents, compact,
+ * or scientific when that stays long), `short` on
  * axes ($50K). `fractionDigits` is how many digits `short` keeps after the point (1 by
  * default; an axis asks for more when its neighboring ticks would read the same).
  */
@@ -131,7 +211,8 @@ export function formatFigure(
         }
         return numberFormat(currency ? { ...options, style: 'currency', currency } : options).format(amount);
     }
-    if (Math.abs(amount) >= HUGE_FIGURE) {
+    // Past 2^53 a number is rounded, cents and all: it never shows as if it were exact.
+    if (Math.abs(amount) >= HUGE_FIGURE || Math.abs(value) > Number.MAX_SAFE_INTEGER) {
         return formatHuge(
             amount,
             currency ? { style: 'currency', currency } : column?.kind === 'percent' ? { style: 'percent' } : {},
@@ -163,6 +244,10 @@ function movePoint(digits: string, places: number): string {
 export function formatExact(value: SpecCell, column: FigureColumn | undefined): string {
     if (value === null || value === '' || !Number.isFinite(Number(value))) {
         return '';
+    }
+    if (typeof value === 'number' && Math.abs(value) > Number.MAX_SAFE_INTEGER) {
+        // Only its digits as text are exact: this one is rounded already.
+        return formatFigure(value, column);
     }
     const money = column?.kind === 'currency' && column.currency ? column.currency : undefined;
     const format = numberFormat(
@@ -298,7 +383,8 @@ export function cellText(
     if (column?.kind === 'checkbox' && value !== undefined && (value !== null || column.role === 'field')) {
         return isChecked(value) ? yes : no;
     }
-    const amount = figure(value);
+    // A field's own long number, such as an order's, is no amount: it stays its digits.
+    const amount = typeof value === 'string' && column?.role !== 'measure' ? null : figure(value);
     return amount !== null
         ? formatFigure(amount, column)
         : value === null || value === undefined
@@ -348,6 +434,8 @@ export interface ChartInput {
 export interface ChartSeries {
     label: string;
     values: (number | null)[];
+    /** Those past 2^53 as their digits, to add and compare (`chartCell`); absent when none is. */
+    digits?: (string | undefined)[];
     /** The day each figure is from, short, where it isn't its period's last ("Nov 28"); absent when none is. */
     days?: (string | undefined)[];
     /** Which of them only use a figure of that day: a ratio's. */
@@ -370,6 +458,9 @@ export interface ChartModel {
     /** The first series' column, for formatting every value. */
     column?: SpecColumn;
 }
+
+/** A series' figure as the result gives it. */
+export const chartCell = ({ values, digits }: ChartSeries, i: number): SpecCell => digits?.[i] ?? values[i] ?? null;
 
 /** Whether there is anything to draw: a figure of any series, or of what they are compared with. */
 export const hasPoints = ({ series, comparison }: ChartModel) =>
@@ -412,9 +503,14 @@ export function chartModel(
             const day = sampledOn(recorded, name);
             return day && recordedDay(day, result.today ?? day, 'short');
         });
+        const digits = rows.map(({ values }) => {
+            const value = values[name];
+            return typeof value === 'string' && isPastSafe(value) ? value : undefined;
+        });
         return {
             label,
             values: rows.map((row) => figure(row.values[name])),
+            ...(digits.some(Boolean) ? { digits } : {}),
             ...(days.some(Boolean) ? { days, uses: rows.map(({ recorded }) => usesDay(recorded, name)) } : {}),
         };
     };
