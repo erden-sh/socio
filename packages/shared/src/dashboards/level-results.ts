@@ -25,7 +25,7 @@ import {
     type SampleNote,
 } from '../metrics/samples.js';
 
-import type { ReadResult, ReadRow } from './metric-merge.js';
+import type { ReadResult, ReadRow, SampleOf } from './metric-merge.js';
 
 /** One night of a level, whole (`figure`) or by one split (`groups`). */
 export interface LevelSample {
@@ -74,6 +74,9 @@ type Period = ClosedRange & { end: string };
 const STEP = 'level:step';
 const missing = (note: SampleNote): ReadRow => ({ values: {}, figure: { value: null, why: 'not_sampled' }, note });
 
+const sampleOf = ({ day, takenAt, timeZone }: LevelSample): { sample?: SampleOf } =>
+    takenAt === undefined || timeZone === undefined ? {} : { sample: { day, takenAt, timeZone } };
+
 /** Whether the level now is among what is asked. */
 export const needsLive = ({ range, today }: Pick<LevelAsked, 'range' | 'today'>) => containsDay(range, today);
 
@@ -109,16 +112,15 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         if (!sample) {
             return missing(note!);
         }
-        const { day, takenAt, timeZone } = sample;
         return {
             values: {},
             figure: sample.figure!,
             ...(note ? { note } : {}),
-            ...(takenAt === undefined || timeZone === undefined ? {} : { sample: { day, takenAt, timeZone } }),
+            ...sampleOf(sample),
         };
     };
     /** A period's groups, or what stands for each of them. */
-    const groupsAt = (period: Period): { rows: ReadRow[] } | { absent: ReadRow } => {
+    const groupsAt = (period: Period): { rows: ReadRow[]; sample?: SampleOf } | { absent: ReadRow } => {
         if (live && containsDay(period, today)) {
             return { rows: live.rows };
         }
@@ -137,6 +139,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
                       ...(note ? { note } : {}),
                       ...(other ? { other } : {}),
                   })),
+                  ...sampleOf(sample),
               }
             : { absent: missing(note!) };
     };
@@ -169,6 +172,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
     const steps = periods.map((one) => placed(wholeAt(one.period), one));
     let rows = steps;
     const absent = new Map<string, ReadRow>();
+    const groupsOf = new Map<string, SampleOf>();
     let ungroupedNote: SampleNote | undefined;
     const known = new Map<string, Pick<ReadRow, 'values' | 'other'>>();
     /** Of all the dates together. */
@@ -187,6 +191,9 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         }
         rows = found.flatMap(({ one, groups }) => {
             if ('rows' in groups) {
+                if (groups.sample) {
+                    groupsOf.set(one.step, groups.sample);
+                }
                 return groups.rows.map((row) => placed(row, one));
             }
             absent.set(one.step, groups.absent);
@@ -215,6 +222,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         totals: total.values,
         total,
         ...(absent.size ? { absent } : {}),
+        ...(groupsOf.size ? { groupsOf } : {}),
         ...(ungroupedNote ? { ungroupedNote } : {}),
         ...(names.length + (bucket ? 1 : 0) > 1
             ? {
