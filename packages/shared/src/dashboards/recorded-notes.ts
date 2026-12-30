@@ -85,11 +85,23 @@ const onText = ({ sampledOn: day, ofPart }: Sampled, today: string) =>
 
 /** A zone's name in the reader's language, by the rules it has on `today`: "Eastern Time". */
 export function zoneName(timeZone: string, today: string): string {
-    const name = dateTimeFormat({ timeZone, timeZoneName: 'longGeneric' })
-        .formatToParts(utc(today))
-        .find(({ type }) => type === 'timeZoneName')?.value;
     // Intl has no words for it but an offset.
-    return !name || /^(?:Etc\/)?(?:UTC|UCT|Zulu|Universal)$/.test(timeZone) ? 'UTC' : name;
+    if (/^(?:Etc\/)?(?:UTC|UCT|Zulu|Universal)$/.test(timeZone)) {
+        return 'UTC';
+    }
+    // An engine that lacks a style refuses it or leaves the name out. "Eastern Standard Time" still names the zone, and so does its id.
+    for (const timeZoneName of ['longGeneric', 'long'] as const) {
+        try {
+            const parts = dateTimeFormat({ timeZone, timeZoneName }).formatToParts(utc(today));
+            const name = parts.find(({ type }) => type === 'timeZoneName')?.value;
+            if (name) {
+                return name;
+            }
+        } catch {
+            // The next.
+        }
+    }
+    return timeZone;
 }
 
 /** A whole month or year by its name, a month with its year unless that is `today`'s; none for any other dates. */

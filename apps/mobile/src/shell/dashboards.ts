@@ -63,6 +63,7 @@ import {
     rangeStillLine,
     tooManyLine,
 } from '@socio/shared/dashboards/range-lines';
+import type { RecordedText } from '@socio/shared/dashboards/recorded-notes';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
@@ -74,7 +75,7 @@ import {
 } from '@socio/shared/dataset-query/spec';
 import { daysText, dateTimeFormat, numberFormat } from '@socio/shared/locale';
 
-import { dashboards, type Line, webDashboards, type Words, type WordValue } from '../i18n/words';
+import { dashboards, type Line, webBlocks, webDashboards, type Words, type WordValue } from '../i18n/words';
 import type { DashboardReadState, RangeFailed, RowDetail } from '../sync/dashboard-reader';
 import { detailKey } from '../sync/dashboard-reader';
 import type { DashboardSourceError } from '../sync/dashboard-source';
@@ -358,7 +359,7 @@ export function labelText(
     const column = columnOf(result, name);
     const value = cellName(row.values[name] ?? null, column, result.users);
     if (value === null) {
-        return row.other ? '—' : words.none;
+        return row.other ? (words.other ?? '—') : words.none;
     }
     if (column?.kind === 'checkbox') {
         return rowLabel(result, row, { column: name }, 'full', words);
@@ -756,15 +757,23 @@ function tilesView(
     });
 }
 
-/** A chart's note in the app's words, its parts too. */
-function noteWords({ key, values }: NoteText): Words {
-    const word = (value: string | NoteText) => (typeof value === 'object' ? noteWords(value) : value);
+/** A shared note as a line of the app's, its parts too. */
+function noteWords(
+    { key, values }: NoteText | RecordedText,
+    line: (key: string, values: Words['values']) => Words,
+): Words {
+    const word = <T extends string | number>(value: T | NoteText | RecordedText): T | Words =>
+        typeof value === 'object' ? noteWords(value, line) : value;
     const filled = Object.entries(values).map(([name, value]): [string, WordValue] => [
         name,
-        Array.isArray(value) ? value.map(word) : typeof value === 'number' ? value : word(value),
+        Array.isArray(value) ? value.map(word) : word(value),
     ]);
-    return dashboards(`chart.${key}`, Object.fromEntries(filled));
+    return line(key, Object.fromEntries(filled));
 }
+
+/** What is said of a balance's past figures (`recorded-notes.ts`), in the web's words. */
+export const recordedWords = (note: RecordedText): Words =>
+    noteWords(note, (key, values) => webBlocks(`recorded.${key}`, values));
 
 function chartView(
     block: Extract<DashboardBlock, { type: 'bar' | 'line' }>,
@@ -789,7 +798,7 @@ function chartView(
             ...block.series.map((series, slot) => ({ label: series.label, slot })),
             ...(block.comparison ? [{ label: block.comparison.label, slot: 'comparison' as const }] : []),
         ],
-        partialNote: note && noteWords(note),
+        partialNote: note && noteWords(note, (key, values) => dashboards(`chart.${key}`, values)),
         unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
         summary: dashboards('chart.summary', {
             title: block.title,
