@@ -1025,6 +1025,65 @@ describe('where others see it', () => {
             ]);
         });
 
+        it('still says what is wrong when one of its metrics can’t be asked about', async () => {
+            const euros = { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } };
+            const both = dashboard(
+                {
+                    one: tiles({ ...month, metric: 'refunds' }, 'refunds'),
+                    two: tiles({ ...month, metric: 'gross_sales' }, 'gross_sales'),
+                },
+                { metrics: { refunds: { version: 1 }, gross_sales: { version: 1 } } },
+            );
+            const world = async (publishes: boolean, who = 'alice') => {
+                const f = await fixture();
+                await (publishes ? published : make)(f, flow(f.sales));
+                await f.share(f.ledger);
+                await make(f, refunds(f.ledger), who);
+                const { dashboard: made } = await create(f, both, who);
+                await f.declare(f.ledger, 'amount_cents', { kind: 'number', settings: {} }, 1);
+                const found = async () => {
+                    const { problems = [] } = await f.dashboards.review(who, made.id);
+                    problems.forEach(worded);
+                    return problems.map(({ path, code }) => `${path} ${code}`);
+                };
+                return { f, found };
+            };
+            // A draft that is archived, beside one whose table changed.
+            const archived = await world(false);
+            await archived.f.service.archive('alice', 'gross_sales', { baseRevision: 1 });
+            expect(await archived.found()).toEqual([
+                '$.metrics.gross_sales metric_archived',
+                '$.metrics.refunds basis_not_money',
+            ]);
+            // A published one whose data they can't read any more.
+            const unread = await world(true, 'bob');
+            await unread.f.share(unread.f.sales, false);
+            expect(await unread.found()).toEqual([
+                '$.metrics.gross_sales metric_unread',
+                '$.metrics.refunds basis_not_money',
+            ]);
+            // A ratio's part, archived, and its unit changed too.
+            const { f, id } = await drafted();
+            await f.service.archive('alice', 'refunds', { baseRevision: 1 });
+            await f.declare(f.ledger, 'amount_cents', euros, 1);
+            const { problems } = await f.dashboards.review('alice', id);
+            expect(problems).toMatchObject([{ path: '$.metrics.refund_rate' }]);
+        });
+
+        it('says which metric it is when its date isn’t one any more, though its unit is the same', async () => {
+            const f = await fixture();
+            // A text column that someone declared to hold dates, and later doesn't.
+            await f.declare(f.sales, 'id', { kind: 'date', settings: {} });
+            await make(f, flow(f.sales, 'gross_sales', { time: { field: 'id' } }));
+            const { dashboard: made } = await create(f, sales());
+            await f.declare(f.sales, 'id', { kind: 'text', settings: {} }, 1);
+            const { problems = [] } = await f.dashboards.review('alice', made.id);
+            problems.forEach(worded);
+            expect(problems).toMatchObject([
+                { path: '$.metrics.gross_sales', code: 'time_unfit', params: { label: 'Gross sales' } },
+            ]);
+        });
+
         it('publishes nothing that Erden refuses or is too busy to check', async () => {
             const { f, review, publish, statuses } = await drafted();
             const seen = await review();

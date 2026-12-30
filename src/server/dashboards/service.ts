@@ -161,7 +161,7 @@ import {
     type DashboardMetrics,
 } from './metric-saves.js';
 import { comparedVersions } from './newer.js';
-import { fingerprint, goingLive, onDashboard, reviewed } from './review.js';
+import { fingerprint, goingLive, onDashboard, reviewed, withExact } from './review.js';
 import {
     clockOf,
     DashboardRuns,
@@ -974,14 +974,9 @@ export class Dashboards {
         const d = await this.editable(userId, id);
         const used = await this.usedNow(userId, savedMetrics(d));
         const checked = await this.goesLive(userId, d, { shown: [], drafts: true });
-        const refused = checked.ok ? [] : checked.problems;
-        // Of a draft whose table changed, the save says no more than that. What is wrong with it is said here.
-        const asked = used.length > 0 && (checked.ok || refused.some(({ code }) => code === DRAFT_UNIT_CHANGED));
-        const own = asked ? await this.publishProblems(userId, used) : [];
-        const problems = [
-            ...refused.filter(({ code, path }) => code !== DRAFT_UNIT_CHANGED || !own.some((o) => o.path === path)),
-            ...own.filter(({ code, path }) => !refused.some((r) => r.path === path && r.code === code)),
-        ];
+        const problems = checked.ok
+            ? await this.publishProblems(userId, used)
+            : withExact(checked.problems, await this.exactProblems(userId, used, checked.problems), d.definition);
         const { def } = await this.readable(userId, d);
         if (!def) {
             throw notFound();
@@ -1001,7 +996,28 @@ export class Dashboards {
 
     /** What keeps `used` from being published with their dashboard. */
     private async publishProblems(userId: string, used: readonly UsedMetric[]) {
-        return onDashboard(await this.ports.metrics!.publishProblems(userId, pinsFor(used)), used);
+        return used.length ? onDashboard(await this.ports.metrics!.publishProblems(userId, pinsFor(used)), used) : [];
+    }
+
+    /**
+     * What is wrong with the metrics of a dashboard that can't go live, beyond what `refused` says of them. Each is
+     * asked about by itself: one that can't be asked about, such as an archived one, says nothing of the others.
+     */
+    private async exactProblems(userId: string, used: readonly UsedMetric[], refused: readonly SpecProblem[]) {
+        const settled = new Set(refused.flatMap(({ code, path }) => (code === DRAFT_UNIT_CHANGED ? [] : [path])));
+        const found = await Promise.all(
+            used
+                .filter(({ standing }) => !settled.has(`$.metrics.${standing.metric}`))
+                .map((one) =>
+                    this.publishProblems(userId, [one]).catch((error: unknown) => {
+                        if (isMetricRefusal(error)) {
+                            return [];
+                        }
+                        throw error;
+                    }),
+                ),
+        );
+        return found.flat();
     }
 
     /** These checks of a definition past the cache, with the dashboard's defaults rather than what the person last chose. */
