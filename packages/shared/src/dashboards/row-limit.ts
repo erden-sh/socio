@@ -28,7 +28,7 @@ export interface LimitOrder {
     earlier: boolean;
 }
 
-/** What a query with a limit is, whichever kind: `times`, what its steps are called; `figures`, its measures or metrics. */
+/** What a query with a limit is, whichever kind: `times`, what its steps are called, if it has any; `figures`, its measures or metrics. */
 export interface LimitedQuery {
     limit: unknown;
     groups: number;

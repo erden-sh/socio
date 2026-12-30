@@ -324,7 +324,8 @@ export function resolveBlockQuery(
         const { groupBy = [], sort = [], time, windows, measures = [] } = parsed.data;
         const asked = {
             ...{ limit, groups: groupBy.length, sort },
-            times: time ? (typeof time.field === 'string' ? [time.field] : time.field.coalesce) : [],
+            // Without steps, a date the query groups by is a group like any other.
+            times: !time?.bucket ? [] : typeof time.field === 'string' ? [time.field] : time.field.coalesce,
             figures: measures.map(({ name }) => name),
             compare: isComparison(compare) ? compare : undefined,
         };

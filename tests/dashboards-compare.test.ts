@@ -566,6 +566,27 @@ describe('only the first groups', () => {
         ]);
     });
 
+    it('takes the first days where the rows are days, whatever they come to', async () => {
+        const days = { groupBy: [{ field: 'paid_on', bucket: 'day' }] };
+        const sort = [{ field: 'paid_on' }, { field: 'sum', dir: 'desc' }];
+        const f = await fixture(ROWS as typeof PAYMENTS);
+        const block = (more: Json) => ({
+            ...byRegion(query(f, { ...days, ...more })),
+            label: { column: 'paid_on', label: 'Day' },
+        });
+        const definition = f.definition({
+            first: block({ sort, limit: { rows: 2, others: true } }),
+            last: block({ sort: [{ field: 'paid_on', dir: 'desc' }], limit: { rows: 1 } }),
+        });
+        const run = await f.dashboards.preview('alice', definition);
+        expect(cells(resultOf(run, 'first'), 'paid_on', 'sum')).toEqual([
+            ['2026-02-02', 500],
+            ['2026-02-03', 300],
+            [null, 300],
+        ]);
+        expect(cells(resultOf(run, 'last'), 'paid_on')).toEqual([['2026-02-07']]);
+    });
+
     it('chooses once, by the dates it is sorted by, for both of them', async () => {
         const compared = { compare: 'previous', limit: { rows: 2, others: true } };
         const now = await run(compared);

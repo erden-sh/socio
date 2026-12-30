@@ -584,9 +584,13 @@ function fieldProblems(
         }
     });
     if (limit) {
-        const asked = { limit, groups: groupBy.length, sort, times: [METRIC_TIME_COLUMN], figures: names, compare };
-        const by = limitOrder(asked, path);
-        if ('message' in by) {
+        const times = bucket ? [METRIC_TIME_COLUMN] : [];
+        const by = limitOrder({ limit, groups: groupBy.length, sort, times, figures: names, compare }, path);
+        if (path[2] === 'detail') {
+            // Said here: the plain dashboard made of this one has no limit to refuse any more.
+            const message = 'A row opens to all of its rows: put the limit in the table itself.';
+            problem([...path, 'limit'], 'limit_detail', message);
+        } else if ('message' in by) {
             problems.push(by);
         }
     }

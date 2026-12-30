@@ -180,7 +180,7 @@ function planOf(
             : { metric, unit, read: place(found) };
     });
     const { groupBy: splits = [], bucket, sort = [], compare, limit, window, filter } = query;
-    const times = [METRIC_TIME_COLUMN];
+    const times = bucket ? [METRIC_TIME_COLUMN] : [];
     const by = limit && limitOrder({ limit, groups: splits.length, sort, times, figures: names, compare });
     const dated = window !== undefined && reads.some(({ kind }) => kind === 'balance');
     return {
