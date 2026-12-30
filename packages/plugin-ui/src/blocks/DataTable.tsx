@@ -91,12 +91,12 @@ export function DataTable(props: DataTableProps) {
     const values = useValueWords(words);
     const { result, label, columns, loadDetail } = props;
     const expanded = props.expanded ?? own;
-    const roleOf = ({ column }: TableColumn) => result && columnOf(result, column)?.role;
+    const kept = ({ column }: TableColumn) => result && columnOf(result, column);
     /** Whether a total can be of the column: not of a region, where a dash would say that it is missing. */
-    const adds = (column: TableColumn) => (roleOf(column) ?? 'measure') === 'measure';
-    /** Figures end in line, so that they compare; text starts in line. */
+    const adds = (column: TableColumn) => (kept(column)?.role ?? 'measure') === 'measure';
+    /** Figures end in line, so that they compare; text and dates start in line. */
     const numeric = (column: TableColumn) =>
-        column.show !== 'share' && (adds(column) || NUMBER_KINDS.includes(columnOf(result!, column.column)!.kind));
+        column.show !== 'share' && NUMBER_KINDS.includes(kept(column)?.kind ?? 'number');
     // The latest request for each open row; an answer to an older one is dropped.
     const requests = useRef(new Map<string, number>());
     const counter = useRef(0);

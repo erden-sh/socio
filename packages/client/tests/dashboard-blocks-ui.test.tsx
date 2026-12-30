@@ -396,23 +396,30 @@ describe('charts', () => {
                 { name: 'week', kind: 'date', role: 'time' },
                 { name: 'region', kind: 'text', role: 'group' },
                 { name: 'size', kind: 'number', role: 'group' },
+                { name: 'last', kind: 'date', role: 'measure' },
                 { name: 'net', kind: 'currency', role: 'measure' },
             ],
-            [{ values: { week: '2025-11-03', region: 'North', size: 2, net: 5 } }],
+            [{ values: { week: '2025-11-03', region: 'North', size: 2, last: '2025-11-05', net: 5 } }],
         );
-        const columns = ['region', 'size', 'net'].map((column) => ({ column, label: column }));
+        const columns = ['region', 'size', 'last', 'net'].map((column) => ({ column, label: column }));
         const label = { column: 'week', label: 'Week' };
         const view = render(
-            <DataTable title="Net" result={{ ...mixed, totals: { net: 5 } }} label={label} columns={columns} />,
+            <DataTable
+                title="Net"
+                result={{ ...mixed, totals: { last: '2025-11-05', net: 5 } }}
+                label={label}
+                columns={columns}
+            />,
         );
         const rows = [...view.querySelectorAll('tr')].map((row) =>
             [...row.children].map((cell) => cell.hasAttribute('data-numeric')),
         );
-        expect(rows).toEqual([1, 2, 3].map(() => [false, false, true, true]));
+        expect(rows).toEqual([1, 2, 3].map(() => [false, false, true, false, true]));
         // A total is of no region: nothing there, not a dash.
         const total = [...view.querySelector('tr[data-total]')!.children].map((cell) => cell.textContent);
         expect(total.slice(1, 3)).toEqual(['', '']);
-        expect(total[3]).toMatch(/5/);
+        expect(total[3]).not.toBe('');
+        expect(total[4]).toMatch(/5/);
     });
 
     it('names both ends of a range that cuts its weeks, and hatches each', () => {
