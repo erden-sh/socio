@@ -19,8 +19,8 @@ export function useCheck(id: string) {
     const { reconnecting } = useSyncStatus();
     const [asked, setAsked] = useState<Asked | null>(null);
     const running = useRef(false);
-    /** Null: nothing was asked, as one runs already. `started`: the question goes. */
-    const run = async (revision: number, started: () => void): Promise<Asked | 'offline' | null> => {
+    /** Null: nothing was asked, as one runs already or `start` says that nobody waits for it any more. */
+    const run = async (revision: number, start: () => boolean): Promise<Asked | 'offline' | null> => {
         if (running.current) {
             return null;
         }
@@ -30,8 +30,11 @@ export function useCheck(id: string) {
             running.current = false;
             return 'offline';
         }
+        if (!start()) {
+            running.current = false;
+            return null;
+        }
         setAsked({ revision });
-        started();
         const settled = await askErden(scope.fetch, id, revision);
         running.current = false;
         setAsked(settled);

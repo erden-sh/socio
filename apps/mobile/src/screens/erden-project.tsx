@@ -1,4 +1,4 @@
-import type { StaticScreenProps } from '@react-navigation/native';
+import { type StaticScreenProps, useNavigation } from '@react-navigation/native';
 import * as Clipboard from 'expo-clipboard';
 import { type ComponentRef, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, View } from 'react-native';
@@ -83,13 +83,19 @@ function useWords(id: string, revision: number | undefined, of: number | 'newest
     );
     // The last words stay up while a newer save's are read, so the page keeps its place, with when they
     // were read themselves. Words of one save are never shown for another someone chose.
-    const [kept, setKept] = useState({ of, read });
+    const [kept, setKept] = useState({ of, read, revision });
     const moved = read.value !== kept.read.value || read.fetchedAt !== kept.read.fetchedAt;
     if (kept.of !== of || (read.value !== null && moved)) {
-        setKept({ of, read });
+        setKept({ of, read, revision });
     }
     const last = kept.of === of ? kept.read : read;
-    return { read, last, shown: read.value ?? last.value };
+    return {
+        read,
+        last,
+        shown: read.value ?? last.value,
+        /** Whether they are still an older save's than the files'. */
+        behind: read.value === null && last.value !== null && kept.revision !== revision,
+    };
 }
 
 function Project({ id }: { id: string }) {
@@ -140,31 +146,47 @@ function Project({ id }: { id: string }) {
     const edits = !isEarlier && project.value !== null && !project.gone && editsOnWeb(project.value);
     const checking = useCheck(id);
     const list = useRef<JumpListRef>(null);
-    /** The save that shows, and where the card of its check ends on the page: read once an answer comes. */
-    const revision = save?.revision ?? project.value?.revision;
-    const now = useRef({ revision, cardEnd: 0 });
+    // The save that shows, which all of a check is about: the question, its answer, what is said of it and
+    // the line it leads to. None while the words are still an older save's than the files.
+    const revision = part === 'words' && words.behind ? undefined : (save?.revision ?? project.value?.revision);
+    /** What an answer finds once it comes: the save that shows by then, none once the page is gone. */
+    const now = useRef<{ revision: number | undefined; cardEnd: number }>({ revision: undefined, cardEnd: 0 });
     useEffect(() => {
-        now.current.revision = revision;
+        const { current } = now;
+        current.revision = revision;
+        return () => {
+            current.revision = undefined;
+        };
     }, [revision]);
-    const [toast, setToast] = useState<{ text: string; leads: boolean } | null>(null);
+    const navigation = useNavigation();
+    const [toast, setToast] = useState<{ revision: number; text: string; leads: boolean } | null>(null);
     /** The line a problem's link led to. */
-    const [sought, setSought] = useState<Place | null>(null);
+    const [sought, setSought] = useState<(Place & { revision: number | undefined }) | null>(null);
     const check = async () => {
         if (revision === undefined) {
             return;
         }
+        /** Whether the person still has this save before them, after each wait. */
+        const isHere = () => now.current.revision === revision && navigation.isFocused();
         setToast(null);
         const asked = await checking.run(revision, () => {
+            if (!isHere()) {
+                return false;
+            }
             list.current?.toTop();
             announce(say(erden('check.busy')));
+            return true;
         });
+        if (asked === null || !isHere()) {
+            return;
+        }
         if (asked === 'offline') {
-            setToast({ text: say(NEEDS_CONNECTION), leads: false });
-        } else if (asked !== null && now.current.revision === revision) {
+            setToast({ revision, text: say(NEEDS_CONNECTION), leads: false });
+        } else {
             // The page stays where it is: whoever scrolled past the card hears of it there.
             const text = say(checkLine(asked));
             if ((list.current?.scrolledBy() ?? 0) > now.current.cardEnd) {
-                setToast({ text, leads: true });
+                setToast({ revision, text, leads: true });
             } else {
                 announce(text);
             }
@@ -182,7 +204,7 @@ function Project({ id }: { id: string }) {
                       name: 'check',
                       label: say(erden('check.check')),
                       icon: 'checkmark.circle',
-                      disabled: checking.busy,
+                      disabled: checking.busy || revision === undefined,
                   },
               ]
             : []),
@@ -253,14 +275,14 @@ function Project({ id }: { id: string }) {
                 checkedAt={(cardEnd) => {
                     now.current.cardEnd = cardEnd;
                 }}
-                sought={sought}
+                sought={sought?.revision === revision ? sought : null}
                 toLine={(place) => {
                     setChosen(place.file);
                     setPart('files');
-                    setSought(place);
+                    setSought({ ...place, revision });
                 }}
                 toast={
-                    toast === null ? null : (
+                    toast === null || toast.revision !== revision ? null : (
                         <UndoToast
                             text={toast.text}
                             {...(toast.leads
@@ -438,15 +460,16 @@ function Reading(props: {
     };
     // A link to a line: its file may only just have opened.
     const line = useRef<ComponentRef<typeof View>>(null);
+    const count = lines.length;
     useEffect(() => {
         if (sought !== null && sought.file === reading) {
-            void list.current?.jump(sought.line - 1).then((arrived) => {
+            void list.current?.jump(Math.min(sought.line, count) - 1).then((arrived) => {
                 if (arrived && line.current !== null) {
                     AccessibilityInfo.sendAccessibilityEvent(line.current, 'focus');
                 }
             });
         }
-    }, [list, sought, reading]);
+    }, [list, sought, reading, count]);
     return (
         <View testID="erden-project-screen" className="flex-1 bg-screen" collapsable={false}>
             <JumpList

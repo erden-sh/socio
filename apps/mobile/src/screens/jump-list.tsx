@@ -1,6 +1,6 @@
 import { LegendList, type LegendListProps, type LegendListRef } from '@legendapp/list/react-native';
-import { type Ref, type RefObject, useImperativeHandle, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { type ReactNode, type Ref, useImperativeHandle, useRef, useState } from 'react';
+import { Platform, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -14,8 +14,8 @@ const GAP = 8;
 const MEASURED = 50;
 const TURNS = 5;
 
-const placeOf = (list: RefObject<LegendListRef | null>, index: number) =>
-    list.current?.getState().positionAtIndex(index);
+/** How often a jump looks whether the list it was asked of is laid out, `MEASURED` apart. */
+const LOOKS = 20;
 
 export interface JumpListRef {
     /**
@@ -32,9 +32,14 @@ export interface JumpListRef {
 /** A page's rows under the native bar, with a jump to one of them. */
 export function JumpList<Row>({
     ref,
+    ListHeaderComponent,
     ...props
-}: Omit<LegendListProps<Row>, 'ref' | 'contentContainerStyle' | 'onScroll' | 'onScrollBeginDrag'> & {
+}: Omit<
+    LegendListProps<Row>,
+    'ref' | 'contentContainerStyle' | 'onScroll' | 'onScrollBeginDrag' | 'ListHeaderComponent'
+> & {
     ref?: Ref<JumpListRef>;
+    ListHeaderComponent: ReactNode;
 }) {
     const insets = useSafeAreaInsets();
     const barInset = useBarInset();
@@ -45,16 +50,26 @@ export function JumpList<Row>({
     /** Where the page is, and where it started, which only UIKit knows (screen-top.ts). */
     const at = useRef<number | null>(null);
     const [start] = useState(() => createScreenTopTracker(Platform.OS));
+    /** How tall what is over the rows is, once laid out: a list just opened doesn't know yet. */
+    const header = useRef<number | null>(null);
+    const placeOf = (index: number) => `${header.current} ${list.current?.getState().positionAtIndex(index)}`;
     const ios = Platform.OS === 'ios';
     useImperativeHandle(ref, () => ({
         jump: async (index) => {
             const move = (moves.current += 1);
             // UIKit's inset for the tab bar, which the list doesn't see.
             list.current?.reportContentInset({ bottom: ios ? insets.bottom : 0 });
-            // The rows around a far one are measured only once they show, which moves it: again, until it stays.
-            let place: number | undefined;
-            for (let turn = 0; turn < TURNS && place !== placeOf(list, index); turn += 1) {
-                place = placeOf(list, index);
+            for (let look = 0; look < LOOKS && header.current === null; look += 1) {
+                await new Promise((laidOut) => setTimeout(laidOut, MEASURED));
+            }
+            if (move !== moves.current) {
+                return false;
+            }
+            // The rows around a far one are measured only once they show, which moves it, as what is over them
+            // does when it grows: again, until it stays.
+            let place: string | undefined;
+            for (let turn = 0; turn < TURNS && place !== placeOf(index); turn += 1) {
+                place = placeOf(index);
                 // `viewPosition`: the last row too, which the list would otherwise put at its end.
                 await list.current
                     ?.scrollToIndex({
@@ -89,6 +104,15 @@ export function JumpList<Row>({
         <LegendList
             {...(props as LegendListProps<Row>)}
             ref={list}
+            ListHeaderComponent={
+                <View
+                    onLayout={({ nativeEvent }) => {
+                        header.current = nativeEvent.layout.height;
+                    }}
+                >
+                    {ListHeaderComponent}
+                </View>
+            }
             onScroll={({ nativeEvent }) => {
                 at.current = nativeEvent.contentOffset.y;
                 start.scrolled(at.current);

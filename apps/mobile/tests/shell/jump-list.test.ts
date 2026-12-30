@@ -16,6 +16,7 @@ const PADDING = 16;
 const device = vi.hoisted(() => ({
     y: 0,
     content: 0,
+    header: 0,
     scroll: (_: number) => {},
 }));
 
@@ -98,7 +99,7 @@ async function laidOut() {
             }
             await vi.advanceTimersByTimeAsync(50);
         });
-        device.content = PADDING + HEADER + rowsHeight() + PADDING;
+        device.content = PADDING + device.header + rowsHeight() + PADDING;
         const moved = anchor() - at;
         at += moved;
         await act(async () => device.scroll(device.y + moved));
@@ -113,10 +114,15 @@ async function jumped(
         row: shown = index,
         during,
         after,
+        header = HEADER,
+        atOnce = false,
     }: {
         row?: number;
         during?: (list: JumpListRef) => void;
         after?: (list: JumpListRef) => Promise<void>;
+        header?: number;
+        /** Asked before anything is laid out, as a file just opened is. */
+        atOnce?: boolean;
     } = {},
 ) {
     vi.useFakeTimers();
@@ -143,13 +149,16 @@ async function jumped(
                 data: heights,
                 keyExtractor: (_, at) => String(at),
                 estimatedItemSize: 160,
-                ListHeaderComponent: h('Box', { height: HEADER }),
+                ListHeaderComponent: h('Box', { height: header }),
                 recycleItems: false,
                 renderItem: ({ item, index: at }) => h('Box', { height: item, row: at }),
             }),
         );
     });
-    await laidOut();
+    device.header = header;
+    if (!atOnce) {
+        await laidOut();
+    }
     // UIKit's own move to the start, before any touch.
     await act(async () => device.scroll(-BAR));
     let arrived: boolean | undefined;
@@ -168,7 +177,7 @@ async function jumped(
     while (styleOf(place).position !== 'absolute') {
         place = place.parent!;
     }
-    const top = PADDING + HEADER + numberOf(styleOf(place).top);
+    const top = PADDING + header + numberOf(styleOf(place).top);
     return { at: top - device.y, end: device.content + TABS - SCREEN - device.y };
 }
 
@@ -212,6 +221,19 @@ describe('a jump to a row', () => {
             device.scroll(-BAR);
         };
         expect((await jumped(LONG, 50, { row: 0, during: drag })).at).toBeCloseTo(PADDING + HEADER + BAR, 0);
+    });
+
+    it.each([
+        [900, 0],
+        [900, 120],
+        [40, 199],
+    ])('waits for a list that has only just opened: under %i points, row %i', async (header, index) => {
+        const { at, end } = await jumped(Array<number>(200).fill(20), index, { header, atOnce: true });
+        if (index === 199) {
+            expect(end).toBeCloseTo(0, 0);
+        } else {
+            expect(at).toBeCloseTo(BELOW, 0);
+        }
     });
 
     it('goes back to where it started, and says how far it is from there', async () => {

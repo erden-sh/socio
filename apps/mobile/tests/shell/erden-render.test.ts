@@ -30,6 +30,7 @@ let language = 'en-US';
 let copies: Record<string, unknown> = {};
 let flags: string[] = [];
 let connected = true;
+let focused = true;
 let scrolledBy = 0;
 
 const { hosts } = await vi.hoisted(async () => {
@@ -73,7 +74,9 @@ vi.mock('../../src/screens/jump-list', () => ({
         );
     },
 }));
-vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ dispatch: spies.dispatched }) }));
+vi.mock('@react-navigation/native', () => ({
+    useNavigation: () => ({ dispatch: spies.dispatched, isFocused: () => focused }),
+}));
 vi.mock('../../src/ui', () => ({
     ...hosts('AppSymbol', 'Banner', 'Button', 'GroupedCard', 'Screen', 'SegmentedControl', 'Text'),
     usePullToRefresh: spies.pulled,
@@ -662,6 +665,7 @@ describe('a project', () => {
         const toasts = () => tree().findAll((node) => String(node.type) === 'UndoToast');
         beforeEach(() => {
             connected = true;
+            focused = true;
             scrolledBy = 0;
             for (const spy of [spies.fetch, spies.toTop, spies.announced, spies.scrolled]) {
                 spy.mockReset();
@@ -765,6 +769,104 @@ describe('a project', () => {
             later();
             await check();
             expect(spies.fetch).toHaveBeenLastCalledWith(expect.any(String), { method: 'POST', json: { revision: 2 } });
+        });
+
+        /** A project that moves on to a newer save while the page is open, its words as the test says. */
+        const moving = (next: BoundedItem<ErdenProjectWords>) => {
+            const now = read(project({ canEdit: true, canCheck: true }));
+            const [first, newer] = [read(said(WORDS)), next];
+            copies = { ...copies, project: () => now, words: (_: string, of: number) => (of === 4 ? newer : first) };
+            return () =>
+                act(() =>
+                    now.becomes({ value: project({ revision: 4, latestRevision: 4, canEdit: true, canCheck: true }) }),
+                );
+        };
+
+        it.each([
+            ['still being read', {}],
+            ['couldn’t be read', { failed: true }],
+        ])('never checks a newer save over an older one’s words, while the newer ones are %s', async (_, state) => {
+            const next = held<ErdenProjectWords>(state);
+            const moveOn = moving(next);
+            openProject();
+            const come = later();
+            await check();
+            await come(FAILED);
+            expect(card()).not.toBeNull();
+            moveOn();
+            expect(byId('erden-word-0')).toHaveLength(1);
+            expect(card()).toBeNull();
+            expect(menu().actions[0]).toMatchObject({ name: 'check', disabled: true });
+            await check();
+            expect(spies.fetch).toHaveBeenCalledTimes(1);
+            // The files are the newer save's already.
+            act(() => byId('erden-parts')[0]!.props.onSelect('files'));
+            expect(menu().actions[0]).toMatchObject({ disabled: false });
+            later();
+            await check();
+            expect(spies.fetch).toHaveBeenLastCalledWith(expect.any(String), { method: 'POST', json: { revision: 4 } });
+            act(() => byId('erden-parts')[0]!.props.onSelect('words'));
+            expect(card()).toBeNull();
+            act(() => next.becomes({ value: said(WORDS), fetchedAt: READ_AT, failed: false }));
+            expect(card()).toBe('Erden is checking this project…');
+        });
+
+        it('takes the notice and the marked line away with the save they were about', async () => {
+            const moveOn = moving(read(said(WORDS)));
+            const come = later();
+            openProject();
+            await check();
+            scrolledBy = 500;
+            await come(FAILED);
+            await act(async () =>
+                tree()
+                    .find((node) => node.props.accessibilityLabel === 'shop.ttl, line\u00A04')
+                    .props.onPress(),
+            );
+            const marked = () =>
+                tree().findAll(
+                    (node) =>
+                        String(node.type) === 'View' &&
+                        node.props.testID === 'erden-line-4' &&
+                        node.props.accessible === true,
+                );
+            expect(toasts()).toHaveLength(1);
+            expect(marked()).toHaveLength(1);
+            moveOn();
+            expect(byId('erden-line-4')).not.toHaveLength(0);
+            expect(toasts()).toHaveLength(0);
+            expect(marked()).toHaveLength(0);
+        });
+
+        it('says nothing once the page is gone or behind another', async () => {
+            const come = later();
+            openProject();
+            await check();
+            focused = false;
+            scrolledBy = 500;
+            spies.announced.mockClear();
+            await come(FAILED);
+            expect(spies.announced).not.toHaveBeenCalled();
+            expect(toasts()).toHaveLength(0);
+            // Back on the page, the card has it.
+            expect(card()).toMatch(/^Erden found 2 problems/);
+
+            focused = true;
+            const last = later();
+            await check();
+            spies.announced.mockClear();
+            act(() => renderer!.unmount());
+            await last(FAILED);
+            expect(spies.announced).not.toHaveBeenCalled();
+            // Nor is anything asked for who left before it could go.
+            openProject();
+            spies.fetch.mockClear();
+            const { onAction } = menu();
+            act(() => onAction('check'));
+            act(() => renderer!.unmount());
+            await act(async () => {});
+            expect(spies.fetch).not.toHaveBeenCalled();
+            openProject();
         });
 
         it('sends nothing offline, keeps what was found, and tries again only when told to', async () => {
