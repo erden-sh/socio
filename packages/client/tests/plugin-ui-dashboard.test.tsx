@@ -151,6 +151,15 @@ it('draws a dashboard over metrics as the server filled it in', async () => {
     expect(block('kpis')!.querySelector('[aria-busy="true"]')).not.toBeNull();
 });
 
+it('draws a dashboard that lists no metrics as one without any', async () => {
+    render(<Dashboard definition={{ ...salesDashboard, metrics: {} }} params={{ channel: 'online' }} />);
+    await until(() => posted.length === 1, 'the run');
+    expect(block('kpis')!.querySelector('[aria-busy="true"]')).not.toBeNull();
+    const { version: _version, ...inline } = salesRun;
+    answer(posted[0]!.id, { result: inline });
+    await until(() => block('by_region')!.textContent!.includes('West'), 'the table');
+});
+
 it('never draws figures for other settings than the page asked for', async () => {
     // The server puts a choice the definition doesn't offer back to its default.
     render(<SalesPage channel="retail" />);

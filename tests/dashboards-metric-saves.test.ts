@@ -335,6 +335,81 @@ describe('an unsaved dashboard, tried', () => {
             await expect(opened('a', '["Nowhere"]')).rejects.toMatchObject({ status: 404 });
         });
 
+        it('tells nothing of a metric whose data the person stops reading while it is read', async () => {
+            const f = await fixture(paid);
+            await published(f, flow(f.sales));
+            const definition = page({ a: table('gross_sales') }, ['gross_sales']);
+            const real = f.specs.run;
+            const during = async <T>(ask: () => Promise<T>) => {
+                let reads = 0;
+                f.specs.run = async (...asked) => {
+                    const answer = await real(...asked);
+                    if (!reads++) {
+                        await f.share(f.sales, false);
+                    }
+                    return answer;
+                };
+                const answer = await ask();
+                f.specs.run = real;
+                expect(reads).toBeGreaterThan(0);
+                await f.share(f.sales);
+                return answer;
+            };
+            const run = await during(() => f.dashboards.preview('bob', definition, undefined, onPage));
+            expect(run.blocks).toEqual({ a: { status: 'no_access', source: 'gross_sales' } });
+            const row = { block: 'a', row: '["West"]' };
+            const opened = await during(() => f.dashboards.previewDetail('bob', definition, row, 'blocks'));
+            expect(opened.answer).toEqual({ status: 'no_access', source: 'gross_sales' });
+            for (const words of ['Gross sales', f.sales, 'payments']) {
+                expect(JSON.stringify([run, opened])).not.toContain(words);
+            }
+        });
+
+        it('goes on when a metric they can’t use has the name of a table on the page', async () => {
+            const f = await fixture(paid);
+            await published(f, flow(f.sales));
+            const blocks = {
+                a: table('gross_sales', 'payments'),
+                b: table('payments', 'gross_sales'),
+                c: tiles({ metric: 'pay', window }, 'pay'),
+                d: tiles({ source: 'pay', measures: [{ name: 'n', op: 'count' }] }, 'n', { label: 'Payments' }),
+            };
+            const definition = {
+                ...page(blocks, ['gross_sales', 'payments', 'pay']),
+                sources: { pay: { dataset: f.sales, table: 'payments' } },
+            };
+            const run = await f.dashboards.preview('bob', definition, undefined, onPage);
+            expect(run.blocks).toMatchObject({
+                a: { status: 'ok' },
+                b: { status: 'no_access', source: 'payments' },
+                c: { status: 'no_access', source: 'pay' },
+                d: { status: 'ok' },
+            });
+            const row = { block: 'a', row: '["West"]' };
+            const { answer } = await f.dashboards.previewDetail('bob', definition, row, 'blocks');
+            expect(answer).toEqual({ status: 'no_access', source: 'payments' });
+        });
+
+        it('refuses a page put together wrong, whoever can use its metrics', async () => {
+            const f = await fixture(paid);
+            await published(f, flow(f.ledger));
+            const two = { ...tiles({}, ''), tiles: [{ measure: 'gross_sales', highlight: true }] };
+            const query = { metric: 'gross_sales', window };
+            const good = tiles(query, 'gross_sales');
+            const wrong = [
+                { ...page({ a: good, b: good }, ['gross_sales']), layout: { rows: [{ blocks: ['a'] }] } },
+                page({ a: { ...two, query, tiles: [...two.tiles, ...two.tiles] } }, ['gross_sales']),
+                page({ a: good, b: { ...good, query: { block: 'nowhere' } } }, ['gross_sales']),
+            ];
+            for (const definition of wrong) {
+                const [alices, bobs] = await Promise.all(
+                    ['alice', 'bob'].map((who) => refused(f.dashboards.preview(who, definition, undefined, onPage))),
+                );
+                expect(alices!.length).toBeGreaterThan(0);
+                expect(bobs).toEqual(alices);
+            }
+        });
+
         it('still refuses what is wrong for everyone, and goes on with an archived metric', async () => {
             const f = await fixture(paid);
             await published(f, flow(f.sales));

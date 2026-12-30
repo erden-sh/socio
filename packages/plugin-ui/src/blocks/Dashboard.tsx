@@ -4,7 +4,7 @@ import { useTranslation } from '@socio/i18n/react';
 import type { DashboardDetailResponse, UnsavedRunResponse } from '@socio/shared/dashboards/api';
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
-import { usesMetrics } from '@socio/shared/dashboards/metric-refs';
+import { usesMetrics, withoutEmptyMetrics } from '@socio/shared/dashboards/metric-refs';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 
@@ -91,7 +91,7 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
         [definitionKey, paramsKey],
     );
     // One that names metrics is drawn from the server's answer, which has them filled in.
-    const byServer = useMemo(() => usesMetrics(current.definition), [current.definition]);
+    const byServer = useMemo(() => usesMetrics(withoutEmptyMetrics(current.definition)), [current.definition]);
     const [filled, setFilled] = useState<{ of: string; definition: unknown }>();
     const drawn = !byServer ? current.definition : filled?.of === definitionKey ? filled.definition : undefined;
     const def = useMemo(() => (drawn === undefined ? null : readDashboardDefinition(drawn)), [drawn]);

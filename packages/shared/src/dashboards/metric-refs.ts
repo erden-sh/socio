@@ -199,6 +199,16 @@ export function metricQueries(blocks: unknown): Array<{ block: string; path: Pat
 export const usesMetrics = (input: unknown): boolean =>
     isObject(input) && (Object.hasOwn(input, 'metrics') || metricQueries(input.blocks).length > 0);
 
+/** `input` without a `metrics` that names none, so a dashboard that uses no metric is stored as it always was. */
+export function withoutEmptyMetrics(input: unknown): unknown {
+    if (!usesMetrics(input)) {
+        return input;
+    }
+    const { metrics, ...rest } = input as { metrics?: unknown };
+    const none = !!metrics && typeof metrics === 'object' && !Array.isArray(metrics) && !Object.keys(metrics).length;
+    return none && !usesMetrics(rest) ? rest : input;
+}
+
 /** A list of problems, and what adds one to it. */
 function collector() {
     const problems: SpecProblem[] = [];

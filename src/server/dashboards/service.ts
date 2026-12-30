@@ -82,6 +82,7 @@ import {
     type UpdateMetricDashboardBody,
     metricQueries,
     queryMetrics,
+    withoutEmptyMetrics,
 } from '@socio/shared/dashboards/metric-refs';
 import { rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import {
@@ -133,7 +134,7 @@ import {
     notLost,
     sameMetrics,
     savedMetrics,
-    withoutEmptyMetrics,
+    metricsOnPage,
     type SaveOver,
     type DashboardMetrics,
 } from './metric-saves.js';
@@ -176,6 +177,8 @@ const MOVE_REFUSED: Record<DashboardMove, string> = {
 
 const noDetail = (block: string) =>
     new DashboardError(`"${block}" has no detail for its rows.`, 400, DASHBOARD_ROUTE_CODES.noDetail, { block });
+/** A metric a plugin's page can't use, there or not: a source out of its reach, by the name the page gave it. */
+const outOfReach = ([name]: readonly string[]): NotRun => ({ status: 'no_access', source: name! });
 /** A row's answer; refused when the row isn't there or opens to nothing. */
 function openedRow(answer: BlockAnswer | 'row_not_found' | 'no_detail', block: string): BlockAnswer {
     if (answer === 'row_not_found') {
@@ -201,6 +204,9 @@ function detailPairs(def: DashboardDefinition, plans?: ExpandedDashboard['plans'
         // A table that reads another block's query runs that query (`blockSource`).
         const shown = block.type === 'table' && block.detail ? blockSource(def, name) : null;
         if (block.type !== 'table' || !block.detail || !shown) {
+            return [];
+        }
+        if ([plans?.get(shown.block)?.query, plans?.get(name)?.detail].some((plan) => plan && 'missing' in plan)) {
             return [];
         }
         const at = specPath(['blocks', name, 'detail', 'query']);
@@ -590,22 +596,25 @@ export class Dashboards {
         who: string | DataReader,
         definition: unknown,
         saved: readonly SavedMetric[] = [],
-        without?: (missing: readonly string[]) => NotRun,
+        onPage = false,
     ) {
         const { metrics } = this.ports;
         if (!metrics || !usesMetrics(definition)) {
             return undefined;
         }
-        return readMetrics(metrics, this.ports.specs, readerOf(who), { definition, metrics: saved }, without);
+        const reader = readerOf(who);
+        return onPage
+            ? readMetrics(metricsOnPage(metrics), this.ports.specs, reader, { definition, metrics: saved }, outOfReach)
+            : readMetrics(metrics, this.ports.specs, reader, { definition, metrics: saved });
     }
 
     /** A stored definition as this server draws it, its metrics filled in, and what those answer; without `def`, it can't be read. */
     private async readable(
         who: string | DataReader,
         { definition, metrics }: Pick<StoredDashboard, 'definition' | 'metrics'>,
-        without?: (missing: readonly string[]) => NotRun,
+        onPage = false,
     ) {
-        const reading = await this.reading(who, definition, metrics, without);
+        const reading = await this.reading(who, definition, metrics, onPage);
         return {
             def: readDashboardDefinition(reading?.expanded.definition ?? definition),
             metrics: reading?.runs,
@@ -749,7 +758,11 @@ export class Dashboards {
         }> = [];
         for (const [name, block] of Object.entries(def.blocks)) {
             const add = (query: SourceQuery, path: string[], plan?: MetricPlan | MetricsMissing) => {
-                if (plan && 'reads' in plan) {
+                if (plan && 'missing' in plan) {
+                    // Nothing is known of what it reads: what stands in its place for clients is no query.
+                    return;
+                }
+                if (plan) {
                     const answered = new Set(planColumns(plan));
                     queries.push(...plan.reads.map((read) => ({ query: read.query, path, answered })));
                 } else {
@@ -1374,17 +1387,14 @@ export class Dashboards {
     /**
      * How the metrics of `d` run once its reads are done: a unit, or an access, that
      * changed meanwhile gives no figure. One who lost metrics altogether is answered
-     * as they are from then on: by `refuse`, or as if the dashboard weren't there.
+     * as they are from then on: as if the dashboard weren't there.
      */
     private async afterReads(
         who: string | DataReader,
         d: Pick<StoredDashboard, 'definition' | 'metrics'>,
-        refuse: () => unknown = () => undefined,
-        without?: (missing: readonly string[]) => NotRun,
     ): Promise<MetricRuns | undefined> {
-        const { metrics } = await this.readable(who, d, without);
+        const { metrics } = await this.readable(who, d);
         if (!this.hasMetrics(readerOf(who).userId)) {
-            refuse();
             throw notFound();
         }
         return metrics;
@@ -1442,7 +1452,7 @@ export class Dashboards {
         },
     ): Promise<UnsavedRunResponse> {
         const onPage = how.unreadable === 'blocks';
-        const { def, metrics, used, after } = await this.unsaved(who, input, onPage);
+        const { def, metrics, after } = await this.unsaved(who, input, onPage);
         const unknown = (how.blocks ?? []).find((name) => !Object.hasOwn(def.blocks, name));
         if (unknown !== undefined) {
             throw new DashboardError(
@@ -1462,40 +1472,49 @@ export class Dashboards {
             signal: how.signal,
             metrics,
         });
+        // What is told of the metrics is what may be told by then, as their figures are.
+        const now = await after?.();
         return {
             schema: DASHBOARDS_SCHEMA,
             params: values,
             timeZone: dashboardTimeZone(def, ctx),
-            blocks: after ? this.stillShown(def, blocks, await after()) : blocks,
+            blocks: now ? this.stillShown(def, blocks, now.metrics) : blocks,
             checks,
-            ...this.draftsOf(who, used),
-            ...(onPage && metrics ? { definition: def } : {}),
+            ...this.draftsOf(who, now?.used),
+            ...(onPage && now ? { definition: now.def } : {}),
             at,
         };
     }
 
     /**
      * An unsaved definition as it runs, or `400 dashboards.invalid`. One with
-     * metrics is read as if it had been saved; `after` is what those answer
-     * once the reads are done.
+     * metrics is read as if it had been saved; `after` reads those again once
+     * the figures are there.
      */
     private async unsaved(who: string | DataReader, input: unknown, onPage: boolean) {
         const has = this.hasMetrics(readerOf(who).userId);
         const written = has ? withoutEmptyMetrics(input) : input;
         if (!has || !usesMetrics(written)) {
-            return { def: this.inline(who, written, onPage) };
+            return { def: this.inline(who, written, onPage), metrics: undefined, after: undefined };
         }
         const saved = onPage ? await this.validPage(who, written) : await this.valid(who, written);
-        // As a source the page doesn't reach, by the name the page gave it: whether it is there isn't said.
-        const without = onPage
-            ? (missing: readonly string[]) => ({ status: 'no_access' as const, source: missing[0]! })
-            : undefined;
-        const { def, metrics, used } = await this.readable(who, saved, without);
-        if (!def) {
-            throw invalid([{ path: '$', message: 'This definition can’t be read.' }]);
-        }
-        const refuse = () => this.inline(who, input, onPage);
-        return { def, metrics, used, after: () => this.afterReads(who, saved, refuse, without) };
+        const read = async () => {
+            const { def, metrics, used } = await this.readable(who, saved, onPage);
+            if (!def) {
+                throw invalid([{ path: '$', message: 'This definition can’t be read.' }]);
+            }
+            return { def, metrics, used };
+        };
+        const after = async () => {
+            const now = await read();
+            if (!this.hasMetrics(readerOf(who).userId)) {
+                // Refused as it is from then on.
+                this.inline(who, input, onPage);
+                throw notFound();
+            }
+            return now;
+        };
+        return { ...(await read()), after };
     }
 
     /** A plugin page's definition over metrics (`checkMetricPage`), its fields checked where they can be read. */
@@ -1532,7 +1551,7 @@ export class Dashboards {
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
         const answer = await this.rowDetail(who, def, values, ctx, body, metrics, signal);
         const shown = after
-            ? this.rowStillShown(def, body.block, answer, await after())
+            ? this.rowStillShown(def, body.block, answer, (await after()).metrics)
             : openedRow(answer, body.block);
         return { schema: DASHBOARDS_SCHEMA, answer: shown };
     }

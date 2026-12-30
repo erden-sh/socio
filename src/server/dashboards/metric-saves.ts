@@ -14,10 +14,10 @@ import { expandMetricDashboard, type ExpandedDashboard } from '@socio/shared/das
 import {
     checkMetricDashboard,
     metricUseProblems,
-    usesMetrics,
+    type DashboardMetric,
     type MetricDashboard,
 } from '@socio/shared/dashboards/metric-refs';
-import { blockSource, uniqueProblems } from '@socio/shared/dashboards/resolve';
+import { uniqueProblems } from '@socio/shared/dashboards/resolve';
 import { coded, type SpecProblem } from '@socio/shared/dataset-query/spec';
 
 import type { DataReader } from '../dataspace/contract.js';
@@ -40,16 +40,6 @@ export interface SaveOver {
 export type MetricSave =
     | { ok: true; definition: MetricDashboard; metrics: SavedMetric[]; expanded: ExpandedDashboard }
     | { ok: false; problems: SpecProblem[] };
-
-/** `input` without a `metrics` that names none, so a dashboard that uses no metric is stored as it always was. */
-export function withoutEmptyMetrics(input: unknown): unknown {
-    if (!usesMetrics(input)) {
-        return input;
-    }
-    const { metrics, ...rest } = input as { metrics?: unknown };
-    const none = !!metrics && typeof metrics === 'object' && !Array.isArray(metrics) && !Object.keys(metrics).length;
-    return none && !usesMetrics(rest) ? rest : input;
-}
 
 /** Whether two saves mean the same versions, in whatever order they are listed. */
 export const sameMetrics = (a: readonly SavedMetric[] = [], b: readonly SavedMetric[] = []): boolean =>
@@ -160,15 +150,20 @@ export async function checkMetricSave(
 const pinsOf = (found: Iterable<UsedMetric>): SavedMetric[] =>
     [...found].map(({ standing: { metric, version, versionId } }) => ({ metric, version, versionId }));
 
+/** What a plugin's page may know of metrics: only those whose data the person and the plugin read, at any moment of a run. */
+export const metricsOnPage = ({ used }: Pick<DashboardMetrics, 'used'>): Pick<DashboardMetrics, 'used'> => ({
+    used: (reader, uses) => used(reader, uses, 'data'),
+});
+
 /**
  * `input`, which uses metrics, as a plugin's page has it: written once for
  * everyone who opens the page, so a metric one of them can't use is no problem
- * of the definition. Its blocks are left unchecked and answer for themselves,
- * in the same way whether it is there or not; the rest is held to what a save
- * holds it to. One that is archived goes on, as where it was saved.
+ * of the definition, and nothing says whether there is one. What needs its
+ * definition is left unchecked; the rest is held to what a save holds it to.
+ * One that is archived goes on, as where it was saved.
  */
 export async function checkMetricPage(
-    { used }: Pick<DashboardMetrics, 'used'>,
+    metrics: Pick<DashboardMetrics, 'used'>,
     reader: DataReader,
     input: unknown,
 ): Promise<MetricSave> {
@@ -178,36 +173,38 @@ export async function checkMetricPage(
     }
     const def = withoutSchemaRef(form.definition);
     const uses = Object.entries(def.metrics).map(([metric, { version }]) => ({ metric, version }));
-    const found = (await used(reader, uses, 'data')).flatMap((is) => (is ? [is] : []));
-    const metrics = new Map(found.map(({ standing, metric }) => [standing.metric, metric]));
-    const expanded = expandMetricDashboard(def, metrics);
+    const found = (await metricsOnPage(metrics).used(reader, uses, 'data')).flatMap((is) => (is ? [is] : []));
+    const known = new Map(found.map(({ standing, metric }) => [standing.metric, metric]));
+    const all = new Map(uses.map((use) => [use.metric, known.get(use.metric) ?? standIn(use)]));
+    const expanded = expandMetricDashboard(def, all);
     const whole = checkDashboardDefinition(expanded.definition);
-    const left = withoutMetrics(expanded);
+    // How many tables there are in all isn't known without every metric.
+    const counted = (p: SpecProblem) => known.size === all.size || p.code !== 'sources_max';
     const problems = [
-        ...metricUseProblems(def, metrics),
-        ...(whole.ok
-            ? []
-            : authored(
-                  expanded,
-                  whole.problems.filter(({ path }) => !left(path)),
-              )),
+        ...metricUseProblems(def, known),
+        ...(whole.ok ? [] : authored(expanded, whole.problems.filter(counted))),
     ];
-    return problems.length ? { ok: false, problems } : { ok: true, definition: def, metrics: pinsOf(found), expanded };
+    return problems.length
+        ? { ok: false, problems }
+        : { ok: true, definition: def, metrics: pinsOf(found), expanded: expandMetricDashboard(def, known) };
 }
 
-/** Whether a path is in a block, or a table's detail, that lacks one of its metrics. */
-function withoutMetrics({ definition, plans }: ExpandedDashboard): (path: string) => boolean {
-    const lacks = (plan: object | undefined) => !!plan && 'missing' in plan;
-    const places = Object.keys(definition.blocks).flatMap((name) => {
-        const source = blockSource(definition, name)?.block ?? name;
-        return lacks(plans.get(source)?.query)
-            ? [`$.blocks.${name}`]
-            : lacks(plans.get(name)?.detail)
-              ? [`$.blocks.${name}.detail`]
-              : [];
-    });
-    return (path) => places.some((place) => path === place || path.startsWith(`${place}.`));
-}
+/** A metric nothing is known of, for the checks of what is around it: the layout, the block's own parts, its parameters. */
+const standIn = ({ metric, version }: MetricUse): DashboardMetric => ({
+    version,
+    unit: { unit: 'number' },
+    definition: {
+        schema: 1,
+        metric,
+        label: metric,
+        meaning: metric,
+        kind: 'flow',
+        source: { dataset: 'unknown', table: 'unknown' },
+        time: { field: 'day' },
+        measures: [{ name: 'n', op: 'count' }],
+        value: 'n',
+    },
+});
 
 /** The expanded definition's problems where the author wrote what has them. */
 export const authored = ({ authorPath }: ExpandedDashboard, problems: readonly SpecProblem[]) =>
