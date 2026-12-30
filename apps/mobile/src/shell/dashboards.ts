@@ -921,16 +921,22 @@ function chartNotes(block: ChartBlock, result: SpecResult, titles: readonly stri
  * What a screen reader says for a chart: its points, and which of its periods or groups have no figure.
  * One with a reason isn't named: the line under the chart says it, with why.
  */
-function chartSummary(block: ChartBlock, model: ChartModel, columns: readonly ChartColumn[]): Words {
+function chartSummary(block: ChartBlock, result: SpecResult, model: ChartModel): Words {
     // A period with only the figure it is compared with has a point too.
     const drawn = [...model.series, ...(model.comparison ? [model.comparison] : [])];
-    const missing = columns.filter((_, i) => drawn.every(({ values }) => values[i] == null));
-    const unsaid = missing.filter(({ reasons }) => reasons.length === 0).map(({ title }) => title);
+    const missing = [...model.titles.keys()].filter((i) => drawn.every(({ values }) => values[i] == null));
+    // The reason of a figure it is compared with names the earlier period, not this one.
+    const reasoned = (i: number) =>
+        block.series.some(({ column }) => {
+            const recorded = result.rows[i]?.recorded?.[column];
+            return recorded !== undefined && 'notSampled' in recorded;
+        });
+    const unsaid = missing.filter((i) => !reasoned(i)).map((i) => model.titles[i]!);
     const values = {
         title: block.title,
         series: block.series.map((series) => series.label),
         x: block.xLabel,
-        count: columns.length - missing.length,
+        count: model.titles.length - missing.length,
     };
     if (unsaid.length === 0) {
         return dashboards('chart.summary', values);
@@ -976,7 +982,7 @@ function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): Ch
         partialNote: note && noteWords(note, (key, values) => dashboards(`chart.${key}`, values)),
         unverifiedNote: unverified.length === 0 ? null : dashboards('chart.unverified', { labels: unverified }),
         recorded: chartNotes(block, result, model.titles, words).notes.map(recordedWords),
-        summary: chartSummary(block, model, columns),
+        summary: chartSummary(block, result, model),
     };
 }
 

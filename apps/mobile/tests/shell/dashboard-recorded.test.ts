@@ -322,6 +322,17 @@ it('says to a screen reader whose day it is, and which months a chart has no fig
         'By month: Open by Month, 1 point. No figure for Aug 2026',
         'Not recorded in September 2026: reading it took too long.',
     ]);
+    // The reason of what a month is compared with is of the earlier month, so the month itself is named.
+    const before: SpecRow = {
+        values: { month: '2026-11-01', open: null, 'open:previous': null },
+        recorded: { 'open:previous': late.open },
+    };
+    const { view: compared, renderer: bars } = draw('compared', answer([MONTH, OPEN, BEFORE], [before]));
+    act(() => bars.unmount());
+    const { summary: heard, recorded: why } = (compared as Extract<BlockView, { kind: 'chart' }>).chart!;
+    expect(en(heard)).toBe('By month: Open by Month, 0 points. No figure for Nov 2026');
+    expect(why.map(en).join(' ')).toContain('Before');
+    expect(why.map(en).join(' ')).not.toContain('November');
 });
 
 it('says why an opened row has no past figure: none is kept for a part of the rows', () => {
