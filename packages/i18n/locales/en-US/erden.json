@@ -1,4 +1,59 @@
 {
+    "title": "Erden",
+    "subtitle": "What your workspace’s words mean.",
+    "empty": {
+        "title": "No projects yet",
+        "line": "A project writes down what your words mean, so that everyone means the same by them. For example, an “active customer”: someone who bought something in the last 90 days, or anyone with an account?",
+        "start": "Start with a small example"
+    },
+    "list": {
+        "new": "New project",
+        "changed": "Changed <day/>",
+        "archived": "Archived",
+        "archived-on": "Archived <day/>",
+        "more": "Actions for {{name}}",
+        "archive": "Archive",
+        "restore": "Restore",
+        "failed": "The projects couldn’t be read. Try again in a moment.",
+        "again": "Try again"
+    },
+    "new": {
+        "title": "New project",
+        "description": "Everyone in the workspace can read it. Admins can change it.",
+        "name": "Name",
+        "example": "Start with a small example: what an “active customer” is",
+        "address": "Address of its words",
+        "address-help": "Each word of the project gets an address that starts with this. No page has to open there. It can’t be changed later.",
+        "address-wrong": "The address has to start with https:// and end with # or /.",
+        "cancel": "Cancel",
+        "create": "Create project",
+        "failed": "The project couldn’t be made. Try again in a moment."
+    },
+    "project": {
+        "back": "All projects",
+        "failed": "The project couldn’t be read. Try again in a moment.",
+        "files": "Files",
+        "no-files": "This project has no files yet.",
+        "address": "Its words are under"
+    },
+    "file": {
+        "words": "What words mean",
+        "rules": "Rules",
+        "copy": "Copy",
+        "copied": "Copied",
+        "copy-failed": "Couldn’t copy",
+        "download": "Download"
+    },
+    "saves": {
+        "title": "Saves",
+        "newest": "Newest",
+        "someone": "Someone no longer here",
+        "failed": "The saves couldn’t be read."
+    },
+    "earlier": {
+        "line": "You are reading an earlier save.",
+        "back": "Read the newest"
+    },
     "problems": {
         "check_failed": "Erden found a problem and didn’t say more.",
         "class_undeclared": "This rule is about “{{name}}”, which nothing here declares.",

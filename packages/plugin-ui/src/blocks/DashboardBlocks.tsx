@@ -24,6 +24,7 @@ import { DataTable } from './DataTable';
 import { DatesNote, QuotedDatesNote } from './DatesNote';
 import { ExplainButton } from './ExplainButton';
 import { useRangeWords } from './range-words';
+import { RecordedZone } from './Recorded';
 import { Callout, Notes, TextBlock } from './Text';
 import { Tiles, type TileProps } from './Tiles';
 import './dashboard.css';
@@ -230,8 +231,12 @@ function OneBlock({
     const dateless = (of: string) => !!props.explain?.metrics.blocks[of] && !blockHasWindow(props.def, of);
     const dated = props.dates && result && !dateless(name);
     const quoted = props.dates && props.run && !props.failed && 'markdown' in block ? block.markdown : undefined;
+    /** Under the block: whose dates, since when it is from, and whose days its levels are recorded by. */
     const kept = (
         <>
+            {result?.recordedZone && !props.failed && (
+                <RecordedZone timeZone={result.recordedZone} today={result.today} />
+            )}
             {dated && <DatesNote def={props.def} name={name} params={props.run?.params ?? {}} figures={figures} />}
             {quoted && (
                 <QuotedDatesNote

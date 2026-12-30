@@ -1134,6 +1134,14 @@ describe('metrics whose nightly history stopped', () => {
         expect(notice()!.textContent).toContain('The nightly history of 2 metrics has stopped.');
     });
 
+    it('doesn’t say it beside a figure from that history', async () => {
+        const { kpis } = salesRun.blocks;
+        const past = kpis!.status === 'ok' ? { ...kpis!, result: { ...kpis!.result, sampled: true as const } } : kpis!;
+        server.run = without('kpis', past);
+        await opened([ORDERS, STOCK]);
+        expect(notice()!.querySelector('p')!.textContent!.trim()).toBe('The nightly history of 2 metrics has stopped.');
+    });
+
     it('doesn’t say it while the header says that something on the page is older', async () => {
         const older = () => document.querySelector('[data-slot="dashboard-kept"]')!.textContent;
         await opened([ORDERS]);

@@ -168,6 +168,13 @@ function Dashboard({ id }: { id: string }) {
                   open: state.open,
                   details: state.details,
                   now: Date.now(),
+                  words: {
+                      none: say(dashboards('value.none')),
+                      checked: say(dashboards('value.checked')),
+                      unchecked: say(dashboards('value.unchecked')),
+                      yes: say(dashboards('value.yes')),
+                      no: say(dashboards('value.no')),
+                  },
               });
     const shown = { ...state, now: Date.now() };
     const line = runLine(shown);

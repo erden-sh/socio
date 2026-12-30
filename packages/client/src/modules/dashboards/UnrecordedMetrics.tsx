@@ -29,8 +29,9 @@ function isRead(metric: string, { names, blocks, details }: DashboardMetricsInfo
 /**
  * Which of a dashboard's metrics aren't recorded each night any more, since when
  * and why. The figures beside it are read as they are now, so it says first that
- * they are up to date, where they could be read. `run`: what the page shows; none
- * while any of it is from before a refresh, which the page's header says.
+ * they are up to date, where they could be read and none is a past one from that
+ * history. `run`: what the page shows; none while any of it is from before a
+ * refresh, which the page's header says.
  */
 export function UnrecordedMetrics({
     unrecorded,
@@ -44,7 +45,8 @@ export function UnrecordedMetrics({
     const { t } = useTranslation(['dashboards']);
     const [open, setOpen] = useState(false);
     const list = useId();
-    const read = unrecorded.every(({ metric }) => isRead(metric, info, run));
+    const past = Object.values(run?.blocks ?? {}).some((one) => one.status === 'ok' && one.result.sampled);
+    const read = !past && unrecorded.every(({ metric }) => isRead(metric, info, run));
     const dayOf = ({ since }: UnrecordedMetric) =>
         dateTimeFormat({
             month: 'long',

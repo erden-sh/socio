@@ -39,6 +39,7 @@
  */
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
+import type { LevelSamples as KeptSamples } from '@socio/shared/dashboards/level-results';
 import { addDays, containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
@@ -118,7 +119,15 @@ import {
 import type { ErdenChecksShape } from '../erden/contract.js';
 
 import { liveProblems } from './checks.js';
-import type { MetricStanding, MetricUse, MetricUsesShape, PublishPin, UsedMetric } from './contract.js';
+import type {
+    LevelAsk,
+    LevelKept,
+    MetricStanding,
+    MetricUse,
+    MetricUsesShape,
+    PublishPin,
+    UsedMetric,
+} from './contract.js';
 import {
     MetricMoved,
     type MetricParts,
@@ -131,6 +140,7 @@ import {
 import { formulaKey } from './formula.js';
 import { levelHistory, recordingOf, type LevelSamples, type NotedFigure } from './level-history.js';
 import { recordedLevels } from './recorded.js';
+import { choicesOf, optionsOf, splitsOf } from './splits.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`. */
 export class MetricError extends Error {
@@ -161,7 +171,10 @@ export interface MetricsPorts {
     /** What levels were, by night. */
     samples: LevelSamples;
     /** Specs checked, run and described against live tables as a reader (`DataSpecs`). */
-    specs: Pick<DataSpecsShape, 'validate' | 'declaredFields' | 'sources' | 'readsDataset' | 'activePeople' | 'run'>;
+    specs: Pick<
+        DataSpecsShape,
+        'validate' | 'declaredFields' | 'fieldKinds' | 'sources' | 'readsDataset' | 'activePeople' | 'run'
+    >;
     /** The version ids published dashboards use, which stay recorded. */
     pinnedVersions: () => Promise<string[]>;
     /** Whether an active person is a workspace admin. */
@@ -1431,6 +1444,51 @@ export class Metrics implements MetricUsesShape {
                 };
             }),
         );
+    }
+
+    /** `MetricUsesShape.kept`. */
+    async kept(who: string | DataReader, { use, range, splits }: LevelAsk): Promise<LevelKept | undefined> {
+        const readable = async () => {
+            const [found] = await this.used(who, [use], 'dashboard');
+            return found?.reads && !found.unitChanged ? found : undefined;
+        };
+        const definition = (await readable())?.metric.definition;
+        if (definition?.kind !== 'balance') {
+            return undefined;
+        }
+        const { reader } = this.access(who);
+        const { dataset } = definition.source as { dataset: string };
+        const samplesBy = async (split: string): Promise<KeptSamples> => {
+            const of = { versionId: use.versionId!, split };
+            // One of another dataset would be another version's: nothing is ever shown of data nobody checked.
+            const samples = (await this.ports.samples.between(of, range.from, range.to)).filter(
+                ({ datasetId }) => datasetId === dataset,
+            );
+            const { first } = await this.ports.samples.span(of);
+            return { samples, ...(first === undefined ? {} : { first }) };
+        };
+        const sampled = new Map(splitsOf(this.ports.specs, reader, definition).map((split) => [split.field, split]));
+        const options = optionsOf(this.ports.specs, reader, definition);
+        const [split, ...more] = splits;
+        const never = split !== undefined && !more.length ? sampled.get(split)?.why : undefined;
+        const kept: LevelKept = {
+            whole: await samplesBy(''),
+            columns: splits.map((field) => ({
+                name: field,
+                kind: sampled.get(field)?.kind ?? 'text',
+                role: 'group',
+                field,
+                ...(options.get(field)?.length ? { options: options.get(field) } : {}),
+            })),
+            ...(never ? { never } : {}),
+            ...(split === undefined || more.length || never
+                ? {}
+                : {
+                      split: await samplesBy(split),
+                      isChoice: choicesOf(this.ports.specs, reader, definition, split),
+                  }),
+        };
+        return (await readable()) ? kept : undefined;
     }
 
     /** The version a use means, when this server can read its definition and it isn't someone else's draft. */

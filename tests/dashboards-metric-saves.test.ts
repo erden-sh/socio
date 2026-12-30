@@ -5,16 +5,17 @@
  * And reading it back: as the plain dashboard every client draws, with what
  * its metrics are beside it.
  */
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
-import type { DashboardResponse } from '@socio/shared/dashboards/api';
+import type { DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
 import {
     checkDashboardDefinition,
     DASHBOARD_SCHEMA_PATH,
     readDashboardDefinition,
 } from '@socio/shared/dashboards/definition';
 import { usesMetrics } from '@socio/shared/dashboards/metric-refs';
+import type { SpecResult } from '@socio/shared/dataset-query/result';
 
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
 import { Dashboards } from '../src/server/dashboards/service.js';
@@ -28,6 +29,7 @@ import {
     published,
     ratioMetric as rate,
     refundsMetric as refunds,
+    stored,
 } from './helpers/metrics-world.js';
 
 const cleanup: Array<() => unknown> = [];
@@ -37,8 +39,8 @@ afterEach(async () => {
     }
 });
 
-async function fixture() {
-    const f = await metricsWorld(cleanup);
+async function fixture(rows: Json[] = []) {
+    const f = await metricsWorld(cleanup, rows);
     const flag = { on: true };
     const service = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
@@ -48,6 +50,7 @@ async function fixture() {
             on: () => flag.on,
             used: (...asked) => f.service.used(...asked),
             unrecorded: (...asked) => f.service.unrecorded(...asked),
+            kept: (...asked) => f.service.kept(...asked),
         },
         workspaceTimeZone: () => 'UTC',
     });
@@ -192,6 +195,133 @@ it('refuses a metric whose data they don’t read in the words for one that isn�
     // The one Alice saved, her socio can't check: she may open it, so it says why.
     const saved = await create(f, sales());
     expect(await codes(update(f, saved, sales(), f.socio))).toEqual(['$.metrics.gross_sales metric_unread']);
+});
+
+describe('an unsaved dashboard, tried', () => {
+    const paid = [
+        {
+            id: 'p1',
+            amount_cents: 1000,
+            kind: 'charge',
+            region: 'West',
+            is_test: false,
+            paid_on: '2025-11-02T12:00:00Z',
+        },
+        {
+            id: 'p2',
+            amount_cents: 200,
+            kind: 'refund',
+            region: 'West',
+            is_test: false,
+            paid_on: '2025-11-03T12:00:00Z',
+        },
+    ];
+    const window = { between: ['2025-11-01', '2025-11-30'] };
+    const naming = (metric: string) =>
+        dashboard({ one: tiles({ metric, window }, metric) }, { metrics: { [metric]: { version: 1 } } });
+    const totals = ({ blocks }: { blocks: DashboardRunResponse['blocks'] }) =>
+        (blocks.one as { result: SpecResult }).result.totals;
+
+    it('shows its owner a draft metric as it counts now, says it is one, and keeps nothing', async () => {
+        const f = await fixture(paid);
+        const metric = await make(f, flow(f.sales));
+        const first = await f.dashboards.preview('alice', naming('gross_sales'));
+        expect(totals(first)).toEqual({ gross_sales: 1000 });
+        expect(first.draftMetrics).toEqual(['gross_sales']);
+        const refunded = { ...refunds(f.sales), metric: 'gross_sales' };
+        await f.service.save('alice', 'gross_sales', {
+            version: 1,
+            baseRevision: metric.revision!,
+            definition: refunded,
+        });
+        expect(totals(await f.dashboards.preview('alice', naming('gross_sales')))).toEqual({ gross_sales: 200 });
+        expect(f.ids()).toEqual([]);
+        expect((await f.dashboards.list('alice')).dashboards).toEqual([]);
+        // One that names none is a dashboard without metrics, as it is to a save.
+        await expect(f.dashboards.preview('alice', { ...plain(f.sales), metrics: {} })).resolves.toBeDefined();
+        // Published, it is a figure like any other.
+        await published(f, refunds(f.sales));
+        expect(await f.dashboards.preview('alice', naming('refunds'))).not.toHaveProperty('draftMetrics');
+    });
+
+    it('refuses someone else’s draft in the words for one that isn’t there', async () => {
+        const f = await fixture(paid);
+        const tried = (metric: string) => refused(f.dashboards.preview('bob', naming(metric)));
+        const missing = (metric: string) => [
+            {
+                path: `$.metrics.${metric}`,
+                code: 'metric_missing',
+                message: `There is no version 1 of a metric "${metric}" that you can use.`,
+                params: { name: metric, version: 1 },
+            },
+        ];
+        expect(await tried('gross_sales')).toEqual(missing('gross_sales'));
+        // Alice's, over data Bob reads: that it is there, whose it is and what it counts is hers to tell.
+        await make(f, flow(f.sales));
+        await make(f, refunds(f.sales));
+        expect(await tried('gross_sales')).toEqual(missing('gross_sales'));
+        // His own ratio over hers says no more.
+        await stored(f, rate(), 'bob');
+        expect(await tried('refund_rate')).toEqual(missing('refund_rate'));
+    });
+
+    it('is refused a metric as any unknown field without the flag, and on a plugin’s page', async () => {
+        const f = await fixture(paid);
+        await published(f, flow(f.sales));
+        const onPage = await codes(
+            f.dashboards.preview('alice', naming('gross_sales'), undefined, { unreadable: 'blocks' }),
+        );
+        f.flag.on = false;
+        expect(await codes(f.dashboards.preview('alice', naming('gross_sales')))).toEqual(onPage);
+        expect(onPage.join()).not.toContain('metric_missing');
+    });
+
+    it('gives no figure to who loses metrics while it is read, saved or not', async () => {
+        const f = await fixture(paid);
+        await published(f, flow(f.sales));
+        const region = { metric: 'gross_sales', window, groupBy: ['region'] };
+        const table = {
+            type: 'table',
+            title: 'Regions',
+            query: region,
+            label: { column: 'region', label: 'Region' },
+            columns: [{ column: 'gross_sales' }],
+            detail: { query: { metric: 'gross_sales', window, bucket: 'day' } },
+        };
+        const { id } = (await create(f, dashboard({ one: table }, { metrics: { gross_sales: { version: 1 } } })))
+            .dashboard;
+        const real = f.specs.run;
+        const during = async (ask: () => Promise<unknown>) => {
+            f.flag.on = true;
+            let reads = 0;
+            f.specs.run = async (...asked) => {
+                const answer = await real(...asked);
+                reads++;
+                f.flag.on = false;
+                return answer;
+            };
+            const error = await ask().then(
+                (answer) => answer,
+                (e: unknown) => e,
+            );
+            f.specs.run = real;
+            expect(reads).toBeGreaterThan(0);
+            return error;
+        };
+        const gone = { status: 404, message: 'There is no such dashboard.' };
+        expect(await during(() => f.dashboards.run('alice', id, {}))).toMatchObject(gone);
+        for (const row of ['["West"]', '["Nowhere"]']) {
+            expect(await during(() => f.dashboards.detail('alice', id, { block: 'one', row }))).toMatchObject(gone);
+        }
+        const explained = () => f.dashboards.explain('alice', id, { block: 'one', metric: 'gross_sales' });
+        expect(await during(explained)).toMatchObject(gone);
+        const listed = () => f.dashboards.explainRows('alice', id, { block: 'one', metric: 'gross_sales' });
+        expect(await during(listed)).toMatchObject(gone);
+        const unsaved = () => f.dashboards.preview('alice', naming('gross_sales'));
+        const refusedNow = await during(unsaved);
+        expect(refusedNow).toMatchObject({ code: 'dashboards.invalid' });
+        expect(refusedNow).toEqual(await unsaved().catch((e: unknown) => e));
+    });
 });
 
 it('keeps an archived metric where it was, and takes it nowhere new', async () => {
@@ -639,4 +769,65 @@ it('knows which dashboards read a column through a metric, for who sees them', a
     // Without metrics, their dashboards aren't there.
     f.flag.on = false;
     expect(await using('alice', 'amount_cents')).toEqual(['Opens to rows', 'Rows']);
+});
+
+it('keeps every period of what a row opens to when one of its metrics counts on another date', async () => {
+    const row = (id: string, amount_cents: number, paid: string, made: string | null) => ({
+        id,
+        amount_cents,
+        kind: 'charge',
+        region: 'West',
+        is_test: false,
+        paid_on: `${paid}T12:00:00Z`,
+        made_on: made && `${made}T12:00:00Z`,
+    });
+    const f = await fixture([
+        row('a', 1000, '2025-11-02', '2025-10-20'),
+        row('b', 200, '2025-11-03', '2025-11-05'),
+        row('c', 50, '2025-11-04', null),
+        row('d', 7, '2025-10-04', '2025-11-09'),
+    ]);
+    await published(f, flow(f.sales));
+    await published(f, flow(f.sales, 'made', { time: { field: 'made_on' } }));
+    await published(f, flow(f.sales, 'either', { time: { field: { coalesce: ['made_on', 'paid_on'] } } }));
+    const window = { between: ['2025-10-01', '2025-11-30'] };
+    const opened = async (metrics: string[]) => {
+        const table = {
+            type: 'table',
+            title: 'Months',
+            query: {
+                source: 'pay',
+                measures: [{ name: 'n', op: 'count' }],
+                groupBy: [{ field: 'paid_on', bucket: 'month' }],
+            },
+            label: { column: 'paid_on', label: 'Month' },
+            columns: [{ column: 'n', label: 'Payments' }],
+            detail: { query: { metrics, window, bucket: 'month' } },
+        };
+        const definition = dashboard(
+            { b: table },
+            {
+                sources: { pay: { dataset: f.sales, table: 'payments' } },
+                metrics: Object.fromEntries(metrics.map((name) => [name, { version: 1 }])),
+            },
+        );
+        const { id } = (await create(f, definition)).dashboard;
+        const { answer } = await f.dashboards.detail('alice', id, { block: 'b', row: '["2025-11-01"]' });
+        return (answer as { result: SpecResult }).result.rows.map(({ values }) => Object.values(values));
+    };
+    // Paid in November: that is one month, but what was made then was made in two.
+    expect(await opened(['gross_sales'])).toEqual([['2025-11-01', 1250]]);
+    for (const metric of ['made', 'either']) {
+        const november = metric === 'made' ? 200 : 250;
+        for (const metrics of [
+            ['gross_sales', metric],
+            [metric, 'gross_sales'],
+        ]) {
+            const figures = (paid: number, made: number) => metrics.map((name) => (name === metric ? made : paid));
+            expect(await opened(metrics)).toEqual([
+                ['2025-10-01', ...figures(0, 1000)],
+                ['2025-11-01', ...figures(1250, november)],
+            ]);
+        }
+    }
 });

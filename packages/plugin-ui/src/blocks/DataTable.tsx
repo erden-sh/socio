@@ -3,12 +3,13 @@ import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from 're
 
 import { useTranslation } from '@socio/i18n/react';
 import {
-    bucketLabel,
+    cellText,
     change,
     columnOf,
     figure,
     formatFigure,
     formatRatio,
+    rowLabel,
     rowPartial,
     tableRowKey,
     type Better,
@@ -17,7 +18,7 @@ import {
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 
-import { BlockCard, BlockState, Mark, TruncatedNote, useBlockWords, type BlockStatus } from './Block';
+import { BlockCard, BlockState, Mark, TruncatedNote, useBlockWords, useValueWords, type BlockStatus } from './Block';
 
 export interface TableColumn {
     /** The result's column. */
@@ -33,7 +34,7 @@ export interface TableColumn {
     better?: Better;
 }
 
-type TableResult = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'excluded' | 'truncated'>;
+type TableResult = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'excluded' | 'truncated' | 'users'>;
 
 export interface DataTableProps {
     title: string;
@@ -68,6 +69,7 @@ export function DataTable(props: DataTableProps) {
     const [details, setDetails] = useState<Record<string, Detail>>({});
     const regionId = useId();
     const words = useBlockWords();
+    const values = useValueWords(words);
     const { result, label, columns, loadDetail } = props;
     const expanded = props.expanded ?? own;
     // The latest request for each open row; an answer to an older one is dropped.
@@ -172,11 +174,8 @@ export function DataTable(props: DataTableProps) {
                 </span>
             );
         }
-        const raw = row.values[column.column];
-        return value !== null ? formatFigure(value, spec) : raw === null || raw === undefined ? '—' : String(raw);
+        return cellText(source, row.values[column.column], column.column, values);
     };
-    const labelOf = (row: SpecRow, column: TableColumn & { bucket?: Bucket }) =>
-        bucketLabel(row.values[column.column] ?? null, column.bucket, 'full');
 
     return (
         <BlockCard
@@ -211,7 +210,7 @@ export function DataTable(props: DataTableProps) {
                                 const open = expanded.includes(key);
                                 const detail = details[key];
                                 const detailId = `${regionId}-d${index}`;
-                                const name = labelOf(row, label);
+                                const name = rowLabel(result!, row, label, 'full', values);
                                 return (
                                     <Fragment key={key || index}>
                                         <tr>
@@ -322,6 +321,7 @@ function DetailRows({
     onRetry: () => void;
 }) {
     const { t } = useTranslation(['blocks']);
+    const values = useValueWords(true);
     if (detail.status !== 'ready' || !detail.result.rows.length) {
         return (
             <tr data-detail data-detail-last id={id}>
@@ -357,7 +357,7 @@ function DetailRows({
                 >
                     <th scope="row">
                         <span className="row-label">
-                            {bucketLabel(row.values[named.column] ?? null, named.bucket, 'full')}
+                            {rowLabel(detail.result, row, named, 'full', values)}
                             {rowPartial(row) && <Mark tone="partial">{t('blocks:mark.partial')}</Mark>}
                             {row.unverified && <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>}
                         </span>

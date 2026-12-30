@@ -173,6 +173,106 @@ export function useHomeCounts() {
             .join(t('shell.home:counts.separator'));
 }
 
+/** The person's socios, each with its state and a New chat button. */
+export function SocioCards() {
+    const { t } = useTranslation(['shell.home']);
+    const stateLabel = useDotStateLabel();
+    const { workspace, state } = useShell();
+    const dots = workspace.dots.filter((dot) => !dot.archivedAt);
+    return (
+        <div className="grid grid-cols-1 gap-3 @lg:grid-cols-2 @3xl:grid-cols-3">
+            {dots.map((dot) => {
+                const now = dotState(dot.id, state);
+                return (
+                    <div key={dot.id} data-slot="dot-card" className={cn(card, 'py-2 pr-2')}>
+                        <Link
+                            data-slot="dot-link"
+                            to={dotPath(dot)}
+                            prefetch="intent"
+                            aria-label={t('shell.home:open-socio', { name: dot.name, state: stateLabel(now) })}
+                            className="flex min-w-0 flex-1 items-start gap-4 rounded-lg py-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                        >
+                            <Mascot
+                                identity={dot.id}
+                                character={dot.character}
+                                name={dot.name}
+                                state={now}
+                                small
+                                decorative
+                                className="size-14! shrink-0"
+                            />
+                            <span className="grid min-w-0 flex-1 grid-cols-1 gap-0.5">
+                                <span className="truncate text-[15px] font-medium">{dot.name}</span>
+                                <span className="line-clamp-2 text-[13px] leading-5 text-muted-foreground">
+                                    {dot.instructions || t('shell.home:ready')}
+                                </span>
+                                <DotStateLabel state={now} className="mt-1.5" />
+                            </span>
+                        </Link>
+                        <Link
+                            data-slot="dot-new-chat"
+                            to={newChatPath(dot)}
+                            prefetch="intent"
+                            aria-label={t('shell.home:new-chat-with', { name: dot.name })}
+                            title={t('shell.home:new-chat')}
+                            className="flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 md:size-9"
+                        >
+                            <MessageSquarePlus className="size-4" />
+                        </Link>
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
+/** The latest conversations, or where the first one will show. */
+export function RecentChats() {
+    const { t } = useTranslation(['shell.home']);
+    const { workspace, state, configured } = useShell();
+    const recent = shownChats(workspace.conversations, state).slice(0, HOME_RECENT_CHATS);
+    return recent.length ? (
+        <ul data-slot="home-recent" className="grid grid-cols-1 gap-0.5 rounded-xl border bg-card p-1.5 shadow-xs">
+            {recent.map((thread) => {
+                const dot = workspace.dots.find((item) => item.id === thread.dotId);
+                return (
+                    <li key={thread.id} data-slot="home-recent-item">
+                        <Link
+                            data-slot="home-recent-link"
+                            to={`/chats/${encodeURIComponent(thread.id)}`}
+                            prefetch="intent"
+                            className="flex min-w-0 items-center gap-2.5 rounded-lg px-2 py-2 text-sm outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                        >
+                            {dot && (
+                                <Mascot
+                                    identity={dot.id}
+                                    character={dot.character}
+                                    name={dot.name}
+                                    small
+                                    decorative
+                                    className="size-5! shrink-0"
+                                />
+                            )}
+                            <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+                            <span className="max-w-[40%] shrink-0 truncate text-xs text-muted-foreground">
+                                {thread.team
+                                    ? t('shell.home:recent-kind', { name: dot?.name ?? '', context: 'team' })
+                                    : isRoom(thread)
+                                      ? t('shell.home:recent-kind', { name: dot?.name ?? '', context: 'room' })
+                                      : dot?.name}
+                            </span>
+                        </Link>
+                    </li>
+                );
+            })}
+        </ul>
+    ) : (
+        <p data-slot="home-empty" className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+            {configured ? t('shell.home:empty') : t('shell.home:empty-setup')}
+        </p>
+    );
+}
+
 /**
  * `/`: the launcher. Its title, Home, over a line of counts; the Dots
  * (each opens its home page, with its state and a New chat button), the
@@ -189,13 +289,11 @@ export function useHomeCounts() {
 export function Home() {
     const { t } = useTranslation(['shell.home']);
     const homeCounts = useHomeCounts();
-    const stateLabel = useDotStateLabel();
     const shell = useShell();
     const { workspace, state, configured, busy, homeDot } = shell;
     const modules = useModules();
     const context = useModuleContext();
     const cards = launcherCards(modules, context);
-    const recent = shownChats(workspace.conversations, state).slice(0, HOME_RECENT_CHATS);
     const dots = workspace.dots.filter((dot) => !dot.archivedAt);
     return (
         <main
@@ -233,49 +331,7 @@ export function Home() {
             <RoomInvitesNotice />
             <section aria-labelledby="home-dots" data-tour="socios">
                 <SectionTitle id="home-dots">{t('shell.home:socios')}</SectionTitle>
-                <div className="grid grid-cols-1 gap-3 @lg:grid-cols-2 @3xl:grid-cols-3">
-                    {dots.map((dot) => {
-                        const now = dotState(dot.id, state);
-                        return (
-                            <div key={dot.id} data-slot="dot-card" className={cn(card, 'py-2 pr-2')}>
-                                <Link
-                                    data-slot="dot-link"
-                                    to={dotPath(dot)}
-                                    prefetch="intent"
-                                    aria-label={t('shell.home:open-socio', { name: dot.name, state: stateLabel(now) })}
-                                    className="flex min-w-0 flex-1 items-start gap-4 rounded-lg py-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                                >
-                                    <Mascot
-                                        identity={dot.id}
-                                        character={dot.character}
-                                        name={dot.name}
-                                        state={now}
-                                        small
-                                        decorative
-                                        className="size-14! shrink-0"
-                                    />
-                                    <span className="grid min-w-0 flex-1 grid-cols-1 gap-0.5">
-                                        <span className="truncate text-[15px] font-medium">{dot.name}</span>
-                                        <span className="line-clamp-2 text-[13px] leading-5 text-muted-foreground">
-                                            {dot.instructions || t('shell.home:ready')}
-                                        </span>
-                                        <DotStateLabel state={now} className="mt-1.5" />
-                                    </span>
-                                </Link>
-                                <Link
-                                    data-slot="dot-new-chat"
-                                    to={newChatPath(dot)}
-                                    prefetch="intent"
-                                    aria-label={t('shell.home:new-chat-with', { name: dot.name })}
-                                    title={t('shell.home:new-chat')}
-                                    className="flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 md:size-9"
-                                >
-                                    <MessageSquarePlus className="size-4" />
-                                </Link>
-                            </div>
-                        );
-                    })}
-                </div>
+                <SocioCards />
             </section>
 
             <div className="grid grid-cols-1 gap-8 @4xl:grid-cols-[minmax(0,1fr)_20rem]">
@@ -305,58 +361,7 @@ export function Home() {
                     </section>
                     <section aria-labelledby="home-recent">
                         <SectionTitle id="home-recent">{t('shell.home:recent')}</SectionTitle>
-                        {recent.length ? (
-                            <ul
-                                data-slot="home-recent"
-                                className="grid grid-cols-1 gap-0.5 rounded-xl border bg-card p-1.5 shadow-xs"
-                            >
-                                {recent.map((thread) => {
-                                    const dot = workspace.dots.find((item) => item.id === thread.dotId);
-                                    return (
-                                        <li key={thread.id} data-slot="home-recent-item">
-                                            <Link
-                                                data-slot="home-recent-link"
-                                                to={`/chats/${encodeURIComponent(thread.id)}`}
-                                                prefetch="intent"
-                                                className="flex min-w-0 items-center gap-2.5 rounded-lg px-2 py-2 text-sm outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                                            >
-                                                {dot && (
-                                                    <Mascot
-                                                        identity={dot.id}
-                                                        character={dot.character}
-                                                        name={dot.name}
-                                                        small
-                                                        decorative
-                                                        className="size-5! shrink-0"
-                                                    />
-                                                )}
-                                                <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-                                                <span className="max-w-[40%] shrink-0 truncate text-xs text-muted-foreground">
-                                                    {thread.team
-                                                        ? t('shell.home:recent-kind', {
-                                                              name: dot?.name ?? '',
-                                                              context: 'team',
-                                                          })
-                                                        : isRoom(thread)
-                                                          ? t('shell.home:recent-kind', {
-                                                                name: dot?.name ?? '',
-                                                                context: 'room',
-                                                            })
-                                                          : dot?.name}
-                                                </span>
-                                            </Link>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
-                        ) : (
-                            <p
-                                data-slot="home-empty"
-                                className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground"
-                            >
-                                {configured ? t('shell.home:empty') : t('shell.home:empty-setup')}
-                            </p>
-                        )}
+                        <RecentChats />
                     </section>
                     <WhatsNew />
                 </div>

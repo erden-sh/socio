@@ -35,8 +35,12 @@ export interface RowsBehind {
      * smallest or largest amount starts with that amount.
      */
     rows: RowBehind[];
-    /** All there are, however many are given: `rows`, and how many of them count. */
-    total: { rows: number; counted: number };
+    /**
+     * All there are, however many are given: `rows`, and how many of them count.
+     * Left out of a cut list where counting them would take longer than a
+     * query may (a table that isn't analytical): these are the first ones then.
+     */
+    total?: { rows: number; counted: number };
     /** `rows` isn't all of them: there are more than the limit, or they hold more than one answer may. */
     truncated: boolean;
     /** The people that `person` and `people` values name, by id. */
@@ -60,7 +64,7 @@ export function rowsBehind({ columns, rows, totals, truncated, users, timeZone, 
             brings,
             counted: Object.values(brings).some((amount) => amount !== null),
         })),
-        total: { rows: Number(totals?.rows ?? 0), counted: Number(totals?.counted ?? 0) },
+        ...(totals ? { total: { rows: Number(totals.rows), counted: Number(totals.counted) } } : {}),
         truncated,
         ...(users ? { users } : {}),
         timeZone,

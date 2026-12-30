@@ -20,8 +20,8 @@
  *   `DELETE /dashboards/:id`, `GET /dashboards/:id/versions`.
  * - `POST /dashboards/validate`: a definition's problems, with JSON paths.
  * - `POST /dashboards/:id/run` (`dashboardRunBody`): each block's answer
- *   and the checks, every query run as the person asking.
- * - `POST /dashboards/:id/detail` (`dashboardDetailBody`): a table row's folded detail.
+ *   and the checks, every query run as the person asking (`?levels=dated`: `DASHBOARD_DATED_LEVELS`).
+ * - `POST /dashboards/:id/detail` (`dashboardDetailBody`): a table row's folded detail (`?levels=dated` too).
  * - `PUT /dashboards/:id/state` (`dashboardStateBody`): the person's parameters and open rows.
  *
  * Seeing a dashboard never grants its data: a block whose source the
@@ -46,6 +46,14 @@ import type { ParamValues } from './resolve.js';
  * reader's form, is refused (`dashboards.reload_to_edit`): it would change them unseen.
  */
 export const DASHBOARD_EDIT_FORM = 'form=edit';
+
+/**
+ * The query a client adds to a run and a row's detail when it says which day a level's figure is
+ * from, and why one is empty (`SpecRow.recorded`). Without it a figure of
+ * another day than its period's last comes empty: a client that can't say so
+ * would show it as the last day's. An older server leaves it alone.
+ */
+export const DASHBOARD_DATED_LEVELS = 'levels=dated';
 
 /**
  * The `code` of every refusal a dashboards route answers, beside its
@@ -402,6 +410,8 @@ export interface DashboardRunResponse {
     timeZone: string;
     blocks: Record<string, BlockAnswer>;
     checks: DashboardCheckResult[];
+    /** Those of its metrics that are still drafts, by name: their figures can change until they are published. */
+    draftMetrics?: string[];
     at: number;
 }
 

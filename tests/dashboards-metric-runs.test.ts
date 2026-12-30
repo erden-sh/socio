@@ -285,7 +285,21 @@ async function makeWorld() {
         const enabled = flags.enabled.bind(flags);
         vi.spyOn(flags, 'enabled').mockImplementation((flag, userId) => flag !== 'metrics' && enabled(flag, userId));
     };
-    return { alice, bob, socio, agent, make, goLive, metricsOff, definitions, data, refunds, close };
+    return {
+        alice,
+        bob,
+        socio,
+        agent,
+        make,
+        goLive,
+        metricsOff,
+        definitions,
+        data,
+        refunds,
+        db: workspace.db,
+        payments,
+        close,
+    };
 }
 let f: Awaited<ReturnType<typeof makeWorld>>;
 beforeAll(async () => {
@@ -494,6 +508,42 @@ describe('a row opened to its detail', () => {
         });
     });
 
+    it('lists only the periods with a day in the row, over a table of data too', async () => {
+        const paid = f.definitions.sales!.source as Json;
+        const count = { source: 'paid', measures: [{ name: 'total', op: 'count' }], window: NINETY };
+        const by = (bucket: string) => ({ ...count, time: { field: 'day', bucket } });
+        const byField = { ...count, time: { field: 'day' }, groupBy: [{ field: 'day', bucket: 'month' }] };
+        const sales = (bucket: string) => ({ metric: 'sales', window: NINETY, bucket });
+        const opened = async (query: Json, detail: Json) =>
+            rowsOf(await open(await f.make({ b: table(query, detail, 'day') }, { paid }), ['2025-11-01']));
+        const periods = async (query: Json, detail: Json) =>
+            (await opened(query, detail)).map(({ day, time }) => day ?? time);
+        // The week November starts in begins in October.
+        const weeks = ['2025-10-27', '2025-11-03', '2025-11-10', '2025-11-17', '2025-11-24'];
+        for (const query of [by('month'), byField]) {
+            for (const detail of [by, sales]) {
+                expect(await periods(query, detail('month'))).toEqual(['2025-11-01']);
+                expect(await periods(query, detail('week'))).toEqual(weeks);
+            }
+        }
+        // Days without a payment are in the month too, and stay.
+        const days = await opened(by('month'), by('day'));
+        expect([days.length, days[0]]).toEqual([30, { day: '2025-11-01', total: 0 }]);
+        // Beside other windows a row stands for a month of each: November stays, whichever of them has it.
+        const { window: _, ...whole } = by('month');
+        const [october, november] = [{ between: ['2025-10-01', '2025-10-31'] }, NOVEMBER];
+        for (const windows of [
+            { windows: [october, november] },
+            { windows: [november, october] },
+            { window: october, windows: [november] },
+            { window: november, windows: [october] },
+        ]) {
+            const [row, ...others] = await opened(by('month'), { ...whole, ...windows });
+            expect(others).toEqual([]);
+            expect(Object.values(row!)).toEqual(expect.arrayContaining(['2025-11-01', 5]));
+        }
+    });
+
     it('gives none of it to who can’t read one of them', async () => {
         const id = await f.make({
             b: table(
@@ -515,9 +565,10 @@ it('gives who can’t read one of the metrics the blocks without it, and says wh
     f.goLive(id);
     const { blocks } = await run(f.bob, id);
     const refused = { status: 'no_access', source: 'refunds' };
-    // Nothing beside the refusal, and of the third block its own figure alone. Not looked for as digits: the time holds any.
-    expect([blocks.regions, blocks.rate]).toEqual([refused, refused]);
-    expect((blocks.sales as { result: SpecResult }).result.totals).toEqual({ sales: 2400 });
+    expect(blocks).toMatchObject({ regions: refused, rate: refused, sales: { result: { totals: { sales: 2400 } } } });
+    // Without the time it ran at, whose digits may be the same.
+    const said = JSON.stringify(blocks, (key, value: unknown) => (key === 'at' ? undefined : value));
+    expect(said).not.toMatch(/260|0\.125/);
 });
 
 /** Refunds over sales for a month whose rows are all on its second day, and why it is empty. */
@@ -721,6 +772,16 @@ it('gives no figure in a unit its metric wasn’t saved with, wherever it is ask
     };
     await (
         await meanwhile(gone)
+    )();
+    const previewed = async () => {
+        const { definition } = (await f.alice<DashboardResponse>(`/dashboards/${id}?form=edit`)).dashboard;
+        const { blocks } = await f.socio('preview_dashboard', { definition });
+        expect(blocks).toContainEqual(
+            expect.objectContaining({ name: 'refunds', status: 'error', code: changed.code }),
+        );
+    };
+    await (
+        await meanwhile(previewed)
     )();
     for (const metric of ['refunds', 'refund_rate']) {
         const range = '2025-11-01..2025-11-27';
@@ -1142,6 +1203,45 @@ it.each([
     expect(asked.rowsWithoutAmountInSteps).toEqual(inSteps && Object.fromEntries(inSteps));
 });
 
+it('tells a socio which metrics are still drafts, when it tries a dashboard and when it saves one', async () => {
+    const metric = 'draft_sales';
+    // Test orders counted too, so it is a number of its own.
+    const draft = { ...f.definitions.sales, metric, exclude: undefined };
+    await f.alice('/metrics', { definition: draft });
+    const definition = (title: string, names: string[]) => ({
+        schema: 1,
+        title,
+        sources: {},
+        metrics: Object.fromEntries(names.map((name) => [name, { version: 1 }])),
+        layout: { rows: [{ blocks: ['b'] }] },
+        blocks: { b: tiles({ metrics: names, window: NOVEMBER }) },
+    });
+    const both = definition('Both', ['sales', metric]);
+    const tried = await f.alice<MetricTry>('/metrics/try', {
+        definition: draft,
+        range: NOVEMBER,
+    });
+    const preview = await f.socio('preview_dashboard', { definition: both });
+    expect(preview.blocks).toMatchObject([{ status: 'ok', totals: { sales: 2400, [metric]: tried.value } }]);
+    expect(await f.agent('preview_dashboard', { definition: both })).toEqual(preview);
+    const made = await f.socio('create_dashboard', { definition: both });
+    const { id, version } = made.dashboard as { id: string; version: number };
+    const changed = { id, baseVersion: version, definition: definition('Again', ['sales', metric]) };
+    const saved = await f.socio('update_dashboard', changed);
+    const note = 'Metrics that are still drafts, which only the person sees: draft_sales.';
+    for (const answer of [preview, made, saved, await f.socio('preview_dashboard', { id })]) {
+        expect(answer).toMatchObject({ draftMetrics: [metric], note: expect.stringContaining(note) });
+    }
+    const plain = { id, baseVersion: version + 1, definition: definition('Plain', ['sales']) };
+    const without = await f.socio('update_dashboard', plain);
+    expect(without).not.toHaveProperty('draftMetrics');
+    expect(without.note).not.toContain('Metrics');
+    // Who has no metrics isn't told of any.
+    await f.socio('update_dashboard', { ...changed, baseVersion: version + 2 });
+    f.metricsOff();
+    expect(JSON.stringify(await f.alice(`/dashboards/${id}/run`, {}, 404))).not.toContain('draftMetrics');
+});
+
 it('says of each row, and of the dates before, which amounts are missing', async () => {
     const query = { metric: 'refunds', window: { between: ['2025-08-01', '2025-08-31'] }, groupBy: ['region'] };
     const later = { ...query, window: { between: ['2025-09-01', '2025-10-01'] }, compare: 'previous' };
@@ -1212,6 +1312,69 @@ it('explains a figure over HTTP to who has metrics, and isn’t there for anyone
     expect(explain.mock.calls[0]![3]).toBeInstanceOf(AbortSignal);
     expect(await f.alice(path, { ...body, metric: 'refunds' }, 400)).toMatchObject({ code: 'dashboards.no_metric' });
     expect(await f.alice(path, { ...body, rows: 5 }, 400)).toMatchObject({ code: 'dashboards.bad_request' });
+    const rows = vi.spyOn(Dashboards.prototype, 'explainRows');
+    expect(await f.alice(`${path}/rows`, body)).toMatchObject({ answer: { status: 'ok', dates: [{ field: 'day' }] } });
+    expect(rows.mock.calls[0]![3]).toBeInstanceOf(AbortSignal);
+    expect(await f.alice(`${path}/rows`, { ...body, read: 2 }, 400)).toMatchObject({ code: 'dashboards.bad_request' });
     f.metricsOff();
     expect(await f.alice(path, body, 404)).toMatchObject({ code: 'flags.unavailable' });
+    expect(await f.alice(`${path}/rows`, body, 404)).toMatchObject({ code: 'flags.unavailable' });
+});
+
+it('sends a level’s figure of an earlier day only to a client that asks for its day, and tells agents the day', async () => {
+    const { time: _, exclude: _e, ...level } = f.definitions.sales as Json;
+    await f.alice('/metrics', { definition: { ...level, metric: 'stock', kind: 'balance', basis: 'booked' } });
+    await f.alice('/metrics/stock/publish', { version: 1, baseRevision: 1 });
+    const id = await f.make({ stock: tiles({ metric: 'stock' }) });
+    // A save refuses dates for a level still.
+    f.db
+        .prepare(
+            "UPDATE dashboards SET definition = json_set(definition, '$.blocks.stock.query.window', json(?)) WHERE id = ?",
+        )
+        .run(JSON.stringify(NOVEMBER), id);
+    f.db
+        .prepare(
+            `INSERT INTO metric_samples (versionId, day, split, datasetId, takenAt, timeZone, state, figure)
+         SELECT id, '2025-11-28', '', ?, 1, 'UTC', 'taken', '{"value":4200}' FROM metric_versions WHERE metric = 'stock'`,
+        )
+        .run(f.payments);
+    const ask = async (query: string) =>
+        resultOf(await f.alice<DashboardRunResponse>(`/dashboards/${id}/run${query}`, {}), 'stock');
+    const older = await ask('');
+    const empty = { stock: 'not_sampled' };
+    expect([older.rows, older.totals, older.totalsEmpty]).toEqual([
+        [{ values: { stock: null }, empty }],
+        { stock: null },
+        empty,
+    ]);
+    expect(older).not.toHaveProperty('totalsRecorded');
+    expect(await ask('?levels=dated')).toMatchObject({
+        totals: { stock: 4200 },
+        totalsRecorded: { stock: { sampledOn: '2025-11-28' } },
+    });
+    // The same of the rows a table opens to.
+    const opens = await f.make({
+        stock: {
+            ...byRegion,
+            query: { ...byRegion.query, metrics: ['sales'] },
+            columns: [{ column: 'sales' }],
+            detail: { query: { metric: 'stock' } },
+        },
+    });
+    f.db
+        .prepare(
+            "UPDATE dashboards SET definition = json_set(definition, '$.blocks.stock.detail.query.window', json(?)) WHERE id = ?",
+        )
+        .run(JSON.stringify(NOVEMBER), opens);
+    const row = { block: 'stock', row: '["West"]' };
+    const detail = async (query: string) =>
+        (await f.alice<{ answer: { result: SpecResult } }>(`/dashboards/${opens}/detail${query}`, row)).answer.result;
+    expect(await detail('')).not.toHaveProperty('totalsRecorded');
+    expect((await detail('?levels=dated')).totalsRecorded).toEqual({ stock: { notSampled: { never: 'filtered' } } });
+    for (const call of [f.socio, f.agent]) {
+        const { blocks } = await call('preview_dashboard', { id });
+        expect(blocks).toMatchObject([
+            { totals: { stock: 4200 }, totalsRecorded: { stock: { recordedOn: '2025-11-28' } } },
+        ]);
+    }
 });
