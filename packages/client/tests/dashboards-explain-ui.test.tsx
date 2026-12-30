@@ -562,12 +562,10 @@ it('tells who can’t read the data what it means and whom to ask', async () => 
     });
     await page();
     await open();
-    await until(() => panel()!.textContent!.includes('Ask them about access'), 'whom to ask');
+    await until(() => panel()!.textContent!.includes('ask them about access'), 'whom to ask');
     const text = panel()!.textContent!;
-    expect(text).toContain('You don’t have access to the data behind this figure, so it isn’t shown.');
-    expect(text).toContain('You can see the formula once you have access to its data.');
-    expect(text).toContain('Bob defined this figure.');
-    expect(text).toContain('What Net sales means.');
+    const refused = 'You don’t have access to the data behind this figure, so the figure and its formula aren’t shown.';
+    expect(text).toContain(`${refused} Bob defined it; ask them about access.What Net sales means.`);
     // A ratio's two parts the same way, each with its own owner and version.
     const parts = [...panel()!.querySelectorAll('section')].map((section) => section.textContent);
     expect(parts).toEqual([

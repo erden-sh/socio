@@ -247,10 +247,10 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     <div className="explain-no-access">
                         <p>
                             <LockKeyhole aria-hidden="true" />
-                            {t('dashboards:explain.no-data')}
+                            {ownerName
+                                ? t('dashboards:explain.no-data-owner', { name: ownerName })
+                                : t('dashboards:explain.no-data')}
                         </p>
-                        <p>{t('dashboards:explain.formula-hidden')}</p>
-                        {ownerName && <p>{t('dashboards:explain.ask-owner', { name: ownerName })}</p>}
                     </div>
                 ) : (
                     result &&
