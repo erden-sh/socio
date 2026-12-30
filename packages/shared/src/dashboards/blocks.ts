@@ -6,7 +6,7 @@ import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../da
  * changes, chart series and check states the same way.
  */
 import { isChecked } from '../dataset-views/format.js';
-import { dateTimeFormat, numberFormat, daysText } from '../locale.js';
+import { dateTimeFormat, daysText, numberFormat, quarterText } from '../locale.js';
 
 import { recordedDay, sampledOn, usesDay } from './recorded-notes.js';
 
@@ -324,9 +324,11 @@ export type Bucket = 'day' | 'week' | 'month' | 'quarter' | 'year';
 
 const day = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
 
-/** A bucket's first day as an axis label (`short`, "Jan") or a tooltip title ("Jan 2026"). */
+const isDay = (value: SpecCell): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value);
+
+/** A bucket's first day as an axis label (`short`: "Jan", "Apr – Jun") or a tooltip title ("Jan 2026"). */
 export function bucketLabel(value: SpecCell, bucket: Bucket | undefined, size: 'short' | 'full'): string {
-    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(value) || !bucket) {
+    if (!isDay(value) || !bucket) {
         return value === null ? '' : String(value);
     }
     const at = day(value);
@@ -335,6 +337,7 @@ export function bucketLabel(value: SpecCell, bucket: Bucket | undefined, size: '
         case 'year':
             return dateTimeFormat({ ...utc, year: 'numeric' }).format(at);
         case 'quarter':
+            return quarterText(value, size === 'full');
         case 'month':
             return dateTimeFormat(
                 size === 'short' ? { ...utc, month: 'short' } : { ...utc, month: 'short', year: 'numeric' },
@@ -447,6 +450,8 @@ export interface ChartModel {
     /** Axis labels ("Jan") and tooltip titles ("Jan 2026"), one per column. */
     labels: string[];
     titles: string[];
+    /** Each column's year, where they are of more than one and `labels` don't say it (`axisLabels`). */
+    years?: string[];
     series: ChartSeries[];
     comparison?: ChartSeries;
     /** Columns over a period that the range or today cuts short (drawn hatched, labeled with *). */
@@ -457,6 +462,31 @@ export interface ChartModel {
     others?: boolean[];
     /** The first series' column, for formatting every value. */
     column?: SpecColumn;
+}
+
+/** A label under a chart's axis, of the column `i`. */
+export interface AxisLabel {
+    i: number;
+    text: string;
+}
+
+/**
+ * The labels to draw of a chart's x axis: every `every`th. Where the columns are of more than one year, the first
+ * label drawn of each year says it ("Jan 2026"), so that no two read alike; when those don't all fit, fewer are drawn.
+ */
+export function axisLabels(
+    { labels, titles, years }: Pick<ChartModel, 'labels' | 'years'> & { titles?: string[] },
+    every: number,
+    fits: (labels: AxisLabel[]) => boolean,
+): AxisLabel[] {
+    for (let step = every; ; step++) {
+        const drawn = labels.flatMap((text, i) =>
+            i % step ? [] : [{ i, text: years?.[i] && years[i] !== years[i - step] ? (titles?.[i] ?? text) : text }],
+        );
+        if (!years || step >= labels.length || fits(drawn)) {
+            return drawn;
+        }
+    }
 }
 
 /** A series' figure as the result gives it. */
@@ -514,9 +544,15 @@ export function chartModel(
             ...(days.some(Boolean) ? { days, uses: rows.map(({ recorded }) => usesDay(recorded, name)) } : {}),
         };
     };
+    const years = rows.map(({ values }) => {
+        const start = values[input.x] ?? null;
+        return isDay(start) ? start.slice(0, 4) : '';
+    });
+    const dated = input.bucket !== undefined && input.bucket !== 'year';
     return {
         labels: labels('short'),
         titles: labels('full'),
+        ...(dated && new Set(years.filter(Boolean)).size > 1 ? { years } : {}),
         series: input.series.map(seriesOf),
         ...(input.comparison ? { comparison: seriesOf(input.comparison) } : {}),
         // A bar is its own window's: one whose comparison alone is cut is whole.

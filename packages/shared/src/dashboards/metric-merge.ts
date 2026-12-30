@@ -90,7 +90,7 @@ function figureColumn(metric: string, unit: MetricUnit): SpecColumn {
 }
 
 /** Whether a balance's groups add up to its total: it only adds and takes away sums and counts. */
-const addsUp = ({ kind, value, query }: MetricRead) =>
+export const addsUp = ({ kind, value, query }: MetricRead) =>
     kind === 'balance' &&
     !!terms(value)?.every(({ name }) =>
         (query.measures as readonly BaseMeasure[]).some(
@@ -187,7 +187,7 @@ function compareCells(a: SpecCell, b: SpecCell): number {
     return x < y ? -1 : x > y ? 1 : 0;
 }
 /** Figures, which come as their digits past 2^53: compared whole. */
-function compareFigures(a: SpecCell, b: SpecCell): number {
+export function compareFigures(a: SpecCell, b: SpecCell): number {
     const exact = (cell: SpecCell) => (typeof cell === 'string' && /^-?\d+$/.test(cell) ? BigInt(cell) : Number(cell));
     const [x, y] = [exact(a), exact(b)];
     return x < y ? -1 : x > y ? 1 : 0;

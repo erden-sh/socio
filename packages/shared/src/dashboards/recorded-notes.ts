@@ -6,7 +6,7 @@
  */
 import { bucketEnd, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
 import type { EmptyReason, RecordedFigures, SpecResult, SpecRow } from '../dataset-query/result.js';
-import { dateTimeFormat, daysText, listFormat } from '../locale.js';
+import { dateTimeFormat, daysText, quarterText, listFormat } from '../locale.js';
 import { METRIC_SAMPLE_LIMITS, type NotSampled, type SampleNote } from '../metrics/samples.js';
 
 import type { Bucket } from './blocks.js';
@@ -109,9 +109,13 @@ export function zoneName(timeZone: string, today: string): string {
     return short ?? timeZone;
 }
 
-/** A whole month or year by its name, a month with its year unless that is `today`'s; none for any other dates. */
+/** A whole month, quarter or year by its name, a month with its year unless that is `today`'s; none for any other dates. */
 function periodName({ from, to }: ClosedRange, today?: string): string | undefined {
-    const is = (bucket: 'month' | 'year') => bucketStart(from, bucket) === from && bucketEnd(from, bucket) === to;
+    const is = (bucket: 'month' | 'quarter' | 'year') =>
+        bucketStart(from, bucket) === from && bucketEnd(from, bucket) === to;
+    if (is('quarter')) {
+        return quarterText(from, true);
+    }
     const month = is('month') ? ({ month: 'long' } as const) : {};
     const year = is('month') && from.slice(0, 4) === today?.slice(0, 4) ? {} : ({ year: 'numeric' } as const);
     return is('month') || is('year')
@@ -389,7 +393,7 @@ interface RecordedCell {
     /** The label of the earlier window it is of, in a column to compare with. */
     before: string | undefined;
     range?: ClosedRange | undefined;
-    /** Its dates by name: a month or year; an earlier one's always, since nothing else on the block says them. */
+    /** Its dates by name: a month, quarter or year; an earlier one's always, since nothing else on the block says them. */
     period?: string | undefined;
 }
 type Missing = RecordedCell & { note: NotSampled };

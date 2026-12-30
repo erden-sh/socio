@@ -431,9 +431,30 @@ export const approvalAction = (id: string) =>
  * while Home is the focused screen (its tab, and `Tabs` on the root stack).
  * Home's lists also mount when a first chat arrives, maybe while the person is
  * on another tab, a page or a sheet: then nothing moves them.
+ *
+ * A module's list opens in the tab it was left in (`keptTab`, LAST_TAB_KEY), over that tab's root, so the
+ * tab bar shows that tab and Back leads to it. With none kept (an older build), or from Search, whose field
+ * would take the focus, a list with a tile on Home opens over Home, and the others in More.
  */
-export function restoreAction(last: ShellScreen, homeFocused: boolean) {
-    return homeFocused && last !== 'Home' ? tabAction(last) : null;
+export function restoreAction(last: ShellScreen, keptTab: string | null, homeFocused: boolean) {
+    if (!homeFocused || last === 'Home') {
+        return null;
+    }
+    if (isTabName(last)) {
+        return tabAction(last);
+    }
+    const tab = isTabName(keptTab) && keptTab !== 'Search' ? keptTab : HAVE_TILES.has(last) ? 'Home' : 'More';
+    return tab === 'Home' ? tabAction(last) : inTabAction(tab, last);
+}
+/** The lists `homeTiles` opens as pages. */
+const HAVE_TILES: ReadonlySet<ShellScreen> = new Set(['Board', 'Activity', 'Memories']);
+
+/** The tab that shows, from the state of the tab navigator; null for any other navigator's. */
+export function shownTab(
+    state: { readonly index?: number | undefined; readonly routes: readonly { readonly name: string }[] } | undefined,
+): TabName | null {
+    const name = state?.routes[state.index ?? 0]?.name;
+    return isTabName(name) ? name : null;
 }
 
 /** A chat (the Chat route), pushed in the tab it is opened from: the chat list, Home or Search. */
