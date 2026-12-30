@@ -36,6 +36,8 @@
     "list.no-match-line": "Hint under list.no-match-title.",
     "list.no-match-clear": "Button that empties the search box and resets the filters.",
     "page.refresh": "Button that runs every query of the dashboard again, skipping the cache.",
+    "page.add": "Button on a dashboard's page, for who may change it: it opens a sheet to pick a metric and add it as a new figure, chart or table (dashboards.add:title).",
+    "page.added": "Shown briefly after a block was added to the dashboard on the page.",
     "page.edit": "Button that opens the dashboard's definition editor.",
     "page.publish": "Button that publishes a draft dashboard, so the Space (shared area) sees it.",
     "page.published": "Short confirmation after publishing.",
