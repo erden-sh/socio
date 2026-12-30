@@ -53,6 +53,7 @@ export function dashboardsService({ db, services }: Pick<ModuleContext, 'db' | '
                 used: (...asked) => services.get(MetricUses).used(...asked),
                 unrecorded: (...asked) => services.get(MetricUses).unrecorded(...asked),
                 kept: (...asked) => services.get(MetricUses).kept(...asked),
+                publishWith: (...asked) => services.get(MetricUses).publishWith(...asked),
             },
             workspaceTimeZone: () =>
                 operationsSettingsView(

@@ -33,6 +33,9 @@ export interface LevelSample {
     state: MetricSampleState;
     figure: Figure | null;
     groups: SampleGroup[] | null;
+    takenAt?: number;
+    /** The zone `day` is a day of: the workspace's then, which may have changed since. */
+    timeZone?: string;
 }
 /** The samples of the dates asked for, by day, and the first day there ever was one. */
 export interface LevelSamples {
@@ -103,7 +106,16 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
             return missing({ notSampled: { never } });
         }
         const { sample, note } = sampled(whole, period);
-        return sample ? { values: {}, figure: sample.figure!, ...(note ? { note } : {}) } : missing(note!);
+        if (!sample) {
+            return missing(note!);
+        }
+        const { day, takenAt, timeZone } = sample;
+        return {
+            values: {},
+            figure: sample.figure!,
+            ...(note ? { note } : {}),
+            ...(takenAt === undefined || timeZone === undefined ? {} : { sample: { day, takenAt, timeZone } }),
+        };
     };
     /** A period's groups, or what stands for each of them. */
     const groupsAt = (period: Period): { rows: ReadRow[] } | { absent: ReadRow } => {
