@@ -167,6 +167,8 @@ export const DUCKDB: Dialect = {
         return m ? (Number(m[1]) > 18 ? 'HUGEINT' : 'BIGINT') : undefined;
     },
     param: (n) => `$${n}`,
+    // A step sees only those before it, and the table is read in the first.
+    table: (quoted) => quoted,
     // Analytical tables have no keys: a row's place in the scan.
     rowKey: 'row_number() OVER ()',
     // Decimals as numbers, as SQLite answers them, never DuckDB's exact text.

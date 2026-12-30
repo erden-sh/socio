@@ -144,6 +144,8 @@ export const textOf = (c: string) =>
 export const SQLITE: Dialect = {
     engine: 'sqlite',
     param: (n) => `?${n}`,
+    // With its schema: SQLite reads a bare name as the step that has it, wherever in the statement that is.
+    table: (quoted) => `main.${quoted}`,
     rowKey: 't.rowid',
     instantText: trimmedText,
     shown: (c) => c,
