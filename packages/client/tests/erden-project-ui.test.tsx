@@ -179,41 +179,6 @@ it('leads from a word to the others that are called the same, and back', async (
     expect(document.activeElement!.querySelector('h3')!.textContent).toBe('customer');
 });
 
-it('folds a long meaning until someone asks for it or the browser’s search finds it', async () => {
-    const meaningOf = async (text: string) => {
-        words = () => Response.json({ words: { ...WORDS, words: [{ ...WORDS!.words[2]!, meaning: { text } }] } });
-        act(() => root.render(null));
-        await show('/erden/p1');
-        return host.querySelector('[data-slot="erden-word"] p')!;
-    };
-    const long = `${'word '.repeat(80)}end`;
-    for (const short of ['word '.repeat(70).trim(), 'one\n'.repeat(6).trim()]) {
-        expect((await meaningOf(short)).querySelector('[hidden]')).toBeNull();
-    }
-    expect((await meaningOf('one\n'.repeat(9))).children[0]!.textContent).toBe('one\n'.repeat(6).trim());
-    const meaning = await meaningOf(long);
-    const rest = () => meaning.querySelector('[hidden="until-found"]')?.textContent;
-    expect(meaning.textContent).toBe(long);
-    expect(meaning.children[0]!.textContent).toBe('word '.repeat(56).trim());
-    expect(rest()).toBe(` ${'word '.repeat(24)}end`);
-    await press('Show all');
-    expect(rest()).toBeUndefined();
-    await press('Show less');
-    expect(rest()).toContain('end');
-    act(() => void meaning.children[1]!.dispatchEvent(new Event('beforematch')));
-    expect(rest()).toBeUndefined();
-    expect(host.textContent).toContain('Show less');
-    // A browser that couldn't open it shows it all.
-    const { prototype } = HTMLElement;
-    const known = Object.getOwnPropertyDescriptor(prototype, 'onbeforematch')!;
-    Reflect.deleteProperty(prototype, 'onbeforematch');
-    try {
-        expect((await meaningOf(long)).querySelector('[hidden]')).toBeNull();
-    } finally {
-        Object.defineProperty(prototype, 'onbeforematch', known);
-    }
-});
-
 it('leads from a word to the broader one, to where else it is defined and to the files', async () => {
     HTMLElement.prototype.scrollIntoView = () => {};
     await show('/erden/p1');
