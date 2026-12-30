@@ -3,6 +3,7 @@ import { Link, type To } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { ErdenProjectWords, ErdenText, ErdenWord, ErdenWordRef, ErdenWords } from '@socio/shared/erden/api';
+import { calledOf, calledTheSame } from '@socio/shared/erden/called';
 
 import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
@@ -83,23 +84,6 @@ export function ProjectWords({
     return <WordList {...words} toFile={toFile} />;
 }
 
-/** Other words called the same that show under one. */
-const MOST_CALLED = 5;
-/** What someone reads as a word's name. */
-const calledOf = ({ label, name }: ErdenWord): ErdenText => label ?? { text: name };
-
-/** The places of the words that read the same, whatever their case, by how they read. */
-function byName(words: readonly ErdenWord[]) {
-    const places = new Map<string, number[]>();
-    for (const [i, word] of words.entries()) {
-        const key = keyOf(word);
-        places.set(key, [...(places.get(key) ?? []), i]);
-    }
-    return places;
-}
-/** An accent may be part of its letter or follow it, and reads the same. */
-const keyOf = (word: ErdenWord) => calledOf(word).text.trim().replace(/\s+/g, ' ').toLowerCase().normalize('NFC');
-
 function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFile: (file?: string) => To }) {
     const { t } = useTranslation(['erden']);
     const page = useId();
@@ -132,20 +116,15 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
         </>
     );
 
-    const same = byName(words);
+    const same = calledTheSame(words);
     /** The others that are called the same, a line for each file they are in. */
-    const called = (word: ErdenWord, i: number) => {
-        const others = same.get(keyOf(word))!.filter((other) => other !== i);
-        const more = others.length - MOST_CALLED;
-        const shown = others.slice(0, MOST_CALLED);
-        const files = [...new Set(shown.map((other) => words[other]!.file))];
-        return files.map((file, n) => {
-            const those = shown.filter((other) => words[other]!.file === file);
+    const called = (word: ErdenWord, i: number) =>
+        same[i]!.map(({ file, here, words: those, more }) => {
             const name = <Said of={calledOf(word)} />;
             const names = refs(those.map((other) => ({ text: words[other]!.name, word: other })));
             return (
                 <p key={file} data-slot="erden-called" className="text-sm text-muted-foreground">
-                    {file === word.file ? (
+                    {here ? (
                         <Trans
                             t={t}
                             i18nKey={those.length > 1 ? 'erden:words.others-here' : 'erden:words.another-here'}
@@ -163,11 +142,10 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
                             <Trans t={t} i18nKey="erden:words.another" components={{ name, file: <>{file}</> }} />,
                         )
                     )}
-                    {more > 0 && n === files.length - 1 && ` ${t('erden:words.others-more', { count: more })}`}
+                    {more > 0 && ` ${t('erden:words.others-more', { count: more })}`}
                 </p>
             );
         });
-    };
 
     const entry = (word: ErdenWord, i: number) => (
         <li

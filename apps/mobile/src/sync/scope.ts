@@ -33,6 +33,7 @@ import {
     SYNCED_COLLECTIONS,
 } from './collections';
 import { type ContactTracker, createContactTracker } from './contact';
+import { createErdenProjectCopies, type ErdenProjectCopies } from './erden-projects';
 import { createFollowStore, type FollowStore } from './follow';
 import { createHistoryStore, type HistoryStore } from './history';
 import { createIssueAssignees, type IssueAssigneeList } from './issue-assignees';
@@ -354,6 +355,8 @@ export interface WorkspaceScope {
     readonly runTraces: BoundedStore<RunTraceView>;
     /** The Media library's folders, each one's first page kept offline (media-library.ts, a bounded kind; CB-558). */
     readonly mediaListings: MediaListings;
+    /** The Erden projects someone opened: their words, files and saves, kept offline (erden-projects.ts, a bounded kind). */
+    readonly erdenProjects: ErdenProjectCopies;
     /** Each Space's page summaries and the page bodies (page-store.ts). */
     readonly pages: PagesStore;
     /** The Spaces kept offline (user.db's `prefs`). */
@@ -671,6 +674,8 @@ export async function openWorkspaceScope(options: WorkspaceScopeOptions): Promis
         opens.push(() => runTraces.close());
         const mediaListings = createMediaListings({ db: cacheDb.db, fetch: authed, signal, onError, now });
         opens.push(() => mediaListings.close());
+        const erdenProjects = createErdenProjectCopies({ db: cacheDb.db, fetch: authed, signal, onError, now });
+        opens.push(() => erdenProjects.close());
         /** Set once the scheduler exists: each Space a screen shows gets its job. */
         let schedulerRef: SyncScheduler | null = null;
         const pages = createPagesStore({
@@ -1209,6 +1214,7 @@ export async function openWorkspaceScope(options: WorkspaceScopeOptions): Promis
                 () => runTraces.close(),
                 () => mediaChanges.close(),
                 () => mediaListings.close(),
+                () => erdenProjects.close(),
                 () => roomViews.close(),
                 () => pages.close(),
                 () => cache.close(),
@@ -1254,6 +1260,7 @@ export async function openWorkspaceScope(options: WorkspaceScopeOptions): Promis
             scheduleDetails,
             runTraces,
             mediaListings,
+            erdenProjects,
             mediaChanges,
             pages,
             keptSpaces,
