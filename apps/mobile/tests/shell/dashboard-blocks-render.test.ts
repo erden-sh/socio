@@ -841,6 +841,9 @@ describe('figures at the reader’s text size', () => {
             for (const id of ['dashboard-row-t-October 2026-label', 'dashboard-detail-t-Front-label']) {
                 expect(hosts(renderer, id)[0]!.props.numberOfLines).toBe(lines);
             }
+            // Its arrow is as tall as the name.
+            const arrow = renderer.root.find((node) => node.props.name === 'chevron-down');
+            expect(arrow.props.size).toBe(Math.round(14 * scale));
         }
     });
 

@@ -227,7 +227,7 @@ function tileSpoken(tile: TileView, say: (line: Said) => string): string {
         .join(', ');
 }
 
-/** The calculator's size beside a label: as tall as its text at every text size. */
+/** The size of the calculator or the chevron beside a label: as tall as its text at every text size. */
 const markSize = (fontScale: number) => Math.round(14 * Math.max(1, fontScale));
 
 /** A text style's size in points as the reader's text size makes it. */
@@ -753,7 +753,7 @@ function Table(props: {
                                 {table.opens ? (
                                     <AppSymbol
                                         name={one.open ? 'chevron-down' : 'chevron-right'}
-                                        size={14}
+                                        size={markSize(fontScale)}
                                         color="muted-foreground"
                                     />
                                 ) : mark === 0 ? null : asks === null ? (
