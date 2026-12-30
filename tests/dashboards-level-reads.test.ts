@@ -382,6 +382,38 @@ it('never lists today’s rows behind a past figure, nor those of a ratio over o
     expect(await listed(await ratio(OCTOBER_ON), 'sold_rate', 1)).toMatchObject(rows);
 });
 
+it('explains a level in the step with today in it, never in one that is over, and what stands beside either', async () => {
+    const f = await world();
+    await f.keep('2026-10-31', 300);
+    await f.keep('2026-11-30', 450);
+    const metrics = ['open_orders', 'gross_sales'];
+    const id = await f.make({ metrics, window: OCTOBER_ON, bucket: 'month' });
+    const rows = (await f.result(id)).rows.map(({ values }) => [values.open_orders, values.gross_sales]);
+    expect(rows).toEqual([
+        [300, 0],
+        [450, 740],
+        [740, 0],
+    ]);
+    const asked = async (metric: string, month: string) => {
+        const body = { block: 'b', metric, row: JSON.stringify([month]) };
+        const { answer } = await f.dashboards.explain('alice', id, body);
+        const listed = (await f.dashboards.explainRows('alice', id, body)).answer;
+        return [answer, listed].map((one) =>
+            one.status !== 'ok' ? one.status : 'value' in one ? one.value : one.rows.length,
+        );
+    };
+    expect(await asked('open_orders', '2026-11-01')).toEqual(['error', 'error']);
+    expect(await asked('open_orders', '2026-12-01')).toEqual([740, 3]);
+    expect(await asked('gross_sales', '2026-11-01')).toEqual([740, 3]);
+    // No sales beside what the level was is 0, as the block shows it.
+    expect(await asked('gross_sales', '2026-10-01')).toEqual([0, 0]);
+    expect(await asked('gross_sales', '2026-12-01')).toEqual([0, 0]);
+    // A block of the level alone has steps too, though it has no date of its own.
+    const alone = await f.make({ ...open, window: OCTOBER_ON, bucket: 'month' });
+    const now = { block: 'b', metric: 'open_orders', row: '["2026-12-01"]' };
+    expect((await f.dashboards.explain('alice', alone, now)).answer).toMatchObject({ status: 'ok', value: 740 });
+});
+
 it('has nothing by two splits or a filter, and says which', async () => {
     const f = await world();
     await f.keep('2026-11-30', 450);

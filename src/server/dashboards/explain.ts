@@ -19,6 +19,7 @@ import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-exp
 import { mergeMetricResults } from '@socio/shared/dashboards/metric-merge';
 import { bothFilters, type MetricQueryForm } from '@socio/shared/dashboards/metric-refs';
 import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio/shared/dashboards/resolve';
+import type { ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult } from '@socio/shared/dataset-query/result';
 import type { BaseMeasure, FilterNode } from '@socio/shared/dataset-query/spec';
 import type { FieldDisplay } from '@socio/shared/dataset-views/contract';
@@ -33,7 +34,7 @@ import type { DataReader, DataSpecsShape, DataTableViewsShape } from '../dataspa
 import type { MetricStanding, UsedMetric } from '../metrics/contract.js';
 
 import type { NotRun } from './metric-reads.js';
-import type { DashboardRuns, RunHow } from './runs.js';
+import type { DashboardRuns, RowPlace, RunHow } from './runs.js';
 
 interface Explaining {
     def: ReadDefinition;
@@ -42,6 +43,8 @@ interface Explaining {
     plan: MetricPlan;
     /** Its levels whose figure is a past one, none of them this metric's own (`DashboardRuns.pastLevels`). */
     past: ReturnType<DashboardRuns['pastLevels']>;
+    /** One row of the block alone. */
+    place?: RowPlace | undefined;
     /** The block's query as it is written, for what it filters by. */
     query: MetricQueryForm;
     metric: string;
@@ -164,11 +167,18 @@ export function explainedRows(
     };
 }
 
+/** What a row shows of a level's past, which nothing can read again: whether it has a figure decides if one beside it is 0. */
+const shownIn = ({ parent, row }: RowPlace, { metric }: MetricRead) => {
+    const total = { values: {}, figure: { value: row.values[metric] ?? null } };
+    return { status: 'ok' as const, result: { ...parent, columns: [], rows: [], totals: null, total } };
+};
+const daysIn = ({ from, to }: ClosedRange, today: string) => ({ from, to, partial: from <= today && today <= to });
+
 export async function explainFigure(
     runs: Pick<DashboardRuns, 'query'>,
     specs: Pick<DataSpecsShape, 'sources'>,
     who: DataReader,
-    { def, values, ctx, plan, past, query, metric, used }: Explaining,
+    { def, values, ctx, plan, past, place: row, query, metric, used }: Explaining,
     how: RunHow,
 ): Promise<ExplainedFigure | NotRun> {
     const figure = plan.figures.find((one) => one.metric === metric)!;
@@ -187,8 +197,14 @@ export async function explainFigure(
     const wholes = plan.reads.map((read, i) =>
         whole(read, mine.find(({ place }) => place === i)?.part.definition.measures ?? [], verifiedOf(read)),
     );
-    const ask = (read: MetricRead) => runs.query(who, def, read.query, values, ctx, how, { figure: read.figure });
-    const answers = await Promise.all(wholes.map(({ read }, i) => past.get(i)?.() ?? ask(read)));
+    const ask = (read: MetricRead, i: number) =>
+        runs.query(who, def, read.query, values, ctx, how, {
+            figure: read.figure,
+            ...(row ? { exact: row.exact[i]! } : {}),
+        });
+    const answers = await Promise.all(
+        wholes.map(({ read }, i) => (!past.has(i) ? ask(read, i) : row ? shownIn(row, read) : past.get(i)!())),
+    );
     const refused = answers.filter((answer) => answer.status !== 'ok');
     if (refused.length) {
         return refused.find(({ status }) => status === 'no_access') ?? refused[0]!;
@@ -196,7 +212,11 @@ export async function explainFigure(
     const results = answers.flatMap((answer) => (answer.status === 'ok' ? [answer.result] : []));
 
     /** The rows each exclusion leaves out of what the block shows. */
-    const leftOutOf = async (read: MetricRead, part: ResolvedPart): Promise<ExplainedLeftOut[] | NotRun> => {
+    const leftOutOf = async (
+        read: MetricRead,
+        part: ResolvedPart,
+        place: number,
+    ): Promise<ExplainedLeftOut[] | NotRun> => {
         const out: ExplainedLeftOut[] = [];
         for (const [i, { label, when }] of (part.definition.exclude ?? []).entries()) {
             const both = bothFilters(when, query.filter);
@@ -211,10 +231,8 @@ export async function explainFigure(
                 out.push({ label, rows: null, value: null });
                 continue;
             }
-            const answer = await ask({
-                ...read,
-                query: { ...read.query, measures: counting, filter: both.filter! },
-            });
+            const counted = { ...read, query: { ...read.query, measures: counting, filter: both.filter! } };
+            const answer = await ask(counted, place);
             if (answer.status !== 'ok') {
                 return answer;
             }
@@ -230,7 +248,7 @@ export async function explainFigure(
     for (const { place, part, standing } of mine) {
         const { read, counted } = wholes[place]!;
         const result = results[place]!;
-        const leftOut = await leftOutOf(read, part);
+        const leftOut = await leftOutOf(read, part, place);
         if (!Array.isArray(leftOut)) {
             return leftOut;
         }
@@ -273,7 +291,8 @@ export async function explainFigure(
               ctx,
           )
         : undefined;
-    const { window, totalsEmpty, totalsMissing } = merged;
+    const { totalsEmpty, totalsMissing } = merged;
+    const window = merged.window && row?.days ? daysIn(row.days, merged.today) : merged.window;
     return {
         status: 'ok',
         value: merged.totals?.[metric] ?? null,

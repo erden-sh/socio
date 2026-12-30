@@ -694,6 +694,17 @@ function placeOf(
     return days && zone !== undefined && zone !== parent.timeZone ? null : groups;
 }
 
+/** One row of a block over metrics, for what its figures are made of. */
+export interface RowPlace {
+    /** What narrows each of the plan's reads to it. */
+    exact: RowGroup[][];
+    /** The days its figures are of, where its block has steps. */
+    days?: ClosedRange;
+    /** The answer it is in, and itself. */
+    parent: SpecResult;
+    row: SpecRow;
+}
+
 export class DashboardRuns {
     constructor(private ports: RunPorts) {}
 
@@ -841,7 +852,8 @@ export class DashboardRuns {
 
     /**
      * Of a plan's reads, by their place, the levels whose figure over all their block
-     * shows is a past one: no query of their table can work that out again.
+     * shows is a past one: no query of their table can work that out again. `days`: over
+     * those alone, a step's.
      */
     pastLevels(
         who: string | DataReader,
@@ -850,11 +862,13 @@ export class DashboardRuns {
         values: ParamValues,
         ctx: ResolveContext,
         at: number,
+        days?: ClosedRange,
     ): ReadonlyMap<number, Read> {
         const { bucket: _, compare: _c, ...rest } = plan;
         const whole = { ...rest, splits: [] };
         const { levels } = this.ports;
-        const dates = plan.dated && datesOf(def, plan, values, ctx);
+        const all = plan.dated && datesOf(def, plan, values, ctx);
+        const dates = all && days ? { ...all, window: { between: [days.from, days.to] as [string, string] } } : all;
         const block = dates && levels ? levelBlock(whole, dates, ctx.workspaceTimeZone, at) : undefined;
         return new Map(
             plan.reads.flatMap((read, i): Array<[number, Read]> => {
@@ -1050,6 +1064,50 @@ export class DashboardRuns {
             }),
         );
         return answer.status === 'ok' ? { status: 'ok', result: rowsBehind(answer.result) } : answer;
+    }
+
+    /**
+     * The row of a block over metrics with the key `row` (`tableRowKey`), found in
+     * the block's own answer. `no_place` when nothing narrows its reads to it, as for
+     * several values taken together.
+     */
+    async place(
+        who: string | DataReader,
+        def: ReadDefinition,
+        plan: MetricRun,
+        { row, label }: { row: string; label: string },
+        values: ParamValues,
+        ctx: ResolveContext,
+        how: RunHow,
+    ): Promise<{ status: 'ok'; place: RowPlace } | NotRun | 'row_not_found' | 'no_place'> {
+        const { reads, earlier, choices } = this.reading(who, def, plan, values, ctx, how);
+        const answer = mergedAnswer(plan, await Promise.all(reads.map((read) => read())), earlier, choices());
+        if (answer.status !== 'ok') {
+            return answer;
+        }
+        const parent = answer.result;
+        const found = parent.rows.find((one) => tableRowKey(parent, one, label) === row);
+        if (!found) {
+            return 'row_not_found';
+        }
+        const exact = plan.reads.map(({ query, kind }) => {
+            // A level has no date: what it is now is narrowed by the rest alone.
+            const columns = parent.columns.filter(({ role }) => kind !== 'balance' || role !== 'time');
+            return columns.some(({ role }) => role !== 'measure')
+                ? placeOf({ def, values, ctx, parent: { ...parent, columns }, found }, query, query)
+                : [];
+        });
+        if (found.other || !exact.every((place) => place !== null)) {
+            return 'no_place';
+        }
+        const step = parent.columns.find(({ role }) => role === 'time');
+        const start = step && found.values[step.name];
+        const { bucket } = plan;
+        const days =
+            typeof start === 'string' && bucket
+                ? overlap({ from: start, to: bucketEnd(start, bucket) }, parent.window ?? null)
+                : null;
+        return { status: 'ok', place: { exact, ...(days ? { days } : {}), parent, row: found } };
     }
 
     /**
