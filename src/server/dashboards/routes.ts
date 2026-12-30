@@ -20,6 +20,7 @@ import {
     dashboardDetailBody,
     dashboardRunBody,
     dashboardStateBody,
+    keepVersionsBody,
     moveDashboardBody,
     publishDashboardBody,
     shareDashboardBody,
@@ -43,6 +44,7 @@ import {
     updateMetricDashboardBody,
     validateMetricDashboardBody,
 } from '@socio/shared/dashboards/metric-refs';
+import { compareVersionsBody } from '@socio/shared/dashboards/newer-version';
 
 import { DashboardError, type Dashboards } from './service.js';
 
@@ -267,6 +269,23 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         limit,
         answer(async (c, userId) =>
             service.run(userId, c.req.param('id')!, await body(c, dashboardRunBody), c.req.raw.signal, dated(c)),
+        ),
+    );
+    // Not there without metrics.
+    app.put(
+        '/dashboards/:id/newer',
+        requireFlag(flags, 'metrics'),
+        limit,
+        answer(async (c, userId) =>
+            sentIn(c, await service.keepVersions(userId, c.req.param('id')!, await body(c, keepVersionsBody))),
+        ),
+    );
+    app.post(
+        '/dashboards/:id/newer/compare',
+        requireFlag(flags, 'metrics'),
+        limit,
+        answer(async (c, userId) =>
+            service.compareVersions(userId, c.req.param('id')!, await body(c, compareVersionsBody), c.req.raw.signal),
         ),
     );
     // Not there without metrics, as its icon isn't.

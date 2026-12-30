@@ -35,6 +35,7 @@ import {
     type DashboardDetailBody,
     type DashboardDetailResponse,
     type DashboardListItem,
+    type DashboardMetricInfo,
     type DashboardListResponse,
     type DashboardOutlineRow,
     type DashboardResponse,
@@ -49,6 +50,7 @@ import {
     type DashboardSummary,
     type DashboardValidation,
     type DashboardVersionsResponse,
+    type KeepVersionsBody,
     type ShareDashboardBody,
     type MoveDashboardBody,
     type PublishDashboardBody,
@@ -91,6 +93,7 @@ import {
     readsOf,
     withoutEmptyMetrics,
 } from '@socio/shared/dashboards/metric-refs';
+import type { CompareVersionsBody, CompareVersionsResponse } from '@socio/shared/dashboards/newer-version';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import {
     blockSource,
@@ -155,6 +158,7 @@ import {
     type SaveOver,
     type DashboardMetrics,
 } from './metric-saves.js';
+import { comparedVersions } from './newer.js';
 import { fingerprint, goingLive, onDashboard, reviewed } from './review.js';
 import {
     clockOf,
@@ -214,6 +218,14 @@ const toldOf = (open: LockedForm, reading: MetricReading | undefined) =>
 const lockedOf = (open: LockedForm, reading: MetricReading | undefined) => [...open.locked, ...(reading?.locked ?? [])];
 const controlsOf = (definition: unknown, open: LockedForm, reading: MetricReading | undefined) =>
     lockedControls(definition, toldOf(open, reading), lockedOf(open, reading));
+
+/** By metric, the version published since the one a dashboard uses, for who may change it and reads that one's data. */
+const newerOf = ({ canEdit }: Pick<DashboardSummary, 'canEdit'>, reading: MetricReading | undefined) =>
+    Object.fromEntries(
+        [...(canEdit && reading ? reading.used : [])].flatMap(([name, { newer, archived }]) =>
+            newer === undefined || archived ? [] : [[name, newer] as const],
+        ),
+    );
 
 const reviewFirst = () =>
     new DashboardError(
@@ -708,15 +720,60 @@ export class Dashboards {
                   definition: shown,
                   ...(locked.length ? { locked } : {}),
                   ...(reading && this.hasMetrics(userId)
-                      ? { metrics: { ...reading.info, ...(unrecorded.length ? { unrecorded } : {}) } }
+                      ? {
+                            metrics: {
+                                ...reading.info,
+                                names: await this.namesTo(userId, dashboard, reading),
+                                ...(unrecorded.length ? { unrecorded } : {}),
+                            },
+                        }
                       : {}),
               };
     }
 
-    /** An answered dashboard's definition as its author wrote it, as far as the reader may know it: an agent's. */
+    /**
+     * An answered dashboard's definition as its author wrote it, as far as the reader may know it: an agent's.
+     * `newer`: by metric, the version published since the one it uses, for the person who may move it.
+     */
     async written(who: string | DataReader, dashboard: DashboardResponse['dashboard']) {
         const open = this.opened(readerOf(who), dashboard);
-        return asWritten(dashboard, open, await this.reading(who, open.definition, this.answered.get(dashboard)));
+        const reading = await this.reading(who, open.definition, this.answered.get(dashboard));
+        return { definition: asWritten(dashboard, open, reading), newer: newerOf(dashboard, reading) };
+    }
+
+    /** What each metric is, and to who may change the dashboard which has a newer version, and whether they keep theirs. */
+    private async namesTo(userId: string, dashboard: DashboardResponse['dashboard'], reading: MetricReading) {
+        const newer = Object.entries(newerOf(dashboard, reading));
+        const kept = newer.length ? await this.ports.repo.keptFrom(dashboard.id, userId) : {};
+        return {
+            ...reading.info.names,
+            ...Object.fromEntries(
+                newer.map(([name, version]) => [
+                    name,
+                    {
+                        ...(reading.info.names[name] as DashboardMetricInfo),
+                        newer: { version, ...((kept[name] ?? 0) >= version ? { kept: true as const } : {}) },
+                    },
+                ]),
+            ),
+        };
+    }
+
+    /**
+     * `PUT /dashboards/:id/newer`: the person stays on the versions the dashboard uses, and isn't told again of
+     * those newer ones. What names no such version of its metrics changes nothing.
+     */
+    async keepVersions(userId: string, id: string, { keep }: KeepVersionsBody): Promise<DashboardResponse> {
+        const d = await this.editable(userId, id);
+        const used = await this.usedNow(userId, savedMetrics(d));
+        const told = used.flatMap(({ standing: { metric }, newer }) => {
+            const version = Object.hasOwn(keep, metric) ? keep[metric]! : undefined;
+            return version !== undefined && newer !== undefined && version <= newer ? [[metric, version] as const] : [];
+        });
+        if (told.length) {
+            await this.ports.repo.keepFrom(id, userId, Object.fromEntries(told), this.now());
+        }
+        return (await this.read(userId, id)).answer;
     }
 
     /** Whether a reader reads a dataset, each asked once: a socio or a plugin may reach less than its person. */
@@ -1799,6 +1856,55 @@ export class Dashboards {
             throw notFound();
         }
         return metrics;
+    }
+
+    /**
+     * `POST /dashboards/:id/newer/compare`: what a metric of the dashboard says by the version it uses and by the
+     * newest one, for who may move it. Both are read as of one moment and of the same data, or it says that they aren't.
+     */
+    async compareVersions(
+        userId: string,
+        id: string,
+        { metric, params }: CompareVersionsBody,
+        signal?: AbortSignal,
+    ): Promise<CompareVersionsResponse> {
+        const d = await this.editable(userId, id);
+        const standing = async () => {
+            const all = await this.usedNow(userId, savedMetrics(d));
+            const from = all.find((one) => one.standing.metric === metric);
+            const [to] =
+                from && !from.archived && from.newer !== undefined
+                    ? await this.ports.metrics!.used(userId, [{ metric, version: from.newer }], 'data')
+                    : [];
+            return from && to ? { from, to, all } : undefined;
+        };
+        const is = await standing();
+        if (!is) {
+            return { schema: DASHBOARDS_SCHEMA, version: d.version, comparison: null };
+        }
+        const stored = d.definition as MetricDashboard;
+        const state = await this.ports.repo.state(id, userId);
+        const values = resolveParams(stored as DashboardDefinition, state?.params, params);
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: this.now() };
+        const comparison = await comparedVersions(
+            { specs: this.ports.specs, metrics: this.ports.metrics! },
+            { ...ctx, userId, stored, values, from: is.from, to: is.to },
+            async (side) => {
+                const { def, metrics } = await this.readable(userId, side);
+                const { blocks } = await this.runs.run(userId, def!, {}, ctx, {
+                    ...{ fresh: false, at: ctx.at, signal },
+                    metrics: steppedPlans(def!, metrics, {}, ctx),
+                });
+                return this.stillShown(def!, blocks, await this.afterReads(userId, side), true);
+            },
+            async () => {
+                await this.editable(userId, id);
+                const after = await standing();
+                // One published in between is for the next time: these figures are of the one before.
+                return after?.to.standing.version === is.to.standing.version ? after : undefined;
+            },
+        );
+        return { schema: DASHBOARDS_SCHEMA, version: d.version, comparison };
     }
 
     /** A run's answers, but for the blocks whose metrics `after` refuses; `dated` as `run`'s. */

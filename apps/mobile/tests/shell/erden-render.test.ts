@@ -22,11 +22,16 @@ const spies = vi.hoisted(() => ({
     copied: vi.fn(async (_: string) => true),
     announced: vi.fn(),
     kept: vi.fn(),
+    fetch: vi.fn(),
+    toTop: vi.fn(),
     pulled: vi.fn((_: () => Promise<void>) => null),
 }));
 let language = 'en-US';
 let copies: Record<string, unknown> = {};
 let flags: string[] = [];
+let connected = true;
+let focused = true;
+let scrolledBy = 0;
 
 const { hosts } = await vi.hoisted(async () => {
     const react = await import('react');
@@ -51,7 +56,15 @@ vi.mock('../../src/screens/jump-list', () => ({
         ListFooterComponent: ReactNode;
         renderItem: (row: { item: unknown }) => ReactNode;
     }) => {
-        useImperativeHandle(props.ref, () => ({ jump: async (to: number) => spies.scrolled(to) ?? true }) as never);
+        useImperativeHandle(
+            props.ref,
+            () =>
+                ({
+                    jump: async (to: number) => spies.scrolled(to) ?? true,
+                    toTop: spies.toTop,
+                    scrolledBy: () => scrolledBy,
+                }) as never,
+        );
         return h(
             Fragment,
             null,
@@ -61,7 +74,9 @@ vi.mock('../../src/screens/jump-list', () => ({
         );
     },
 }));
-vi.mock('@react-navigation/native', () => ({ useNavigation: () => ({ dispatch: spies.dispatched }) }));
+vi.mock('@react-navigation/native', () => ({
+    useNavigation: () => ({ dispatch: spies.dispatched, isFocused: () => focused }),
+}));
 vi.mock('../../src/ui', () => ({
     ...hosts('AppSymbol', 'Banner', 'Button', 'GroupedCard', 'Screen', 'SegmentedControl', 'Text'),
     usePullToRefresh: spies.pulled,
@@ -69,7 +84,8 @@ vi.mock('../../src/ui', () => ({
 vi.mock('../../src/ui/empty-state', () => ({ ...hosts('EmptyState'), useWayBack: () => null }));
 vi.mock('../../src/ui/announce', () => ({ announce: spies.announced }));
 vi.mock('../../src/theme/scheme', () => ({ useColors: () => colorsOf('light') }));
-vi.mock('../../src/screens/action-menu', () => hosts('ActionMenu'));
+vi.mock('../../src/screens/action-menu', () => hosts('ActionMenu', 'UndoToast'));
+vi.mock('../../src/screens/schedule-parts', () => ({ online: async () => connected }));
 vi.mock('expo-clipboard', () => ({ setStringAsync: spies.copied }));
 vi.mock('../../src/ui/use-announcement', () => ({ useAnnouncement: () => {} }));
 vi.mock('../../src/screens/shell-parts', () => ({
@@ -90,7 +106,8 @@ vi.mock('../../src/live', async () => {
         useHasWorkspaceScope: () => true,
         useCollections: () => ({}),
         useLiveQuery: () => ({ data: [{ id: WORKSPACE_KEY, value: { flags: { on: flags } } }] }),
-        useWorkspaceScope: () => ({ erdenProjects: copies }),
+        useWorkspaceScope: () => ({ erdenProjects: copies, fetch: spies.fetch }),
+        useSyncStatus: () => ({ reconnecting: false }),
         useBoundedState: (item: BoundedItem<unknown>) =>
             useSyncExternalStore(
                 (listener) => item.subscribe(listener),
@@ -620,6 +637,255 @@ describe('a project', () => {
         openProject();
         act(() => byId('erden-parts')[0]!.props.onSelect('saves'));
         expect(textOf(byId('erden-saves-failed')[0]!)).toBe('The saves couldn’t be read.');
+    });
+
+    describe('checking', () => {
+        const PROBLEM = {
+            path: '',
+            message: 'English',
+            code: 'rule_broken',
+            params: { name: 'Ada', why: 'At most 90 days.', file: 'shop.shapes.ttl', line: 1 },
+        };
+        const FAILED = {
+            revision: 3,
+            status: 'failed',
+            problems: [PROBLEM, { ...PROBLEM, params: { ...PROBLEM.params, file: 'shop.ttl', line: 4 } }],
+            notes: [],
+        };
+        const answer = (body: object, status = 200) => new Response(JSON.stringify(body), { status });
+        /** The server's answer, which comes when the test says. */
+        const later = () => {
+            let come = (_: Response) => {};
+            spies.fetch.mockImplementationOnce(() => new Promise<Response>((resolve) => (come = resolve)));
+            return (body: object, status?: number) => act(async () => come(answer(body, status)));
+        };
+        const menu = () => spies.bar.mock.lastCall![0].right[0]?.menu;
+        const check = () => act(async () => menu().onAction('check'));
+        const card = () => (byId('erden-check').length === 0 ? null : textOf(byId('erden-check')[0]!));
+        const toasts = () => tree().findAll((node) => String(node.type) === 'UndoToast');
+        beforeEach(() => {
+            connected = true;
+            focused = true;
+            scrolledBy = 0;
+            for (const spy of [spies.fetch, spies.toTop, spies.announced, spies.scrolled]) {
+                spy.mockReset();
+            }
+            copies = {
+                project: () => read(project({ canEdit: true, canCheck: true })),
+                words: () => read(said(WORDS)),
+                save: () => read(project({ revision: 2 })),
+            };
+        });
+
+        it('is for whoever the server lets check, and says when no project can be checked', () => {
+            openProject();
+            expect(menu().actions.map(({ name }: { name: string }) => name)).toEqual(['check', 'edit']);
+            act(() => renderer!.unmount());
+            copies = { ...copies, project: () => read(project()) };
+            openProject();
+            expect(spies.bar.mock.lastCall![0].right).toEqual([]);
+            expect(byId('erden-check-nowhere')).toHaveLength(0);
+            act(() => renderer!.unmount());
+            copies = { ...copies, project: () => read(project({ canEdit: true, canCheck: false })) };
+            openProject();
+            expect(menu().actions.map(({ name }: { name: string }) => name)).toEqual(['edit']);
+            expect(byId('erden-check-nowhere')).toHaveLength(1);
+        });
+
+        it('shows that it runs at the top, then what Erden found, each with a link to its line', async () => {
+            const come = later();
+            openProject();
+            await check();
+            expect(spies.toTop).toHaveBeenCalledTimes(1);
+            expect(card()).toBe('Erden is checking this project…');
+            expect(spies.announced).toHaveBeenLastCalledWith('Erden is checking this project…');
+            expect(menu().actions[0]).toMatchObject({ name: 'check', disabled: true });
+            await come({ ...FAILED, notes: [{ path: '', message: 'English', code: 'rule_idle' }] });
+            expect(card()).toMatch(/^Erden found 2 problems\..*“Ada” breaks a rule: At most 90 days\./);
+            expect(card()).toMatch(/Worth a look.*nothing to check them on\.$/);
+            expect(card()).not.toMatch(/English/);
+            expect(spies.announced).toHaveBeenLastCalledWith('Erden found 2 problems.');
+            expect(toasts()).toHaveLength(0);
+            expect(menu().actions[0]).toMatchObject({ disabled: false });
+
+            const link = () => tree().find((node) => node.props.accessibilityLabel === 'shop.ttl, line\u00A04');
+            await act(async () => link().props.onPress());
+            expect(byId('erden-file')[0]!.props.label).toBe('shop.ttl, What words mean');
+            expect(spies.scrolled).toHaveBeenLastCalledWith(3);
+            const marked = () =>
+                tree().findAll(
+                    (node) =>
+                        String(node.type) === 'View' &&
+                        node.props.accessible === true &&
+                        String(node.props.testID).startsWith('erden-line-'),
+                );
+            expect(marked().map((node) => node.props.testID)).toEqual(['erden-line-4']);
+            // The same link leads there again; another file has no line marked.
+            await act(async () => link().props.onPress());
+            expect(spies.scrolled).toHaveBeenCalledTimes(2);
+            act(() => byId('erden-file')[0]!.props.request.onAction('shop.shapes.ttl'));
+            expect(marked()).toHaveLength(0);
+            expect(spies.scrolled).toHaveBeenCalledTimes(2);
+        });
+
+        it('leaves the page where someone scrolled to, and says it there with a way back', async () => {
+            const come = later();
+            openProject();
+            await check();
+            act(() => byId('erden-check')[0]!.props.onLayout({ nativeEvent: { layout: { y: 40, height: 60 } } }));
+            spies.toTop.mockClear();
+            scrolledBy = 500;
+            await come(FAILED);
+            expect(spies.toTop).not.toHaveBeenCalled();
+            expect(toasts()[0]!.props).toMatchObject({ text: 'Erden found 2 problems.', action: 'Show' });
+            act(() => toasts()[0]!.props.onAction());
+            expect(spies.toTop).toHaveBeenCalledTimes(1);
+            expect(toasts()).toHaveLength(0);
+        });
+
+        it.each([
+            ['the answer', FAILED, 200],
+            ['a refusal', { code: 'erden.check_busy' }, 429],
+        ])('never shows %s on another save opened meanwhile', async (_, body, status) => {
+            const come = later();
+            openProject();
+            await check();
+            act(() => byId('erden-parts')[0]!.props.onSelect('saves'));
+            await act(async () => byId('erden-save-2')[0]!.props.onPress());
+            expect(byId('erden-earlier')).toHaveLength(1);
+            expect(card()).toBeNull();
+            spies.announced.mockClear();
+            scrolledBy = 500;
+            await come(body, status);
+            expect(card()).toBeNull();
+            expect(toasts()).toHaveLength(0);
+            expect(spies.announced).not.toHaveBeenCalled();
+            // It is still what is known of the save it was about.
+            await act(async () => byId('erden-earlier-back')[0]!.props.onPress());
+            expect(card()).not.toBeNull();
+            // The other save is asked about by its own number.
+            act(() => byId('erden-parts')[0]!.props.onSelect('saves'));
+            await act(async () => byId('erden-save-2')[0]!.props.onPress());
+            later();
+            await check();
+            expect(spies.fetch).toHaveBeenLastCalledWith(expect.any(String), { method: 'POST', json: { revision: 2 } });
+        });
+
+        /** A project that moves on to a newer save while the page is open, its words as the test says. */
+        const moving = (next: BoundedItem<ErdenProjectWords>) => {
+            const now = read(project({ canEdit: true, canCheck: true }));
+            const [first, newer] = [read(said(WORDS)), next];
+            copies = { ...copies, project: () => now, words: (_: string, of: number) => (of === 4 ? newer : first) };
+            return () =>
+                act(() =>
+                    now.becomes({ value: project({ revision: 4, latestRevision: 4, canEdit: true, canCheck: true }) }),
+                );
+        };
+
+        it.each([
+            ['still being read', {}],
+            ['couldn’t be read', { failed: true }],
+        ])('never checks a newer save over an older one’s words, while the newer ones are %s', async (_, state) => {
+            const next = held<ErdenProjectWords>(state);
+            const moveOn = moving(next);
+            openProject();
+            const come = later();
+            await check();
+            await come(FAILED);
+            expect(card()).not.toBeNull();
+            moveOn();
+            expect(byId('erden-word-0')).toHaveLength(1);
+            expect(card()).toBeNull();
+            expect(menu().actions[0]).toMatchObject({ name: 'check', disabled: true });
+            await check();
+            expect(spies.fetch).toHaveBeenCalledTimes(1);
+            // The files are the newer save's already.
+            act(() => byId('erden-parts')[0]!.props.onSelect('files'));
+            expect(menu().actions[0]).toMatchObject({ disabled: false });
+            later();
+            await check();
+            expect(spies.fetch).toHaveBeenLastCalledWith(expect.any(String), { method: 'POST', json: { revision: 4 } });
+            act(() => byId('erden-parts')[0]!.props.onSelect('words'));
+            expect(card()).toBeNull();
+            act(() => next.becomes({ value: said(WORDS), fetchedAt: READ_AT, failed: false }));
+            expect(card()).toBe('Erden is checking this project…');
+        });
+
+        it('takes the notice and the marked line away with the save they were about', async () => {
+            const moveOn = moving(read(said(WORDS)));
+            const come = later();
+            openProject();
+            await check();
+            scrolledBy = 500;
+            await come(FAILED);
+            await act(async () =>
+                tree()
+                    .find((node) => node.props.accessibilityLabel === 'shop.ttl, line\u00A04')
+                    .props.onPress(),
+            );
+            const marked = () =>
+                tree().findAll(
+                    (node) =>
+                        String(node.type) === 'View' &&
+                        node.props.testID === 'erden-line-4' &&
+                        node.props.accessible === true,
+                );
+            expect(toasts()).toHaveLength(1);
+            expect(marked()).toHaveLength(1);
+            moveOn();
+            expect(byId('erden-line-4')).not.toHaveLength(0);
+            expect(toasts()).toHaveLength(0);
+            expect(marked()).toHaveLength(0);
+        });
+
+        it('says nothing once the page is gone or behind another', async () => {
+            const come = later();
+            openProject();
+            await check();
+            focused = false;
+            scrolledBy = 500;
+            spies.announced.mockClear();
+            await come(FAILED);
+            expect(spies.announced).not.toHaveBeenCalled();
+            expect(toasts()).toHaveLength(0);
+            // Back on the page, the card has it.
+            expect(card()).toMatch(/^Erden found 2 problems/);
+
+            focused = true;
+            const last = later();
+            await check();
+            spies.announced.mockClear();
+            act(() => renderer!.unmount());
+            await last(FAILED);
+            expect(spies.announced).not.toHaveBeenCalled();
+            // Nor is anything asked for who left before it could go.
+            openProject();
+            spies.fetch.mockClear();
+            const { onAction } = menu();
+            act(() => onAction('check'));
+            act(() => renderer!.unmount());
+            await act(async () => {});
+            expect(spies.fetch).not.toHaveBeenCalled();
+            openProject();
+        });
+
+        it('sends nothing offline, keeps what was found, and tries again only when told to', async () => {
+            const come = later();
+            openProject();
+            await check();
+            await come({}, 500);
+            expect(card()).toMatch(/^Couldn’t check this project\. Try again in a moment\./);
+            expect(spies.fetch).toHaveBeenCalledTimes(1);
+            const again = later();
+            await act(async () => byId('erden-check-again')[0]!.props.onPress());
+            await again(FAILED);
+            connected = false;
+            await check();
+            expect(spies.fetch).toHaveBeenCalledTimes(2);
+            expect(toasts()[0]!.props).toMatchObject({ text: 'Needs a connection' });
+            expect(toasts()[0]!.props.action).toBeUndefined();
+            expect(card()).toMatch(/^Erden found 2 problems/);
+        });
     });
 
     it('says when the words take too long, couldn’t be read, or the project is gone, and reads again', async () => {

@@ -323,6 +323,35 @@ describe('opening a dashboard', () => {
         expect(reader.state().run).toBeNull();
     });
 
+    it('asks about a stored figure as of when it was read, one kept from before the run included', async () => {
+        const fake = fakeSource();
+        const { copies, rows, key } = memoryCopies();
+        const run = { ...salesRun, at: 900, kept: { blocks: { by_region: 700 }, checks: {} } };
+        rows.set(key('everyday', 'db1'), storedCopy({ run, ranAt: 900 }));
+        const asked: unknown[] = [];
+        Object.assign(fake.source, {
+            // The figures shown stay the stored ones.
+            run: () => new Promise(() => {}),
+            explain: (_id: string, { block, at }: { block: string; at?: number }) => {
+                asked.push([block, at]);
+                return Promise.reject(new DashboardSourceError('offline', 'x'));
+            },
+        });
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', now: () => 1_000 });
+        void reader.open();
+        await vi.waitFor(() => expect(reader.state().run).not.toBeNull());
+        const { signal } = new AbortController();
+        await reader.explain('kpis', 'collected', signal);
+        await reader.explain('by_region', 'collected', signal);
+        expect(asked).toEqual([
+            ['kpis', 900],
+            ['by_region', 700],
+        ]);
+        reader.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(fake.calls.detail.at(-1)).toMatchObject({ row: 'West', at: 700 }));
+        reader.close();
+    });
+
     it('shows the last run offline with the offline error, and runs nothing', async () => {
         const fake = fakeSource();
         fake.offline(true);
@@ -625,6 +654,7 @@ describe('refreshing and choosing', () => {
                 block: 'by_region',
                 row: 'West',
                 params: { basis: 'cash', period: 'trailing_12_months', channel: 'online' },
+                at: 5_001,
             },
         ]);
         expect(reader.state().open).toEqual({ by_region: ['West'] });
@@ -648,6 +678,38 @@ describe('refreshing and choosing', () => {
         await reader.open();
         await vi.waitFor(() => expect(fake.calls.detail).toHaveLength(1));
         expect(reader.state().open).toEqual({ by_region: ['West'] });
+    });
+
+    it('reads figures too old to open a row of again, once for every row, and then the rows open', async () => {
+        const fake = fakeSource();
+        const { detail, run } = fake.source;
+        const old = new DashboardSourceError('refused', 'old', 409, DASHBOARD_ROUTE_CODES.drawnTooLongAgo);
+        Object.assign(fake.source, {
+            detail: (id: string, body: DashboardDetailBody) =>
+                detail(id, body).then((answer) => (body.at === 5_001 ? Promise.reject(old) : answer)),
+        });
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
+        await reader.open();
+        reader.toggleRow('by_region', 'West');
+        reader.toggleRow('by_region', 'Northeast');
+        const of = (row: string) => reader.state().details[detailKey('by_region', row)]?.status;
+        await vi.waitFor(() => expect([of('West'), of('Northeast')]).toEqual(['ready', 'ready']));
+        expect(fake.calls.run).toHaveLength(2);
+        expect(fake.calls.run[1]).not.toHaveProperty('fresh');
+        reader.close();
+        // Without new figures, the row says so and nothing is asked in a loop.
+        const again = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
+        Object.assign(fake.source, {
+            run: (...asked: Parameters<typeof run>) => run(...asked).then((answer) => ({ ...answer, at: 5_001 })),
+        });
+        await again.open();
+        Object.assign(fake.source, { run: () => Promise.reject(new DashboardSourceError('failed', 'busy', 429)) });
+        again.toggleRow('by_region', 'West');
+        await vi.waitFor(() =>
+            expect(again.state().details[detailKey('by_region', 'West')]).toEqual({ status: 'failed', error: old }),
+        );
+        expect(again.state().running).toBe(false);
+        again.close();
     });
 
     it('saves what waits as it closes, and takes no answer after', async () => {

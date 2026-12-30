@@ -5,7 +5,7 @@ import Svg, { Circle, Defs, G, Line, Path, Pattern, Rect, Text as SvgText } from
 import { spokenNote } from '@socio/shared/dashboards/blocks';
 
 import { useSay } from '../i18n/use-t';
-import { dashboards, type Line as Said } from '../i18n/words';
+import { dashboards, type Line as Said, webBlocks } from '../i18n/words';
 import {
     CHART_COLORS,
     chartGeometry,
@@ -17,9 +17,9 @@ import {
     seriesLook,
     sparkGeometry,
 } from '../shell/dashboard-chart';
-import { type ChartColumn, type ChartView, legendRoom } from '../shell/dashboards';
+import { type ChartColumn, type ChartView, type ExplainRow, legendRoom } from '../shell/dashboards';
 import { useColors, useScheme } from '../theme/scheme';
-import { Text } from '../ui';
+import { Button, Text } from '../ui';
 
 // A dashboard's bar or line chart (CB-452), drawn with react-native-svg from
 // the geometry in src/shell/dashboard-chart.ts: the web's chart colors, each
@@ -257,8 +257,15 @@ function useSpoken() {
         ].join('. ');
 }
 
-export function DashboardChart(props: { name: string; type: 'bar' | 'line'; chart: ChartView }) {
+export function DashboardChart(props: {
+    name: string;
+    type: 'bar' | 'line';
+    chart: ChartView;
+    /** Asks how a column's figures are worked out; null on a chart without metrics. */
+    explain: ((row: ExplainRow) => void) | null;
+}) {
     const say = useSay();
+    const { explain } = props;
     const scheme = useScheme();
     const colors = useColors();
     const palette = CHART_COLORS[scheme];
@@ -490,6 +497,19 @@ export function DashboardChart(props: { name: string; type: 'bar' | 'line'; char
             ) : (
                 <Figures chart={chart} name={props.name} type={props.type} picked={picked} />
             )}
+            {drawn && explain !== null ? (
+                // Of the column that was tapped. There from the start, so that a tap moves nothing.
+                <View className="items-start">
+                    <Button
+                        variant="secondary"
+                        icon="calculator"
+                        label={say(webBlocks('explain.title'))}
+                        disabled={!picked?.asks}
+                        onPress={() => picked?.asks && explain(picked.asks)}
+                        testID={`dashboard-chart-${props.name}-explain`}
+                    />
+                </View>
+            ) : null}
             {chart.unverifiedNote === null ? null : (
                 <View className="flex-row items-center gap-1.5" testID={`dashboard-chart-${props.name}-unverified`}>
                     <Svg width={6} height={6} importantForAccessibility="no-hide-descendants">

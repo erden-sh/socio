@@ -103,7 +103,7 @@ function Linked({ pieces, goTo }: { pieces: readonly Piece[]; goTo: (word: numbe
 }
 
 /** A line that leads to a file. */
-function FileLink({ text, open }: { text: string; open: () => void }) {
+export function FileLink({ text, open }: { text: string; open: () => void }) {
     const say = useSay();
     return (
         <Pressable
