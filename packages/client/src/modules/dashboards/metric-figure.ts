@@ -89,7 +89,11 @@ export function useListedFigure(
             if (ended.aborted) {
                 return;
             }
-            const figure = await read(`/metrics/${encodeURIComponent(metric)}/query`, JSON.parse(body) as object, ended);
+            const figure = await read(
+                `/metrics/${encodeURIComponent(metric)}/query`,
+                JSON.parse(body) as object,
+                ended,
+            );
             if (!ended.aborted) {
                 reads.known.set(key, figure);
                 answered((n) => n + 1);

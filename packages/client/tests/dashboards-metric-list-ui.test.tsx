@@ -1,0 +1,270 @@
+// @vitest-environment jsdom
+import axe from 'axe-core';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { QueryWindow } from '@socio/shared/dataset-query/spec';
+import type { MetricFigure, MetricSummary } from '@socio/shared/metrics/api';
+import type { WorkspaceState } from '@socio/shared/types';
+
+import { OPEN_ASK } from '../src/modules/ask/ask-context';
+import { FIGURE_WAIT_MS } from '../src/modules/dashboards/metric-figure';
+import { MetricList } from '../src/modules/dashboards/MetricList';
+import { ShellContext, type Shell } from '../src/shell/shell-context';
+
+// The metrics to pick from: the list comes at once, each figure when it is
+// there, and a slow one holds up nothing.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+const summary = (metric: string, label: string, more: Partial<MetricSummary> = {}): MetricSummary => ({
+    ...{ metric, label, meaning: `What ${label} means.`, kind: 'flow', version: 1, status: 'published' },
+    unit: { unit: 'money', basis: 'collected', currency: 'USD', minorUnits: true },
+    ...{ ownerUserId: 'u-bob', canEdit: false },
+    ...more,
+});
+const figure = (metric: MetricSummary, value: number | null, more: Partial<MetricFigure> = {}): MetricFigure => ({
+    ...{ metric, value, range: null, timeZone: 'UTC', at: 1 },
+    ...more,
+});
+const net = summary('net_sales', 'Net sales');
+const open = summary('open_orders', 'Open orders', {
+    kind: 'balance',
+    unit: { unit: 'money', basis: 'booked', currency: 'USD', minorUnits: true },
+});
+const last90: QueryWindow = { last_n: { count: 90, unit: 'day' } };
+
+let host: HTMLDivElement;
+let root: Root;
+let asked: Array<{ path: string; query: URLSearchParams; body: Record<string, unknown>; signal: AbortSignal }>;
+let listed: (query: URLSearchParams) => unknown;
+let figures: Record<string, () => unknown>;
+let picked: Array<[string, number]>;
+
+/** An answer that never comes, unless its request ends. */
+const never = (signal: AbortSignal) =>
+    new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason as Error)));
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    asked = [];
+    picked = [];
+    listed = () => ({ schema: 1, metrics: [net, open] });
+    figures = { net_sales: () => figure(net, 20_806_181), open_orders: () => figure(open, 4_230_200) };
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+        const [path = '', query = ''] = url.split('?');
+        const body = typeof init.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        asked.push({ path, query: new URLSearchParams(query), body, signal: init.signal! });
+        const metric = /^\/api\/metrics\/(\w+)\/query$/.exec(path)?.[1];
+        const answer =
+            path === '/api/metrics'
+                ? listed(new URLSearchParams(query))
+                : path.endsWith('/people/lookup')
+                  ? { schema: 1, users: { 'u-bob': { name: 'Bob', avatar: null, active: true } } }
+                  : metric
+                    ? figures[metric]?.()
+                    : {};
+        const given = await (answer === 'never' ? never(init.signal!) : answer);
+        return given instanceof Response ? given : Response.json(given);
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    document.body.innerHTML = '';
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+});
+
+const text = () => document.body.textContent ?? '';
+async function until(check: () => boolean, what: string) {
+    for (let i = 0; i < 200; i++) {
+        if (check()) {
+            return;
+        }
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    throw new Error(`Timed out waiting for ${what}: ${text()}`);
+}
+const show = (
+    props: { range?: QueryWindow; versionOn?: (metric: string) => number | undefined; live?: boolean } = {},
+    dots: object[] = [{ id: 'd1', spaceIds: [] }],
+) =>
+    act(() =>
+        root.render(
+            <ShellContext.Provider
+                value={
+                    {
+                        workspace: { user: { id: 'u-ada' }, spaces: [], dots } as unknown as WorkspaceState,
+                    } as unknown as Shell
+                }
+            >
+                <MetricList
+                    range={last90}
+                    timeZone="UTC"
+                    versionOn={() => undefined}
+                    live={false}
+                    onPick={({ metric }, version) => picked.push([metric, version])}
+                    onAsk={() => undefined}
+                    {...props}
+                />
+            </ShellContext.Provider>,
+        ),
+    );
+const row = (label: string) => [...document.querySelectorAll('li')].find((one) => one.textContent?.startsWith(label))!;
+const button = (label: string) =>
+    [...document.querySelectorAll('button')].find((one) => one.textContent?.includes(label))!;
+const type = (value: string) => {
+    const input = document.querySelector('input')!;
+    act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+};
+const queries = () => asked.filter(({ path }) => path.endsWith('/query'));
+
+it('lists each metric with its meaning, its basis and its figure over the dashboard’s dates', async () => {
+    show();
+    await until(() => text().includes('$42,302'), 'the figures');
+    expect(row('Net sales').textContent).toBe('Net salesCollected$208,061.81What Net sales means.');
+    expect(row('Open orders').textContent).toContain('Booked$42,302.00now');
+    expect(text()).toContain('Figures for the last 90 days, ');
+    // A level is asked for as it is now.
+    expect(queries().map(({ body }) => body)).toEqual([{ version: 1, range: last90 }, { version: 1 }]);
+    const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
+    expect(violations.map(({ id }) => id)).toEqual([]);
+    act(() => button('Net sales').click());
+    expect(picked).toEqual([['net_sales', 1]]);
+});
+
+it('goes on without a figure that takes too long, or fails', async () => {
+    figures.net_sales = () => 'never';
+    figures.open_orders = () => Response.json({ error: 'Busy.', code: 'dataspace.analytics_busy' }, { status: 503 });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    show();
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await pass(50);
+    expect(row('Open orders').textContent).toBe('Open ordersBookedWhat Open orders means.');
+    expect(row('Net sales').querySelector('[data-slot="skeleton"]')).not.toBeNull();
+    await pass(FIGURE_WAIT_MS);
+    expect(row('Net sales').querySelector('[data-slot="skeleton"]')).toBeNull();
+    expect(row('Net sales').textContent).toBe('Net salesCollectedWhat Net sales means.');
+    // What read it stops too, and it can still be picked.
+    expect(queries()[0]!.signal.aborted).toBe(true);
+    act(() => button('Net sales').click());
+    expect(picked).toEqual([['net_sales', 1]]);
+});
+
+it('asks for a few figures at a time, and only for rows on the screen', async () => {
+    const seen: Array<(on: boolean) => void> = [];
+    vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+            constructor(say: (entries: object[]) => void) {
+                seen.push((isIntersecting) => say([{ isIntersecting }]));
+            }
+            observe() {}
+            disconnect() {}
+        },
+    );
+    const many = Array.from({ length: 12 }, (_, i) => summary(`m${i}`, `Metric ${i}`));
+    listed = () => ({ schema: 1, metrics: many });
+    figures = Object.fromEntries(many.map(({ metric }) => [metric, () => 'never']));
+    show();
+    await until(() => seen.length === 12, 'the rows');
+    expect(queries()).toEqual([]);
+    act(() => seen.slice(0, 10).forEach((say) => say(true)));
+    expect(queries()).toHaveLength(8);
+    // One scrolled away makes room for the next.
+    await act(async () => seen[0]!(false));
+    await until(() => queries().length === 9, 'the ninth');
+    expect(queries()[0]!.signal.aborted).toBe(true);
+});
+
+it('shows and gives the version the dashboard uses already', async () => {
+    const earlier = { ...net, label: 'Net sales, before fees' };
+    figures.net_sales = () => figure(earlier, 100);
+    listed = () => ({ schema: 1, metrics: [{ ...net, version: 3 }] });
+    show({ versionOn: () => 2 });
+    await until(() => text().includes('before fees'), 'its own words');
+    expect(queries()[0]!.body).toMatchObject({ version: 2 });
+    act(() => button('Net sales').click());
+    expect(picked).toEqual([['net_sales', 2]]);
+});
+
+it('says why there is no figure, and why a metric can’t be added', async () => {
+    const gifts = summary('gifts', 'Gift cards');
+    const draft = summary('fresh', 'New customers', { status: 'draft', ownerUserId: 'u-ada' });
+    const moved = summary('moved', 'Spend');
+    listed = () => ({ schema: 1, metrics: [gifts, draft, moved] });
+    figures = {
+        gifts: () => figure(gifts, null, { empty: 'no_rows' }),
+        fresh: () => figure(draft, 100),
+        moved: () => Response.json({ error: 'Changed.', code: 'metrics.unit_changed' }, { status: 409 }),
+    };
+    show({ live: true });
+    await until(() => text().includes('Bob, who owns it'), 'the owner');
+    expect(row('Gift cards').textContent).toContain('No figure: no rows count in this period.');
+    expect(row('New customers').textContent).toContain('Still a draft. Publish the metric first.');
+    for (const label of ['New customers', 'Spend']) {
+        const one = button(label);
+        expect(one.getAttribute('aria-disabled')).toBe('true');
+        expect(document.getElementById(one.getAttribute('aria-describedby')!)).not.toBeNull();
+        act(() => one.click());
+    }
+    act(() => button('Gift cards').click());
+    expect(picked).toEqual([['gifts', 1]]);
+    // On a draft dashboard, the person's own draft is as good as any.
+    show({ live: false });
+    act(() => button('New customers').click());
+    expect(picked).toHaveLength(2);
+});
+
+it('finds by words, and goes on where the list ends', async () => {
+    listed = (query) =>
+        query.get('q') === 'nothing'
+            ? { schema: 1, metrics: [] }
+            : query.get('after')
+              ? { schema: 1, metrics: [open] }
+              : { schema: 1, metrics: [net], next: 'net_sales' };
+    show();
+    await until(() => !!button('Show more'), 'the first page');
+    act(() => button('Show more').click());
+    await until(() => !!row('Open orders'), 'the rest');
+    expect(row('Net sales')).toBeDefined();
+    expect(button('Show more')).toBeUndefined();
+    type('net');
+    await until(() => document.querySelector('[role="status"]')!.textContent === 'The first 1 metric', 'the search');
+    type('nothing');
+    await until(() => text().includes('No metrics match.'), 'no match');
+    expect(document.querySelector('input')).not.toBeNull();
+});
+
+it('says when there is nothing to pick, and offers a socio only to who has one', async () => {
+    listed = () => ({ schema: 1, metrics: [] });
+    const opened = vi.fn();
+    window.addEventListener(OPEN_ASK, opened);
+    show();
+    await until(() => text().includes('No metrics you can use yet'), 'the empty list');
+    act(() => button('Ask a socio').click());
+    await until(() => opened.mock.calls.length > 0, 'the panel');
+    window.removeEventListener(OPEN_ASK, opened);
+    show({}, [{ id: 'd1', spaceIds: [], archivedAt: 1 }]);
+    expect(text()).toContain('No metrics you can use yet');
+    expect(button('Ask a socio')).toBeUndefined();
+    expect(text()).not.toContain('socio');
+});
+
+it('says when the list can’t load, and tries again', async () => {
+    listed = () => Response.json({ error: 'Down.' }, { status: 500 });
+    show();
+    await until(() => !!document.querySelector('[role="alert"]'), 'the failure');
+    listed = () => ({ schema: 1, metrics: [net] });
+    act(() => button('Try again').click());
+    await until(() => !!row('Net sales'), 'the list');
+});

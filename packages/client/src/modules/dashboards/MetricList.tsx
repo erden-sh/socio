@@ -125,7 +125,10 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
             <label className="grid gap-1 text-xs text-muted-foreground">
                 {t('dashboards.add:find')}
                 <span className="relative">
-                    <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+                    <Search
+                        aria-hidden="true"
+                        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2"
+                    />
                     <Input
                         type="search"
                         className="pl-9 text-foreground max-[700px]:h-11"
@@ -226,7 +229,7 @@ function MetricRow({
                     : t('dashboards.add:row.unit-changed')
               : undefined;
     const basis = metric.unit.unit === 'money' ? metric.unit.basis : undefined;
-    // Of another day than the dates' last: a block shows it for dates that end today.
+    // A ratio over a level in the past is no figure a block would show: a block over one has dates that end today.
     const value = answer && !answer.sample ? answer.value : undefined;
     return (
         <li ref={row}>
@@ -251,7 +254,9 @@ function MetricRow({
                 {!refused && figure === 'waiting' && <Skeleton aria-hidden="true" className="h-5 w-16" />}
                 <span className="add-block-meaning">{metric.meaning}</span>
                 {!refused && value === null && (
-                    <span className="add-block-note">{t(`dashboards:explain.empty.${answer!.empty ?? 'unknown'}`)}</span>
+                    <span className="add-block-note">
+                        {t(`dashboards:explain.empty.${answer!.empty ?? 'unknown'}`)}
+                    </span>
                 )}
             </button>
             {refused && (
