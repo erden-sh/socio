@@ -96,19 +96,21 @@ const definition = readDashboardDefinition({
     blocks: BLOCKS,
 }) as ReadDefinition;
 
+const WORDS = { none: 'No value', other: 'Other values', total: 'Total' };
+const VALUE_WORDS = { ...WORDS, checked: 'Checked', unchecked: 'Not checked', yes: 'Yes', no: 'No' };
+
 function draw(name: keyof typeof BLOCKS, result: SpecResult, detail?: { row: string; result: SpecResult }) {
     const run = {
         ...{ schema: 1, version: 1, params: {}, timeZone: 'UTC', checks: [], at: 1 },
         blocks: { [name]: { status: 'ok', result } },
     } as unknown as DashboardRunResponse;
-    const words = { none: 'No value', other: 'Other values', total: 'Total' };
     const view = dashboardBlocks({
         ...{ definition, run, failed: null, now: 1 },
         open: detail ? { [name]: [detail.row] } : {},
         details: detail
             ? { [detailKey(name, detail.row)]: { status: 'ready', answer: { status: 'ok', result: detail.result } } }
             : {},
-        words: { ...words, checked: 'Checked', unchecked: 'Not checked', yes: 'Yes', no: 'No' },
+        words: VALUE_WORDS,
     }).find((one) => one.name === name) as BlockView;
     let renderer!: ReturnType<typeof create>;
     const actions = { toggleRow: () => {}, retryRow: () => {}, openWeb: () => {} };
@@ -171,11 +173,12 @@ it('lists the days of a chart’s points and the months without one, and says wh
         'Not recorded in September 2026: reading it took too long.',
         'Days are in the workspace’s time zone, Eastern Time.',
     ]);
-    // Every day is listed: the phone has no table of the chart's figures to look one up in.
+    // The first few days are listed, as on the web: a tap says any point's.
     const year = Array.from({ length: 11 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`);
     const all = year.map((one) => month(`${one}-01`, 9, { open: on(`${one}-${10 + Number(one.slice(5))}`) }));
     const [list] = read('line', answer([MONTH, OPEN], all, { window: { ...NOVEMBER, from: '2026-01-01' } }));
-    expect(list!.match(/2026 \(\w+ \d+\)/g)).toHaveLength(11);
+    expect(list!.match(/2026 \(\w+ \d+\)/g)).toHaveLength(3);
+    expect(list).toContain('8 more');
     // Without any point, its total says why.
     const why = { totals: { open: null }, totalsRecorded: { open: { notSampled: { last: '2026-11-03' } } } };
     expect(read('line', answer([MONTH, OPEN], [], why))).toEqual([
@@ -184,6 +187,61 @@ it('lists the days of a chart’s points and the months without one, and says wh
     const ungrouped = { open: { notSampled: { never: 'not_a_choice' as const } } };
     expect(read('line', answer([MONTH, OPEN], [], { ungrouped }))).toEqual([
         'Not recorded by this field: only fields with a list of choices are.',
+    ]);
+});
+
+it('says of a tapped point its day, one its figure uses, or why it has none', () => {
+    const line = {
+        ...BLOCKS.line,
+        series: [
+            { column: 'open', label: 'Open' },
+            { column: 'rate', label: 'Sold' },
+        ],
+    };
+    const tapped = (result: SpecResult, block: object = line) => {
+        const run = {
+            ...{ schema: 1, version: 1, params: {}, timeZone: 'UTC', checks: [], at: 1 },
+            blocks: { line: { status: 'ok', result } },
+        } as unknown as DashboardRunResponse;
+        const changed = { ...definition, blocks: { ...definition.blocks, line: block } } as ReadDefinition;
+        const views = dashboardBlocks({
+            ...{ definition: changed, run, failed: null, now: 1, open: {}, details: {}, words: VALUE_WORDS },
+        });
+        const view = views.find(({ name }) => name === 'line') as Extract<BlockView, { kind: 'chart' }>;
+        return view.chart!.columns.map(({ title, figures, reasons }) => [
+            title,
+            ...figures.map(({ label, value, day }) => `${en(label)} ${value}${day ? ` (${en(day)})` : ''}`),
+            ...reasons.map(en),
+        ]);
+    };
+    const late = { notSampled: { why: 'timed_out' as const } };
+    const window = { ...NOVEMBER, from: '2026-08-01' };
+    const month = (start: string, open: number | null, rate: number | null, recorded?: SpecRow['recorded']) => ({
+        values: { month: start, open, rate },
+        ...(recorded ? { recorded } : {}),
+    });
+    const rows = [
+        month('2026-08-01', null, null, { open: late, rate: late }),
+        month('2026-09-01', null, 3, { open: { notSampled: { last: '2026-09-03' } } }),
+        month('2026-10-01', 32, 2),
+        month('2026-11-01', 40, 5, { open: on('2026-11-28'), rate: { ...on('2026-11-27'), ofPart: true } }),
+    ];
+    expect(tapped(answer([MONTH, OPEN, RATE], rows, { window }))).toEqual([
+        ['Aug 2026', 'Open —', 'Sold —', 'Not recorded: reading it took too long.'],
+        // Of one series alone, by its name.
+        ['Sep 2026', 'Open —', 'Sold 3', 'Total 3', 'Not recorded for Open. Last recorded September 3.'],
+        ['Oct 2026', 'Open 32', 'Sold 2', 'Total 34'],
+        ['Nov 2026', 'Open 40 (Nov 28)', 'Sold 5 (uses Nov 27)', 'Total 45'],
+    ]);
+    // By group, one without a figure is said to lack it, not the field.
+    const byRegion = { ...BLOCKS.line, type: 'bar', x: 'region', xLabel: 'Region', bucket: undefined };
+    const groups = [
+        { values: { region: 'North', open: 7 }, recorded: { open: on('2026-11-28') } },
+        { values: { region: 'South', open: null }, recorded: { open: late } },
+    ];
+    expect(tapped(answer([REGION, OPEN], groups, { totals: { open: 9 } }), byRegion)).toEqual([
+        ['North', 'Open 7 (Nov 28)'],
+        ['South', 'Open —', 'Not recorded: reading it took too long.'],
     ]);
 });
 
@@ -239,12 +297,27 @@ it('says to a screen reader whose day it is, and which months a chart has no fig
         return view.kind === 'chart' ? en(view.chart!.summary) : '';
     };
     expect(summary([1, 2])).toBe('By month: Open by Month, 2 points');
-    expect(summary([1, null, 0])).toBe('By month: Open by Month, 2 points. No figure for Feb 2026.');
+    expect(summary([1, null, 0])).toBe('By month: Open by Month, 2 points. No figure for Feb 2026');
     expect(summary([1, null, null, null, null, null])).toBe(
-        'By month: Open by Month, 1 point. No figure for Feb 2026, Mar 2026, Apr 2026, and 2 more.',
+        'By month: Open by Month, 1 point. No figure for Feb 2026, Mar 2026, Apr 2026, and 2 more',
     );
     // February draws the figure it is compared with; March draws nothing.
-    expect(summary([1, null, null], [5, 25, null])).toBe('By month: Open by Month, 2 points. No figure for Mar 2026.');
+    expect(summary([1, null, null], [5, 25, null])).toBe('By month: Open by Month, 2 points. No figure for Mar 2026');
+    // One the line under the chart gives a reason for is said there alone.
+    const late = { open: { notSampled: { why: 'timed_out' as const } } };
+    const months: SpecRow[] = [
+        { values: { month: '2026-08-01', open: null } },
+        { values: { month: '2026-09-01', open: null }, recorded: late },
+        { values: { month: '2026-10-01', open: 32 } },
+    ];
+    const window = { ...NOVEMBER, from: '2026-08-01' };
+    const { view, renderer: chart } = draw('line', answer([MONTH, OPEN], months, { window }));
+    act(() => chart.unmount());
+    const { summary: said, recorded: under } = (view as Extract<BlockView, { kind: 'chart' }>).chart!;
+    expect([en(said), ...under.map(en)]).toEqual([
+        'By month: Open by Month, 1 point. No figure for Aug 2026',
+        'Not recorded in September 2026: reading it took too long.',
+    ]);
 });
 
 it('says why an opened row has no past figure: none is kept for a part of the rows', () => {
