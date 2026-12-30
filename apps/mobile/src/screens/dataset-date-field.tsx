@@ -35,6 +35,8 @@ export function DateField(props: {
     /** The row is open for editing (iOS's inline picker); Android opens its dialog at once. */
     onClose?: () => void;
     busy?: boolean;
+    /** It always has a date: no Clear, and its label shows beside the date. */
+    required?: boolean;
     testID: string;
 }) {
     const say = useSay();
@@ -87,13 +89,14 @@ export function DateField(props: {
                     testID={`${props.testID}-open`}
                 >
                     <AppSymbol name="calendar" size={16} color="muted-foreground" />
+                    {props.required ? <Text tone="muted">{props.label}</Text> : null}
                     <Text tone={empty ? 'muted' : 'default'} className="min-w-0 flex-1">
                         {empty
                             ? say(datasets(props.time ? 'date-field.choose-time' : 'date-field.choose'))
                             : props.text}
                     </Text>
                 </Pressable>
-                {empty ? null : (
+                {empty || props.required ? null : (
                     <Button
                         label={say(datasets('date-field.clear', { field: props.label }))}
                         icon="x"

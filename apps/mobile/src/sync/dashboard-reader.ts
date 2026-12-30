@@ -14,7 +14,9 @@ import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardParam, type ReadDefinition } from '@socio/shared/dashboards/definition';
 import { keepAll, keepFigures, keptFigures, type ShownRun } from '@socio/shared/dashboards/kept';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
+import { onlyRangeDiffers, RANGE_PARAM, rangeParam } from '@socio/shared/dashboards/range';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
+import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 
 import { createDashboardCopies, type DashboardCopies, pairedRun, type StoredDashboard } from './dashboard-copies';
 import { type DashboardAction, type DashboardSource, DashboardSourceError, unanswered } from './dashboard-source';
@@ -46,7 +48,8 @@ import { type DashboardAction, type DashboardSource, DashboardSourceError, unans
 //   choices go into the copy's remembered state, so an offline reopen shows
 //   the figures with the settings that made them. A choice shows in `asked`
 //   while its run is out; the run's answer makes it `params`, and a run that
-//   fails puts it back, so the settings never label figures of others.
+//   fails puts it back, so the settings never label figures of others. When only
+//   the date range was chosen, `rangeFailed` says which, to say so and try again.
 // - Every answer goes through the copies' `hear`, which alone says whether it
 //   stands (dashboard-decisions.ts); but a refused count or action isn't one
 //   about the dashboard (an older server has no such route). What it changes shows in that same step,
@@ -75,6 +78,14 @@ export type RowDetail =
 
 /** The key of a row's detail: its block and row key. */
 export const detailKey = (block: string, row: string) => `${block}\u0000${row}`;
+
+export interface RangeFailed {
+    readonly wanted: QueryWindow;
+    /** Too much was asked for at once. */
+    readonly busy: boolean;
+    /** Which run it was, so the same outcome is said again. */
+    readonly n: number;
+}
 
 export interface DashboardReadState {
     /** The dashboard's answer shown (stored or the server's); null before any. */
@@ -107,6 +118,8 @@ export interface DashboardReadState {
     readonly pulls: number;
     /** The last read's or run's failure; what shows is the copy from before it. */
     readonly error: DashboardSourceError | null;
+    /** The date range chosen last whose figures couldn't be read; what shows is still for the one before it. */
+    readonly rangeFailed: RangeFailed | null;
     /** The dashboard can't be read any more (gone, refused, the flag off): nothing shows. */
     readonly refused: DashboardSourceError | null;
     /** Each table's open rows, by `tableRowKey`. */
@@ -222,6 +235,7 @@ const EMPTY: DashboardReadState = {
     reading: false,
     pulls: 0,
     error: null,
+    rangeFailed: null,
     refused: null,
     open: {},
     details: {},
@@ -463,7 +477,15 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             ranAt: next.run === null ? (stored?.ranAt ?? null) : next.ranAt,
         };
         show(stored.dashboard, stored.run, 'server');
-        set({ opening: false, running: false, asked: null, error: null, refused: null, details: {} });
+        set({
+            opening: false,
+            running: false,
+            asked: null,
+            error: null,
+            rangeFailed: null,
+            refused: null,
+            details: {},
+        });
         return [shown, again];
     }
 
@@ -700,6 +722,8 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 asked: null,
                 running: false,
                 error: null,
+                // A catch-up reads what shows, not the range the person wanted: that one can still be tried again.
+                rangeFailed: catching !== null && !tookPull ? state.rangeFailed : null,
                 details: {},
             });
             detailReads.clear();
@@ -726,6 +750,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             if (refusal === 'gone' || closed || n !== runs) {
                 return;
             }
+            const rangeFailed =
+                refusal === false && rangeParam(def) && state.run !== null && onlyRangeDiffers(state.params, params)
+                    ? { wanted: params[RANGE_PARAM] as QueryWindow, busy: failed.status === 429, n }
+                    : state.rangeFailed;
             putBack();
             // Asked too often, or too much at once, for the settings shown: what shows stays, and says since when.
             const shownRun = state.run;
@@ -737,7 +765,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     : null;
             // With no figure to keep, only the failure says anything.
             const says = keptFigures(def, kept) === undefined ? { error: failed } : { run: kept, error: null };
-            set({ running: false, asked: null, ...(refusal === 'again' ? {} : says) });
+            set({ running: false, asked: null, rangeFailed, ...(refusal === 'again' ? {} : says) });
             // In the copy too, with the time it ran: a reopening says the same, and asks again.
             if (refusal !== 'again' && says.error === null && stored !== null) {
                 stored = { ...stored, run: kept };
