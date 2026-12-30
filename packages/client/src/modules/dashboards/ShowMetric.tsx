@@ -69,6 +69,18 @@ export interface ShowMetricProps {
     onAdd: (block: (definition: WrittenDashboard) => AddedBlock) => void;
 }
 
+/** What is wrong with a definition, each once. */
+export function Problems({ problems }: { problems: readonly SpecProblem[] }) {
+    const lines = new Set(problems.map(useProblemLine()));
+    return (
+        <ul className="list-disc pl-5">
+            {[...lines].map((line) => (
+                <li key={line}>{line}</li>
+            ))}
+        </ul>
+    );
+}
+
 /** One metric: how to show it, how that looks, and the button that adds it. */
 function ShowOne({
     dashboard,
@@ -94,7 +106,6 @@ function ShowOne({
     const [checked, setChecked] = useState<Record<string, readonly SpecProblem[]>>({});
     /** The finished dashboard whose answer takes long. */
     const [slow, setSlow] = useState<string>();
-    const say = useProblemLine();
     const why = useId();
     const live = dashboard.status === 'published';
     const at = `/metrics/${encodeURIComponent(metric.metric)}/choices?version=${version}`;
@@ -259,11 +270,7 @@ function ShowOne({
                     ) : (
                         <>
                             <p>{t('dashboards.add:blocked')}</p>
-                            <ul className="list-disc pl-5">
-                                {[...new Set(problems.map(say))].map((line) => (
-                                    <li key={line}>{line}</li>
-                                ))}
-                            </ul>
+                            <Problems problems={problems} />
                         </>
                     )}
                 </div>
