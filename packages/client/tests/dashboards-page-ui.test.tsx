@@ -1053,7 +1053,7 @@ describe('the ⋯ menu', () => {
         show({ canReturnToDraft: true, canUnshare: true });
         await choose('Return to draft');
         await until(() => !button('Return to draft').disabled, 'the count');
-        expect(dialog()!.textContent).toContain('11 people lose access: everyone in Sales except you.');
+        expect(dialog()!.textContent).toContain('11 other people in Sales will no longer see it.');
         expect(moves()).toEqual([]);
         await act(async () => button('Return to draft').click());
         await until(() => loads().length === 2, 'the dashboard loaded again');
@@ -1077,7 +1077,7 @@ describe('the ⋯ menu', () => {
         show({ canUnshare: true });
         await choose('Unshare from Sales');
         await until(() => !button('Unshare').disabled, 'the answer');
-        expect(dialog()!.textContent).toContain('Everyone in Sales except you loses access.');
+        expect(dialog()!.textContent).toContain('People in Sales will no longer see it.');
         await act(async () => button('Cancel').click());
         expect(moves()).toEqual([]);
         await until(() => document.activeElement === more(), 'the focus back on ⋯');
@@ -1136,7 +1136,7 @@ describe('sharing to a Space', () => {
         await press(options()[1]!, 'Enter');
         await until(() => !share().disabled, 'the count');
         expect(counts()).toEqual(['?space=s2']);
-        expect(dialog()!.textContent).toContain('11 people gain access: everyone else in Support.');
+        expect(dialog()!.textContent).toContain('11 other people in Support will see it.');
         expect(dialog()!.textContent).toContain('3 of them can’t read all of its data.');
         server.move = () =>
             Response.json(
@@ -1164,15 +1164,25 @@ describe('sharing to a Space', () => {
         server.audience = () => Response.json({ schema: 1, people: 12, unknown });
         show(inSpaces(sales, reads));
         await open();
-        await until(() => dialog()!.textContent.includes('11 people gain access'), 'the count');
+        await until(() => dialog()!.textContent.includes('11 other people'), 'the count');
         expect(dialog()!.textContent).toContain(line);
         expect(dialog()!.textContent).not.toContain('of them');
+    });
+
+    it('speaks of one person as one', async () => {
+        server.audience = () => Response.json({ schema: 1, people: 2, withoutData: 1 });
+        show(inSpaces(sales));
+        await open();
+        await until(() => !share().disabled, 'the count');
+        expect(dialog()!.textContent).toContain('1 other person in Sales will see it.They can’t read all of its data');
     });
 
     it('picks the only Space there is, and says nobody gains access to a draft yet', async () => {
         show(inSpaces(sales, reads), { status: 'draft' });
         await open();
-        expect(dialog()!.textContent).toContain('Nobody gains access yet. It’s a draft, so Sales sees it once');
+        expect(dialog()!.textContent).toContain(
+            'Nobody else sees it yet. It’s a draft, so people in Sales see it only once',
+        );
         expect(counts()).toEqual([]);
         await act(async () => share().click());
         await until(() => loads().length === 2, 'the dashboard loaded again');

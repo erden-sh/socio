@@ -303,6 +303,8 @@ export interface DashboardsPorts {
     specs: DataSpecsShape;
     /** What a table's views title its rows by. Without it, the rows behind a figure have no names. */
     views?: Pick<DataTableViewsShape, 'list' | 'get' | 'fileNames'>;
+    /** Whether a person has dashboards at all. Without it, everybody does. */
+    has?: (userId: string) => boolean;
     /** The metrics a definition may name, for the people who have them. Without it, nobody does. */
     metrics?: DashboardMetrics;
     /** The workspace's zone, for a definition in `workspace` time. */
@@ -1599,10 +1601,13 @@ export class Dashboards {
             ...(published ? { status: 'published' as const } : {}),
         };
         const metrics = usesMetrics(d.definition) ? this.ports.metrics : undefined;
-        // One with metrics isn't there for people who don't have them (`visible`).
+        // None is there for people who don't have dashboards, nor one with metrics for who don't have those (`visible`).
         const people = this.ports.specs
             .activePeople()
-            .filter((person) => this.sees(person, d) && (!metrics || metrics.on(person)));
+            .filter(
+                (person) =>
+                    this.sees(person, d) && (this.ports.has?.(person) ?? true) && (!metrics || metrics.on(person)),
+            );
         const used = (await metrics?.used(userId, savedMetrics(d), 'dashboard')) ?? [];
         const sources = [
             ...Object.values(readDashboardDefinition(d.definition)?.sources ?? {}),
