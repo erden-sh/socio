@@ -365,7 +365,7 @@ describe('what follows it', () => {
             sources: {},
             parameters: [param],
             metrics: { net_sales: { version: 1 } },
-            layout: { rows: [{ blocks: ['plain', 'before', 'yearBefore', 'cut', 'cohort'] }] },
+            layout: { rows: [{ blocks: ['plain', 'before', 'yearBefore', 'cut'] }, { blocks: ['cohort'] }] },
             blocks: {
                 plain: over({ filter: web }),
                 before: over({ compare: 'previous' }),
