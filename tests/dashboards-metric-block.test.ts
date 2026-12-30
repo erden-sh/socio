@@ -215,6 +215,25 @@ describe('the dashboard with the block', () => {
         });
     });
 
+    it('gives a level shares only when all it counts is added', () => {
+        const columns = (edit: (def: Json) => void) => {
+            const level = part(openOrders, { ...usd, basis: 'booked' }, (def) => {
+                def.dimensions = ['region'];
+                edit(def);
+            });
+            const chosen = metricChoices(level, (field) => FIELDS[field]);
+            const added = addMetricBlock(empty(), chosen, { split: 'region' }, words, at);
+            return added.ok && (added.definition.blocks[added.block] as Json).columns;
+        };
+        expect(columns(() => undefined)).toHaveLength(2);
+        for (const op of ['avg', 'min', 'max', 'count_distinct']) {
+            expect(
+                columns((def) => (def.measures[0].op = op)),
+                op,
+            ).toEqual([{ column: 'open_orders' }]);
+        }
+    });
+
     it('draws a ratio as a line, and gives no share of what doesn’t add up', () => {
         expect(blockOf(add(empty(), 'refund_rate', 'time')).type).toBe('line');
         for (const [name, split] of [
@@ -290,6 +309,21 @@ describe('what is on the dashboard already', () => {
         expect(full(empty({ metrics }))).toEqual({ ok: false, full: 'metrics' });
         const { b0: _, ...others } = metrics;
         expect(full(empty({ metrics: { ...others, net_sales: { version: 1 } } })).ok).toBe(true);
+    });
+
+    it('says when it would hold more text than a save takes', () => {
+        const filled = (bytes: number) => {
+            const blocks = Object.fromEntries(
+                Array.from({ length: 30 }, (_, i) => [`t${i}`, { type: 'text', markdown: '' }]),
+            );
+            const def = empty({ blocks });
+            const left = bytes - JSON.stringify(def).length;
+            blocks.t0!.markdown = 'x'.repeat(left);
+            return def;
+        };
+        const full = (def: WrittenDashboard) => addMetricBlock(def, choices('net_sales'), 'figure', words, at);
+        expect(full(filled(DASHBOARD_LIMITS.bytes - 100))).toEqual({ ok: false, full: 'size' });
+        expect(full(filled(DASHBOARD_LIMITS.bytes - 1000)).ok).toBe(true);
     });
 
     it('cuts a title that is too long', () => {
