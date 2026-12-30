@@ -104,6 +104,8 @@
     "table.open": "What a screen reader says a table row on a dashboard does when tapped: it opens the row's breakdown.",
     "table.close": "What a screen reader says an open table row on a dashboard does when tapped: it hides the row's breakdown.",
     "table.detail-empty": "Shown inside an opened table row on a dashboard when its breakdown has no rows.",
+    "table.waiting": "Beside a spinner inside an opened table row on a dashboard when its breakdown takes long to come, often because there is no connection.",
+    "table.unreachable": "Shown inside an opened table row on a dashboard when the server couldn't be reached for its breakdown. The Try again button (table.retry) is under it.",
     "table.retry": "Button inside an opened table row on a dashboard when its breakdown couldn't be read.",
     "checks.checked": "Line in a dashboard's checks block saying how long ago the checks (automatic data consistency tests) ran.",
     "checks.cant-run": "Line under a check on a dashboard when it couldn't run (for example its data can't be read).",

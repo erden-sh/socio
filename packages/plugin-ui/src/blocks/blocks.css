@@ -426,6 +426,14 @@
     border-bottom: 0;
     font-weight: 600;
 }
+/* Several values together: their name recedes, their figures stay as easy to read as any. */
+.block-table tr[data-rest] > th {
+    color: var(--muted-foreground);
+    font-weight: 400;
+}
+.block-table tr[data-rest] .share-bar i {
+    background: var(--chart-rest);
+}
 .block-table tr[data-excluded] > * {
     border-bottom: 0;
     color: var(--muted-foreground);

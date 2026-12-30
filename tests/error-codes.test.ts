@@ -234,7 +234,11 @@ const errorNamespaces = (dir: string) =>
         .map((name) => name.slice(0, -'.json'.length));
 
 /** A namespace's key as the full error key: `consent_expired` in `errors.auth` is `auth.consent_expired`. */
-const fullKey = (ns: string, key: string) => (ns === COMMON_ERRORS ? key : `${ns.slice('errors.'.length)}.${key}`);
+const fullKey = (ns: string, key: string) => {
+    // The one whose codes start with another name than its own.
+    const feature = ns === 'errors.workspace-vault' ? 'workspace-secrets' : ns.slice('errors.'.length);
+    return ns === COMMON_ERRORS ? key : `${feature}.${key}`;
+};
 
 describe('the error messages, one namespace per feature', () => {
     const namespaces = errorNamespaces('packages/i18n/locales/en-US');
