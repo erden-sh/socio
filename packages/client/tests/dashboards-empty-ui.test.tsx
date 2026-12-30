@@ -122,6 +122,11 @@ it('says on a chart and a table without any row why there is nothing', () => {
     const newest = { net: '2026-11-03', rate: '2026-11-28' };
     show('line', answer([], { ...none, newest }));
     expect(states()).toEqual(['No rows in these dates. The newest row is from Nov 3.']);
+    // Nor does it draw a chart of days that are all empty.
+    show('line', answer([month('11', null, null, { net: 'no_rows' })], { ...none, newest }));
+    expect(states()).toEqual(['No rows in these dates. The newest row is from Nov 3.']);
+    expect(notes()).toEqual([]);
+    expect(host.querySelector('svg.series-chart, .chart-legend')).toBeNull();
     // Of all it shows, the newest.
     show('table', answer([], { ...none, newest }));
     expect(states()).toEqual(['No rows in these dates. The newest row is from Nov 28.']);

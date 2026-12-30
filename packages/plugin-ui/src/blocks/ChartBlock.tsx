@@ -9,6 +9,7 @@ import {
     figure,
     formatFigure,
     formatRatio,
+    hasPoints,
     type ChartInput,
 } from '@socio/shared/dashboards/blocks';
 import {
@@ -105,7 +106,7 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
         : { notes: [], reasons: [], oneDay: false };
     const state: BlockStatus | undefined =
         props.state ??
-        (model && !model.labels.length
+        (model && (!model.labels.length || (reasons.length > 0 && !hasPoints(model)))
             ? { status: 'empty', ...(reasons.length ? { message: reasons.map(saidRecorded).join(' ') } : {}) }
             : undefined);
     const format = (value: number) => formatFigure(value, model?.column);

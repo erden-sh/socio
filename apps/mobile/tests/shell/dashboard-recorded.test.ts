@@ -250,6 +250,9 @@ it('says why any metric has no figure, and once per block that rows without an a
     const none = { totals: { open: null }, totalsEmpty: { open: 'no_rows' as const }, newest: { open: '2026-10-28' } };
     expect(read('tile', answer([OPEN], [], none))).toEqual(['Open', '—', newest]);
     expect(read('line', answer([MONTH, OPEN], [], none))).toEqual([newest]);
+    // Nor is a chart drawn of months that are all empty.
+    const bare: SpecRow = { values: { month: '2026-11-01', open: null }, empty: { open: 'no_rows' } };
+    expect(read('line', answer([MONTH, OPEN], [bare], none))).toEqual([newest]);
     expect(read('months', answer([MONTH, OPEN], [], none))).toEqual([newest]);
     const lacks = { totalsMissing: { open: [{ metric: 'open', measure: 'all', rows: 3 }] } };
     const three = '3 rows have no amount, so they aren’t counted.';

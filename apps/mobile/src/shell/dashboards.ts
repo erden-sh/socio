@@ -23,6 +23,7 @@ import {
     formatMoment,
     formatRatio,
     formatShare,
+    hasPoints,
     NO_WORDS,
     rowLabel,
     rowPartial,
@@ -1147,19 +1148,20 @@ function blockView(
                     : [],
             };
         case 'bar':
-        case 'line':
+        case 'line': {
+            const chart = result && result.rows.length > 0 ? chartView(block, result, words) : null;
+            const reasons = result ? chartNotes(block, result, chart?.model.titles ?? [], words).reasons : [];
+            // Without a single point it says why instead of drawing an empty chart.
+            const bare = chart !== null && reasons.length > 0 && !hasPoints(chart.model);
             return {
                 ...base,
                 kind: 'chart',
                 type: block.type,
-                state:
-                    state ??
-                    (result && result.rows.length === 0
-                        ? emptyState(chartNotes(block, result, [], words).reasons)
-                        : null),
-                chart: result && result.rows.length > 0 ? chartView(block, result, words) : null,
+                state: state ?? (result && (chart === null || bare) ? emptyState(reasons) : null),
+                chart: bare ? null : chart,
                 unverified: blockUnverified(block, figures),
             };
+        }
         case 'table':
             return {
                 ...base,
