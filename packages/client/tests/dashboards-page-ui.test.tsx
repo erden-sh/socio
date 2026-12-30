@@ -255,7 +255,7 @@ it('keeps the figures through a refresh that finds the data busy, and says so on
         'fetch',
         (
             (answer) => (input: string, init?: RequestInit) =>
-                input.endsWith('/run')
+                input.split('?')[0]!.endsWith('/run')
                     ? Promise.resolve(Response.json({ error: 'Too many.', code: 'http.rate_limited' }, { status: 429 }))
                     : answer(input, init)
         )(globalThis.fetch as (input: string, init?: RequestInit) => Promise<Response>),
@@ -600,6 +600,8 @@ it('asks a row’s detail with the settings its totals were run with', async () 
         block: 'by_region',
         params: { basis: 'accrual', period: 'ytd', channel: 'online' },
     });
+    // Both say that this page shows which day a level's past figure is from.
+    expect([runs()[0]!.search, detail.search]).toEqual(['?levels=dated', '?levels=dated']);
 });
 
 it('reads settings kept in the link in the shared format', async () => {

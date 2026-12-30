@@ -28,12 +28,13 @@ export const useBlockWords = () => useInlinedOrOnDemand(BLOCK_NAMESPACES);
 export function useValueWords(ready: boolean): ValueWords {
     const { t } = useTranslation(['blocks']);
     const none = ready ? t('blocks:value.none') : '';
+    const other = ready ? t('blocks:recorded.other-values') : '';
     const checked = ready ? t('blocks:value.checked') : '';
     const unchecked = ready ? t('blocks:value.unchecked') : '';
     const yes = ready ? t('blocks:value.yes') : '';
     const no = ready ? t('blocks:value.no') : '';
     // The same object until a word changes: a chart's labels are kept until then.
-    return useMemo(() => ({ none, checked, unchecked, yes, no }), [none, checked, unchecked, yes, no]);
+    return useMemo(() => ({ none, other, checked, unchecked, yes, no }), [none, other, checked, unchecked, yes, no]);
 }
 
 /**

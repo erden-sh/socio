@@ -137,7 +137,8 @@ beforeEach(() => {
     asked = [];
     server = { dashboard: dashboard(true), run: run(125_050), explain: () => explained(figure()) };
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-    vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        const [path = ''] = url.split('?');
         const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
         asked.push({ path, body, signal: init?.signal });
         const answer = path.endsWith('/explain')
