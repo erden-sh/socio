@@ -21,6 +21,7 @@ import { BarChart, LineChart } from './ChartBlock';
 import { ChecksCard, StatusPill } from './Checks';
 import { DataTable } from './DataTable';
 import { ExplainButton } from './ExplainButton';
+import { RecordedZone } from './Recorded';
 import { Callout, Notes, TextBlock } from './Text';
 import { Tiles, type TileProps } from './Tiles';
 import './dashboard.css';
@@ -220,7 +221,15 @@ function OneBlock({
                 }
               : undefined;
     const note = props.failed ? undefined : keptNote(name, block, props.run);
-    const kept = note && <KeptLine {...note} />;
+    /** Under the block: since when it is from, and whose days its levels are recorded by. */
+    const kept = (
+        <>
+            {result?.recordedZone && !props.failed && (
+                <RecordedZone timeZone={result.recordedZone} today={result.today} />
+            )}
+            {note && <KeptLine {...note} />}
+        </>
+    );
     /** The button for the metrics among `columns`, a comparison's under its own metric; none without any. */
     const corner = (label: string, columns: readonly string[]) => {
         const { explain } = props;

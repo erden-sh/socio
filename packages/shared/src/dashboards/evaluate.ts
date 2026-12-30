@@ -28,6 +28,7 @@ import {
     type DashboardCheck,
     type UnsupportedBlock,
 } from './definition.js';
+import { recordedDay, sampledOn } from './recorded-notes.js';
 
 /** A check's result as a run answers it: the block's `CheckResult`, with what formats its figures. */
 export interface DashboardCheckResult extends CheckResult {
@@ -217,12 +218,26 @@ function freshResult(
 
 /** The answers a dashboard decides from: each block's result (absent when it has none or couldn't run), and the checks. */
 export interface DashboardFigures {
-    results: Readonly<Record<string, Pick<SpecResult, 'columns' | 'rows' | 'totals'> | undefined>>;
+    results: Readonly<
+        Record<
+            string,
+            | (Pick<SpecResult, 'columns' | 'rows' | 'totals'> & Partial<Pick<SpecResult, 'totalsRecorded' | 'today'>>)
+            | undefined
+        >
+    >;
     checks: readonly DashboardCheckResult[];
 }
 
 /** A figure by reference, `<block>.<column>` (`kpis.net`): the tile figure of that block's result. */
-export function figureOf(answers: DashboardFigures, ref: string): { value: number | null; column?: FigureColumn } {
+export function figureOf(
+    answers: DashboardFigures,
+    ref: string,
+): {
+    value: number | null;
+    column?: FigureColumn;
+    /** The day a level's past figure is from, when that isn't the last of its dates. */
+    day?: string;
+} {
     const dot = ref.indexOf('.');
     const block = ref.slice(0, dot);
     const column = ref.slice(dot + 1);
@@ -230,7 +245,15 @@ export function figureOf(answers: DashboardFigures, ref: string): { value: numbe
     if (!result) {
         return { value: null };
     }
-    return { value: tileFigure(result, column), column: columnOf(result, column) };
+    const day = sampledOn(
+        result.totals && column in result.totals ? result.totalsRecorded : result.rows[0]?.recorded,
+        column,
+    );
+    return {
+        value: tileFigure(result, column),
+        column: columnOf(result, column),
+        ...(day ? { day: recordedDay(day, result.today ?? day, 'short') } : {}),
+    };
 }
 
 const checkOf = (answers: DashboardFigures, name: string) => answers.checks.find((c) => c.name === name);
@@ -290,9 +313,9 @@ export function bindingsFor(markdown: string, answers: DashboardFigures): Record
     for (const ref of bindingRefs(markdown)) {
         const [kind, ...rest] = ref.split('.');
         if (kind === 'tile') {
-            const { value, column } = figureOf(answers, rest.join('.'));
+            const { value, column, day } = figureOf(answers, rest.join('.'));
             if (value !== null) {
-                out[ref] = formatFigure(value, column);
+                out[ref] = `${formatFigure(value, column)}${day ? ` (${day})` : ''}`;
             }
         } else if (kind === 'check' && rest.length === 2) {
             const check = checkOf(answers, rest[0]!);
