@@ -69,9 +69,9 @@ export interface DashboardOthers {
 }
 
 /** The line on how many of them can't read all its data, if there is anything to say. */
-function reachLines(withoutData: DashboardOthers['withoutData'], counted: (count: number) => Words): Words[] {
+function reachLines({ others, withoutData }: DashboardOthers, counted: (count: number) => Words): Words[] {
     if (typeof withoutData === 'number') {
-        return withoutData > 0 ? [counted(withoutData)] : [];
+        return withoutData > 0 ? [others === 1 ? webDashboards('publish.one-without-data') : counted(withoutData)] : [];
     }
     return [webDashboards(withoutData === 'no_access' ? 'reach.no-access' : 'reach.shared-area')];
 }
@@ -81,8 +81,9 @@ export function dashboardQuestion(
     action: Exclude<DashboardAction, 'share'>,
     dashboard: Pick<DashboardSummary, 'status' | 'spaceId'>,
     space: string,
-    { others, withoutData }: DashboardOthers,
+    who: DashboardOthers,
 ): DashboardQuestion {
+    const { others } = who;
     if (action === 'publish') {
         return {
             title: webDashboards('publish.title'),
@@ -92,7 +93,7 @@ export function dashboardQuestion(
                     : others === null
                       ? webDashboards('publish.everyone', { space })
                       : webDashboards('publish.count', { count: others, space }),
-                ...reachLines(withoutData, (count) => webDashboards('publish.without-data', { count })),
+                ...reachLines(who, (count) => webDashboards('publish.without-data', { count })),
             ],
             confirm: PUBLISH,
         };
@@ -140,7 +141,7 @@ export function shareLines(draft: boolean, space: string, gain: DashboardOthers 
     }
     return [
         dashboards('share.gain', { count: gain.others, space }),
-        ...reachLines(gain.withoutData, (count) => webDashboards('share.without-data', { count })),
+        ...reachLines(gain, (count) => webDashboards('share.without-data', { count })),
     ];
 }
 
