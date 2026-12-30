@@ -48,12 +48,14 @@ export function dashboardsService({ db, services }: Pick<ModuleContext, 'db' | '
             },
             specs: services.get(DataSpecs),
             views: services.get(DataTableViews),
+            has: (userId) => services.get(Flags).enabled('dashboards', userId),
             metrics: {
                 on: (userId) => services.get(Flags).enabled('metrics', userId),
                 used: (...asked) => services.get(MetricUses).used(...asked),
                 unrecorded: (...asked) => services.get(MetricUses).unrecorded(...asked),
                 kept: (...asked) => services.get(MetricUses).kept(...asked),
                 publishWith: (...asked) => services.get(MetricUses).publishWith(...asked),
+                publishProblems: (...asked) => services.get(MetricUses).publishProblems(...asked),
             },
             workspaceTimeZone: () =>
                 operationsSettingsView(

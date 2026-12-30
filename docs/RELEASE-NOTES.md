@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **Publishing a dashboard asks first**: it says how many other people will see it, and how many of them can’t read all of its data. A dashboard with checks opens a page instead, **Review and publish**, which runs them and says which have to pass. If someone changed the dashboard meanwhile, nothing is published, and the page shows what changed. (analytics-1)
+
 ## v0.80.0 (2026-12-29)
 
 A dashboard can have one date range that every block follows, and its tables and charts now show names instead of stored values. Dashboards send each viewer only what they can read, and the early-access Home canvas can go full screen.

@@ -129,8 +129,9 @@ const FIXED_HEIGHTS: Record<string, readonly string[]> = {
     // at the font scale (codeBoxMetrics, never under the Field's 44 pt), the hidden field over it,
     // and the separator's 2 pt minus stroke.
     'ui/code-boxes.tsx': ['height', 'metrics.height', '2', 'metrics.height'],
-    // A dashboard's chart (CB-452): its SVG is drawn at one height, the width the row gives it.
-    'screens/dashboard-chart.tsx': ['DASHBOARD_CHART_HEIGHT'],
+    // A dashboard's chart (CB-452): its SVG is drawn at one height, the width the row gives it;
+    // and a series' mark in its legend, a picture too.
+    'screens/dashboard-chart.tsx': ['10', 'DASHBOARD_CHART_HEIGHT'],
     // A dataset table's rows (CB-469): its sticky column and the scrolled cells share one height,
     // scaled with the text size, one line a cell; and the calendar's time grid, an hour a band, an
     // entry as tall as its time (at least a line of its title, cut short).
@@ -227,13 +228,13 @@ describe('ListRow', () => {
         expect(listRow).not.toMatch(/\b(py|pt|pb)-/);
     });
 
-    it('caps its title at one line and its subtitle at the lines it’s given, one by default', () => {
+    it('caps its title and its subtitle at the lines they’re given, one by default', () => {
         const texts = [...listRow.matchAll(/<Text\b[^>]*>/g)].map((match) => match[0]);
         expect(texts.length).toBeGreaterThanOrEqual(2);
         for (const text of texts) {
             expect(text, text).toMatch(/numberOfLines=/);
         }
-        expect(texts[0]).toMatch(/numberOfLines=\{1\}/);
+        expect(texts[0]).toMatch(/numberOfLines=\{props\.titleLines \?\? 1\}/);
         expect(listRow).toMatch(/numberOfLines=\{props\.subtitleLines \?\? 1\}/);
     });
 

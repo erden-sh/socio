@@ -135,6 +135,7 @@ let server: {
     refresh?: () => unknown;
     /** Its rows; none by default. */
     rows?: () => unknown;
+    query?: (read: number) => unknown;
 };
 const noRows = { status: 'ok', key: [], dates: [], rows: [], total: { rows: 0, counted: 0 }, truncated: false };
 const rowsOf = (answer: unknown, version = 3) => ({ schema: 1, version, answer });
@@ -161,23 +162,25 @@ beforeEach(() => {
               })
             : path.endsWith('/explain/rows')
               ? (server.rows?.() ?? rowsOf(noRows, explainedAt))
-              : path.endsWith('/run')
-                ? body.blocks
-                    ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
-                    : await server.run
-                : path.endsWith('/people/lookup')
-                  ? {
-                        schema: 1,
-                        users: Object.fromEntries(
-                            Object.entries({ 'u-bob': 'Bob', 'u-ada': 'Ada' }).map(([id, name]) => [
-                                id,
-                                { name, avatar: null, active: true },
-                            ]),
-                        ),
-                    }
-                  : path === '/api/dashboards/db1'
-                    ? server.dashboard
-                    : {};
+              : path.endsWith('/explain/query') && server.query
+                ? rowsOf(server.query(body.read), explainedAt)
+                : path.endsWith('/run')
+                  ? body.blocks
+                      ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
+                      : await server.run
+                  : path.endsWith('/people/lookup')
+                    ? {
+                          schema: 1,
+                          users: Object.fromEntries(
+                              Object.entries({ 'u-bob': 'Bob', 'u-ada': 'Ada' }).map(([id, name]) => [
+                                  id,
+                                  { name, avatar: null, active: true },
+                              ]),
+                          ),
+                      }
+                    : path === '/api/dashboards/db1'
+                      ? server.dashboard
+                      : {};
         return answer instanceof Response ? answer : Response.json(answer);
     });
     host = document.createElement('div');
@@ -220,7 +223,7 @@ async function page() {
     );
     await until(() => !!host.querySelector('[data-block="regions"] tbody tr'), 'the figures');
 }
-const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('.block-explain')];
+const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('.block-explain:not(.row-explain *)')];
 const panel = () => document.querySelector<HTMLElement>('[data-slot="explain-panel"]');
 const explains = () => asked.filter(({ path }) => path.endsWith('/explain'));
 const open = async (at = 0) => {
@@ -791,6 +794,18 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
     expect([...panel()!.querySelectorAll('[role="tabpanel"] section')].at(-1)!.textContent).toBe(
         `Rows of Open orders${NO_FIGURE}`,
     );
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+
+    // Nor a dash for one that was recorded empty.
+    const blank = { ...past(evening('2025-11-28'), null), label: 'Open orders', empty: 'no_level' as const };
+    server.explain = () =>
+        explained(figure({ value: null, empty: 'no_level', recordedZone: zone, timeZone: zone, reads: [base, blank] }));
+    await open();
+    await until(() => !!panel()?.querySelector('section[aria-label="Open orders"]'), 'its parts again');
+    expect(panel()!.querySelector('section[aria-label="Open orders"] p')!.textContent).toBe(
+        'No figure: nothing says how much there was.',
+    );
 });
 
 it('says that the rows weren’t kept when only their own answer says it was recorded', async () => {
@@ -964,6 +979,34 @@ it('shows a ratio as what it divides, each part once, and an empty figure withou
     expect(lines()).toEqual([]);
 });
 
+it('gets a ratio’s two queries once their tab opens, and takes them away with the access to its data', async () => {
+    const [read] = figure().reads;
+    const reads = ['Refunds', 'Sales'].map((label) => ({ ...read!, metric: label, label }));
+    server.explain = () => explained(figure({ reads, definition: read!.definition }));
+    const sql = (at: number) => `SELECT total FROM ${at ? 'sales' : 'refunds'}`;
+    server.query = (at) => ({ status: 'ok', engine: 'sqlite', steps: [{ step: 'add_up', sql: sql(at) }] });
+    const queries = () => asked.filter(({ path }) => path.endsWith('/explain/query')).map(({ body }) => body.read);
+    await page();
+    await open();
+    await until(() => lists().length === 2, 'the rows');
+    expect(queries()).toEqual([]);
+    await tab('Query');
+    await until(() => panel()!.querySelectorAll('pre').length === 2, 'both queries');
+    expect(queries()).toEqual([0, 1]);
+    const sections = [...panel()!.querySelectorAll('[role="tabpanel"] section')];
+    expect(sections.map((one) => one.querySelector('h3')!.textContent)).toEqual(['Query of Refunds', 'Query of Sales']);
+    expect(sections.map((one) => one.querySelector('pre')!.textContent)).toEqual([`${sql(0)}\n`, `${sql(1)}\n`]);
+    await tab('Rows');
+
+    const refused = { status: 'no_access' as const, source: 'payments' };
+    server.query = () => refused;
+    server.explain = () => explained(refused);
+    await tab('Query');
+    await until(() => !!panel()!.querySelector('.explain-no-access'), 'that it can’t be read');
+    expect(panel()!.querySelector('[role="tab"], pre')).toBeNull();
+    expect(panel()!.textContent).not.toMatch(/payments|SELECT/);
+});
+
 it('puts what a ratio’s part lacks under that part’s own arithmetic, with who defined it when that is someone else', async () => {
     const [net] = figure().reads;
     const fees = {
@@ -1051,4 +1094,136 @@ it('works the figure out again, once, when its rows can’t be read any more', a
     await until(() => !!panel()!.querySelector('[role="alert"]'), 'why there are no rows');
     expect(panel()!.textContent).toContain('Couldn’t read the rows.');
     expect([explains().length, lists().length]).toEqual([2, 2]);
+});
+
+/** The table with a region per row, the figures of which aren't the block's total. */
+const byRegion = (north: number | null, regions = ['North', 'South']) => {
+    const whole = run(125_050);
+    const { result: of } = whole.blocks.regions as unknown as { result: ReturnType<typeof result> };
+    const regionColumn = { name: 'region', role: 'group', kind: 'text', field: 'region' };
+    const rows = regions.map((region) => ({ values: { region, net: region === 'North' ? north : 5, fees: 5 } }));
+    const answer = { status: 'ok', result: { ...of, columns: [regionColumn, ...of.columns], rows } };
+    return { ...whole, blocks: { ...whole.blocks, regions: answer } } as unknown as DashboardRunResponse;
+};
+const openRow = async (at: number) => {
+    const button = host.querySelectorAll<HTMLButtonElement>('[data-block="regions"] tbody .row-explain button')[at]!;
+    await act(async () => button.click());
+    await until(() => !!panel(), 'the panel');
+    return button;
+};
+
+it('explains one row: named in the title, asked for by its key, and compared with that row’s own figure', async () => {
+    server.run = byRegion(700);
+    server.explain = (metric) => explained(figure({ value: metric === 'net' ? 700 : 5 }));
+    await page();
+    const button = await openRow(0);
+    await until(() => lists().length > 0, 'its rows');
+    expect(panel()!.querySelector('h2')!.textContent).toMatch(/^Net sales, North/);
+    const row = '["North"]';
+    expect(explains().map(({ body }) => body)).toEqual([
+        { block: 'regions', metric: 'net', row, params: { region: 'north' } },
+    ]);
+    expect(lists()[0]!.body).toMatchObject({ block: 'regions', metric: 'net', row, read: 0 });
+    // The row's figure is the one shown, though the block's total isn't.
+    expect(panel()!.textContent).not.toContain('This is now');
+    // Another of its figures is of the same row.
+    const fees = [...panel()!.querySelectorAll<HTMLButtonElement>('.explain-choice button')][1]!;
+    await act(async () => fees.click());
+    await until(() => explains().length === 2, 'the other figure');
+    expect(explains()[1]!.body).toMatchObject({ metric: 'fees', row });
+    await escape();
+    await until(() => !panel(), 'the panel to close');
+    await until(() => document.activeElement === button, 'the focus back on the row’s button');
+});
+
+it('says when the row’s figure has changed, or the row is gone, and has the block read again', async () => {
+    server.run = byRegion(600);
+    server.explain = () => explained(figure({ value: 700 }));
+    server.refresh = () => byRegion(700);
+    await page();
+    const refreshed = () => asked.filter(({ path, body }) => path.endsWith('/run') && body?.blocks).length;
+    await openRow(0);
+    await until(() => !!panel()!.textContent?.includes('The dashboard shows it too.'), 'the change');
+    expect(refreshed()).toBe(1);
+    await escape();
+    await until(() => !panel(), 'the panel to close');
+
+    server.explain = () => Response.json({ error: 'Gone.', code: 'dashboards.row_not_found' }, { status: 404 });
+    server.refresh = () => byRegion(700, ['North']);
+    await openRow(1);
+    await until(() => !!panel()!.textContent?.includes('South isn’t shown here any more.'), 'that it is gone');
+    expect(panel()!.textContent).not.toContain('Try again');
+    expect(refreshed()).toBe(2);
+    expect(lists()).toHaveLength(1);
+});
+
+it('says that a row is gone when it goes between its figure and its rows', async () => {
+    server.run = byRegion(700);
+    const gone = () => Response.json({ error: 'Gone.', code: 'dashboards.row_not_found' }, { status: 404 });
+    server.explain = () => (explains().length > 1 ? gone() : explained(figure({ value: 700 })));
+    server.rows = gone;
+    await page();
+    await openRow(0);
+    await until(() => !!panel()!.textContent?.includes('North isn’t shown here any more.'), 'that it is gone');
+    expect(panel()!.querySelector('.explain-figure')).toBeNull();
+    expect([explains().length, lists().length]).toEqual([2, 1]);
+    // The dashboard itself isn't asked about: only the row is gone.
+    expect(asked.filter(({ path }) => path === '/api/dashboards/db1')).toHaveLength(1);
+});
+
+it('explains one row of a level’s past by its own record, or says why it has none', async () => {
+    const zone = 'America/New_York';
+    const base = figure().reads[0]!;
+    /** What the panel says of North, and in place of its rows. */
+    const said = async (
+        value: number | null,
+        recorded: ExplainedRecorded,
+        empty?: 'not_sampled' | 'no_level',
+        ratio = false,
+    ) => {
+        const none = empty ? { empty } : {};
+        const level = { ...base, version: 2, kind: 'balance' as const, measures: [], leftOut: [] };
+        const read = { ...level, label: 'Open orders', value, recorded, ...none };
+        const more = { at: Date.parse('2025-12-10T12:00:00Z'), timeZone: zone, recordedZone: zone };
+        const reads = ratio ? [base, read] : [read];
+        server.run = byRegion(value);
+        server.explain = () => explained(figure({ value, ...none, ...more, reads }));
+        await page();
+        await openRow(0);
+        await until(() => !!panel()!.querySelector('[role="tabpanel"]'), 'the figure');
+        const words = [...panel()!.querySelectorAll('.explain [aria-live] p')].map((p) => p.textContent);
+        const rows = panel()!.querySelector('[role="tabpanel"] section:last-child')!.textContent;
+        const part = panel()!.querySelector('section[aria-label="Open orders"] p')?.textContent;
+        expect(words.join()).not.toMatch(/This (?:is now|has changed)/);
+        await escape();
+        await until(() => !panel(), 'the panel closed');
+        // The next page starts with its own figures.
+        act(() => root.render(null));
+        return { words, rows, part };
+    };
+    const DAYS = formatDays('2025-11-01', '2025-11-30');
+    const NO_FIGURE = 'There are no rows to show, since no figure was recorded.';
+    const night = { day: '2025-11-28', takenAt: Date.parse('2025-11-28T23:12:00-05:00'), timeZone: zone };
+    const RECORDED = 'Recorded on November 28 at 11:12 PM, with version 2 of this metric.';
+
+    expect(await said(70_000, night)).toMatchObject({
+        words: ['$700', DAYS, RECORDED, 'November 29 and 30 weren’t recorded, so this is the last figure before them.'],
+        rows: 'The rows behind this figure weren’t kept, so it can’t be worked out again.',
+    });
+    expect(explains()[0]!.body).toMatchObject({ block: 'regions', metric: 'net', row: '["North"]' });
+    expect(addresses.findLast((url) => url.includes('/explain'))).toMatch(/\/explain\?levels=dated$/);
+
+    // Never recorded by the table's field, which is named as the table names it.
+    const never = { notSampled: { never: 'not_a_choice' as const } };
+    const BY_REGION = 'Not recorded by Region: only fields with a list of choices are.';
+    expect(await said(null, never, 'not_sampled')).toMatchObject({ words: [BY_REGION, DAYS], rows: NO_FIGURE });
+    expect(await said(null, never, 'not_sampled', true)).toMatchObject({ words: [BY_REGION, DAYS], part: BY_REGION });
+
+    // That night was recorded, and North wasn't in it: there is no last figure, and none whose rows weren't kept.
+    const NOTHING = 'No figure: nothing says how much there was.';
+    expect(await said(null, night, 'no_level')).toMatchObject({ words: [NOTHING, DAYS, RECORDED], rows: NO_FIGURE });
+    const inRatio = await said(null, night, 'no_level', true);
+    expect([inRatio.part, inRatio.rows]).toEqual([NOTHING, `Rows of Open orders${NO_FIGURE}`]);
+    // Only a ratio's other part, worked out as always, has rows to ask for.
+    expect(lists().every(({ body }) => body.read === 0)).toBe(true);
 });

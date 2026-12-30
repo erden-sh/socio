@@ -3,7 +3,7 @@
  * before or a year earlier, by the rules a metric is compared by. It runs, and
  * isn't saved yet.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { checkDashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
@@ -13,6 +13,7 @@ import { between, payment, RANGE, rangeWorld, resultOf, type Json } from './help
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
+    vi.useRealTimers();
     for (const fn of cleanup.splice(0).reverse()) {
         await fn();
     }
@@ -180,6 +181,41 @@ describe('a query over a table that compares', () => {
             params: dates,
         });
         expect(opened.answer).toMatchObject({ status: 'ok', result: { rows: [{ values: { id: 'e', sum: 300 } }] } });
+    });
+
+    it('opens a row of the dates it was drawn with once the day has changed, one only the earlier dates have too', async () => {
+        vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-02-07T14:00:00Z') });
+        const f = await fixture();
+        const query = {
+            ...{ ...f.plain('day'), window: { last_n: { count: 7, unit: 'day' } } },
+            ...{ time: { field: 'paid_on' }, compare: 'previous', totals: true },
+        };
+        const { compare: _, ...inside } = query;
+        const definition = f.definition({
+            one: {
+                ...{ type: 'table', title: 'T', query: { ...query, groupBy: [{ field: 'region' }] } },
+                label: { column: 'region', label: 'Region' },
+                columns: [{ column: 'sum', label: 'Sum', show: 'change', comparison: 'sum:previous' }],
+                detail: { query: { ...inside, groupBy: [{ field: 'id' }] } },
+            },
+        });
+        const run = await f.dashboards.preview('alice', definition);
+        // February 1 to 7, beside January 25 to 31.
+        expect(cells(resultOf(run), 'region', 'sum', 'sum:previous').sort()).toEqual([
+            ['East', null, 40],
+            ['North', 20, null],
+            ['West', 300, null],
+        ]);
+        vi.setSystemTime(Date.parse('2026-02-08T14:00:00Z'));
+        const opened = async (region: string, at?: number) => {
+            const body = { block: 'one', row: JSON.stringify([region]), ...(at === undefined ? {} : { at }) };
+            const { answer } = await f.dashboards.previewDetail('alice', definition, body);
+            const { window, totals } = (answer as { result: SpecResult }).result;
+            return [window?.from, window?.to, totals?.sum ?? null];
+        };
+        expect(await opened('East', run.at)).toEqual(['2026-02-01', '2026-02-07', null]);
+        expect(await opened('West', run.at)).toEqual(['2026-02-01', '2026-02-07', 300]);
+        expect(await opened('West')).toEqual(['2026-02-02', '2026-02-08', 300]);
     });
 
     it('has nothing beside figures of dates that are still to come', async () => {

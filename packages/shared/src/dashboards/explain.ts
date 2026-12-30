@@ -8,7 +8,7 @@
 import { z } from 'zod';
 
 import type { EmptyReason, MissingAmounts, SpecCell, SpecResult, SqlStepName } from '../dataset-query/result.js';
-import { type BaseMeasure, DATE_BUCKETS, type FilterNode, type MeasureExpr } from '../dataset-query/spec.js';
+import type { BaseMeasure, FilterNode, MeasureExpr } from '../dataset-query/spec.js';
 import type { FieldDisplay } from '../dataset-views/contract.js';
 import type { MetricRange } from '../metrics/api.js';
 import type { MetricDefinition, MetricKind } from '../metrics/definition.js';
@@ -16,7 +16,7 @@ import type { RowBehind, RowsBehind } from '../metrics/rows-behind.js';
 import type { NotSampled } from '../metrics/samples.js';
 import type { AmountUnit, MetricUnit } from '../metrics/units.js';
 
-import type { BlockAnswer } from './api.js';
+import { type BlockAnswer, drawnAt } from './api.js';
 import { dashboardName, type DASHBOARDS_SCHEMA } from './definition.js';
 import { paramValues } from './params.js';
 
@@ -27,8 +27,9 @@ export const dashboardExplainBody = z
         metric: dashboardName,
         /** One row of a table or column of a chart, by its key (`tableRowKey`); everything the block shows without it. */
         row: z.string().min(1).max(4_096).optional(),
-        /** Of a block that says `auto`: the step its answer named (`SpecResult.step`), by which the row was drawn. */
-        step: z.enum(DATE_BUCKETS).optional(),
+        at: drawnAt.optional(),
+        /** What a table's rows open to instead, over all of them: for a metric only they show (`DashboardMetricsInfo.details`). */
+        detail: z.literal(true).optional(),
         /** As the page runs with them. */
         params: paramValues.optional(),
         fresh: z.boolean().optional(),

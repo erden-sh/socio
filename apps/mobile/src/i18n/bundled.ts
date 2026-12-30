@@ -47,6 +47,7 @@ import { LOCALE_FILES } from './locale-files';
  * socio home words it says as the web does (its sections' titles, Team, Room, a turn's status, the
  * archived banner, Scheduled and Paused). `app.unsent` the Unsent list and page. `dashboards` the web's
  * words a dashboard's settings say as the web's ParamBar does (a window's Dates and Last, its count and unit).
+ * `blocks` the web's words for a balance's past figures (the day one was recorded, or why none was).
  * `dataspace.views` and `errors.dataspace` the web's words a dataset view says as the web's does (its
  * stamps being prepared after an upgrade, or refused for lack of disk space); `dataspace.fields` the
  * web's words Field settings say as the web's do (a kind's name, Currency, Unit, Add option).
@@ -66,6 +67,8 @@ import { LOCALE_FILES } from './locale-files';
  * questions, what came of each) and the web's words for its refusals' codes.
  * `chat.tools` the web's words for what each step of a socio's turn did ("Searched the web", "for
  * “export”"), which a chat's trace and a run's steps say as the web's trace does.
+ * `app.erden` what only the phone says of Erden projects; `erden` the web's words for them, which the list and a
+ * project's words say as the web does.
  */
 export const APP_NAMESPACES = [
     'common',
@@ -109,6 +112,7 @@ export const APP_NAMESPACES = [
     'schedules.plans',
     'app.unsent',
     'dashboards',
+    'blocks',
     'dataspace.views',
     'dataspace.fields',
     'errors.dataspace',
@@ -131,6 +135,8 @@ export const APP_NAMESPACES = [
     'media.dialogs',
     'errors.media',
     'chat.tools',
+    'app.erden',
+    'erden',
 ] as const;
 
 export type AppNamespace = (typeof APP_NAMESPACES)[number];

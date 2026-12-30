@@ -56,6 +56,8 @@ describe('buttons', () => {
 
     it('draw the symbol at the words’ weight and color', () => {
         expect(button).toContain('<AppSymbol name={icon} weight="semibold" color={{ value: words }} />');
-        expect(button).toContain('<Text variant="button" className="shrink text-center" style={{ color: words }}>');
+        expect(button.replace(/\s+/g, ' ')).toContain(
+            '<Text variant="button" className="shrink text-center" style={{ color: words }} ',
+        );
     });
 });

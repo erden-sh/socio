@@ -21,7 +21,7 @@ export const payment = (id: string, day: string, amount_cents: number, region?: 
     ...(region ? { region } : {}),
 });
 
-export async function rangeWorld(cleanup: Array<() => unknown>, rows: Json[]) {
+export async function rangeWorld(cleanup: Array<() => unknown>, rows: Json[], zone = 'UTC') {
     const f = await metricsWorld(cleanup, rows);
     const dashboards: Dashboards = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
@@ -33,8 +33,9 @@ export async function rangeWorld(cleanup: Array<() => unknown>, rows: Json[]) {
             unrecorded: (...asked) => f.service.unrecorded(...asked),
             kept: (...asked) => f.service.kept(...asked),
             publishWith: (...asked) => f.service.publishWith(...asked),
+            publishProblems: (...asked) => f.service.publishProblems(...asked),
         },
-        workspaceTimeZone: () => 'UTC',
+        workspaceTimeZone: () => zone,
     });
     const table = { source: 'pay', measures: [{ name: 'sum', op: 'sum', field: 'amount_cents' }] };
     const plain = (bucket: string, window: unknown = RANGE): Json => ({

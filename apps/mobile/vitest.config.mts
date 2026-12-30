@@ -36,6 +36,11 @@ export default defineConfig({
                         { find: /^@socio\/i18n$/, replacement: `${i18nRoot}/src/index.ts` },
                         { find: /^@socio\/i18n\/locales\/(.*)$/, replacement: `${i18nRoot}/locales/$1` },
                         { find: /^@socio\/i18n\/(.*)$/, replacement: `${i18nRoot}/src/$1` },
+                        // The list as the phone runs it: Node would take its web build (jump-list.test.ts).
+                        {
+                            find: /^@legendapp\/list\/react-native$/,
+                            replacement: join(import.meta.dirname, 'node_modules/@legendapp/list/react-native.mjs'),
+                        },
                         // Metro's require.context, which Node lacks (src/i18n/locale-files.ts).
                         {
                             find: /^\.\/locale-files$/,
@@ -46,6 +51,8 @@ export default defineConfig({
                 test: {
                     name: 'node',
                     environment: 'node',
+                    // Through Vite, so a test can give it stand-ins for React Native.
+                    server: { deps: { inline: ['@legendapp/list'] } },
                     include: [TESTS],
                     // Without what Hermes, which runs the app, doesn't have.
                     setupFiles: ['tests/helpers/hermes.ts'],

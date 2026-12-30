@@ -1,18 +1,28 @@
 import { type StaticScreenProps, useNavigation } from '@react-navigation/native';
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { Platform, ScrollView, useWindowDimensions, View, type ViewInstance } from 'react-native';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+    Platform,
+    ScrollView,
+    type ScrollViewInstance,
+    useWindowDimensions,
+    View,
+    type ViewInstance,
+} from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { FULL_SHEET } from '../navigation/presets';
 import { createRouteSheets, fitsMedium, newSheetId, sheetRoute } from '../navigation/route-sheets';
-import { keyboardScroll, Text } from '../ui';
-import { InSheet } from '../ui/in-sheet';
+import { BAR_TITLE_MAX_SCALE, keyboardScroll, Text } from '../ui';
+import { ButtonTextLimit, InSheet, revealOffset, SheetReveal } from '../ui/in-sheet';
 import { useKeyboardHeight } from '../ui/use-keyboard-height';
 
 // A screen's picker in a native sheet (CB-421, navigation/route-sheets.ts):
 // the screen calls `useRouteSheet` with what the sheet shows, or null while
 // it is closed; the `Sheet` and `TallSheet` routes draw it. On iOS the sheet's
-// root is its ScrollView, its title row sticking at the top. There a sheet
+// root is its ScrollView, its title row sticking at the top. That row's words, its
+// buttons' too, stop growing where a bar's do: at the largest text sizes they would break within a word
+// and stand over half of the sheet. There a sheet
 // whose content doesn't fit the medium detent opens at full height: measured
 // as it is first laid out, before it draws, and again as its content grows.
 // Whatever its height, and whenever it changes, the content scrolls to its end
@@ -21,6 +31,9 @@ import { useKeyboardHeight } from '../ui/use-keyboard-height';
 // insets are worked out once, as the keyboard moves, from where the sheet was
 // just then; they keep the larger of the two, and bring the field into view.
 // The fields in it leave the scrolling to the sheet (`InSheet`, ui/field.tsx).
+// A part that opens in it, as a date's calendar does, comes into view under the
+// title row (`SheetReveal`), and stays there while the content and the sheet
+// still grow, until the person scrolls.
 
 export interface RouteSheetContent {
     readonly testID: string;
@@ -113,6 +126,39 @@ export function RouteSheetScreen({ route }: StaticScreenProps<{ id: string }>) {
             navigation.setOptions(FULL_SHEET);
         }
     }, [full, navigation]);
+    const reduceMotion = useReducedMotion();
+    const scroller = useRef<ScrollViewInstance>(null);
+    const title = useRef<ViewInstance>(null);
+    const at = useRef({ offset: 0, room: 0 });
+    const opened = useRef<ViewInstance | null>(null);
+    const reveal = useCallback((part: ViewInstance) => {
+        opened.current = part;
+        return () => {
+            if (opened.current === part) {
+                opened.current = null;
+            }
+        };
+    }, []);
+    const showOpened = () => {
+        const [part, content] = [opened.current, inner.current];
+        if (part === null || content === null || at.current.room === 0) {
+            return;
+        }
+        const box = part.getBoundingClientRect();
+        const start = box.top - content.getBoundingClientRect().top;
+        const y = revealOffset(
+            // With the room the sheet's last line has under it.
+            { top: start, end: start + box.height + bottom },
+            {
+                offset: at.current.offset,
+                room: at.current.room - keyboard,
+                title: title.current?.getBoundingClientRect().height ?? 0,
+            },
+        );
+        if (y !== null) {
+            scroller.current?.scrollTo({ y, animated: !reduceMotion });
+        }
+    };
     if (content === null) {
         return <View className="flex-1 bg-sheet" />;
     }
@@ -121,8 +167,23 @@ export function RouteSheetScreen({ route }: StaticScreenProps<{ id: string }>) {
             testID={content.testID}
             className="bg-sheet"
             {...(content.title === undefined ? {} : { stickyHeaderIndices: [0] })}
+            ref={scroller}
             innerViewRef={inner}
-            onContentSizeChange={(_width, content) => grow(content)}
+            onContentSizeChange={(_width, content) => {
+                grow(content);
+                showOpened();
+            }}
+            onLayout={(event) => {
+                at.current.room = event.nativeEvent.layout.height;
+                showOpened();
+            }}
+            onScroll={(event) => {
+                at.current.offset = event.nativeEvent.contentOffset.y;
+            }}
+            scrollEventThrottle={16}
+            onScrollBeginDrag={() => {
+                opened.current = null;
+            }}
             contentContainerStyle={{ paddingBottom: bottom }}
             // A field low in the sheet (a report's note, CB-382) stays above the keyboard on iOS.
             automaticallyAdjustKeyboardInsets
@@ -130,22 +191,24 @@ export function RouteSheetScreen({ route }: StaticScreenProps<{ id: string }>) {
             {...keyboardScroll(Platform.OS)}
         >
             {content.title === undefined ? null : (
-                <View className="flex-row items-center gap-3 bg-sheet px-4 pt-5 pb-3">
+                <View ref={title} className="flex-row items-center gap-3 bg-sheet px-4 pt-5 pb-3">
                     <View className="min-w-0 flex-1">
-                        <Text accessibilityRole="header" weight="medium">
+                        <Text accessibilityRole="header" weight="medium" maxFontSizeMultiplier={BAR_TITLE_MAX_SCALE}>
                             {content.title}
                         </Text>
                         {content.subtitle === undefined ? null : (
-                            <Text variant="footnote" tone="muted">
+                            <Text variant="footnote" tone="muted" maxFontSizeMultiplier={BAR_TITLE_MAX_SCALE}>
                                 {content.subtitle}
                             </Text>
                         )}
                     </View>
-                    {content.actions}
+                    <ButtonTextLimit value={BAR_TITLE_MAX_SCALE}>{content.actions}</ButtonTextLimit>
                 </View>
             )}
             <InSheet value={true}>
-                <View className="gap-4 px-4">{content.body}</View>
+                <SheetReveal value={reveal}>
+                    <View className="gap-4 px-4">{content.body}</View>
+                </SheetReveal>
             </InSheet>
         </ScrollView>
     );

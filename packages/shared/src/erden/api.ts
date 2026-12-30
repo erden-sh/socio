@@ -39,7 +39,8 @@ export const erdenFilesInOrder = (files: Readonly<Record<string, string>>) =>
 
 const name = z.string().trim().min(1).max(120);
 /** One folder of Turtle files: `products.ttl`, `products.shapes.ttl`. */
-const path = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,59}(?:\.shapes)?\.ttl$/);
+export const ERDEN_FILE_NAME = /^[a-z0-9][a-z0-9_-]{0,59}(?:\.shapes)?\.ttl$/;
+const path = z.string().regex(ERDEN_FILE_NAME);
 /** Where the project's own words live. */
 const namespace = z
     .string()

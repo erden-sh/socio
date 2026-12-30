@@ -55,6 +55,12 @@ export {
     createContactTracker,
 } from './contact';
 export { type ClearCacheDeps, clearWorkspaceCache } from './clear-cache';
+export {
+    createErdenProjectCopies,
+    ERDEN_PROJECTS_KIND,
+    type ErdenProjectCopies,
+    type ErdenProjectCopiesOptions,
+} from './erden-projects';
 export { HttpError, httpError, SnapshotShapeError } from './errors';
 export {
     type ChatFollow,

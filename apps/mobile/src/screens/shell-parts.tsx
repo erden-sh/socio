@@ -20,6 +20,7 @@ import { signInAgain } from '../platform/session';
 import type { SocioState } from '../shell/home';
 import {
     type dashboardScreen,
+    type erdenScreen,
     type issueScreen,
     LAST_SCREEN_KEY,
     type ShellScreen,
@@ -180,6 +181,7 @@ export function useRememberScreen(
         | ReturnType<typeof spaceScreen>
         | ReturnType<typeof pageScreen>
         | ReturnType<typeof dashboardScreen>
+        | ReturnType<typeof erdenScreen>
         | ReturnType<typeof issueScreen>,
 ): void {
     const viewState = useViewState();
@@ -236,6 +238,8 @@ export function ListRow(props: {
     title: string;
     /** The title's role: a Headline for a socio, module, page or issue row by default; a chat's is the Body. */
     titleVariant?: Extract<TextVariant, 'row-title' | 'chat-title'>;
+    /** Lines of the title at most; 1 by default. */
+    titleLines?: number;
     subtitle?: string | null;
     /** Lines of the subtitle at most; 1 by default. */
     subtitleLines?: number;
@@ -266,7 +270,11 @@ export function ListRow(props: {
             {props.leading}
             <View className="min-w-0 flex-1 gap-0.5">
                 <View className="flex-row items-center gap-2">
-                    <Text variant={props.titleVariant ?? 'row-title'} numberOfLines={1} className="min-w-0 shrink grow">
+                    <Text
+                        variant={props.titleVariant ?? 'row-title'}
+                        numberOfLines={props.titleLines ?? 1}
+                        className="min-w-0 shrink grow"
+                    >
                         {props.title}
                     </Text>
                     {props.titleTrailing}
