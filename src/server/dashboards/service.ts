@@ -102,6 +102,7 @@ import {
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
 import { specPath, type QuerySpec, type SpecProblem, type SpecValidation } from '@socio/shared/dataset-query/spec';
+import { METRIC_ROUTE_CODES } from '@socio/shared/metrics/api';
 
 import {
     draftsOnly,
@@ -135,6 +136,7 @@ import {
     checkMetricPage,
     checkMetricSave,
     notLost,
+    isAmong,
     sameMetrics,
     savedMetrics,
     metricsOnPage,
@@ -266,6 +268,11 @@ export interface DashboardsPorts {
     workspaceTimeZone: () => string;
     now?: () => number;
 }
+
+/** Whether metrics refused what was asked of them, as their own routes answer it. */
+const isMetricRefusal = (error: unknown): boolean =>
+    error instanceof Error &&
+    (Object.values(METRIC_ROUTE_CODES) as unknown[]).includes((error as { code?: unknown }).code);
 
 /** A definition that saves, and the metrics it names. */
 interface Savable {
@@ -819,13 +826,36 @@ export class Dashboards {
         return checked;
     }
 
-    /** A definition others may see now: `valid`, and without metrics until a publish checks those too. */
-    private async validLive(who: string | DataReader, input: unknown): Promise<DashboardDefinition> {
-        if (this.hasMetrics(readerOf(who).userId) && usesMetrics(withoutEmptyMetrics(input))) {
-            const message = 'A dashboard that uses metrics can’t be published yet: keep it a draft.';
-            throw invalid([{ path: '$.metrics', message }]);
+    /** A stored definition as more people may see it now, for the person who decides so; `shown`: its metrics that others see on it already. */
+    private goesLive(userId: string, d: StoredDashboard, shown: readonly SavedMetric[]) {
+        return this.valid(userId, d.definition, { saved: savedMetrics(d), live: { shown, by: 'publish' } });
+    }
+
+    /**
+     * Writes what others see from then on, with the published `metrics` it uses, in
+     * one unit of work that looks at them once more: archived meanwhile, or their
+     * data no longer the person's to read, a new use (not among `shown`) is refused.
+     * Such a refusal is then a problem of the definition, which `check` says.
+     */
+    private async withMetrics<T>(
+        userId: string,
+        metrics: readonly SavedMetric[] = [],
+        shown: readonly SavedMetric[],
+        { write, check, conflict }: { write(): Promise<T>; check(): Promise<unknown>; conflict(): Promise<Error> },
+    ): Promise<T> {
+        if (!metrics.length) {
+            return write();
         }
-        return (await this.valid(who, input)).definition as DashboardDefinition;
+        const pins = metrics.map((one) => ({ ...one, inUse: isAmong(shown, one) }));
+        try {
+            return await this.ports.metrics!.publishWith(userId, pins, write);
+        } catch (error) {
+            if (!isMetricRefusal(error)) {
+                throw error;
+            }
+            await check();
+            throw await conflict();
+        }
     }
 
     /**
@@ -1218,30 +1248,43 @@ export class Dashboards {
         if (body.repick?.length && !usesMetrics(body.definition)) {
             throw invalid(notLost(body.repick));
         }
-        const { definition, metrics } =
-            d.status === 'published'
-                ? { definition: await this.validLive(reader, body.definition) }
-                : await this.valid(reader, body.definition, { saved: savedMetrics(d), repick: body.repick });
+        const before = savedMetrics(d);
+        const live = d.status === 'published';
+        const check = () =>
+            this.valid(reader, body.definition, {
+                saved: before,
+                repick: body.repick,
+                ...(live ? { live: { shown: before, by: 'save' } } : {}),
+            });
+        const { definition, metrics } = await check();
         // Nothing changed, a `$schema` sent with it aside: no checks and no new version. Another version of a
         // metric under the same name and number is a change.
-        const unchanged =
-            JSON.stringify(definition) === JSON.stringify(d.definition) && sameMetrics(metrics, savedMetrics(d));
-        if (d.status === 'published' && !unchanged) {
+        const unchanged = JSON.stringify(definition) === JSON.stringify(d.definition) && sameMetrics(metrics, before);
+        if (live && !unchanged) {
             await this.mustPass(reader, id, definition as DashboardDefinition);
         }
-        const saved = await this.ports.repo.save(
-            id,
-            {
-                title: definition.title,
-                definition,
-                ...(metrics ? { metrics } : {}),
-                updatedBy: userId,
-                updatedAt: this.now(),
-                updatedVia: writerVia(writer),
-            },
-            body.baseVersion,
-            { draftOnly: agent, unchanged },
-        );
+        const write = () =>
+            this.ports.repo.save(
+                id,
+                {
+                    title: definition.title,
+                    definition,
+                    ...(metrics ? { metrics } : {}),
+                    updatedBy: userId,
+                    updatedAt: this.now(),
+                    updatedVia: writerVia(writer),
+                },
+                body.baseVersion,
+                { draftOnly: agent, unchanged },
+            );
+        const saved =
+            live && !unchanged
+                ? await this.withMetrics(userId, metrics, before, {
+                      write,
+                      check,
+                      conflict: async () => conflict(await this.visible(reader, id)),
+                  })
+                : await write();
         if (!saved) {
             const now = await this.ports.repo.get(id);
             if (!now || !this.sees(reader, now)) {
@@ -1276,8 +1319,11 @@ export class Dashboards {
                 throw await conflict();
             }
             // The same checks as a save, for this person now: a source may have changed since the draft was made.
-            await this.mustPass(userId, id, await this.validLive(userId, d.definition));
-            if (!(await this.ports.repo.publish(id, userId, this.now(), d.version))) {
+            const check = () => this.goesLive(userId, d, []);
+            const { definition, metrics } = await check();
+            await this.mustPass(userId, id, definition as DashboardDefinition);
+            const write = () => this.ports.repo.publish(id, userId, this.now(), d.version);
+            if (!(await this.withMetrics(userId, metrics, [], { write, check, conflict }))) {
                 const now = await this.ports.repo.get(id);
                 if (!now || !this.sees(userId, now)) {
                     throw notFound();
@@ -1349,16 +1395,24 @@ export class Dashboards {
                 this.inNoSpace(userId, d);
             }
             allowed(d);
+            const write = () => this.ports.repo.move(id, move, userId, this.now(), baseVersion, to);
+            let done: boolean;
             if (move === 'shared' && d.status === 'published') {
                 // The checks run on the definition read here, so it has to be the version the move names.
                 if (d.version !== baseVersion) {
                     throw await conflict();
                 }
-                await this.mustPass(userId, id, await this.validLive(userId, d.definition));
+                const shown = savedMetrics(d);
+                const check = () => this.goesLive(userId, d, shown);
+                const { definition, metrics } = await check();
+                await this.mustPass(userId, id, definition as DashboardDefinition);
                 // They take a while: the person may no longer edit the Space.
                 allowed(d);
+                done = await this.withMetrics(userId, metrics, shown, { write, check, conflict });
+            } else {
+                done = await write();
             }
-            if (!(await this.ports.repo.move(id, move, userId, this.now(), baseVersion, to))) {
+            if (!done) {
                 const now = await this.visible(userId, id);
                 if (!moved(now)) {
                     throw await conflict();
