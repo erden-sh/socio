@@ -343,11 +343,12 @@ class FieldRefs {
     /** A `datetime` field's calendar day in the spec's zone (or a `date` field's day). */
     localDay = (name: string) =>
         this.fields.get(name)?.kind === 'datetime' ? this.need(name, 'local_day') : this.need(name, 'day');
-    /** `q0`'s, `q1`'s and `q2`'s columns. */
+    /** `q0`'s, `q1`'s and `q2`'s columns, and the names of `q2`'s. */
     layers(zoneOffset: (ms: string) => string) {
         const q0: string[] = [];
         const q1: string[] = [];
         const q2: string[] = [];
+        const days: string[] = [];
         const d = this.d;
         for (const [name, { alias, needs }] of this.used) {
             const type = this.typeOf(name);
@@ -377,12 +378,13 @@ class FieldRefs {
             }
             const localDay = needs.get('local_day');
             if (localDay) {
+                days.push(localDay);
                 q2.push(
                     `CASE WHEN ${ms} IS NOT NULL THEN ${d.localDay(`${ms} + ${zoneOffset(ms!)}`)} END AS ${localDay}`,
                 );
             }
         }
-        return { q0, q1, q2 };
+        return { q0, q1, q2, days };
     }
 }
 
@@ -925,8 +927,11 @@ class Compiler {
         }
     }
 
-    /** `keyed`: with each row's key. */
-    private head(where: string, keyed = true) {
+    /**
+     * `keyed`: with each row's key. `once`: every row is read, so what a date is made of is worked out once for each
+     * row the filter keeps, not wherever it is named. Not for a page of rows, which an index may find.
+     */
+    private head(where: string, { keyed = true, once = false } = {}) {
         const t = identifier(this.input.table.name, 'table');
         const keys = this.keyColumns();
         const rowid = this.input.page?.rowid;
@@ -939,12 +944,16 @@ class Compiler {
         if (keys.length && rowid) {
             keyCols.push(`t.${identifier(rowid, 'column')} AS k_r`);
         }
-        const { q0, q1, q2 } = this.refs.layers((ms) => this.zoneOffset(ms));
+        const { q0, q1, q2, days } = this.refs.layers((ms) => this.zoneOffset(ms));
+        const step = (once && this.d.once) || ((name: string, select: string) => `${name} AS (${select})`);
+        // A row's day comes after the filter, unless that asks for it.
+        const after = once && !!this.d.once && q2.length > 0 && !days.some((day) => where.includes(day));
+        const kept = `SELECT ${['*', ...(after ? [] : q2)].join(', ')} FROM q1 WHERE ${where}`;
         return [
             `q0 AS (SELECT ${[...keyCols, ...q0].join(', ')} FROM ${t} AS t${this.near ? ` WHERE ${this.near}` : ''})`,
             `q1 AS (SELECT ${['*', ...q1].join(', ')} FROM q0)`,
-            `q2 AS (SELECT ${['*', ...q2].join(', ')} FROM q1 WHERE ${where})`,
-            `q3 AS (SELECT ${['*', ...this.q3].join(', ')} FROM q2)`,
+            step('q2', kept),
+            `q3 AS (SELECT ${['*', ...this.q3].join(', ')} FROM ${after ? `(SELECT ${['*', ...q2].join(', ')} FROM q2)` : 'q2'})`,
             ...(this.each
                 ? [`qe AS (${this.d.eachElement('q3', this.each.raw, this.each.type, this.each.alias)})`]
                 : []),
@@ -1145,7 +1154,7 @@ class Compiler {
             ]),
             ...(apart ? ['c_n', 'c_c'] : []),
         ];
-        const head = this.head(where, !!key.length);
+        const head = this.head(where, { keyed: !!key.length });
         const from = apart
             ? 'q4, (SELECT count(*) AS c_n, count(CASE WHEN c_has THEN 1 END) AS c_c FROM q4) AS n'
             : 'q4';
@@ -1854,7 +1863,7 @@ class Compiler {
               })
             : [];
         const union = selects.join('\nUNION ALL\n');
-        const parts = [...this.head(where).map((sql, i) => ({ step: HEAD_STEPS[i]!, sql })), ...blocks];
+        const parts = [...this.head(where, { once: true }).map((sql, i) => ({ step: HEAD_STEPS[i]!, sql })), ...blocks];
         const result = `SELECT ${columns().join(', ')} FROM (SELECT *${sortMeasures.map((s) => `, ${s}`).join('')} FROM (${union})) ORDER BY ${order.map(this.d.orderTerm).join(', ')}`;
         const timeNames = this.timeFields();
         return {
