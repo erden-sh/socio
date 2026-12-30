@@ -18,6 +18,21 @@ export function splitsOf(specs: Pick<DataSpecsShape, 'fieldKinds'>, reader: Data
     }));
 }
 
+/** The choices each of a level's fields has now, by field: none for one that isn't a choice. */
+export function optionsOf(
+    specs: Pick<DataSpecsShape, 'declaredFields'>,
+    reader: DataReader,
+    definition: MetricDefinition,
+) {
+    const { dataset, table } = tableOf(definition);
+    return new Map(
+        specs
+            .declaredFields(reader, dataset, table)
+            .filter(({ kind }) => kind === 'select')
+            .map(({ column, settings }) => [column, (settings?.options ?? []).map(({ id, label }) => ({ id, label }))]),
+    );
+}
+
 /** What tells whether a value is one of the choices the split's field has now, a yes or no, or empty. A column may hold anything else. */
 export function choicesOf(
     specs: Pick<DataSpecsShape, 'declaredFields'>,
@@ -25,10 +40,10 @@ export function choicesOf(
     definition: MetricDefinition,
     split: string,
 ) {
-    const { dataset, table } = tableOf(definition);
-    const field = specs
-        .declaredFields(reader, dataset, table)
-        .find(({ column, kind }) => column === split && kind === 'select');
-    const choices = new Set(field?.settings?.options?.map(({ id }) => id));
+    const choices = new Set(
+        optionsOf(specs, reader, definition)
+            .get(split)
+            ?.map(({ id }) => id),
+    );
     return (value: SpecCell) => value === null || typeof value === 'boolean' || choices.has(String(value));
 }

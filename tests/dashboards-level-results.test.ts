@@ -132,9 +132,17 @@ it('stands beside a flow, and is what a ratio divides by, with the day it is fro
         [100, 25, 0.25],
     ]);
     const on = { sampledOn: '2026-11-28' };
-    expect(result.rows[2]!.recorded).toEqual({ open: on, share: on });
+    // The ratio itself is of all the dates: only a part of it is of that day.
+    const recorded = { open: on, share: { ...on, ofPart: true } };
+    expect(result.rows[2]!.recorded).toEqual(recorded);
     expect(result.rows[0]!.recorded!.share).toEqual({ notSampled: { since: '2026-10-25' } });
-    expect(result.totalsRecorded).toEqual({ open: on, share: on });
+    expect(result.totalsRecorded).toEqual(recorded);
+    // It holds past figures; one with only what the level is now doesn't.
+    expect(result.sampled).toBe(true);
+    const live = answer('open', [{ values: { open: 700 } }], 700);
+    expect(alone(levelResult(asked('2026-12-01', '2026-12-31'), { whole: NIGHTS, live }))).not.toHaveProperty(
+        'sampled',
+    );
 });
 
 it('never counts the days of a step for a level, and does for what stands beside it', () => {
@@ -343,6 +351,7 @@ it('gives a client from before no figure of another day, and a name for the othe
         {
             columns: [REGION, { name: 'open', kind: 'number', role: 'measure' }],
             totalsRecorded: late.recorded,
+            sampled: true,
             subtotals: { region: [cells({ region: null, open: 5 }, { other: true })] },
         },
     );
@@ -353,5 +362,5 @@ it('gives a client from before no figure of another day, and a name for the othe
     ]);
     expect([old.totals, old.totalsEmpty]).toEqual([{ open: null }, { open: 'not_sampled' }]);
     expect(old.subtotals!.region![0]!.values.region).toBe('Other values');
-    expect(JSON.stringify(old)).not.toMatch(/recorded|sampledOn/i);
+    expect(JSON.stringify(old)).not.toMatch(/recorded|"sampled/i);
 });

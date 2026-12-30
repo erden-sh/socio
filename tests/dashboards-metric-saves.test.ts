@@ -968,3 +968,64 @@ it('knows which dashboards read a column through a metric, for who sees them', a
     f.flag.on = false;
     expect(await using('alice', 'amount_cents')).toEqual(['Opens to rows', 'Rows']);
 });
+
+it('keeps every period of what a row opens to when one of its metrics counts on another date', async () => {
+    const row = (id: string, amount_cents: number, paid: string, made: string | null) => ({
+        id,
+        amount_cents,
+        kind: 'charge',
+        region: 'West',
+        is_test: false,
+        paid_on: `${paid}T12:00:00Z`,
+        made_on: made && `${made}T12:00:00Z`,
+    });
+    const f = await fixture([
+        row('a', 1000, '2025-11-02', '2025-10-20'),
+        row('b', 200, '2025-11-03', '2025-11-05'),
+        row('c', 50, '2025-11-04', null),
+        row('d', 7, '2025-10-04', '2025-11-09'),
+    ]);
+    await published(f, flow(f.sales));
+    await published(f, flow(f.sales, 'made', { time: { field: 'made_on' } }));
+    await published(f, flow(f.sales, 'either', { time: { field: { coalesce: ['made_on', 'paid_on'] } } }));
+    const window = { between: ['2025-10-01', '2025-11-30'] };
+    const opened = async (metrics: string[]) => {
+        const table = {
+            type: 'table',
+            title: 'Months',
+            query: {
+                source: 'pay',
+                measures: [{ name: 'n', op: 'count' }],
+                groupBy: [{ field: 'paid_on', bucket: 'month' }],
+            },
+            label: { column: 'paid_on', label: 'Month' },
+            columns: [{ column: 'n', label: 'Payments' }],
+            detail: { query: { metrics, window, bucket: 'month' } },
+        };
+        const definition = dashboard(
+            { b: table },
+            {
+                sources: { pay: { dataset: f.sales, table: 'payments' } },
+                metrics: Object.fromEntries(metrics.map((name) => [name, { version: 1 }])),
+            },
+        );
+        const { id } = (await create(f, definition)).dashboard;
+        const { answer } = await f.dashboards.detail('alice', id, { block: 'b', row: '["2025-11-01"]' });
+        return (answer as { result: SpecResult }).result.rows.map(({ values }) => Object.values(values));
+    };
+    // Paid in November: that is one month, but what was made then was made in two.
+    expect(await opened(['gross_sales'])).toEqual([['2025-11-01', 1250]]);
+    for (const metric of ['made', 'either']) {
+        const november = metric === 'made' ? 200 : 250;
+        for (const metrics of [
+            ['gross_sales', metric],
+            [metric, 'gross_sales'],
+        ]) {
+            const figures = (paid: number, made: number) => metrics.map((name) => (name === metric ? made : paid));
+            expect(await opened(metrics)).toEqual([
+                ['2025-10-01', ...figures(0, 1000)],
+                ['2025-11-01', ...figures(1250, november)],
+            ]);
+        }
+    }
+});

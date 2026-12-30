@@ -330,6 +330,20 @@ describe('running values read the source range, then keep the window', () => {
     });
 });
 
+it('sends a choice’s labels with its column, grouped by it or listed as rows, and none with another', async () => {
+    const options = [
+        { id: 'charge', label: 'Charge' },
+        { id: 'refund', label: 'Refund' },
+    ];
+    const grouped = await f.run({ groupBy: [{ field: 'kind' }], measures: [sum] });
+    expect(grouped.columns.map((column) => column.options)).toEqual([options, undefined]);
+    expect(grouped.rows.map(({ values }) => values.kind)).toEqual(['charge', 'refund']);
+    const listed = (await f.run({})).columns.filter((column) => column.options);
+    expect(listed.map(({ name, role, options }) => ({ name, role, options }))).toEqual([
+        { name: 'kind', role: 'field', options },
+    ]);
+});
+
 describe('this year vs last year, by month (comparison windows with a bucket)', () => {
     const spec = {
         time: { field: 'paid_at', bucket: 'month' },

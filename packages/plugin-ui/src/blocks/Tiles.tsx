@@ -11,14 +11,17 @@ import {
     tileFigure,
     type Better,
 } from '@socio/shared/dashboards/blocks';
+import { tileRecorded } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
 import { BlockState, Mark, useBlockWords, type BlockStatus } from './Block';
+import { useNoteWords } from './Recorded';
 
 export interface TileProps {
     label: string;
     /** The query's answer, and the measure column the tile shows. */
-    result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'window'>;
+    result?: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'window'> &
+        Partial<Pick<SpecResult, 'totalsRecorded' | 'windows' | 'today'>>;
     measure: string;
     /** A comparison window's column (`net:previous_year`) and how it reads ("vs previous year"). */
     comparison?: string;
@@ -54,6 +57,7 @@ export interface TileProps {
  */
 export function StatTile(props: TileProps) {
     const { t } = useTranslation(['blocks']);
+    const said = useNoteWords('recorded');
     if (!useBlockWords()) {
         return null;
     }
@@ -65,6 +69,10 @@ export function StatTile(props: TileProps) {
     const partial = !!(column?.partial ?? result?.window?.partial);
     const unverified = !!props.unverified;
     const empty = !state && result && value === null;
+    const recorded =
+        !state && result?.today !== undefined
+            ? tileRecorded({ ...result, today: result.today }, measure, props.comparison)
+            : {};
     const marks: ReactNode[] = [];
     if (!state && partial) {
         marks.push(
@@ -116,7 +124,15 @@ export function StatTile(props: TileProps) {
             </p>
             {state?.status !== 'loading' && props.corner}
             {state || empty ? (
-                <BlockState compact state={state ?? { status: 'empty', message: t('blocks:tile.empty') }} />
+                <BlockState
+                    compact
+                    state={
+                        state ?? {
+                            status: 'empty',
+                            message: recorded.none ? said(recorded.none) : t('blocks:tile.empty'),
+                        }
+                    }
+                />
             ) : (
                 <>
                     <p className="tile-value">{formatFigure(value, column)}</p>
@@ -158,6 +174,14 @@ export function StatTile(props: TileProps) {
                                 )}
                             </p>
                         )
+                    )}
+                    {[recorded.on, recorded.against].map(
+                        (note) =>
+                            note && (
+                                <p key={note.key} className="tile-line" data-slot="tile-recorded">
+                                    {said(note)}
+                                </p>
+                            ),
                     )}
                     {props.spark && (
                         <Sparkline
