@@ -35,9 +35,9 @@ interface Picked {
 export interface AddBlockProps {
     dashboardId: string;
     open: boolean;
-    /** The dates the page shows its figures for, and the zone its days are in. */
+    /** The dates the page shows its figures for, and the zone its days are in, once it is known. */
     range: QueryWindow;
-    timeZone: string;
+    timeZone: string | undefined;
     onClose: () => void;
     /** It was saved with the block of this name. */
     onAdded: (block: string) => void;
@@ -197,7 +197,7 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                     <div hidden={!!picked}>
                         <MetricList
                             range={range}
-                            timeZone={timeZone}
+                            {...(timeZone ? { timeZone } : {})}
                             versionOn={(metric) => versionOn(def, metric)}
                             live={dashboard.status === 'published'}
                             onPick={(metric, version) => go({ metric, version })}
@@ -211,7 +211,7 @@ function Steps({ dashboardId, range, timeZone, onClose, onAdded }: Omit<AddBlock
                             metric={picked.metric}
                             version={picked.version}
                             range={range}
-                            timeZone={timeZone}
+                            timeZone={timeZone ?? 'UTC'}
                             busy={busy}
                             check={check}
                             refused={refused && <Refused {...refused} fallback={t('dashboards.add:not-added')} />}
