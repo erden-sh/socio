@@ -15,6 +15,8 @@ import { dashboards, say, webBlocks, type Words } from '../../src/i18n/words';
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
 import { chartGeometry } from '../../src/shell/dashboard-chart';
 import { type BlockView, type TileView, dashboardBlocks } from '../../src/shell/dashboards';
+import { detailKey, type RowDetail } from '../../src/sync/dashboard-reader';
+import { DashboardSourceError } from '../../src/sync/dashboard-source';
 
 // A dashboard's table and chart, rendered (CB-452): a table row and a detail
 // row holding unverified figures say "Unverified", and a chart marks each
@@ -279,6 +281,32 @@ describe('unverified figures, rendered', () => {
         );
         expect(detailMarks).toHaveLength(1);
         expect(detailMarks[0]).toMatch(/-unverified$/);
+    });
+
+    it('says of a row that its detail waits, once that takes long, and that the server can’t be reached', () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            const row = tableRowKey(regions, regions.rows[0]!, 'region');
+            const rowWords = (detail: RowDetail) => {
+                const details = { [detailKey('by_region', row)]: detail };
+                const input = { definition, run, failed: null, open: { by_region: [row] }, details, now: Date.now() };
+                const view = dashboardBlocks(input).find(({ name }) => name === 'by_region')!;
+                const renderer = render(view);
+                return () => JSON.stringify(renderer.toJSON());
+            };
+            const waits = rowWords({ status: 'loading' });
+            expect(waits()).toContain('ActivityIndicator');
+            expect(waits()).not.toContain('table.waiting');
+            act(() => void vi.advanceTimersByTime(3_000));
+            expect(waits()).toContain('table.waiting');
+            const failed = rowWords({ status: 'failed', error: new DashboardSourceError('offline', 'No answer.') });
+            expect(failed()).toContain('table.unreachable');
+            expect(failed()).toContain('table.retry');
+            // The page's words, which say to pull, aren't the row's.
+            expect(failed()).not.toContain('page.unreachable');
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it('marks a chart’s unverified buckets under its axis, with a note naming them', () => {
