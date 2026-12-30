@@ -142,7 +142,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
     const settings = JSON.stringify(props.params);
     /** The newer version the page was asked to load: once, never in a loop. */
     const loadedFor = useRef<number>(undefined);
-    const { block } = asked;
+    const { block, detail } = asked;
     const row = asked.row?.key;
     useEffect(() => {
         if (!open) {
@@ -158,6 +158,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
         const body = {
             block,
             metric,
+            ...(detail ? { detail } : {}),
             ...(row === undefined ? {} : { row }),
             params: JSON.parse(settings) as ParamValues,
         };
@@ -203,7 +204,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
             },
         );
         return () => ended.abort();
-    }, [open, dashboardId, block, metric, row, tries, version, settings, waiting]);
+    }, [open, dashboardId, block, detail, metric, row, tries, version, settings, waiting]);
 
     // The page knows the words already: they are there while the figure is worked out.
     const known = props.info.names[metric];
@@ -320,7 +321,13 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     asked={{
                         dashboardId,
                         open,
-                        body: { block, metric, ...(row === undefined ? {} : { row }), params: props.params },
+                        body: {
+                            block,
+                            metric,
+                            ...(detail ? { detail } : {}),
+                            ...(row === undefined ? {} : { row }),
+                            params: props.params,
+                        },
                         version: (answer as { response: DashboardExplainResponse }).response.version,
                         onStale,
                         onRefused: props.onRefused,
