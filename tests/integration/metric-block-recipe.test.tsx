@@ -26,14 +26,22 @@ const metric: MetricSummary = {
     ...{ status: 'published', unit: { unit: 'number' }, ownerUserId: 'bob', canEdit: false },
 };
 const sales: MetricChoices = {
-    ...{ metric: 'net_sales', version: 3, kind: 'flow', label: 'Net sales', dates: 'any', overTime: true },
+    ...{
+        metric: 'net_sales',
+        version: 3,
+        kind: 'flow',
+        label: 'Net sales',
+        dates: 'any',
+        overTime: true,
+        addsUp: true,
+    },
     splits: [{ field: 'region', label: 'Sales region' }],
 };
 const KINDS: MetricChoices[] = [
     sales,
-    { ...sales, kind: 'distinct' },
-    { ...sales, kind: 'ratio' },
-    { ...sales, kind: 'ratio', dates: 'to_today', overTime: false },
+    { ...sales, kind: 'distinct', addsUp: false },
+    { ...sales, kind: 'ratio', addsUp: false },
+    { ...sales, kind: 'ratio', addsUp: false, dates: 'to_today', overTime: false },
     { ...sales, kind: 'balance', dates: 'none', overTime: false },
 ];
 const year: Partial<WrittenDashboard> = {
