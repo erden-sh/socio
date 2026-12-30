@@ -83,6 +83,10 @@ export const dashboardOf = (d: DashboardSummary) => ({
 
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
+/** What an agent is told of figures by metrics that aren't published yet, wherever it gets or saves them. */
+export const draftMetricsNote = (names: readonly string[]) =>
+    `Metrics that are still drafts, which only the person sees: ${names.join(', ')}. Their figures can change until they’re published, so don’t present them as the workspace’s figures.`;
+
 /** A cell for a preview: long text cut, with an ellipsis. */
 function cell(value: unknown) {
     return typeof value === 'string' && value.length > PREVIEW_TEXT ? `${value.slice(0, PREVIEW_TEXT)}…` : value;
@@ -331,6 +335,7 @@ function runSummary(run: Omit<DashboardRunResponse, 'version'> & { version?: num
         timeZone: run.timeZone,
         blocks,
         checks,
+        ...(run.draftMetrics ? { draftMetrics: run.draftMetrics, note: draftMetricsNote(run.draftMetrics) } : {}),
         truncated: cut,
         untrusted: DATA_UNTRUSTED,
     });
@@ -342,6 +347,8 @@ function runSummary(run: Omit<DashboardRunResponse, 'version'> & { version?: num
             delete block.partialDays;
             delete block.emptyInRows;
             delete block.missingInRows;
+            delete block.recordedInRows;
+            delete block.otherValuesRows;
             cut = true;
         }
     }

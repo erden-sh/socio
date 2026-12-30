@@ -695,3 +695,26 @@ it('draws blocks stored too large for the canvas smaller and apart, and saves th
     expect(stored!.layout!.canvas!.every((at) => at.w <= 2000 && at.h <= 2000)).toBe(true);
     expect(overlapping()).toBe(false);
 });
+
+it.each(['the run fails', 'the stream breaks'])('leaves nothing "thinking" in the box when %s', async (how) => {
+    chatted();
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    vi.stubGlobal('fetch', (input: string, init?: RequestInit) =>
+        input.includes('/api/copilotkit/')
+            ? Promise.resolve(new Response(new ReadableStream<Uint8Array>({ start: (it) => void (stream = it) })))
+            : server(input, init),
+    );
+    const send = (event: object) => stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+    const trace = () => find('[data-slot="home-say"] [data-slot="turn-trace"]');
+    await editHome();
+    await tell('tidy up');
+    await until(() => !!stream, 'the run');
+    await act(async () => send({ type: 'REASONING_MESSAGE_CONTENT', messageId: 'r', delta: 'Hm.' }));
+    await until(() => !!trace()?.hasAttribute('data-streaming'), 'the thinking');
+    await act(async () =>
+        how === 'the run fails' ? send({ type: 'RUN_ERROR' }) : stream.error(new Error('connection lost')),
+    );
+    await until(() => answer().includes('That didn’t work.'), 'the failure');
+    expect(trace()).not.toBeNull();
+    expect(trace()!.hasAttribute('data-streaming')).toBe(false);
+});

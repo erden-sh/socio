@@ -671,6 +671,13 @@ export class TableViews {
         };
     }
 
+    /** The names of the files among `ids` that are the dataset's, for who reads the table. */
+    fileNames(who: string | DataReader, datasetId: string, table: string, ids: readonly string[]) {
+        const t = this.tableFor(who, datasetId, table);
+        const files = Object.entries(ids.length ? this.sources.fileMap(t.dataset.id, ids) : {});
+        return Object.fromEntries(files.map(([id, { name }]) => [id, { name }]));
+    }
+
     /** `POST …/views/:viewId/rows`: one page of the view's rows, as the person. */
     async rows(
         userId: string,

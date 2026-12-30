@@ -1113,6 +1113,13 @@ export interface DataTableViewsShape {
         raw: unknown,
         options?: { draftUpdatedAt?: number },
     ): ViewDraftSaved;
+    /** The names of a dataset's files, by id; one that is gone, or is another dataset's, has none. */
+    fileNames(
+        who: string | DataReader,
+        datasetId: string,
+        table: string,
+        ids: readonly string[],
+    ): Record<string, { name: string }>;
 }
 
 export class DataTableViews extends Context.Service<DataTableViews, DataTableViewsShape>()(

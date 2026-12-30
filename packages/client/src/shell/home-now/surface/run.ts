@@ -39,7 +39,11 @@ export function runReader() {
             throw new Error('run failed');
         }
         if (event.type === 'REASONING_MESSAGE_START') {
+            // The next part of the same step: it is thinking again already.
             began = at;
+            if (thought) {
+                thought.streaming = true;
+            }
             return;
         }
         if (event.type === 'REASONING_MESSAGE_END') {

@@ -760,6 +760,16 @@ it('gives no figure in a unit its metric wasn’t saved with, wherever it is ask
     await (
         await meanwhile(gone)
     )();
+    const previewed = async () => {
+        const { definition } = (await f.alice<DashboardResponse>(`/dashboards/${id}?form=edit`)).dashboard;
+        const { blocks } = await f.socio('preview_dashboard', { definition });
+        expect(blocks).toContainEqual(
+            expect.objectContaining({ name: 'refunds', status: 'error', code: changed.code }),
+        );
+    };
+    await (
+        await meanwhile(previewed)
+    )();
     for (const metric of ['refunds', 'refund_rate']) {
         const range = '2025-11-01..2025-11-27';
         const asked = async () => {
@@ -1180,6 +1190,45 @@ it.each([
     expect(asked.rowsWithoutAmountInSteps).toEqual(inSteps && Object.fromEntries(inSteps));
 });
 
+it('tells a socio which metrics are still drafts, when it tries a dashboard and when it saves one', async () => {
+    const metric = 'draft_sales';
+    // Test orders counted too, so it is a number of its own.
+    const draft = { ...f.definitions.sales, metric, exclude: undefined };
+    await f.alice('/metrics', { definition: draft });
+    const definition = (title: string, names: string[]) => ({
+        schema: 1,
+        title,
+        sources: {},
+        metrics: Object.fromEntries(names.map((name) => [name, { version: 1 }])),
+        layout: { rows: [{ blocks: ['b'] }] },
+        blocks: { b: tiles({ metrics: names, window: NOVEMBER }) },
+    });
+    const both = definition('Both', ['sales', metric]);
+    const tried = await f.alice<MetricTry>('/metrics/try', {
+        definition: draft,
+        range: NOVEMBER,
+    });
+    const preview = await f.socio('preview_dashboard', { definition: both });
+    expect(preview.blocks).toMatchObject([{ status: 'ok', totals: { sales: 2400, [metric]: tried.value } }]);
+    expect(await f.agent('preview_dashboard', { definition: both })).toEqual(preview);
+    const made = await f.socio('create_dashboard', { definition: both });
+    const { id, version } = made.dashboard as { id: string; version: number };
+    const changed = { id, baseVersion: version, definition: definition('Again', ['sales', metric]) };
+    const saved = await f.socio('update_dashboard', changed);
+    const note = 'Metrics that are still drafts, which only the person sees: draft_sales.';
+    for (const answer of [preview, made, saved, await f.socio('preview_dashboard', { id })]) {
+        expect(answer).toMatchObject({ draftMetrics: [metric], note: expect.stringContaining(note) });
+    }
+    const plain = { id, baseVersion: version + 1, definition: definition('Plain', ['sales']) };
+    const without = await f.socio('update_dashboard', plain);
+    expect(without).not.toHaveProperty('draftMetrics');
+    expect(without.note).not.toContain('Metrics');
+    // Who has no metrics isn't told of any.
+    await f.socio('update_dashboard', { ...changed, baseVersion: version + 2 });
+    f.metricsOff();
+    expect(JSON.stringify(await f.alice(`/dashboards/${id}/run`, {}, 404))).not.toContain('draftMetrics');
+});
+
 it('says of each row, and of the dates before, which amounts are missing', async () => {
     const query = { metric: 'refunds', window: { between: ['2025-08-01', '2025-08-31'] }, groupBy: ['region'] };
     const later = { ...query, window: { between: ['2025-09-01', '2025-10-01'] }, compare: 'previous' };
@@ -1250,8 +1299,13 @@ it('explains a figure over HTTP to who has metrics, and isn’t there for anyone
     expect(explain.mock.calls[0]![3]).toBeInstanceOf(AbortSignal);
     expect(await f.alice(path, { ...body, metric: 'refunds' }, 400)).toMatchObject({ code: 'dashboards.no_metric' });
     expect(await f.alice(path, { ...body, rows: 5 }, 400)).toMatchObject({ code: 'dashboards.bad_request' });
+    const rows = vi.spyOn(Dashboards.prototype, 'explainRows');
+    expect(await f.alice(`${path}/rows`, body)).toMatchObject({ answer: { status: 'ok', dates: [{ field: 'day' }] } });
+    expect(rows.mock.calls[0]![3]).toBeInstanceOf(AbortSignal);
+    expect(await f.alice(`${path}/rows`, { ...body, read: 2 }, 400)).toMatchObject({ code: 'dashboards.bad_request' });
     f.metricsOff();
     expect(await f.alice(path, body, 404)).toMatchObject({ code: 'flags.unavailable' });
+    expect(await f.alice(`${path}/rows`, body, 404)).toMatchObject({ code: 'flags.unavailable' });
 });
 
 it('sends a level’s figure of an earlier day only to a client that asks for its day, and tells agents the day', async () => {
