@@ -247,11 +247,16 @@ it('keeps two versions pressed at once', async () => {
     server.names.orders = info('Orders');
     await open();
     await until(() => host.querySelectorAll('table').length === 2, 'both');
+    await click('Move Net sales to version 3');
+    await click('Move Orders to version 3');
+    expect(host.querySelectorAll('[aria-checked="true"]')).toHaveLength(2);
     act(() => {
         button('Keep version 2 of Net sales').click();
         button('Keep version 2 of Orders').click();
     });
     await until(() => text().split('You’re keeping version 2.').length === 3, 'both kept');
+    // Neither moves with a save any more.
+    expect(host.querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
     expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 3 } }, { keep: { orders: 3 } }]);
 });
 

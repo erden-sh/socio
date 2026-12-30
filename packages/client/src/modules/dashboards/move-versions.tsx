@@ -145,9 +145,12 @@ export function useMoveVersions(
     }, [chosen, written, problemsOf]);
 
     const tick = (metric: string, is: boolean) => {
-        const next = new Set(ticked);
-        next[is ? 'add' : 'delete'](metric);
-        setTicked(next);
+        // Over what is ticked by now: keeping a version unticks it once the server has answered.
+        setTicked((now) => {
+            const next = new Set(now);
+            next[is ? 'add' : 'delete'](metric);
+            return next;
+        });
         setRefused(undefined);
     };
     const save = async () => {
