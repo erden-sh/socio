@@ -61,6 +61,7 @@ import {
     type MetricDiscarded,
     type MetricFigure,
     type MetricListResponse,
+    type MetricOutline,
     type MetricPin,
     type MetricProblem,
     type MetricResponse,
@@ -70,6 +71,7 @@ import {
     type MetricValidation,
     type MetricVersion,
     type MetricWording,
+    type MetricWords,
     type PublishMetricBody,
     type QueryMetricBody,
     type SaveMetricBody,
@@ -122,6 +124,7 @@ import { liveProblems } from './checks.js';
 import type {
     LevelAsk,
     LevelKept,
+    MetricDashboardsShape,
     MetricStanding,
     MetricUse,
     MetricUsesShape,
@@ -191,10 +194,12 @@ export interface MetricsPorts {
     workspaceTimeZone: () => string;
     /**
      * Whether the reader can open a dashboard that uses this published version:
-     * they may then read that version's definition without reading its data.
-     * Asked for definitions only, never for figures. Without it, nobody may.
+     * they then see what it means without reading its data (`MetricOutline`).
+     * Never asked for figures or a definition. Without it, nobody may.
      */
-    onDashboard?: (reader: DataReader, pin: MetricPin) => Promise<boolean>;
+    onDashboard?: (reader: DataReader, use: MetricPin & { versionId: string }) => Promise<boolean>;
+    /** The draft dashboards the reader sees that use one of these versions (`MetricDashboardsShape.drafts`). */
+    draftDashboards?: MetricDashboardsShape['drafts'];
     /** Erden's check before drafts go live, for whom it is `on`. */
     erden?: Pick<ErdenChecksShape, 'metrics'> & { on: (userId: string) => boolean };
     now?: () => number;
@@ -344,6 +349,11 @@ interface CheckFor {
     parts?: Partial<MetricParts>;
 }
 
+const wordsOf = ({ name, ownerUserId }: StoredMetric, { version, definition }: StoredMetricVersion): MetricWords => {
+    const def = readMetricDefinition(definition);
+    return { metric: name, version, label: def?.label ?? name, meaning: def?.meaning ?? '', ownerUserId };
+};
+
 /** A definition checked: its problems, or its unit and, for a ratio, the versions its parts are. */
 interface Checked {
     problems: SpecProblem[];
@@ -431,7 +441,7 @@ export class Metrics implements MetricUsesShape {
         return true;
     }
 
-    /** A metric with the versions the reader may read the definition of, else a 404. */
+    /** A metric with the versions the reader sees, by their data or on a dashboard, else a 404. */
     private async visible(access: Access, name: string) {
         const { reader } = access;
         const metric = await access.find(name);
@@ -441,12 +451,35 @@ export class Metrics implements MetricUsesShape {
             if (
                 (await this.sees(access, metric!, version, { goneParts: metric!.ownerUserId === reader.userId })) ||
                 (isPublished(version) &&
-                    (await this.ports.onDashboard?.(reader, { metric: name, version: version.version })))
+                    version.id &&
+                    (await this.ports.onDashboard?.(reader, {
+                        metric: name,
+                        version: version.version,
+                        versionId: version.id,
+                    })))
             ) {
                 versions.push(version);
             }
         }
         if (!metric || !versions.length) {
+            throw notFound();
+        }
+        return { ...metric, versions };
+    }
+
+    /** A metric with the versions the reader may read the definition of, else a 404: by their data, or as its owner. */
+    private async readable(access: Access, name: string) {
+        const metric = await this.visible(access, name);
+        if (metric.ownerUserId === access.reader.userId) {
+            return metric;
+        }
+        const versions: StoredMetricVersion[] = [];
+        for (const version of metric.versions) {
+            if (await this.sees(access, metric, version)) {
+                versions.push(version);
+            }
+        }
+        if (!versions.length) {
             throw notFound();
         }
         return { ...metric, versions };
@@ -597,11 +630,39 @@ export class Metrics implements MetricUsesShape {
         return canonicalJson(await this.unitNow(access, version)) !== canonicalJson(version.unit);
     }
 
-    /** A metric with the versions the reader sees, described by `version` or the newest published one, else the draft. */
+    /** `read`, or for a version the reader only sees on a dashboard, what it means. */
+    async open(who: string | DataReader, name: string, version?: number): Promise<MetricResponse | MetricOutline> {
+        try {
+            return await this.read(who, name, version);
+        } catch (error) {
+            if (!(error instanceof MetricError) || error.code !== METRIC_ROUTE_CODES.notFound) {
+                throw error;
+            }
+        }
+        const access = this.access(who);
+        const metric = await this.visible(access, name);
+        const shown = metric.versions.find((v) => (version === undefined ? isPublished(v) : v.version === version));
+        if (!shown) {
+            throw notFound();
+        }
+        const data = dataOf(shown);
+        const pins = data && 'parts' in data ? data.parts : [];
+        const found = await Promise.all(pins.map((pin) => this.pinned(access, pin, pin.id)));
+        const [numerator, denominator] = found.map((part) => part && wordsOf(part.metric, part.version));
+        return {
+            schema: METRICS_SCHEMA,
+            outline: {
+                ...wordsOf(metric, shown),
+                ...(numerator && denominator ? { parts: [numerator, denominator] as [MetricWords, MetricWords] } : {}),
+            },
+        };
+    }
+
+    /** A metric with the versions the reader reads, described by `version` or the newest published one, else the draft. */
     async read(who: string | DataReader, name: string, version?: number): Promise<MetricResponse> {
         const access = this.access(who);
         const { reader } = access;
-        const metric = await this.visible(access, name);
+        const metric = await this.readable(access, name);
         const shown =
             version === undefined
                 ? (metric.versions.find(isPublished) ?? metric.versions[0]!)
@@ -1367,10 +1428,10 @@ export class Metrics implements MetricUsesShape {
               ];
     }
 
-    /** The person's draft ratios saved over a version, those whose draft this reader sees. */
-    private async draftsOver(access: Access, versionId: string) {
+    /** Of a person's drafts, by name, those this reader sees. */
+    private async seenDrafts(access: Access, names: readonly string[]) {
         const seen: string[] = [];
-        for (const name of await this.ports.repo.draftsUsing(access.reader.userId, versionId)) {
+        for (const name of names) {
             // Its draft, not only a version of it: that is what names the part.
             const versions = await this.visible(access, name).then(
                 (metric) => metric.versions,
@@ -1705,7 +1766,7 @@ export class Metrics implements MetricUsesShape {
             return this.conflict(reader, metric);
         }
         // It reads the same data, which this person may have lost: then they aren't told its name.
-        const seen = await this.visible(this.access(reader), other!).then(
+        const seen = await this.readable(this.access(reader), other!).then(
             () => true,
             () => false,
         );
@@ -1786,7 +1847,7 @@ export class Metrics implements MetricUsesShape {
      * A draft thrown away: that version of a published metric, or the whole of
      * one never published, archived or not, whose name is then free. An agent or
      * a socio discards only a draft that nobody else saved. The answer names the
-     * person's other drafts that use it: it is gone from them until the person
+     * person's other drafts that use it, metrics and dashboards: it is gone from them until the person
      * saves them again, whatever has its name and number by then.
      */
     async discard(who: string | DataWriter, name: string, body: DiscardMetricBody): Promise<MetricDiscarded> {
@@ -1802,6 +1863,9 @@ export class Metrics implements MetricUsesShape {
                 return { gone: what, id };
             },
         );
+        const over = id ? await this.ports.repo.draftsUsing(reader.userId, id) : [];
+        // A dashboard is seen without its metrics' data: one over a ratio this reader can't read is lost to it too.
+        const lost = [id, ...over.map((draft) => draft.id)].filter((one) => typeof one === 'string');
         const freed = gone === 'metric';
         const pin = { metric: name, version: body.version };
         return {
@@ -1810,7 +1874,11 @@ export class Metrics implements MetricUsesShape {
             freed,
             // Whoever has a freed name since, it isn't what is left of this one.
             metric: freed ? null : await this.stillReads(reader, name),
-            usedBy: id ? await this.draftsOver(this.access(reader), id) : [],
+            usedBy: await this.seenDrafts(
+                this.access(reader),
+                over.map((draft) => draft.name),
+            ),
+            dashboards: (await this.ports.draftDashboards?.(reader, lost)) ?? [],
         };
     }
 

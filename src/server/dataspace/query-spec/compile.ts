@@ -63,7 +63,7 @@ import {
     type FieldKind,
 } from '@socio/shared/dataset-query/kinds';
 import type { FilterOp } from '@socio/shared/dataset-query/operators';
-import type { SpecColumn } from '@socio/shared/dataset-query/result';
+import type { SpecColumn, SqlStepName } from '@socio/shared/dataset-query/result';
 import {
     specSegments,
     type BaseMeasure,
@@ -248,8 +248,13 @@ export interface Plan {
     behind?: { measures: string[]; limit: number };
 }
 
+/** What `head`'s parts do, in their order. */
+const HEAD_STEPS = ['read', 'convert', 'keep', 'group', 'split'] as const;
+
 export interface CompiledSpec {
     sql: string;
+    /** Figures only: the parts `sql` is put together from, each by what it does. */
+    steps?: Array<{ step: SqlStepName; sql: string }>;
     params: SqlParam[];
     plan: Plan;
 }
@@ -395,6 +400,9 @@ class Compiler {
     private q3: string[] = [];
     /** A grouping by element (`each`): `qe`, `q3` with a row per element, holds its key. */
     private each?: { alias: string; raw: string; type: string };
+    /** The day a row counts on, and how many rows a group has. */
+    private readonly countedOn: string;
+    private readonly allRows: string;
     /** Each measure's columns: a row's value and whether it takes the row, their total, and the measure. */
     private readonly columns: ReadonlyArray<Record<'result' | 'value' | 'taken' | 'total', string>>;
     private span: { from: number; to: number } = { from: -Infinity, to: Infinity };
@@ -438,6 +446,8 @@ class Compiler {
             taken: names.claim(`in_${name}`),
             total: names.claim(`${name}_total`),
         }));
+        this.countedOn = names.claim('counted_on');
+        this.allRows = names.claim('all_rows');
     }
 
     private field(name: string): SpecField {
@@ -717,14 +727,16 @@ class Compiler {
         }
         return typeof time.field === 'string' ? [time.field] : time.field.coalesce;
     }
-    /** `q3`'s `c_t` (the row's day in the zone) and `c_tf` (which fallback field gave it). */
+    /** `q3`'s `countedOn` (the row's day in the zone) and `c_tf` (which fallback field gave it). */
     private timeColumns() {
         const names = this.timeFields();
         if (!names.length) {
             return;
         }
         const days = names.map((n) => this.refs.localDay(n));
-        this.q3.push(days.length === 1 ? `${days[0]} AS c_t` : `coalesce(${days.join(', ')}) AS c_t`);
+        this.q3.push(
+            days.length === 1 ? `${days[0]} AS ${this.countedOn}` : `coalesce(${days.join(', ')}) AS ${this.countedOn}`,
+        );
         if (days.length > 1) {
             this.q3.push(`CASE ${days.map((d, i) => `WHEN ${d} IS NOT NULL THEN ${i}`).join(' ')} END AS c_tf`);
         }
@@ -953,12 +965,12 @@ class Compiler {
         if (!range || (range.from === null && range.to === null)) {
             return '1';
         }
-        const parts = ['c_t IS NOT NULL'];
+        const parts = [`${this.countedOn} IS NOT NULL`];
         if (range.from !== null) {
-            parts.push(`c_t >= ${this.b.bind(range.from)}`);
+            parts.push(`${this.countedOn} >= ${this.b.bind(range.from)}`);
         }
         if (range.to !== null) {
-            parts.push(`c_t <= ${this.b.bind(range.to)}`);
+            parts.push(`${this.countedOn} <= ${this.b.bind(range.to)}`);
         }
         return and(parts);
     }
@@ -1107,7 +1119,7 @@ class Compiler {
         const order = [
             '(CASE WHEN c_has THEN 0 ELSE 1 END)',
             ...(extreme ? [`${amount}${extreme === 'max' ? ' DESC' : ''}`] : []),
-            ...(times.length ? ['c_t DESC'] : []),
+            ...(times.length ? [`${this.countedOn} DESC`] : []),
             // One date is its own day already: sorting by it again would read it from its text twice more for each row.
             ...(times.length === 1 && this.kindOf(times[0]!) === 'date'
                 ? []
@@ -1536,7 +1548,8 @@ class Compiler {
         this.setSpan(this.wholeSpan() ? { from: null, to: null } : sourceRange);
         this.setNear(sourceRange);
         const g = groups.map((_, i) => `c_g${i}`);
-        const blocks: string[] = [];
+        const blocks: NonNullable<CompiledSpec['steps']> = [];
+        const add = (step: SqlStepName, sql: string) => blocks.push({ step, sql });
         const selects: string[] = [];
         // The union's columns, in order.
         const measureCols = this.measures.map((_, i) => this.columns[i]!.result);
@@ -1561,7 +1574,7 @@ class Compiler {
             const read = reads[j]!;
             const display = w.range;
             const keys = [...(bucket ? ['c_b'] : []), ...g];
-            let bucketExpr = bucket ? this.d.bucketOf('c_t', bucket) : null;
+            let bucketExpr = bucket ? this.d.bucketOf(this.countedOn, bucket) : null;
             // Rows before the window keep their own buckets, so every measure
             // is computed per bucket as it would be if shown. A start
             // (the window's, or a running value's) inside a bucket splits off
@@ -1570,7 +1583,7 @@ class Compiler {
             const split = bounds.filter((b) => bucketStart(b, bucket!) < b);
             const splitKey = (b: string) => `${addDays(bucketStart(b, bucket!), -1)}~${split.indexOf(b)}`;
             if (split.length) {
-                bucketExpr = `CASE ${split.map((b) => `WHEN c_t >= ${this.b.bind(bucketStart(b, bucket!))} AND c_t < ${this.b.bind(b)} THEN ${this.b.bind(splitKey(b))}`).join(' ')} ELSE ${bucketExpr} END`;
+                bucketExpr = `CASE ${split.map((b) => `WHEN ${this.countedOn} >= ${this.b.bind(bucketStart(b, bucket!))} AND ${this.countedOn} < ${this.b.bind(b)} THEN ${this.b.bind(splitKey(b))}`).join(' ')} ELSE ${bucketExpr} END`;
             }
             /** The first key of rows on or after `start`, before the window. */
             const keyFrom = (start: string) => {
@@ -1581,10 +1594,13 @@ class Compiler {
                 const next = split.find((b) => b > start && bucketStart(b, bucket!) === first);
                 return next ? splitKey(next) : first;
             };
-            const readCond = bucket ? and(['c_t IS NOT NULL', this.inRange(read)]) : this.inRange(display);
+            const readCond = bucket
+                ? and([`${this.countedOn} IS NOT NULL`, this.inRange(read)])
+                : this.inRange(display);
             // a: the grouped rows the window reads.
-            blocks.push(
-                `a${j} AS (SELECT ${[...(bucket ? [`${bucketExpr} AS c_b`] : []), ...g, ...this.baseAggregates('1', false), 'count(*) AS c_rows'].join(', ')} FROM ${this.each ? 'qe' : 'q3'} WHERE ${readCond}${keys.length ? ` GROUP BY ${keys.join(', ')}` : ''})`,
+            add(
+                'add_up',
+                `a${j} AS (SELECT ${[...(bucket ? [`${bucketExpr} AS c_b`] : []), ...g, ...this.baseAggregates('1', false), `count(*) AS ${this.allRows}`].join(', ')} FROM ${this.each ? 'qe' : 'q3'} WHERE ${readCond}${keys.length ? ` GROUP BY ${keys.join(', ')}` : ''})`,
             );
             let filled = `a${j}`;
             if (bucket) {
@@ -1620,7 +1636,7 @@ class Compiler {
                     // c: the window's calendar of buckets, with each one's place in it.
                     const first = firstBucket ? this.b.bind(firstBucket) : `(SELECT min(c_b) FROM a${j})`;
                     const last = display ? this.b.bind(display.to) : `(SELECT max(c_b) FROM a${j})`;
-                    blocks.push(this.d.calendar(`c${j}`, first, last, bucket, MAX_BUCKETS));
+                    add('calendar', this.d.calendar(`c${j}`, first, last, bucket, MAX_BUCKETS));
                     const zeroed = (col: string) => {
                         return counts.has(col) ? `coalesce(a.${col}, 0) AS ${col}` : `a.${col} AS ${col}`;
                     };
@@ -1630,7 +1646,7 @@ class Compiler {
                 const before = firstBucket
                     ? ` UNION ALL SELECT ${['c_b', 'NULL', ...g, ...aggCols].join(', ')} FROM a${j} WHERE c_b < ${this.b.bind(firstBucket)}`
                     : '';
-                blocks.push(`f${j} AS (${inWindow}${before})`);
+                add('fill', `f${j} AS (${inWindow}${before})`);
                 filled = `f${j}`;
             }
             // m: measures over the grouped rows, running values over the source range.
@@ -1656,7 +1672,8 @@ class Compiler {
                 return `${this.d.total('sum', this.measureInt(m.running.of))}(${value}) OVER (${partition.length ? `PARTITION BY ${partition.join(', ')} ` : ''}ORDER BY ${orderBy.map(this.d.orderTerm).join(', ')} ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`;
             };
             const unverifiedCol: Record<string, string> = verified ? { c_unv: 'c_unv' } : {};
-            blocks.push(
+            add(
+                'measure',
                 `m${j} AS (SELECT ${row({
                     c_kind: '9',
                     c_w: String(j),
@@ -1675,8 +1692,10 @@ class Compiler {
                 const inWin = this.inRange(display);
                 const totals = (kind: number, by: string[]) => {
                     const aggs = this.baseAggregates('1', false);
-                    const keyed = by.map((k) => (k === 'c_b' ? `${this.d.bucketOf('c_t', bucket!)} AS c_b` : k));
-                    const inner = `SELECT ${[...keyed, ...aggs, 'count(*) AS c_rows', ...(kind === 0 && this.timeFields().length > 1 ? [...this.timeFields().map((_, i) => `count(CASE WHEN c_tf = ${i} THEN 1 END) AS c_cov${i}`), `(SELECT count(*) FROM q3 WHERE c_t IS NULL) AS c_none`] : [])].join(', ')} FROM ${this.each && by.includes(this.each.alias) ? 'qe' : 'q3'} WHERE ${and([inWin, ...(by.includes('c_b') ? ['c_t IS NOT NULL'] : [])].filter((p) => p !== '1'))}${by.length ? ` GROUP BY ${by.join(', ')}` : ''}`;
+                    const keyed = by.map((k) =>
+                        k === 'c_b' ? `${this.d.bucketOf(this.countedOn, bucket!)} AS c_b` : k,
+                    );
+                    const inner = `SELECT ${[...keyed, ...aggs, `count(*) AS ${this.allRows}`, ...(kind === 0 && this.timeFields().length > 1 ? [...this.timeFields().map((_, i) => `count(CASE WHEN c_tf = ${i} THEN 1 END) AS c_cov${i}`), `(SELECT count(*) FROM q3 WHERE ${this.countedOn} IS NULL) AS c_none`] : [])].join(', ')} FROM ${this.each && by.includes(this.each.alias) ? 'qe' : 'q3'} WHERE ${and([inWin, ...(by.includes('c_b') ? [`${this.countedOn} IS NOT NULL`] : [])].filter((p) => p !== '1'))}${by.length ? ` GROUP BY ${by.join(', ')}` : ''}`;
                     const values: Record<string, string> = {
                         c_kind: String(kind),
                         c_w: String(j),
@@ -1754,10 +1773,12 @@ class Compiler {
               })
             : [];
         const union = selects.join('\nUNION ALL\n');
-        const sql = `WITH RECURSIVE ${[...this.head(where), ...blocks].join(',\n')}\nSELECT ${columns().join(', ')} FROM (SELECT *${sortMeasures.map((s) => `, ${s}`).join('')} FROM (${union})) ORDER BY ${order.map(this.d.orderTerm).join(', ')}`;
+        const parts = [...this.head(where).map((sql, i) => ({ step: HEAD_STEPS[i]!, sql })), ...blocks];
+        const result = `SELECT ${columns().join(', ')} FROM (SELECT *${sortMeasures.map((s) => `, ${s}`).join('')} FROM (${union})) ORDER BY ${order.map(this.d.orderTerm).join(', ')}`;
         const timeNames = this.timeFields();
         return {
-            sql,
+            sql: `WITH RECURSIVE ${parts.map(({ sql }) => sql).join(',\n')}\n${result}`,
+            steps: [...parts, { step: 'result', sql: result }],
             params: this.b.params,
             plan: {
                 mode: 'aggregate',

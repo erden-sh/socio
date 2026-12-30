@@ -495,6 +495,40 @@ describe('refreshing and choosing', () => {
         again.close();
     });
 
+    it('reads the dashboard again, once, when the person may read a block’s data by now', async () => {
+        for (const opens of [true, false]) {
+            const fake = fakeSource();
+            const { copies } = memoryCopies();
+            const [name] = Object.keys(salesRun.blocks);
+            let reads = 0;
+            const { read } = fake.source;
+            Object.assign(fake.source, {
+                // Locked as it was when it was read; in one case still so when it is read again.
+                read: async (...asked: Parameters<typeof read>) => {
+                    reads += 1;
+                    const answer = await read(asked[0], null);
+                    if (answer.status !== 'fresh' || (opens && reads > 1)) {
+                        return answer;
+                    }
+                    const { response } = answer;
+                    return {
+                        status: 'fresh' as const,
+                        tag: `locked-${reads}`,
+                        response: { ...response, dashboard: { ...response.dashboard, locked: [name!] } },
+                    };
+                },
+            });
+            const reader = createDashboardReader({ source: fake.source, copies, id: 'db1' });
+            await reader.open();
+            expect(reads).toBe(2);
+            expect(fake.calls.run).toHaveLength(2);
+            expect(reader.state().running).toBe(false);
+            // Figures never show under headings that say nothing of them.
+            expect(reader.state().run === null).toBe(!opens);
+            reader.close();
+        }
+    });
+
     it('never leaves a figure under another setting, nor under another version, when the answer is busy', async () => {
         const fake = fakeSource();
         const { copies } = memoryCopies();
@@ -1031,6 +1065,43 @@ describe('review fixes (CB-452)', () => {
         reader.toggleRow('by_region', 'West');
         await vi.waitFor(() => expect(reader.state().details[detailKey('by_region', 'West')]?.status).toBe('failed'));
         expect(fake.calls.run).toHaveLength(2);
+        reader.close();
+    });
+
+    it('reads again once for each table whose rows open by now, and no more while they stay locked', async () => {
+        const fake = fakeSource();
+        const { read } = fake.source;
+        let locked = ['by_region.detail', 'other.detail'];
+        Object.assign(fake.source, {
+            read: async (...asked: Parameters<typeof read>) => {
+                const answer = await read(asked[0], null);
+                if (answer.status !== 'fresh') {
+                    return answer;
+                }
+                const { response } = answer;
+                const dashboard = { ...response.dashboard, locked };
+                return { status: 'fresh', tag: JSON.stringify(locked), response: { ...response, dashboard } };
+            },
+        });
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
+        const status = (block: string) => reader.state().details[detailKey(block, 'West')]?.status;
+        await reader.open();
+        const reads = fake.calls.read.length;
+        // The first one is readable by now; the other one follows, with no save between them.
+        locked = ['other.detail'];
+        reader.toggleRow('by_region', 'West');
+        await vi.waitFor(() => expect(status('by_region')).toBe('ready'));
+        expect(fake.calls.read).toHaveLength(reads + 1);
+        reader.toggleRow('other', 'West');
+        await vi.waitFor(() => expect(fake.calls.read).toHaveLength(reads + 2));
+        // One that stays locked, whatever its rows answer, settles with a failure.
+        locked = ['by_region.detail'];
+        await reader.refresh();
+        await vi.waitFor(() => expect(status('by_region')).toBe('failed'));
+        const settled = fake.calls.read.length;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(fake.calls.read).toHaveLength(settled);
+        expect(settled).toBe(reads + 4);
         reader.close();
     });
 

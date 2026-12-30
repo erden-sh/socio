@@ -5,7 +5,7 @@
  */
 import { bucketEnd, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
 import type { RecordedFigures, SpecResult, SpecRow } from '../dataset-query/result.js';
-import { dateTimeFormat } from '../locale.js';
+import { dateTimeFormat, daysText } from '../locale.js';
 import { METRIC_SAMPLE_LIMITS, type NotSampled, type SampleNote } from '../metrics/samples.js';
 
 import type { Bucket } from './blocks.js';
@@ -70,8 +70,7 @@ function periodName({ from, to }: ClosedRange, today?: string): string | undefin
         : undefined;
 }
 
-const daysText = ({ from, to }: ClosedRange) =>
-    dateTimeFormat({ dateStyle: 'medium', timeZone: 'UTC' }).formatRange(utc(from), utc(to));
+const rangeText = ({ from, to }: ClosedRange) => daysText(from, to);
 
 /** What is known of the dates a figure is of, and what it is split by. */
 export interface RecordedOf {
@@ -229,7 +228,8 @@ export function recordedNotes(
         const before = result.columns.find(({ name }) => name === column)?.window;
         const window = before === undefined ? result.window : result.windows?.find((one) => one.label === before);
         const all = window && { from: window.from, to: window.to };
-        const named = (dates: ClosedRange) => periodName(dates) ?? (before === undefined ? undefined : daysText(dates));
+        const named = (dates: ClosedRange) =>
+            periodName(dates) ?? (before === undefined ? undefined : rangeText(dates));
         const row = rows[line];
         if (!row || !bucket || time === undefined) {
             return {

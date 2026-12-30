@@ -6,7 +6,7 @@
  * into words with its own `t`.
  */
 import type { QueryWindow } from '../dataset-query/spec.js';
-import { dateTimeFormat } from '../locale.js';
+import { daysText } from '../locale.js';
 
 import type { ReadDefinition } from './definition.js';
 import { bindingsFor, blockUnverified, type DashboardFigures } from './evaluate.js';
@@ -51,11 +51,6 @@ export function rangeChoices(param: RangeParam, value: QueryWindow): readonly (r
     );
     return extra.length ? [...RANGES, extra] : RANGES;
 }
-
-const days = dateTimeFormat({ dateStyle: 'medium', timeZone: 'UTC' });
-/** Two days as one stretch: "Nov 30 – Dec 29, 2026". */
-export const daysText = (from: string, to: string) =>
-    days.formatRange(Date.parse(`${from}T00:00:00Z`), Date.parse(`${to}T00:00:00Z`));
 
 function windowText(within: 'range' | 'dates', window: QueryWindow): RangeText {
     if (typeof window === 'string') {

@@ -202,6 +202,7 @@ it('answers a discard that was done, though its owner can’t read what is left'
         freed: false,
         metric: null,
         usedBy: [],
+        dashboards: [],
     });
     expect(await f.repo.get('gross_sales')).toMatchObject({ revision: 4, versions: [{ version: 1 }] });
 });
