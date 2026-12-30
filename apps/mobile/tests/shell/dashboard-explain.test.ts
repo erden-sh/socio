@@ -46,10 +46,16 @@ function shows(
 }
 
 /** The sheet's lines from top to bottom. */
-function read(state: DashboardReadState, metric: string, answer: DashboardExplained | null, known = names as object) {
-    const view = explainView(state, { block: 'kpis', metric }, answer, known as Record<string, string>, (line) =>
-        say(t, line),
-    );
+function read(
+    state: DashboardReadState,
+    metric: string,
+    answer: DashboardExplained | null,
+    known = names as object,
+    now = '2026-11-30T12:00:00Z',
+) {
+    const said = (line: Line) => (typeof line === 'string' ? line : say(t, line));
+    const people = known as Record<string, string>;
+    const view = explainView(state, { block: 'kpis', metric }, answer, people, said, Date.parse(now));
     if (view === null) {
         return null;
     }
@@ -272,4 +278,33 @@ it('says one row’s figure under the row’s name, without the block’s dates 
         ...['Open orders, West', null, 0],
         'West isn’t shown here any more.',
     ]);
+});
+
+it('says why a figure recorded that night isn’t the one that showed', () => {
+    const range = { ...NOVEMBER, partial: true as const };
+    const taken = { day: '2026-11-30', takenAt: Date.parse('2026-12-01T04:12:00Z'), timeZone: 'UTC' };
+    const level = readOf({
+        ...{ metric: 'open', label: 'Open orders', unit: COUNT, kind: 'balance', value: 412, arithmetic: 'open' },
+        ...{ measures: [], leftOut: [], datedBy: [], recorded: taken },
+    });
+    const state = shows(open, { totals: { open: 409 } });
+    const that = 'The dashboard showed the figure from when it last loaded. ';
+    const said = read(state, 'open', ready(figure([level], { range }), true))!;
+    expect(said).toContain(`${that}This is the one recorded that night.`);
+    expect(said.join()).not.toContain('This is now');
+    const none = figure([{ ...level, value: null, recorded: { notSampled: {} } }], { range, empty: 'not_sampled' });
+    const gone = `${that}Nothing was recorded that night, so it can’t be worked out any more.`;
+    expect(read(state, 'open', ready(none, true))![1]).toBe(gone);
+    // The dashboard had a dash too: today's reason.
+    expect(read(state, 'open', ready(none))![1]).not.toBe(gone);
+});
+
+it('stops saying that dates go on once they are over, of the figure saved on the phone too', () => {
+    const range = { ...NOVEMBER, partial: true as const };
+    const window = { ...range, label: 'n' } as never;
+    const state = shows(net, { totals: { net: 125_050 }, window });
+    const answers = [null, ready(figure([readOf()], { range }))];
+    const days = (now: string) => answers.map((answer) => read(state, 'net', answer, names, now)![3]);
+    expect(days('2026-11-30T23:59:00Z')).toEqual([`${DAYS}, so far`, `${DAYS}, so far`]);
+    expect(days('2026-12-01T00:01:00Z')).toEqual([DAYS, DAYS]);
 });

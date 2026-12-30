@@ -680,6 +680,38 @@ describe('refreshing and choosing', () => {
         expect(reader.state().open).toEqual({ by_region: ['West'] });
     });
 
+    it('reads figures too old to open a row of again, once for every row, and then the rows open', async () => {
+        const fake = fakeSource();
+        const { detail, run } = fake.source;
+        const old = new DashboardSourceError('refused', 'old', 409, DASHBOARD_ROUTE_CODES.drawnTooLongAgo);
+        Object.assign(fake.source, {
+            detail: (id: string, body: DashboardDetailBody) =>
+                detail(id, body).then((answer) => (body.at === 5_001 ? Promise.reject(old) : answer)),
+        });
+        const reader = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
+        await reader.open();
+        reader.toggleRow('by_region', 'West');
+        reader.toggleRow('by_region', 'Northeast');
+        const of = (row: string) => reader.state().details[detailKey('by_region', row)]?.status;
+        await vi.waitFor(() => expect([of('West'), of('Northeast')]).toEqual(['ready', 'ready']));
+        expect(fake.calls.run).toHaveLength(2);
+        expect(fake.calls.run[1]).not.toHaveProperty('fresh');
+        reader.close();
+        // Without new figures, the row says so and nothing is asked in a loop.
+        const again = createDashboardReader({ source: fake.source, copies: null, id: 'db1' });
+        Object.assign(fake.source, {
+            run: (...asked: Parameters<typeof run>) => run(...asked).then((answer) => ({ ...answer, at: 5_001 })),
+        });
+        await again.open();
+        Object.assign(fake.source, { run: () => Promise.reject(new DashboardSourceError('failed', 'busy', 429)) });
+        again.toggleRow('by_region', 'West');
+        await vi.waitFor(() =>
+            expect(again.state().details[detailKey('by_region', 'West')]).toEqual({ status: 'failed', error: old }),
+        );
+        expect(again.state().running).toBe(false);
+        again.close();
+    });
+
     it('saves what waits as it closes, and takes no answer after', async () => {
         const fake = fakeSource();
         const timers = manualTimers();

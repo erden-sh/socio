@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, View } from 'react-native';
 
+import { readAt } from '@socio/shared/dashboards/kept';
+
 import { useSay } from '../i18n/use-t';
 import { dashboards, webBlocks, webDashboards } from '../i18n/words';
 import {
@@ -11,7 +13,12 @@ import {
     explainView,
 } from '../shell/dashboard-explain';
 import type { ExplainRow } from '../shell/dashboards';
-import type { DashboardExplained, DashboardReader, DashboardReadState } from '../sync/dashboard-reader';
+import {
+    type DashboardExplained,
+    type DashboardReader,
+    type DashboardReadState,
+    isTooLongAgo,
+} from '../sync/dashboard-reader';
 import { AppSymbol, Button, Text } from '../ui';
 import { cx } from '../ui/cx';
 import { useAnnouncement } from '../ui/use-announcement';
@@ -85,7 +92,19 @@ function useExplained(reader: DashboardReader, state: DashboardReadState, { bloc
         });
         return () => ended.abort();
     }, [reader, block, metric, rowKey, column, key]);
-    return { answer: got !== null && got.key === key ? got.answer : null, again: () => setTries((n) => n + 1) };
+    const answer = got !== null && got.key === key ? got.answer : null;
+    const again = () => setTries((n) => n + 1);
+    // Too old to say, until the dashboard has read it again: then it is asked again.
+    if (
+        run !== null &&
+        answer?.status === 'failed' &&
+        isTooLongAgo(answer.error) &&
+        answer.at !== undefined &&
+        answer.at !== readAt(run, block)
+    ) {
+        again();
+    }
+    return { answer, again };
 }
 
 function useNames(reader: DashboardReader, ids: readonly string[]) {
@@ -116,8 +135,8 @@ export function Explained(props: {
     const { answer, again } = useExplained(reader, state, asked);
     const names = useNames(reader, explainPeople(state.dashboard?.dashboard.metrics, asked.metric));
     const view = explainView(state, asked, answer, names, say);
-    const failed = view !== null && typeof view.state === 'object' ? view.state.failed : null;
-    useAnnouncement(failed === null ? undefined : say(failed), { onAppear: true });
+    const failed = view !== null && typeof view.state === 'object' ? view.state : null;
+    useAnnouncement(failed === null ? undefined : say(failed.failed), { onAppear: true });
     if (view === null) {
         return null;
     }
@@ -175,8 +194,10 @@ export function Explained(props: {
             ) : null}
             {failed === null ? null : (
                 <View className="items-start gap-2" testID="dashboard-explain-failed">
-                    <Text tone="muted">{say(failed)}</Text>
-                    <Button variant="secondary" label={say(webDashboards('page.retry'))} onPress={again} />
+                    <Text tone="muted">{say(failed.failed)}</Text>
+                    {failed.again ? (
+                        <Button variant="secondary" label={say(webDashboards('page.retry'))} onPress={again} />
+                    ) : null}
                 </View>
             )}
             {view.sections.map((section, i) => (

@@ -2,7 +2,12 @@ import { createElement as h, type ReactNode } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-import type { DashboardMetricInfo, DashboardResponse, DashboardRunResponse } from '@socio/shared/dashboards/api';
+import {
+    DASHBOARD_ROUTE_CODES,
+    type DashboardMetricInfo,
+    type DashboardResponse,
+    type DashboardRunResponse,
+} from '@socio/shared/dashboards/api';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardExplainResponse, ExplainedFigure, ExplainedRead } from '@socio/shared/dashboards/explain';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
@@ -261,4 +266,27 @@ it('says so when the figure is another by now, and closes when the dashboard sho
     names.net = { version: 2, gone: true };
     await act(async () => page.update(h(Page)));
     expect(sheet).toBeNull();
+});
+
+it('says that figures too old take a reload, without a button, and asks again once they are read again', async () => {
+    show(['net'], { totals: { net: 125_050 } });
+    await open();
+    await tap('dashboard-tile-kpis-0');
+    const error = new DashboardSourceError('refused', 'x', 409, DASHBOARD_ROUTE_CODES.drawnTooLongAgo);
+    answer = { status: 'failed', error, at: 1 };
+    const texts = await read();
+    expect(texts).toContain('Reload the dashboard to see how it’s worked out.');
+    expect(texts).not.toContain('Try again');
+    expect(asked).toHaveLength(1);
+    let drawn!: ReactTestRenderer;
+    await act(async () => {
+        drawn = create(h(Sheet, null, sheet!.body));
+    });
+    answer = ready('net', figure([readOf()]));
+    state = { ...state, run: { ...state.run!, at: 2 } };
+    await act(async () => page.update(h(Page)));
+    await act(async () => drawn.update(h(Sheet, null, sheet!.body)));
+    expect(asked).toHaveLength(3);
+    expect(drawn.root.findAll((node) => node.props.testID === 'dashboard-explain-failed')).toEqual([]);
+    act(() => drawn.unmount());
 });

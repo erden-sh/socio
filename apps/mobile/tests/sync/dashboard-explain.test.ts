@@ -50,6 +50,8 @@ async function world(shown: number | null = 412) {
         hold: null as Promise<void> | null,
         /** Whether names can be asked for. */
         named: true,
+        /** What else a figure's answer says. */
+        more: {} as object,
     };
     const calls = {
         read: 0,
@@ -99,7 +101,9 @@ async function world(shown: number | null = 412) {
             if (now.refuse) {
                 throw now.refuse;
             }
-            const answer = now.access ? { status: 'ok', value: now.value } : { status: 'no_access', source: 's' };
+            const answer = now.access
+                ? { status: 'ok', value: now.value, reads: [], ...now.more }
+                : { status: 'no_access', source: 's' };
             return { schema: 1, version: now.version, metric: { unit }, answer } as unknown as DashboardExplainResponse;
         },
         names: async (ids: string[]) => {
@@ -281,3 +285,22 @@ it.each(['explain', 'detail'] as const)(
         expect(asked).toHaveLength(3);
     },
 );
+
+it('leaves the dashboard as it is for a balance recorded that night, and for figures too old to say', async () => {
+    const { now, calls, reader, settled } = await world();
+    const recorded = { day: '2026-12-29', takenAt: 1, timeZone: 'UTC' };
+    const range = { from: '2026-12-01', to: '2026-12-29', partial: true };
+    now.more = { range, reads: [{ recorded, value: 415 }] };
+    now.value = 415;
+    expect(await reader.explain('kpis', 'open', signal())).toMatchObject({ status: 'ready', changed: true });
+    await settled();
+    now.refuse = new DashboardSourceError('refused', 'old', 409, DASHBOARD_ROUTE_CODES.drawnTooLongAgo);
+    expect(await reader.explain('kpis', 'open', signal())).toMatchObject({ status: 'failed', at: 1 });
+    await settled();
+    expect([calls.read, calls.run.length]).toEqual([1, 1]);
+    // The dates are over: its record changed, and the dashboard would show it.
+    Object.assign(now, { refuse: null, more: { ...now.more, range: { ...range, partial: false } } });
+    await reader.explain('kpis', 'open', signal());
+    await settled();
+    expect([calls.read, calls.run.length]).toEqual([1, 2]);
+});

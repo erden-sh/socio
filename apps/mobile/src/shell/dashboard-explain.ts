@@ -4,8 +4,10 @@ import { columnOf, formatDays, formatExact, formatFigure, formatMoment } from '@
 import type { ExplainedFigure, ExplainedRead, ExplainedWords } from '@socio/shared/dashboards/explain';
 import { figureLines, type FigureLine, unitColumn } from '@socio/shared/dashboards/explain-lines';
 import {
+    changedText,
     filterText,
     isPlainRead,
+    isSoFar,
     lackingTexts,
     noFigureText,
     recordedPartText,
@@ -14,11 +16,12 @@ import {
     sameFigure,
 } from '@socio/shared/dashboards/explain-words';
 import { tileRecorded } from '@socio/shared/dashboards/recorded-notes';
+import { todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 
 import { dashboards, dataspaceViews, type Line, webDashboards, type Words } from '../i18n/words';
-import { type DashboardExplained, type DashboardReadState, shownOf } from '../sync/dashboard-reader';
+import { type DashboardExplained, type DashboardReadState, isTooLongAgo, shownOf } from '../sync/dashboard-reader';
 import type { DashboardSourceError } from '../sync/dashboard-source';
 
 import { explainable, type ExplainRow, recordedWords, RUN_COPY, runCodeLine } from './dashboards';
@@ -67,14 +70,19 @@ export interface ExplainView {
     /** The person can't read its data. */
     readonly noAccess: Words | null;
     /** Where the arithmetic goes until it is there. */
-    readonly state: 'loading' | 'done' | { readonly failed: Words };
+    readonly state: 'loading' | 'done' | ExplainFailed;
     readonly sections: readonly ExplainSection[];
+}
+export interface ExplainFailed {
+    readonly failed: Words;
+    /** Asking again may help: not for a row that is gone, nor for figures too old to say. */
+    readonly again: boolean;
 }
 
 const explain = (key: string, values?: Words['values']) => webDashboards(`explain.${key}`, values);
-const daysLine = (range: { from: string; to: string; partial?: boolean }): Line => {
+const daysLine = (range: { from: string; to: string }, soFar: boolean): Line => {
     const days = formatDays(range.from, range.to);
-    return range.partial ? explain('so-far', { days }) : days;
+    return soFar ? explain('so-far', { days }) : days;
 };
 const lineOf = ({ label, value, unit, rows }: FigureLine): ExplainLine => ({
     label: rows === undefined ? label : explain('line', { label, count: rows }),
@@ -83,15 +91,20 @@ const lineOf = ({ label, value, unit, rows }: FigureLine): ExplainLine => ({
 const fact = (key: string, ...lines: Line[]): ExplainFact => ({ label: explain(key), lines });
 
 /** Why it couldn't be asked: never the server's words, and offline that it takes a connection. */
-function failedLine(error: DashboardSourceError, row?: ExplainRow): Words {
+function failedState(error: DashboardSourceError, row?: ExplainRow): ExplainFailed {
     if (row && error.code === DASHBOARD_ROUTE_CODES.rowNotFound) {
-        return explain('row-gone', { row: row.title });
+        return { failed: explain('row-gone', { row: row.title }), again: false };
     }
-    return error.kind === 'offline'
-        ? dashboards('explain.offline')
-        : error.status === 429
-          ? RUN_COPY[DASHBOARD_RUN_CODES.rateLimited]
-          : explain('error');
+    if (isTooLongAgo(error)) {
+        return { failed: explain('too-long-ago'), again: false };
+    }
+    const failed =
+        error.kind === 'offline'
+            ? dashboards('explain.offline')
+            : error.status === 429
+              ? RUN_COPY[DASHBOARD_RUN_CODES.rateLimited]
+              : explain('error');
+    return { failed, again: true };
 }
 
 /** A figure as a number; a whole one too large for that comes as its digits. */
@@ -112,7 +125,7 @@ const sameCell = (a: SpecCell | undefined, b: SpecCell, unit: MetricUnit): boole
         : sameFigure(figureOf(a), figureOf(b), unit);
 
 /** The figure the dashboard shows, before the server says more. */
-function shownFigure(state: DashboardReadState, { block, metric, row }: ExplainAsked) {
+function shownFigure(state: DashboardReadState, { block, metric, row }: ExplainAsked, now: number) {
     const answer = state.run && Object.hasOwn(state.run.blocks, block) ? state.run.blocks[block] : undefined;
     if (answer?.status !== 'ok') {
         return undefined;
@@ -124,14 +137,14 @@ function shownFigure(state: DashboardReadState, { block, metric, row }: ExplainA
     const cell = result.totals && metric in result.totals ? result.totals[metric] : result.rows[0]?.values[metric];
     const value = figureOf(cell);
     const { on, none } = tileRecorded(result, metric, undefined);
+    const { window } = result;
+    // Still going on when it was read, which may be days ago, and over by now.
+    const soFar = !!window?.partial && window.to.slice(0, 10) >= todayIn(state.run?.timeZone ?? 'UTC', now);
     return {
         cell,
         value: figureText(cell, columnOf(result, metric)),
         none: value !== null ? null : none ? recordedWords(none) : dashboards('tile.empty'),
-        under: [
-            ...(result.window ? [daysLine(result.window)] : []),
-            ...(on && value !== null ? [recordedWords(on)] : []),
-        ],
+        under: [...(window ? [daysLine(window, soFar)] : []), ...(on && value !== null ? [recordedWords(on)] : [])],
     };
 }
 
@@ -294,7 +307,8 @@ export const explainPeople = (info: DashboardMetricsInfo | undefined, metric: st
 
 /**
  * The sheet for what was asked; null once the dashboard doesn't show it any more (saved since, or lost).
- * `answer`: the server's, null until it came. `say`: for the words that go inside others.
+ * `answer`: the server's, null until it came. `say`: for the words that go inside others. `now`: for
+ * dates that went on when the figures were read, and may be over.
  */
 export function explainView(
     state: DashboardReadState,
@@ -302,6 +316,7 @@ export function explainView(
     answer: DashboardExplained | null,
     names: Readonly<Record<string, string>>,
     say: (line: Words) => string,
+    now = Date.now(),
 ): ExplainView | null {
     const info = state.dashboard?.dashboard.metrics;
     const metrics = explainable(info, asked.block);
@@ -338,22 +353,22 @@ export function explainView(
             sections: outline({ version: words.version, ...(parts ? { parts } : {}) }, names, ownerUserId),
         };
     }
-    const shown = shownFigure(state, asked);
+    const shown = shownFigure(state, asked, now);
     if (result?.status !== 'ok') {
         const failed =
             answer?.status === 'failed'
-                ? failedLine(answer.error, asked.row)
+                ? failedState(answer.error, asked.row)
                 : result?.status === 'error'
-                  ? runCodeLine(result.code)
+                  ? { failed: runCodeLine(result.code), again: true }
                   : state.run === null && !state.running && state.error !== null
-                    ? failedLine(state.error)
+                    ? failedState(state.error)
                     : null;
         const owner = names[ownerUserId];
         const facts = owner ? [fact('owner', owner)] : [];
         return {
             ...base,
             ...{ value: shown?.value ?? null, none: shown?.none ?? null, under: shown?.under ?? [] },
-            state: failed === null ? 'loading' : { failed },
+            state: failed ?? 'loading',
             sections: facts.length ? [{ title: null, meaning: null, lines: [], total: null, notes: [], facts }] : [],
         };
     }
@@ -362,21 +377,16 @@ export function explainView(
     const { range, asOf } = result;
     const zone = recordedZoneText(result);
     const changed = answer?.status === 'ready' && answer.changed;
+    const why = changed ? changedText(result, text ?? '', sameCell(shown?.cell, result.value, unit)) : undefined;
     return {
         ...base,
         value: text,
-        none: value === null ? noFigureText(result, asked.row?.split) : null,
+        none: value === null ? noFigureText(result, asked.row?.split, changed) : null,
         under: [
-            ...(range ? [daysLine(range)] : []),
+            ...(range ? [daysLine(range, isSoFar(result, now))] : []),
             // Beside a period too: a ratio may divide what a period had by what there is on a day.
             ...(asOf ? [explain('as-of', { day: formatMoment(asOf) })] : []),
-            ...(changed
-                ? [
-                      text === null
-                          ? explain('now-empty')
-                          : explain(sameCell(shown?.cell, result.value, unit) ? 'now-shown' : 'now', { value: text }),
-                  ]
-                : []),
+            ...(why ? [why] : []),
             ...recordedTexts(result),
             ...(zone ? [zone] : []),
             ...(value === null ? lackingTexts(result) : []),

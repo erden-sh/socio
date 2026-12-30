@@ -14,7 +14,7 @@ import {
 import { figure, tableRowKey, tileFigure } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition, type DashboardParam, type ReadDefinition } from '@socio/shared/dashboards/definition';
 import type { DashboardExplainResponse } from '@socio/shared/dashboards/explain';
-import { sameFigure } from '@socio/shared/dashboards/explain-words';
+import { isOfNow, sameFigure } from '@socio/shared/dashboards/explain-words';
 import { keepAll, keepFigures, keptFigures, readAt, type ShownRun } from '@socio/shared/dashboards/kept';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import { onlyRangeDiffers, RANGE_PARAM, rangeParam, sameDates } from '@socio/shared/dashboards/range';
@@ -82,6 +82,9 @@ export type RowDetail =
     | { readonly status: 'ready'; readonly answer: BlockAnswer }
     | { readonly status: 'failed'; readonly error: DashboardSourceError };
 
+/** The figures were read too long ago for the server to say what they were made of. */
+export const isTooLongAgo = ({ code }: DashboardSourceError) => code === DASHBOARD_ROUTE_CODES.drawnTooLongAgo;
+
 /** One of a block's rows: its key (`tableRowKey`), and the column that names the block's rows. */
 export interface ShownRow {
     readonly key: string;
@@ -103,7 +106,8 @@ export function shownOf(result: SpecResult, row: ShownRow | undefined): SpecResu
 export type DashboardExplained =
     /** `changed`: the figure isn't the one that showed when it was asked about. */
     | { readonly status: 'ready'; readonly response: DashboardExplainResponse; readonly changed: boolean }
-    | { readonly status: 'failed'; readonly error: DashboardSourceError }
+    /** `at`: when the figure it was asked about was read. */
+    | { readonly status: 'failed'; readonly error: DashboardSourceError; readonly at?: number }
     /** Nothing to show: the question was taken back, or the dashboard was lost. */
     | { readonly status: 'dropped' };
 
@@ -886,11 +890,12 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         };
         const asked = copies.ask();
         const shown = state.run?.version;
+        const at = state.run === null ? undefined : readAt(state.run, block);
         try {
             // The row is the shown run's: its detail runs with that run's values, as of when its table was read.
             const params = sentParams(state.run?.params ?? state.params);
-            const at = state.run === null ? {} : { at: readAt(state.run, block) };
-            const answer = await source.detail(id, { block, row, params, ...at }, here.signal);
+            const body = { block, row, params, ...(at === undefined ? {} : { at }) };
+            const answer = await source.detail(id, body, here.signal);
             if (!answered(asked) || closed || detailReads.get(key) !== n) {
                 return;
             }
@@ -954,9 +959,19 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             if (refused(failed, asked) === 'gone') {
                 return;
             }
+            if (at !== undefined && isTooLongAgo(failed) && detailReads.get(key) === n && !closed) {
+                // Its table's figures are too old to open: they are read again, and the open rows with them.
+                if (renewed?.at !== at) {
+                    renewed = { at, done: run(state.running, false, state.asked ?? state.params) };
+                }
+                await renewed.done;
+            }
             settle({ status: 'failed', error: failed });
         }
     }
+
+    /** The run that took the place of figures too old to open a row of: one for them all, never in a loop. */
+    let renewed: { readonly at: number; readonly done: Promise<void> } | null = null;
 
     /** The newer version an explanation had the dashboard read again for: once, never in a loop. */
     let explainedFor: number | null = null;
@@ -997,8 +1012,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 before !== undefined &&
                 answer.status === 'ok' &&
                 !sameFigure(before, figure(answer.value), words?.unit ?? { unit: 'number' });
-            // Figures never outlive the person's access either.
-            if (changed || (before !== undefined && answer.status === 'no_access')) {
+            // One recorded since isn't what the dashboard would show now. Figures never outlive the person's access either.
+            if (
+                (changed && answer.status === 'ok' && isOfNow(answer)) ||
+                (before !== undefined && answer.status === 'no_access')
+            ) {
                 // In place of a run that is out, with its settings: it may have been answered before the change.
                 void run(true, false, state.asked ?? state.params);
             }
@@ -1011,11 +1029,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             if (failed.code === DASHBOARD_ROUTE_CODES.rowNotFound) {
                 // The dashboard still shows it. Nothing else is gone.
                 void run(true, false, state.asked ?? state.params);
-            } else if (failed.kind === 'refused') {
+            } else if (failed.kind === 'refused' && !isTooLongAgo(failed)) {
                 // That figure may be gone, or metrics off, or the whole dashboard lost, which only reading it tells.
                 void readWhole(false);
             }
-            return { status: 'failed', error: failed };
+            return { status: 'failed', error: failed, at: readAt(from, block) };
         }
     }
 
