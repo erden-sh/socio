@@ -102,17 +102,45 @@ function Linked({ pieces, goTo }: { pieces: readonly Piece[]; goTo: (word: numbe
     );
 }
 
+/** A line that leads to a file. */
+function FileLink({ text, open }: { text: string; open: () => void }) {
+    const say = useSay();
+    return (
+        <Pressable
+            accessibilityRole="link"
+            accessibilityLabel={text}
+            accessibilityHint={say(erdenPhone('file.open'))}
+            onPress={open}
+            hitSlop={{ top: 13, bottom: 13 }}
+            className="active:bg-accent"
+        >
+            <Text variant="footnote" tone="primary" className="underline">
+                {text}
+            </Text>
+        </Pressable>
+    );
+}
+
 export interface WordsRowProps<R extends WordsRow = WordsRow> {
     readonly row: R;
     /** The word a link just led to. */
     readonly reached: boolean;
     readonly goTo: (word: number) => void;
+    /** Opens a file; the first without a name. */
+    readonly openFile: (file?: string) => void;
     readonly nameRef: (view: ComponentRef<typeof View> | null) => void;
 }
 
 export function WordsRowView({ row, ...props }: WordsRowProps) {
     if (row.kind === 'word') {
         return <Word row={row} {...props} />;
+    }
+    if (row.kind === 'files') {
+        return (
+            <View className="px-3 pt-2 pb-3" testID={`erden-${row.key}`}>
+                <FileLink text={row.text} open={() => props.openFile()} />
+            </View>
+        );
     }
     const heading = row.kind === 'heading';
     return (
@@ -129,7 +157,7 @@ export function WordsRowView({ row, ...props }: WordsRowProps) {
 }
 
 /* oxlint-disable react/no-array-index-key -- the words of a save never change */
-function Word({ row, reached, goTo, nameRef }: WordsRowProps<WordRow>) {
+function Word({ row, reached, goTo, openFile, nameRef }: WordsRowProps<WordRow>) {
     const say = useSay();
     return (
         <View className="pb-3">
@@ -175,11 +203,9 @@ function Word({ row, reached, goTo, nameRef }: WordsRowProps<WordRow>) {
                 {row.others.map((pieces, index) => (
                     <Linked key={index} pieces={pieces} goTo={goTo} />
                 ))}
-                {row.also.map(({ line, texts }, index) => (
+                {row.also.map(({ file, line, texts }, index) => (
                     <View key={index} className="gap-1 border-l-2 border-border pl-3">
-                        <Text variant="footnote" tone="muted">
-                            {line}
-                        </Text>
+                        <FileLink text={line} open={() => openFile(file)} />
                         {texts.map((text, place) => (
                             <Said key={place} of={text} variant="subheadline" />
                         ))}
