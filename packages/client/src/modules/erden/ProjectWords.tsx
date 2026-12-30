@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useState, type ReactNode } from 'react';
 import { Link, type To } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
@@ -15,67 +15,10 @@ const linkClass = 'underline underline-offset-4 hover:text-foreground';
 /** Text of a project, marked with the language it is in. */
 const Said = ({ of: { text, lang } }: { of: ErdenText }) => <span lang={lang}>{text}</span>;
 
-/** About six lines on a phone, cut at a space; the rest only when there is enough of it to be worth a button. */
-function folded(text: string): [first: string, rest: string] {
-    const [start] = /^(?:.*\n){0,5}.*/.exec(text)!;
-    const [first] = /^[^]{0,280}(?=\s|$)/u.exec(start) ?? /^[^]{0,280}/u.exec(start)!;
-    const rest = text.slice(first.length);
-    return rest.length > 100 || rest.trim().includes('\n') ? [first, rest] : [text, ''];
-}
-
-/**
- * What a word means: its beginning, when it is long. The browser's own search
- * finds the rest too, and opens it (`until-found`, which React has no word for);
- * where a browser can't, all of it shows.
- */
-function Meaning({ of }: { of: ErdenText }) {
-    const { t } = useTranslation(['erden']);
-    const [all, setAll] = useState(false);
-    const id = useId();
-    const hidden = useRef<HTMLSpanElement>(null);
-    const [first, rest] = 'onbeforematch' in document.documentElement ? folded(of.text) : [of.text, ''];
-    useLayoutEffect(() => {
-        const text = hidden.current;
-        if (!text || all) {
-            return;
-        }
-        const open = () => setAll(true);
-        text.setAttribute('hidden', 'until-found');
-        text.addEventListener('beforematch', open);
-        return () => {
-            text.removeAttribute('hidden');
-            text.removeEventListener('beforematch', open);
-        };
-    }, [all]);
-    return (
-        <>
-            <p id={id} className="max-w-prose text-sm whitespace-pre-line" lang={of.lang}>
-                <span className={rest && !all ? "after:content-['…']" : undefined}>{first}</span>
-                {rest && (
-                    <span ref={hidden} className={all ? undefined : 'block'}>
-                        {rest}
-                    </span>
-                )}
-            </p>
-            {rest && (
-                <Button
-                    variant="link"
-                    size="sm"
-                    className="justify-self-start px-0 text-foreground underline"
-                    aria-expanded={all}
-                    aria-controls={id}
-                    onClick={() => setAll(!all)}
-                >
-                    {t(all ? 'erden:words.show-less' : 'erden:words.show-all')}
-                </Button>
-            )}
-        </>
-    );
-}
-
 /**
  * What a project says in words: what each means, what it is a kind of and the
- * rules it has to keep. The browser's own search finds all of it. `otherwise` shows in its place when the words take too long to read.
+ * rules it has to keep. Nothing is folded, so the browser's own search finds
+ * all of it. `otherwise` shows in its place when the words take too long to read.
  */
 export function ProjectWords({
     id,
@@ -190,7 +133,11 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
                     <Trans t={t} i18nKey="erden:words.kind-of" components={{ words: refs(word.kindOf) }} />
                 </p>
             )}
-            {word.meaning && <Meaning key={word.meaning.text} of={word.meaning} />}
+            {word.meaning && (
+                <p className="max-w-prose text-sm whitespace-pre-line">
+                    <Said of={word.meaning} />
+                </p>
+            )}
             {word.also.map(({ file, labels, meanings }) => (
                 <div key={file} data-slot="erden-also" className="grid gap-1 border-l-2 pl-3 text-sm">
                     <p className="text-muted-foreground">
@@ -213,7 +160,10 @@ function WordList({ words, rules, moreWords, rest, toFile }: ErdenWords & { toFi
                         </p>
                     ))}
                     {meanings.map((meaning, n) => (
-                        <Meaning key={`${n} ${meaning.text}`} of={meaning} />
+                        // oxlint-disable-next-line react/no-array-index-key -- the words of a save never change
+                        <p key={n} className="max-w-prose whitespace-pre-line">
+                            <Said of={meaning} />
+                        </p>
                     ))}
                 </div>
             ))}
