@@ -104,6 +104,13 @@ export function Say({
     const [thread, setThread] = useState<Conversation>();
     const [steps, setSteps] = useState<TraceStep[]>([]);
     const traced = useOnDemand(['chat', 'chat.trace', 'chat.tools']);
+    /** While it works, the newest step is the one to see. */
+    const trace = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (busy && trace.current) {
+            trace.current.scrollTop = trace.current.scrollHeight;
+        }
+    }, [busy, steps]);
     /** Done takes the box away: an answer still on its way then changes nothing. */
     const here = useRef(true);
     useEffect(() => {
@@ -205,19 +212,24 @@ export function Say({
                         exit={{ opacity: 0, y: 12 }}
                         className={cn(
                             'pointer-events-auto flex w-full max-w-xl flex-col rounded-2xl border bg-popover py-2 pr-2 pl-3 text-sm shadow-lg',
-                            // Over the canvas a long answer and its steps scroll, from their beginning.
-                            floating && 'max-h-[20dvh] overflow-y-auto [&>*]:shrink-0',
+                            // Over the canvas the box has a most height: its steps and its answer
+                            // scroll, each in its place, and Keep and Undo never leave it.
+                            floating && 'max-h-[20dvh]',
                         )}
                     >
                         {/* What it thinks and does, as in a chat. */}
                         {traced && !!steps.length && (
-                            <div data-slot="home-say-trace" className="flex max-h-60 flex-col overflow-y-auto">
+                            <div
+                                ref={trace}
+                                data-slot="home-say-trace"
+                                className="flex max-h-60 min-h-0 flex-col overflow-y-auto [&>*]:shrink-0"
+                            >
                                 <Suspense>
                                     <TurnTrace steps={steps} live={busy} />
                                 </Suspense>
                             </div>
                         )}
-                        <div className="flex items-center gap-3">
+                        <div className="flex shrink-0 items-center gap-3">
                             <Mascot
                                 identity={homeDot.id}
                                 character={homeDot.character}
@@ -227,7 +239,10 @@ export function Say({
                             />
                             <div
                                 role="status"
-                                className="max-h-40 min-w-0 flex-1 overflow-y-auto break-words [&_p]:my-1"
+                                className={cn(
+                                    'min-w-0 flex-1 overflow-y-auto break-words [&_p]:my-1',
+                                    floating ? 'max-h-[9dvh]' : 'max-h-40',
+                                )}
                             >
                                 {busy ? (
                                     t('shell.home:now.say.arranging', { socio: homeDot.name })

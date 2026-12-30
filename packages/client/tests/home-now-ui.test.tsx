@@ -718,3 +718,24 @@ it.each(['the run fails', 'the stream breaks'])('leaves nothing "thinking" in th
     expect(trace()).not.toBeNull();
     expect(trace()!.hasAttribute('data-streaming')).toBe(false);
 });
+
+it('keeps Keep and Undo outside what scrolls in the box over the canvas', async () => {
+    events = [
+        { type: 'TOOL_CALL_START', toolCallId: 'c1', toolCallName: 'arrange_home' },
+        {
+            type: 'TOOL_CALL_RESULT',
+            toolCallId: 'c1',
+            content: JSON.stringify({ operations: [{ op: 'remove', place: 'link-0' }] }),
+        },
+    ];
+    await canvasWith([{ x: 0, y: 0, w: 200, h: 200 }]);
+    await tell('hide what is coming up');
+    await until(() => !!find('[data-slot="home-say"] [data-action="keep"]'), 'the proposal');
+    await until(() => !!find('[data-slot="home-say-trace"]'), 'its steps');
+    for (const action of ['keep', 'undo']) {
+        let node = find(`[data-slot="home-say"] [data-action="${action}"]`)!.parentElement;
+        for (; node && node.dataset.slot !== 'home-say'; node = node.parentElement) {
+            expect(node.className).not.toContain('overflow-y-auto');
+        }
+    }
+});
