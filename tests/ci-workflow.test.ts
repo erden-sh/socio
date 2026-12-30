@@ -1172,7 +1172,7 @@ describe('smoke readiness (smoke-ready.sh)', () => {
         expect(r.err).toContain('did not start in time');
     });
 
-    it("stops at once when its server exits while another one answers on the port", () => {
+    it('stops at once when its server exits while another one answers on the port', () => {
         const r = ready(
             'serve "$p1" & sleep 1; sleep 1 & s=$!; listen "$p2" & m=$!\nstart=$SECONDS\nwait_ready 20 "http://127.0.0.1:$p1/" "$s:$p1" "$m:$p2"; st=$?\n[ $((SECONDS - start)) -lt 10 ] || echo slow >&2\nexit $st',
         );
@@ -1182,9 +1182,7 @@ describe('smoke readiness (smoke-ready.sh)', () => {
     });
 
     it('stops at once when the fake model exits, even though the server answers', () => {
-        const r = ready(
-            'serve "$p1" & s=$!; true & m=$!\nwait_ready 20 "http://127.0.0.1:$p1/" "$s:$p1" "$m:$p2"',
-        );
+        const r = ready('serve "$p1" & s=$!; true & m=$!\nwait_ready 20 "http://127.0.0.1:$p1/" "$s:$p1" "$m:$p2"');
         expect(r.status).toBe(1);
         expect(r.err).toContain(`exited before the server was ready`);
     });
