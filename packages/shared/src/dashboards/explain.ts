@@ -7,7 +7,7 @@
  */
 import { z } from 'zod';
 
-import type { EmptyReason, MissingAmounts, SpecCell, SpecResult } from '../dataset-query/result.js';
+import type { EmptyReason, MissingAmounts, SpecCell, SpecResult, SqlStepName } from '../dataset-query/result.js';
 import type { BaseMeasure, FilterNode, MeasureExpr } from '../dataset-query/spec.js';
 import type { FieldDisplay } from '../dataset-views/contract.js';
 import type { MetricRange } from '../metrics/api.js';
@@ -43,6 +43,9 @@ export interface ExplainedMetric {
     /** Who to ask about it, also for access to its data. */
     ownerUserId: string;
 }
+
+/** What a figure is called and means: its unit only for who reads its data. */
+export type ExplainedWords = Omit<ExplainedMetric, 'unit'> & Partial<Pick<ExplainedMetric, 'unit'>>;
 
 /** One of the sums or counts a figure is made of. */
 export interface ExplainedMeasure {
@@ -106,7 +109,7 @@ export interface DashboardExplainResponse {
     /** The dashboard's version that was read. */
     version: number;
     /** Null when the metric isn't there any more. */
-    metric: ExplainedMetric | null;
+    metric: ExplainedWords | null;
     /** The figure, or why there is none, as the block says it. */
     answer: ExplainedFigure | Exclude<BlockAnswer, { status: 'ok' }>;
 }
@@ -156,3 +159,21 @@ export const EXPLAIN_LIMITS = {
     /** Exclusions counted: each is a query of its own. */
     leftOut: 5,
 } as const;
+
+/** Whose query: a ratio's divisor is 1, as for its rows. */
+export const dashboardExplainQueryBody = dashboardExplainRowsBody;
+export type DashboardExplainQueryBody = DashboardExplainRowsBody;
+
+/** The statement that worked out one read of a figure, its values filled in. */
+export interface ExplainedQuery {
+    status: 'ok';
+    engine: SpecResult['engine'];
+    /** Its parts in order. Joined by line breaks they are all of it, and run as it did. */
+    steps: Array<{ step: SqlStepName; sql: string }>;
+}
+
+export interface DashboardExplainQueryResponse {
+    schema: typeof DASHBOARDS_SCHEMA;
+    version: number;
+    answer: ExplainedQuery | Exclude<BlockAnswer, { status: 'ok' }>;
+}

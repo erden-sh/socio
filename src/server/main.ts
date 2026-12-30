@@ -27,7 +27,7 @@ import { issuesLayers } from './composition/issues.js';
 import type { ModuleHookServices } from './composition/module-services.js';
 import { rootLayer } from './composition/root.js';
 import type { AppWorkspace } from './composition/workspace-parts.js';
-import { ColumnUsesLive, MetricPinsLive } from './dashboards/layer.js';
+import { ColumnUsesLive, MetricDashboardsLive, MetricPinsLive } from './dashboards/layer.js';
 import { ErdenChecksLive } from './erden/layer.js';
 import { BoardLive, IssueBoardLive, IssuesBackgroundLive } from './issues/layer.js';
 import { issuesLeadership, type IssuesRuntime } from './issues/leadership.js';
@@ -89,6 +89,7 @@ export function makeAppLayer(boot: AppBoot, runtime: () => IssuesRuntime, servic
         Layer.provideMerge(MetricsLive(boot.db)),
         Layer.provideMerge(MetricPinsLive(boot.db)),
         Layer.provideMerge(ColumnUsesLive(boot.db, services)),
+        Layer.provideMerge(MetricDashboardsLive(boot.db, services)),
         Layer.provideMerge(ErdenChecksLive(log)),
         Layer.provideMerge(Graph),
     );

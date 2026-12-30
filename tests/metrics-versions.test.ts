@@ -285,7 +285,7 @@ it('gives no metric to an admin who can’t read its data either', async () => {
     await expect(f.service.takeOver('bob', 'gross_sales')).rejects.toMatchObject(NOT_FOUND);
     // Seen on a dashboard alone, it can be read, not looked after.
     f.onBobsDashboard.push({ metric: 'gross_sales', version: 1 });
-    expect((await f.service.read('bob', 'gross_sales')).metric).not.toHaveProperty('canTakeOver');
+    expect(await f.service.open('bob', 'gross_sales')).toMatchObject({ outline: { version: 1 } });
     await expect(f.service.takeOver('bob', 'gross_sales')).rejects.toMatchObject({ code: 'metrics.not_yours' });
     expect(f.audited).toEqual([]);
 });

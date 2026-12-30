@@ -2,11 +2,12 @@ import type { StaticScreenProps } from '@react-navigation/native';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { RANGE_PARAM, rangeParam } from '@socio/shared/dashboards/range';
 import type { ParamValue } from '@socio/shared/dashboards/resolve';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useSay } from '../i18n/use-t';
-import { dashboards } from '../i18n/words';
+import { dashboards, webDashboards } from '../i18n/words';
 import { useHasWorkspaceScope, useWorkspaceScope } from '../live';
 import { useNativeBar } from '../navigation/native-bar';
 import { useFirstFrameWithData } from '../platform/cold-start';
@@ -14,6 +15,8 @@ import {
     dashboardBlocks,
     type ParamRow,
     paramRows,
+    rangeFailedOf,
+    rangeView,
     runLine,
     sourceErrorLine,
     staleNotice,
@@ -28,6 +31,7 @@ import { useAnnouncement } from '../ui/use-announcement';
 
 import { useDashboardActions } from './dashboard-actions';
 import { DashboardBlock } from './dashboard-blocks';
+import { RangeButton, RangeSheet } from './dashboard-range';
 import { CustomWindow } from './dashboard-window';
 import { DateField } from './dataset-date-field';
 import { useOpenLink } from './open-link';
@@ -41,7 +45,8 @@ import { useCatchUp } from './use-catch-up';
 // `DashboardReader` (src/sync/dashboard-reader.ts): the stored copy at once,
 // then the definition (a 304 keeps it), then a run unless one with the same
 // choices ran under a minute ago; pull to refresh runs with `fresh: true`.
-// Settings (its parameters) open in a native sheet; a change runs again and
+// The date range, when it has one, is a button of its own with its sheet (dashboard-range.tsx).
+// Settings (its other parameters) open in a native sheet; a change runs again and
 // is remembered for the person. Publish, Return to draft and Unshare are
 // `useDashboardActions`' (dashboard-actions.tsx).
 
@@ -68,6 +73,7 @@ const NOTHING: DashboardReadState = {
     reading: false,
     pulls: 0,
     error: null,
+    rangeFailed: null,
     refused: null,
     open: {},
     details: {},
@@ -104,8 +110,12 @@ function Dashboard({ id }: { id: string }) {
     // The app can start on it (`restoreDashboardAction`): then its first frame is the one timed, not Home's.
     useFirstFrameWithData('Dashboard', state.dashboard !== null);
     const [settings, setSettings] = useState(false);
+    const [choosing, setChoosing] = useState(false);
     const definition = state.definition;
-    const parameters = definition?.parameters ?? [];
+    const range = rangeView(state, Date.now());
+    // The date range has its own button; every other setting is in the sheet.
+    const rangeOf = definition === null ? undefined : rangeParam(definition);
+    const parameters = (definition?.parameters ?? []).filter((param) => param !== rangeOf);
     const title = state.dashboard?.dashboard.title ?? say(moduleTitleLine(MODULE));
     const webPath = `/dashboards/${encodeURIComponent(id)}`;
     const openWeb = () => openLink(webPath, { web: true });
@@ -157,6 +167,33 @@ function Dashboard({ id }: { id: string }) {
             : null,
         () => setSettings(false),
     );
+    useRouteSheet(
+        choosing && range !== null
+            ? {
+                  testID: 'dashboard-range-chooser',
+                  title: range.label,
+                  tall: true,
+                  actions: (
+                      <Button
+                          variant="ghost"
+                          label={say(dashboards('page.done'))}
+                          onPress={() => setChoosing(false)}
+                          testID="dashboard-range-done"
+                      />
+                  ),
+                  body: (
+                      <RangeSheet
+                          range={range}
+                          choose={(window) => {
+                              setChoosing(false);
+                              reader?.choose(RANGE_PARAM, window);
+                          }}
+                      />
+                  ),
+              }
+            : null,
+        () => setChoosing(false),
+    );
     const failed = state.run === null && state.error !== null && !state.running ? sourceErrorLine(state.error) : null;
     const blocks =
         definition === null
@@ -167,6 +204,7 @@ function Dashboard({ id }: { id: string }) {
                   failed,
                   open: state.open,
                   details: state.details,
+                  metrics: state.dashboard?.dashboard.metrics?.blocks,
                   now: Date.now(),
                   words: {
                       none: say(dashboards('value.none')),
@@ -178,6 +216,7 @@ function Dashboard({ id }: { id: string }) {
               });
     const shown = { ...state, now: Date.now() };
     const line = runLine(shown);
+    const rangeFailed = rangeFailedOf(state);
     // Said once as the figures stop being current; the line itself is no live region, so a new time isn't said.
     const [held, setHeld] = useState<ReturnType<typeof staleNotice>>(null);
     const notice = staleNotice(held, shown);
@@ -223,6 +262,16 @@ function Dashboard({ id }: { id: string }) {
                         {say(line)}
                     </Text>
                 )}
+                {rangeFailed === null ? null : (
+                    <View className="flex-row">
+                        <Button
+                            variant="secondary"
+                            label={say(webDashboards('page.retry'))}
+                            onPress={() => reader?.choose(RANGE_PARAM, rangeFailed.wanted)}
+                            testID="dashboard-range-retry"
+                        />
+                    </View>
+                )}
                 {state.dashboard?.dashboard.status === 'draft' ? (
                     <Banner tone="info" testID="dashboard-draft">
                         {say(dashboards('page.draft'))}
@@ -245,6 +294,7 @@ function Dashboard({ id }: { id: string }) {
                         {definition.description}
                     </Text>
                 ) : null}
+                {range === null ? null : <RangeButton range={range} onPress={() => setChoosing(true)} />}
                 {rows.length === 0 ? null : (
                     <Pressable
                         testID="dashboard-params"
