@@ -285,7 +285,11 @@ function useInviteSheet(store: PeopleAdmin, open: boolean, close: () => void) {
                           />
                           <SegmentedControl
                               accessibilityLabel={say(INVITE.role)}
-                              options={ROLE_CHOICES.map((value) => ({ value, label: say(roleLabel(value)) }))}
+                              options={ROLE_CHOICES.map((value) => ({
+                                  value,
+                                  label: say(roleLabel(value)),
+                                  testID: `people-invite-role-${value}`,
+                              }))}
                               selected={role}
                               onSelect={setRole}
                               testID="people-invite-role"
