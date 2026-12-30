@@ -902,9 +902,12 @@ export class DashboardRuns {
         } catch {
             return { status: 'error', code: DASHBOARD_RUN_CODES.tooManyBuckets };
         }
+        // Compared rows are ordered once both dates' are together: each comes in its groups' own order.
+        const { sort, ...unsorted } = spec;
+        const asked = compare ? unsorted : spec;
         const specs = earlier
-            ? [spec, { ...spec, window: { between: [earlier.from, earlier.to] as [string, string] } }]
-            : runSpecs(spec);
+            ? [asked, { ...asked, window: { between: [earlier.from, earlier.to] as [string, string] } }]
+            : runSpecs(asked);
         for (const one of specs) {
             try {
                 const answer = await this.ports.specs.run(
@@ -945,6 +948,7 @@ export class DashboardRuns {
                   first!,
                   earlier && second ? { range: earlier, result: second } : null,
                   compare,
+                  sort,
                   step && steps && { bucket: step, steps },
               )
             : second

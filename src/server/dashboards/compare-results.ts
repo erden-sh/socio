@@ -4,32 +4,38 @@
  * same answer a query over metrics gives (`mergeMetricResults`).
  */
 import { comparedLabel, type MetricComparison } from '@socio/shared/dashboards/metric-compare';
-import { bucketCuts, type ClosedRange } from '@socio/shared/dataset-query/dates';
+import { type Part, mergeRows } from '@socio/shared/dashboards/metric-merge';
+import { bucketCuts, bucketStart, type ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
-import type { DateBucket } from '@socio/shared/dataset-query/spec';
+import type { DateBucket, QuerySort } from '@socio/shared/dataset-query/spec';
 
 /**
  * `now` with a second column for each figure, `<measure>:previous`, from `then`: the same query over the
  * earlier dates, or null when there are none to compare with. Rows match by their groups and by the step
  * each is compared with (`time.steps`), so an earlier step no other is compared with is in the total and
- * on no row. A group only the earlier dates have gets a row; a figure without one stays empty.
+ * on no row. A group only the earlier dates have gets a row, in its place by `sort`; a figure without one
+ * stays empty.
  */
 export function compareResults(
     now: SpecResult,
     then: { range: ClosedRange; result: SpecResult } | null,
     compare: MetricComparison,
+    sort: readonly QuerySort[] = [],
     time?: { bucket: DateBucket; steps: ReadonlyMap<string, string | null> },
 ): SpecResult {
     const measures = now.columns.filter(({ role }) => role === 'measure');
-    const groups = now.columns.filter(({ role }) => role !== 'measure' && role !== 'time').map(({ name }) => name);
     const step = now.columns.find(({ role }) => role === 'time')?.name;
+    const groups = now.columns.filter(({ role }) => role !== 'measure' && role !== 'time').map(({ name }) => name);
     const label = comparedLabel(compare);
+    const own = (values: SpecRow['values'] | null | undefined) =>
+        Object.fromEntries(measures.map(({ name }) => [name, values?.[name] ?? null]));
     const beside = <T extends SpecCell>(values: Record<string, T> | null | undefined): Record<string, T | null> =>
         Object.fromEntries(measures.map(({ name }) => [`${name}:${compare}`, values?.[name] ?? null]));
     /** Each earlier step's, by the step it is compared with. */
     const nowAt = new Map([...(time?.steps ?? [])].flatMap(([one, other]) => (other === null ? [] : [[other, one]])));
+    const running = time && bucketStart(now.today, time.bucket);
 
-    const withCut = ({ cut: _, ...row }: SpecRow): SpecRow => {
+    const withCut = (row: SpecRow): SpecRow => {
         const start = step === undefined ? undefined : row.values[step];
         if (!time || typeof start !== 'string') {
             return row;
@@ -45,37 +51,33 @@ export function compareResults(
         );
         return cut ? { ...row, cut } : row;
     };
-    const merged = (mine: readonly SpecRow[], others: readonly SpecRow[]): SpecRow[] => {
-        const key = (at: SpecCell | undefined, { values }: SpecRow) =>
-            JSON.stringify([at ?? null, ...groups.map((name) => values[name] ?? null)]);
-        const earlier = new Map(
-            others.flatMap((row): Array<[string, { at: string | undefined; row: SpecRow }]> => {
-                const start = step === undefined ? undefined : row.values[step];
-                const at = typeof start === 'string' ? nowAt.get(start) : undefined;
-                return start !== undefined && at === undefined ? [] : [[key(at, row), { at, row }]];
-            }),
-        );
-        const rows = mine.map((row) => {
-            const k = key(step === undefined ? undefined : row.values[step], row);
-            const found = earlier.get(k);
-            earlier.delete(k);
-            return withCut({ ...row, values: { ...row.values, ...beside(found?.row.values) } });
+    const merged = (
+        mine: readonly SpecRow[],
+        others: readonly SpecRow[],
+        by: readonly string[],
+        order: readonly QuerySort[],
+    ) => {
+        const stepped = step !== undefined && by[0] === step;
+        const parts = (rows: readonly SpecRow[]) =>
+            rows.map((row): Part => ({ at: by.map((name) => row.values[name] ?? null), row }));
+        // An earlier row stands at the step it is compared with: it is that step which may still be running.
+        const earlier = parts(others).flatMap(({ at, row: { partial: _, ...row } }): Part[] => {
+            const start = stepped ? nowAt.get(String(at[0])) : undefined;
+            return !stepped
+                ? [{ at, row }]
+                : start === undefined
+                  ? []
+                  : [{ at: [start, ...at.slice(1)], row: { ...row, ...(start === running ? { partial: true } : {}) } }];
         });
-        for (const { at, row } of earlier.values()) {
-            const values = {
-                ...Object.fromEntries(
-                    groups.flatMap((name) => (name in row.values ? [[name, row.values[name]!]] : [])),
-                ),
-                ...(at === undefined ? {} : { [step!]: at }),
-                ...Object.fromEntries(measures.map(({ name }) => [name, null])),
-                ...beside(row.values),
-            };
-            // Among the rows of its own step.
-            const last = at === undefined ? -1 : rows.findLastIndex((one) => one.values[step!] === at);
-            rows.splice(last < 0 ? rows.length : last + 1, 0, withCut({ values }));
-        }
-        return rows;
+        const rows = mergeRows(
+            (_, [one, other]) => ({ values: { ...own(one?.values), ...beside(other?.values) } }),
+            [parts(mine), earlier],
+            by,
+            order,
+        );
+        return stepped ? rows.map(withCut) : rows;
     };
+    const dims = [...(step === undefined ? [] : [step]), ...groups];
 
     const both = then ? [now, then.result] : [now];
     const [from, to] = [both.map((one) => one.sourceRange.from), both.map((one) => one.sourceRange.to)];
@@ -90,14 +92,14 @@ export function compareResults(
                 window: label,
             })),
         ],
-        rows: merged(now.rows, then?.result.rows ?? []),
+        rows: merged(now.rows, then?.result.rows ?? [], dims, sort),
         totals: now.totals && { ...now.totals, ...beside(then?.result.totals) },
         ...(now.subtotals
             ? {
                   subtotals: Object.fromEntries(
                       Object.entries(now.subtotals).map(([name, rows]) => [
                           name,
-                          merged(rows, then?.result.subtotals?.[name] ?? []),
+                          merged(rows, then?.result.subtotals?.[name] ?? [], [name], []),
                       ]),
                   ),
               }
@@ -105,7 +107,8 @@ export function compareResults(
         ...(both.some((one) => one.excluded)
             ? {
                   excluded: {
-                      rows: now.excluded?.rows ?? 0,
+                      // Of either dates, as beside metrics: at least how many there are.
+                      rows: Math.max(...both.map((one) => one.excluded?.rows ?? 0)),
                       value: { ...now.excluded?.value, ...beside(then?.result.excluded?.value) },
                   },
               }

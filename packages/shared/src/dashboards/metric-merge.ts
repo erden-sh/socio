@@ -76,7 +76,7 @@ export interface ReadResult extends SpecResult {
 }
 
 /** One read's row: its steps and splits in the merged result's order, apart from its measures, whose names are the metric's own. */
-interface Part {
+export interface Part {
     at: SpecCell[];
     row: ReadRow;
 }
@@ -248,7 +248,7 @@ function placesOf(lists: ReadonlyArray<readonly Part[]>, at: number): Map<SpecCe
 }
 
 /** The reads' rows as one list, matched by `dims` and ordered by `sort`, then by those, as a query orders them. */
-function mergeRows(
+export function mergeRows(
     /** The cells of a row, from its place and each read's values there. */
     cells: (at: readonly SpecCell[], rows: ReadonlyArray<ReadRow | undefined>) => ReturnType<typeof cellsOf>,
     lists: ReadonlyArray<readonly Part[]>,

@@ -28,6 +28,11 @@ const PAYMENTS = [
     payment('f', '2026-02-07', 20, 'North'),
 ];
 const fixture = (rows = PAYMENTS) => rangeWorld(cleanup, rows);
+/** A table by region, over its own query. */
+const byRegion = (query: Json) => ({
+    ...{ type: 'table', title: 'T', query, label: { column: 'region', label: 'Region' } },
+    columns: [{ column: 'sum', label: 'Sum', show: 'change', comparison: 'sum:previous' }],
+});
 const cells = ({ rows }: SpecResult, ...names: string[]) =>
     rows.map(({ values }) => names.map((name) => values[name] ?? null));
 
@@ -88,10 +93,8 @@ describe('a query over a table that compares', () => {
                     const place = result.columns.filter(({ role }) => role !== 'measure').map((one) => one.name);
                     const names = [...place, column, `${column}:${compare}`];
                     return {
-                        rows: cells(result, ...names)
-                            // A metric counts 0 beside a figure where a table has no row.
-                            .map((row) => row.map((cell) => cell || null))
-                            .sort((a, b) => (String(a) < String(b) ? -1 : 1)),
+                        // A metric counts 0 beside a figure where a table has no row.
+                        rows: cells(result, ...names).map((row) => row.map((cell) => cell || null)),
                         totals: names.slice(-2).map((one) => result.totals?.[one] || null),
                         windows: result.windows,
                         cuts: result.rows.filter((row) => row.cut).map((row) => row.cut),
@@ -170,7 +173,7 @@ describe('a query over a table that compares', () => {
         const definition = f.definition({ one: table });
         const dates = between('2026-02-01', '2026-02-28');
         const run = await f.dashboards.preview('alice', definition, dates);
-        expect(cells(resultOf(run), 'region', 'sum', 'sum:previous').sort()).toEqual([
+        expect(cells(resultOf(run), 'region', 'sum', 'sum:previous')).toEqual([
             ['East', null, 40],
             ['North', 20, null],
             ['West', 300, 100],
@@ -201,7 +204,7 @@ describe('a query over a table that compares', () => {
         });
         const run = await f.dashboards.preview('alice', definition);
         // February 1 to 7, beside January 25 to 31.
-        expect(cells(resultOf(run), 'region', 'sum', 'sum:previous').sort()).toEqual([
+        expect(cells(resultOf(run), 'region', 'sum', 'sum:previous')).toEqual([
             ['East', null, 40],
             ['North', 20, null],
             ['West', 300, null],
@@ -216,6 +219,64 @@ describe('a query over a table that compares', () => {
         expect(await opened('East', run.at)).toEqual(['2026-02-01', '2026-02-07', null]);
         expect(await opened('West', run.at)).toEqual(['2026-02-01', '2026-02-07', 300]);
         expect(await opened('West')).toEqual(['2026-02-02', '2026-02-08', 300]);
+    });
+
+    it('puts what only the earlier dates have in its place, by day, by group and by the query’s own order', async () => {
+        const f = await fixture([
+            payment('a', '2026-01-05', 40, 'East'),
+            payment('b', '2026-02-01', 10, 'West'),
+            payment('c', '2026-02-03', 30, 'North'),
+        ]);
+        const query = { ...f.plain('day'), window: { between: ['2026-02-01', '2026-02-28'] }, compare: 'previous' };
+        const groups = { ...query, time: { field: 'paid_on' }, groupBy: [{ field: 'region' }] };
+        const definition = f.definition({
+            days: f.chart({ ...query, fill: false }),
+            regions: byRegion(groups),
+            back: byRegion({ ...groups, sort: [{ field: 'region', dir: 'desc' }] }),
+            most: byRegion({ ...groups, sort: [{ field: 'sum', dir: 'desc' }] }),
+        });
+        const run = await f.dashboards.preview('alice', definition);
+        const of = (name: string, column: string) => cells(resultOf(run, name), column, 'sum', 'sum:previous');
+        expect(of('days', 'paid_on')).toEqual([
+            ['2026-02-01', 10, null],
+            ['2026-02-02', null, 40],
+            ['2026-02-03', 30, null],
+        ]);
+        const [east, north, west] = [
+            ['East', null, 40],
+            ['North', 30, null],
+            ['West', 10, null],
+        ];
+        expect(of('regions', 'region')).toEqual([east, north, west]);
+        expect(of('back', 'region')).toEqual([west, north, east]);
+        expect(of('most', 'region')).toEqual([north, west, east]);
+    });
+
+    it('marks a comparison that counts unverified rows, on its own row or beside a verified figure', async () => {
+        const f = await fixture([
+            payment('a', '2026-01-05', 40, 'East'),
+            payment('b', '2026-01-06', 7, 'West'),
+            payment('c', '2026-02-05', 300, 'West'),
+            payment('d', '2026-02-06', 80, 'North'),
+        ]);
+        const query = {
+            ...{ ...f.plain('day'), time: { field: 'paid_on' }, window: { between: ['2026-02-01', '2026-02-28'] } },
+            ...{ groupBy: [{ field: 'region' }], totals: true, compare: 'previous' },
+        };
+        const sources = {
+            pay: {
+                ...{ dataset: f.sales, table: 'payments' },
+                verified: { field: 'amount_cents', op: 'gt', value: 50 },
+            },
+        };
+        const definition = f.definition({ one: byRegion(query) }, { sources });
+        const result = resultOf(await f.dashboards.preview('alice', definition));
+        expect(result.rows.map(({ values, unverified }) => [values.region, !!unverified])).toEqual([
+            ['East', true],
+            ['North', false],
+            ['West', true],
+        ]);
+        expect(result.excluded).toEqual({ rows: 2, value: { sum: null, 'sum:previous': 47 } });
     });
 
     it('has nothing beside figures of dates that are still to come', async () => {
