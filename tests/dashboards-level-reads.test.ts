@@ -13,7 +13,7 @@ import { dataReads } from '../src/server/dashboards/agent-read.js';
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
 import { Dashboards } from '../src/server/dashboards/service.js';
 
-import { flowMetric, metricsWorld, published } from './helpers/metrics-world.js';
+import { flowMetric, metricsWorld, published, ratioMetric } from './helpers/metrics-world.js';
 
 type Json = Record<string, unknown>;
 const cleanup: Array<() => unknown> = [];
@@ -341,6 +341,45 @@ it('doesn’t explain the past from today’s rows, and explains what stands bes
     // Up to today, it is the level now.
     const now = await f.make({ ...open, window: OCTOBER_ON, bucket: 'month' });
     expect(await explained(now, 'open_orders')).toMatchObject({ status: 'ok', value: 740 });
+});
+
+it('never lists today’s rows behind a past figure, nor those of a ratio over one', async () => {
+    const f = await world();
+    await f.keep('2026-11-30', 450);
+    const listed = async (id: string, metric: string, read = 0) => {
+        vi.mocked(f.specs.run).mockClear();
+        const { answer } = await f.dashboards.explainRows('alice', id, { block: 'b', metric, read });
+        return { answer, asked: vi.mocked(f.specs.run).mock.calls.length };
+    };
+    // Refused as its explanation is, and the table isn't asked.
+    const refused = { answer: { status: 'error', code: 'dashboards.query_failed' }, asked: 0 };
+    const past = await f.make({ metrics: ['open_orders', 'gross_sales'], window: NOVEMBER });
+    expect(await listed(past, 'open_orders')).toEqual(refused);
+    expect(await listed(past, 'gross_sales')).toMatchObject({ answer: { status: 'ok', total: { rows: 3 } } });
+    const rate = {
+        numerator: { metric: 'gross_sales', version: 1 },
+        denominator: { metric: 'open_orders', version: 1 },
+    };
+    await published(f, ratioMetric(1, { metric: 'sold_rate', ...rate }));
+    const versionId = await f.service.versionId('alice', { metric: 'sold_rate', version: 1 });
+    const ratio = async (window: Json) => {
+        const id = await f.make({ metric: 'sold_rate', window });
+        f.db
+            .prepare(
+                `INSERT INTO dashboard_metrics (dashboardId, metric, version, versionId) VALUES (?, 'sold_rate', 1, ?)`,
+            )
+            .run(id, versionId);
+        return id;
+    };
+    const then = await ratio(NOVEMBER);
+    expect(await listed(then, 'sold_rate')).toEqual(refused);
+    expect(await listed(then, 'sold_rate', 1)).toEqual(refused);
+    // Up to today, they are the rows of now.
+    const now = await f.make({ ...open, window: OCTOBER_ON });
+    const rows = { answer: { status: 'ok', total: { rows: 3 } }, asked: 1 };
+    expect(await listed(now, 'open_orders')).toMatchObject(rows);
+    expect(await listed(await f.make(open), 'open_orders')).toMatchObject(rows);
+    expect(await listed(await ratio(OCTOBER_ON), 'sold_rate', 1)).toMatchObject(rows);
 });
 
 it('has nothing by two splits or a filter, and says which', async () => {

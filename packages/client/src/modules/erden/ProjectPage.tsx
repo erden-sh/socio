@@ -1,0 +1,276 @@
+import { Check, Copy, Download } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
+
+import { useTranslation } from '@socio/i18n/react';
+import { ERDEN_SHAPES_SUFFIX, type ErdenProject, type ErdenProjectSave } from '@socio/shared/erden/api';
+import { compareText, dateTimeFormat } from '@socio/shared/locale';
+import { MODULE_IDS } from '@socio/shared/modules';
+import { turtleTokens } from '@socio/shared/text/turtle-tokens';
+
+import { useErrorText } from '../../i18n/error-text';
+import { api } from '../../lib/api';
+import { useLiveTopic } from '../../lib/change-channel';
+import { CodeLines } from '../../lib/code-lines';
+import { saveFile } from '../../lib/files';
+import { LocalTime } from '../../lib/local-time';
+import { useCrumbTitle } from '../../shell/crumb-title';
+import { WorkspacePage } from '../../views/WorkspacePage';
+
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+
+const COPIED_MS = 2000;
+const moment = (at: number) => dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' }).format(at);
+const isRules = (file: string) => file.endsWith(ERDEN_SHAPES_SUFFIX);
+/** The words before the rules about them. */
+const inOrder = (files: Record<string, string>) =>
+    Object.keys(files).sort((a, b) => Number(isRules(a)) - Number(isRules(b)) || compareText(a, b));
+
+/**
+ * `/erden/:id`: a project's files to read, copy and download, as they are now
+ * or as an earlier save left them. `?file=` and `?save=` in the address say
+ * which, so a link shows the same.
+ */
+export function ProjectPage({ id }: { id: string }) {
+    const { t } = useTranslation(['erden']);
+    const errorText = useErrorText(['erden']);
+    const [search] = useSearchParams();
+    const save = /^[1-9]\d{0,8}$/.exec(search.get('save') ?? '')?.[0] ?? '';
+    const [shown, setShown] = useState<{ save: string; project?: ErdenProject; error?: unknown }>();
+    const [saves, setSaves] = useState<ErdenProjectSave[] | 'failed'>();
+    /** Counts the readings: each more reads again, and leaves what is shown when that fails. */
+    const [round, setRound] = useState(0);
+    const again = () => setRound((before) => before + 1);
+    // Back in this tab: whatever changed meanwhile shows.
+    useLiveTopic('erden', again);
+    useEffect(() => {
+        let current = true;
+        api<ErdenProject>(`/erden/projects/${encodeURIComponent(id)}${save && `?revision=${save}`}`).then(
+            (project) => current && setShown({ save, project }),
+            (error: unknown) =>
+                current && setShown((before) => (before?.save === save && before.project ? before : { save, error })),
+        );
+        return () => {
+            current = false;
+        };
+    }, [id, save, round]);
+    useEffect(() => {
+        let current = true;
+        api<{ saves: ErdenProjectSave[] }>(`/erden/projects/${encodeURIComponent(id)}/saves`).then(
+            (answer) => current && setSaves(answer.saves),
+            () => current && setSaves((before) => before ?? 'failed'),
+        );
+        return () => {
+            current = false;
+        };
+    }, [id, round]);
+
+    // The name stays while another save is read; its files don't.
+    const known = shown?.project;
+    const { project, error } = shown?.save === save ? shown : {};
+    useCrumbTitle(id, known?.name ?? '');
+    const files = project ? inOrder(project.files) : [];
+    const asked = search.get('file') ?? '';
+    const file = files.includes(asked) ? asked : files[0];
+    /** The same page with another file or save, the rest of the address as it is. */
+    const to = (change: { file?: string; save?: string }) => {
+        const next = new URLSearchParams(search);
+        for (const [key, value] of Object.entries(change)) {
+            if (value) {
+                next.set(key, value);
+            } else {
+                next.delete(key);
+            }
+        }
+        return { search: next.toString() };
+    };
+    const listed = Array.isArray(saves) ? saves : [];
+    const earlier =
+        save && save !== String(listed[0]?.revision) ? listed.find((s) => String(s.revision) === save) : undefined;
+
+    return (
+        <WorkspacePage
+            slot="erden-project-page"
+            module={MODULE_IDS.erden}
+            title={
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="min-w-0 wrap-anywhere">{known?.name ?? t('erden:title')}</span>
+                    {known?.archivedAt != null && <Badge variant="secondary">{t('erden:list.archived')}</Badge>}
+                </span>
+            }
+        >
+            {error ? (
+                <div className="grid justify-items-start gap-3">
+                    <p role="alert" className="text-sm text-destructive">
+                        {errorText(error, t('erden:project.failed'))}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                        <Button
+                            variant="outline"
+                            onClick={() => {
+                                setShown(undefined);
+                                again();
+                            }}
+                        >
+                            {t('erden:list.again')}
+                        </Button>
+                        <Button asChild variant="ghost">
+                            <Link to="/erden">{t('erden:project.back')}</Link>
+                        </Button>
+                    </div>
+                </div>
+            ) : (
+                <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
+                    <div className="grid min-w-0 gap-3">
+                        {save && project && project.revision < project.latestRevision && (
+                            <EarlierSave save={earlier} back={to({ save: '' })} />
+                        )}
+                        {!project ? (
+                            <Skeleton className="h-72" />
+                        ) : !file ? (
+                            <p className="rounded-xl border border-dashed px-6 py-10 text-center text-sm text-muted-foreground">
+                                {t('erden:project.no-files')}
+                            </p>
+                        ) : (
+                            <>
+                                <nav
+                                    aria-label={t('erden:project.files')}
+                                    className="flex max-h-44 flex-wrap gap-1 overflow-y-auto"
+                                >
+                                    {files.map((name) => (
+                                        <Link
+                                            key={name}
+                                            to={to({ file: name })}
+                                            replace
+                                            preventScrollReset
+                                            aria-current={name === file ? 'true' : undefined}
+                                            className="rounded-lg px-3 py-1.5 font-mono text-xs wrap-anywhere text-muted-foreground hover:bg-accent hover:text-foreground aria-[current]:bg-accent aria-[current]:text-foreground max-[700px]:py-3"
+                                        >
+                                            {name}
+                                        </Link>
+                                    ))}
+                                </nav>
+                                <ProjectFile
+                                    key={`${project.revision}:${file}`}
+                                    name={file}
+                                    text={project.files[file]!}
+                                />
+                            </>
+                        )}
+                        {known && (
+                            <p className="text-xs text-muted-foreground">
+                                {t('erden:project.address')}{' '}
+                                <span className="font-mono wrap-anywhere">{known.namespace}</span>
+                            </p>
+                        )}
+                    </div>
+                    <section className="grid min-w-0 gap-2" data-slot="erden-saves">
+                        <h2 className="text-sm font-medium">{t('erden:saves.title')}</h2>
+                        {saves === 'failed' ? (
+                            <p className="text-sm text-muted-foreground">{t('erden:saves.failed')}</p>
+                        ) : !saves ? (
+                            <Skeleton className="h-24" />
+                        ) : (
+                            <ul className="grid max-h-[60vh] gap-0.5 overflow-y-auto">
+                                {saves.map(({ revision, savedByName, savedAt }, i) => {
+                                    const open = save ? save === String(revision) : i === 0;
+                                    return (
+                                        <li key={revision}>
+                                            <Link
+                                                to={to({ save: i ? String(revision) : '' })}
+                                                preventScrollReset
+                                                aria-current={open ? 'true' : undefined}
+                                                className="grid gap-0.5 rounded-lg px-3 py-2 text-sm hover:bg-accent aria-[current]:bg-accent"
+                                            >
+                                                <span className="flex flex-wrap justify-between gap-x-2">
+                                                    <LocalTime value={savedAt} format={moment} />
+                                                    {i === 0 && (
+                                                        <span className="text-muted-foreground">
+                                                            {t('erden:saves.newest')}
+                                                        </span>
+                                                    )}
+                                                </span>
+                                                <span className="text-xs wrap-anywhere text-muted-foreground">
+                                                    {savedByName ?? t('erden:saves.someone')}
+                                                </span>
+                                            </Link>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        )}
+                    </section>
+                </div>
+            )}
+        </WorkspacePage>
+    );
+}
+
+/** Says that what follows isn't how the project is now, and leads back. */
+function EarlierSave({ save, back }: { save: ErdenProjectSave | undefined; back: { search: string } }) {
+    const { t } = useTranslation(['erden']);
+    return (
+        <div
+            role="status"
+            data-slot="erden-earlier"
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-muted px-4 py-3 text-sm"
+        >
+            <span>
+                {t('erden:earlier.line')} {save && <LocalTime value={save.savedAt} format={moment} />}
+            </span>
+            <Button asChild variant="outline" size="sm">
+                <Link to={back} preventScrollReset>
+                    {t('erden:earlier.back')}
+                </Link>
+            </Button>
+        </div>
+    );
+}
+
+/** One file, with what can be done with it. */
+function ProjectFile({ name, text }: { name: string; text: string }) {
+    const { t } = useTranslation(['erden']);
+    const [copied, setCopied] = useState<'copied' | 'failed'>();
+    const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+    useEffect(() => () => clearTimeout(timer.current), []);
+    const copy = async () => {
+        clearTimeout(timer.current);
+        try {
+            await navigator.clipboard.writeText(text);
+            setCopied('copied');
+        } catch {
+            setCopied('failed');
+        }
+        timer.current = setTimeout(() => setCopied(undefined), COPIED_MS);
+    };
+    return (
+        <section aria-label={name} className="min-w-0 overflow-hidden rounded-xl border" data-slot="erden-file">
+            <header className="flex flex-wrap items-center gap-2 border-b py-1.5 pr-1.5 pl-3">
+                <h2 className="mr-auto min-w-0 text-sm font-medium">
+                    {isRules(name) ? t('erden:file.rules') : t('erden:file.words')}
+                </h2>
+                <Button variant="ghost" size="sm" className="max-[700px]:h-11" onClick={() => void copy()}>
+                    {copied === 'copied' ? <Check /> : <Copy />}
+                    <span aria-live="polite">
+                        {copied === 'copied'
+                            ? t('erden:file.copied')
+                            : copied === 'failed'
+                              ? t('erden:file.copy-failed')
+                              : t('erden:file.copy')}
+                    </span>
+                </Button>
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    className="max-[700px]:h-11"
+                    onClick={() => saveFile(new Blob([text], { type: 'text/turtle;charset=utf-8' }), name)}
+                >
+                    <Download /> {t('erden:file.download')}
+                </Button>
+            </header>
+            <CodeLines text={text} tokens={turtleTokens} label={name} />
+        </section>
+    );
+}

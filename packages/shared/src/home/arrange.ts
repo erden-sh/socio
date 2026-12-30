@@ -13,6 +13,10 @@ export const HOME_ADDABLE = [
     'assigned-issues',
     'upcoming',
     'issue-chart',
+    'socios',
+    'apps',
+    'glance',
+    'recent-chats',
 ] as const;
 
 const place = z.string().max(40);

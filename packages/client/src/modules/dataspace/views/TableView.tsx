@@ -33,6 +33,7 @@ import { onDemand } from '../../../i18n/on-demand';
 import { useProblemText } from '../../../i18n/problem-text';
 import { ApiError, UNREADABLE_RESPONSE } from '../../../lib/api';
 import { postWrite } from '../../../lib/change-channel';
+import { saveFile } from '../../../lib/files';
 import { forgetOnSignOut } from '../../../shell/auth-channel';
 import { CurrentUser } from '../../../shell/current-user';
 import { isOwner, onOwnerChange, ownerEpoch } from '../../../shell/owner';
@@ -46,7 +47,7 @@ import { boardSum, calendarDays, columnId, todayIn, weekStart, type CalendarSpan
 import { LayoutSettings } from './LayoutSettings';
 import { GalleryView, ListView } from './ListView';
 import { NewRowDialog, newRowFields } from './NewRowDialog';
-import { cellEditable, fetchExport, rowsWritable, saveFile, sendCellEdit } from './row-writes';
+import { cellEditable, fetchExport, rowsWritable, sendCellEdit } from './row-writes';
 import { RowDetail, useEntryTitle } from './RowParts';
 import { DEFAULT_VIEW, asNewView, fieldEntries, groupField, withGroup, withQuery } from './view-model';
 import { FieldsEditor, FilterEditor, GroupEditor, SortEditor } from './ViewEditors';
