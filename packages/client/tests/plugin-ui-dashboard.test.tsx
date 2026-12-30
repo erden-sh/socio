@@ -105,6 +105,8 @@ it('runs an example plugin page’s dashboard through queryHost, and a row’s d
         params: salesRun.params,
     });
     expect(typeof posted[1]!.body.row).toBe('string');
+    // This workspace didn't say that it takes the moment: an older one refuses what it doesn't know.
+    expect(posted[1]!.body).not.toHaveProperty('at');
     answer(posted[1]!.id, { result: { schema: 1, answer: { status: 'ok', result: westByCategory } } });
     await until(() => block('by_region')!.querySelectorAll('tr').length > 6, 'the detail rows');
 
@@ -116,6 +118,55 @@ it('runs an example plugin page’s dashboard through queryHost, and a row’s d
     answer(posted[2]!.id, { result: { ...inline, params: { ...inline.params, channel: 'in_store' } } });
     await until(() => !block('kpis')!.querySelector('[aria-busy="true"]'), 'the second run drawn');
     expect(slot('dashboard-failed')).toBeNull();
+});
+
+it('opens a row as of when its table was read, and reads one from too long ago again first', async () => {
+    const { version: _version, ...inline } = salesRun;
+    const table = () => host.querySelectorAll('[data-block="by_region"] tr').length;
+    const asked = () => posted.map(({ body }) => [body.kind, body.at]);
+    const later = inline.at + 8 * 86_400_000;
+    render(<SalesPage channel="online" />);
+    await until(() => posted.length === 1, 'the run');
+    answer(posted[0]!.id, { result: { ...inline, rowsAsRead: true } });
+    await until(() => block('by_region')!.textContent!.includes('West'), 'the table');
+    act(() => block('by_region')!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
+    await until(() => posted.length === 2, 'the detail');
+    answer(posted[1]!.id, { status: 409, code: 'dashboards.drawn_too_long_ago', error: 'Too long ago.' });
+    await until(() => posted.length === 3, 'the table read again');
+    // A message is always a copy of what was sent.
+    answer(posted[2]!.id, { result: structuredClone({ ...inline, at: later, rowsAsRead: true }) });
+    await until(() => posted.length === 4, 'the row asked for again');
+    expect(asked()).toEqual([
+        ['dashboard', undefined],
+        ['detail', inline.at],
+        ['dashboard', undefined],
+        ['detail', later],
+    ]);
+    const before = table();
+    answer(posted[3]!.id, { result: { schema: 1, answer: { status: 'ok', result: westByCategory } } });
+    await until(() => table() > before, 'the detail rows');
+
+    // Any other refusal reads nothing again.
+    act(() => block('by_region')!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
+    await until(() => posted.length === 5, 'another row');
+    answer(posted[4]!.id, { status: 404, code: 'dashboards.row_not_found', error: 'Gone.' });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(posted).toHaveLength(5);
+});
+
+it('leaves settings chosen since alone when an older row turns out to be too old', async () => {
+    const { version: _version, ...inline } = salesRun;
+    render(<SalesPage channel="online" />);
+    await until(() => posted.length === 1, 'the run');
+    answer(posted[0]!.id, { result: { ...inline, rowsAsRead: true } });
+    await until(() => block('by_region')!.textContent!.includes('West'), 'the table');
+    act(() => block('by_region')!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click());
+    await until(() => posted.length === 2, 'the detail');
+    render(<SalesPage channel="in_store" />);
+    await until(() => posted.length === 3, 'the run of the other setting');
+    answer(posted[1]!.id, { status: 409, code: 'dashboards.drawn_too_long_ago', error: 'Too long ago.' });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(posted).toHaveLength(3);
 });
 
 it('draws a dashboard over metrics as the server filled it in', async () => {

@@ -175,6 +175,9 @@ A whole dashboard is one component: `Dashboard` from
 workspace's Dashboards page saves) through `queryHost` and draws it with
 the workspace's own blocks: tiles, charts, tables with row details,
 checks and text. It runs again when the definition or `params` change.
+A table's row opens as of when the table was read, where the workspace
+takes that moment (its run says `rowsAsRead`); one read more than seven
+days ago is read again first.
 
 ```tsx
 import { Dashboard } from '@socio/plugin-ui/blocks';

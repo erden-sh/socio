@@ -516,6 +516,11 @@ export interface DashboardRunResponse {
 export interface UnsavedRunResponse extends Omit<DashboardRunResponse, 'version' | 'windows'> {
     /** To a plugin's page whose definition names metrics: that definition with them filled in, which is what its blocks draw. */
     definition?: unknown;
+    /**
+     * To a plugin's page: a row's detail may name the moment its table was read (`dashboardDetailBody.at`).
+     * The page's own copy of these blocks can be newer than the server, and an older one refuses a field it doesn't know.
+     */
+    rowsAsRead?: true;
 }
 
 /**

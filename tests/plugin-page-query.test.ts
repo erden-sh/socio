@@ -313,6 +313,17 @@ it('runs an inline dashboard and a row’s detail, and saves nothing', async () 
     const detail = await query(w.alice, { kind: 'detail', definition, block: 'by_kind', row: '["card"]' });
     expect(detail.status).toBe(200);
     expect(detail.body.answer).toMatchObject({ status: 'ok' });
+    // As of when the table was read, which the run says may be named; not from longer than a week ago.
+    expect(run.body.rowsAsRead).toBe(true);
+    const at = run.body.at as number;
+    const opened = { kind: 'detail', definition, block: 'by_kind', row: '["card"]' };
+    const { columns, rows } = (detail.body.answer as { result: { columns: unknown; rows: unknown } }).result;
+    expect((await query(w.alice, { ...opened, at })).body.answer).toMatchObject({
+        status: 'ok',
+        result: { columns, rows },
+    });
+    const old = await query(w.alice, { ...opened, at: at - 8 * 86_400_000 });
+    expect([old.status, old.body.code]).toEqual([409, 'dashboards.drawn_too_long_ago']);
     const gone = await query(w.alice, { kind: 'detail', definition, block: 'by_kind', row: '["gold"]' });
     expect([gone.status, gone.body.code]).toEqual([404, 'dashboards.row_not_found']);
     expect((await query(w.alice, { kind: 'detail', definition, block: 'kpis', row: '["card"]' })).body.code).toBe(
@@ -399,7 +410,8 @@ it('answers a page without metrics as it always has, for plugins built before th
         expect(status).toBe(200);
         answers.push(Object.keys(body));
     }
-    const parts = ['schema', 'params', 'timeZone', 'blocks', 'checks', 'at'];
+    // The last one is for pages built since, and no older one reads it.
+    const parts = ['schema', 'params', 'timeZone', 'blocks', 'checks', 'at', 'rowsAsRead'];
     expect(answers).toEqual([parts, parts]);
 });
 
