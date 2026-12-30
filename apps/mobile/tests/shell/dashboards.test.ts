@@ -37,6 +37,7 @@ import {
     dashboardBlocks,
     dashboardGroups,
     dashboardsOn,
+    legendRoom,
     paramRows,
     pillLine,
     ROUTE_COPY,
@@ -54,7 +55,6 @@ import {
     windowLine,
     WINDOW_DATES,
     WINDOW_LAST,
-    widestColumn,
     windowPick,
 } from '../../src/shell/dashboards';
 import { detailKey } from '../../src/sync/dashboard-reader';
@@ -217,19 +217,19 @@ describe('the blocks', () => {
         expect(line.kind === 'chart' && line.chart?.stacked).toBe(false);
     });
 
-    it('keeps room for the longest figures of any column, each text its own longest', () => {
+    it('keeps room for every column’s name and figures but those only their digits tell apart', () => {
         const figures = (...values: string[]) => values.map((value, slot) => ({ slot, label: `s${slot}`, value }));
         const column = { partial: false, unverified: false };
-        const widest = widestColumn([
-            { ...column, title: 'May 2026', partial: true, figures: figures('$1', '$22,222') },
-            { ...column, title: 'September 2026', figures: figures('$333', '—', '$4') },
-        ]);
-        expect(widest).toEqual({
-            title: 'September 2026',
-            partial: true,
-            unverified: false,
-            figures: figures('$333', '$22,222', '$4'),
-        });
+        const jan = { ...column, title: 'Jan 2026', figures: figures('$1', '$2,222') };
+        // As many letters as January's, but wider: only the phone can tell.
+        const may = { ...column, title: 'May 2026', figures: figures('$1.10', '—') };
+        const nextJan = { ...jan, title: 'Jan 2027', figures: figures('$3', '$4,444') };
+        const partial = { ...jan, partial: true };
+        const unverified = { ...jan, unverified: true };
+        const { titles, figures: said } = legendRoom([jan, may, partial, unverified, nextJan]);
+        expect(titles).toEqual([nextJan, may, partial, unverified]);
+        expect(said).toEqual([nextJan, may]);
+        expect(legendRoom([])).toEqual({ titles: [], figures: [] });
     });
 
     it('draws a chart that names no x on the result’s time column, as designed (#200)', () => {

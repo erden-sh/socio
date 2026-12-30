@@ -796,25 +796,17 @@ function chartColumns(model: ChartModel): ChartColumn[] {
 }
 
 /**
- * The most room any column's figures take, each text its longest: it holds their place under the
- * chart, so that nothing below moves when a column is tapped.
+ * The columns whose names, and whose figures, may take the most room under the chart: all of them but
+ * those that differ only in their digits, which are all as wide (`tabular-nums`). Which of the rest is
+ * the widest only the phone's own layout knows, so none is left out by its length.
  */
-export function widestColumn(columns: readonly ChartColumn[]): ChartColumn {
-    const longest = (texts: readonly string[]) => texts.reduce((a, b) => (b.length > a.length ? b : a), '');
-    const most = columns.reduce<ChartColumn['figures']>(
-        (a, { figures }) => (figures.length > a.length ? figures : a),
-        [],
-    );
+export function legendRoom(columns: readonly ChartColumn[]) {
+    const each = (said: (column: ChartColumn) => unknown) => [
+        ...new Map(columns.map((column) => [JSON.stringify(said(column)).replace(/\d/g, '0'), column])).values(),
+    ];
     return {
-        title: longest(columns.map(({ title }) => title)),
-        partial: columns.some(({ partial }) => partial),
-        unverified: columns.some(({ unverified }) => unverified),
-        figures: most.map((entry) => ({
-            ...entry,
-            value: longest(
-                columns.flatMap(({ figures }) => figures.find(({ slot }) => slot === entry.slot)?.value ?? []),
-            ),
-        })),
+        titles: each(({ title, partial, unverified }) => [title, partial, unverified]),
+        figures: each(({ figures }) => figures.map(({ slot, value }) => [slot === 'total', value])),
     };
 }
 

@@ -130,6 +130,47 @@ const ids = (renderer: ReactTestRenderer) =>
         .findAll((node) => typeof node.type === 'string' && typeof node.props.testID === 'string')
         .map((node) => String(node.props.testID));
 
+const { i18n } = createAppI18n('en-US', BUNDLED);
+const en = (line: Words) => say((key, options) => i18n.t(key, options as never) as unknown as string, line);
+
+/** How wide a phone's proportional letters are, near enough: digits of one width only where the style says so. */
+const widthOf = (text: string, tabular: boolean) =>
+    [...text].reduce((sum, letter) => {
+        if (/\d/.test(letter)) {
+            return sum + (tabular || letter !== '1' ? 8 : 5);
+        }
+        return sum + (/[ijl.,() ]/.test(letter) ? 3 : /[MwmN—]/.test(letter) ? 12 : 7);
+    }, 0);
+
+/** The lines a wrapping row of the legend takes at a width: its entries side by side, a long one's words wrapped. */
+function linesOf(row: ReactTestInstance, width: number) {
+    const words = (node: ReactTestInstance | string, tabular = false): number[] =>
+        typeof node === 'string'
+            ? (node.startsWith('{') ? en(JSON.parse(node) as Words) : node)
+                  .split(/(?<= )/)
+                  .map((word) => widthOf(word, tabular))
+            : node.children.flatMap((child) => words(child, tabular || node.props.style?.fontVariant !== undefined));
+    const wrap = (widths: readonly number[], gap: number, room: number) => {
+        let [lines, at] = [1, 0];
+        for (const one of widths) {
+            const next = at === 0 ? one : at + gap + one;
+            [lines, at] = next > room && at > 0 ? [lines + 1, one] : [lines, next];
+        }
+        return lines;
+    };
+    const entries = row.children.filter((child) => typeof child !== 'string').map((child) => words(child));
+    const long = entries.map((entry) => entry.reduce((sum, one) => sum + one, 0));
+    const own = entries.reduce((sum, entry, i) => sum + (long[i]! > width ? wrap(entry, 0, width) - 1 : 0), 0);
+    return (
+        own +
+        wrap(
+            long.map((one) => Math.min(one, width)),
+            16,
+            width,
+        )
+    );
+}
+
 describe('unverified figures, rendered', () => {
     it('says "Unverified" on a table row holding them, and only there', () => {
         const views = dashboardBlocks({ definition, run, failed: null, open: {}, details: {}, now: Date.now() });
@@ -301,10 +342,74 @@ describe('unverified figures, rendered', () => {
                 );
             show(columns);
             expect(said(renderer)).toContain('$7');
-            show(columns.map((column) => ({ ...column, title: `${column.title}, other` })));
-            expect(said(renderer)).toContain('chart.tap');
-            show([]);
-            expect(said(renderer)).toContain('chart.tap');
+            // Other columns, the one in its place another or the same: what was tapped is gone for good.
+            const others = [columns.map((column) => ({ ...column, title: `${column.title}, other` })), []];
+            for (const other of [...others, columns.slice(0, 6)]) {
+                tap(renderer, view, 4);
+                expect(said(renderer)).toContain('$7');
+                show(other);
+                expect(said(renderer)).toContain('chart.tap');
+                show(columns);
+                expect(said(renderer)).toContain('chart.tap');
+            }
+        });
+
+        it('leaves the figures to the chart’s own words for a screen reader, on both phones', () => {
+            const renderer = render(chartOf('by_month'));
+            layOut(renderer);
+            for (const part of ['figures', 'room']) {
+                const { props } = renderer.root.find(
+                    (node) =>
+                        (node.type as unknown) === 'View' && node.props.testID === `dashboard-chart-by_month-${part}`,
+                );
+                expect(props.accessibilityElementsHidden).toBe(true);
+                expect(props.importantForAccessibility).toBe('no-hide-descendants');
+            }
+        });
+
+        it('keeps the room any column’s figures take, at every width', () => {
+            const view = chartOf('by_month');
+            // Names of one length and several widths, figures likewise, and both marks.
+            const values = ['$11,111', '—', '$1.11', '$888 (Nov 3)', '$888 (May 4)', '$88,888,888'];
+            const columns = view.chart!.columns.map((column, i) => ({
+                ...column,
+                title: ['Little Hill Jul 2026', 'Main Market May 2026', 'Hill 11'][i % 3]!,
+                partial: i % 4 === 1,
+                unverified: i % 5 === 1,
+                figures: column.figures.map((entry, slot) => ({ ...entry, value: values[(i + slot) % 6]! })),
+            }));
+            const renderer = render({ ...view, chart: { ...view.chart!, columns } });
+            layOut(renderer);
+            const rows = (part: string) =>
+                renderer.root
+                    .find(
+                        (node) =>
+                            (node.type as unknown) === 'View' &&
+                            node.props.testID === `dashboard-chart-by_month-${part}`,
+                    )
+                    .findAll(
+                        (node) =>
+                            (node.type as unknown) === 'View' &&
+                            String(node.props.className).startsWith('w-full shrink-0 flex-row flex-wrap'),
+                    );
+            const isTitle = (row: ReactTestInstance) => row.props.className.includes('items-baseline');
+            const highest = (part: string, title: boolean, width: number) =>
+                Math.max(
+                    ...rows(part)
+                        .filter((row) => isTitle(row) === title)
+                        .map((row) => linesOf(row, width)),
+                );
+            const widths = Array.from({ length: 60 }, (_, i) => 60 + i * 5);
+            const room = widths.map((width) => [highest('room', true, width), highest('room', false, width)]);
+            for (const column of [null, ...columns.keys()]) {
+                if (column !== null) {
+                    tap(renderer, view, column);
+                }
+                for (const [i, width] of widths.entries()) {
+                    expect(highest('figures', true, width)).toBeLessThanOrEqual(room[i]![0]!);
+                    expect(highest('figures', false, width)).toBeLessThanOrEqual(room[i]![1]!);
+                }
+            }
         });
 
         it('moves along the columns by a screen reader’s swipes, each said with its figures', () => {
@@ -527,8 +632,6 @@ describe('a table at a phone’s width (#349)', () => {
 });
 
 it('shows the asterisk before a chart’s note, and leaves it out of what a screen reader says', () => {
-    const { i18n } = createAppI18n('en-US', BUNDLED);
-    const en = (line: Words) => say((key, options) => i18n.t(key, options as never) as unknown as string, line);
     const views = dashboardBlocks({ definition, run, failed: null, open: {}, details: {}, now: Date.now() });
     const chart = views.find((view) => view.name === 'by_month')!;
     // The note in words, as the app says it (this file's `useSay` leaves a line as it is).

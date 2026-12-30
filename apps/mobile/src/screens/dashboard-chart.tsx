@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import Svg, { Circle, Defs, G, Line, Path, Pattern, Rect, Text as SvgText } from 'react-native-svg';
 
@@ -17,7 +17,7 @@ import {
     seriesLook,
     sparkGeometry,
 } from '../shell/dashboard-chart';
-import { type ChartColumn, type ChartView, widestColumn } from '../shell/dashboards';
+import { type ChartColumn, type ChartView, legendRoom } from '../shell/dashboards';
 import { useColors, useScheme } from '../theme/scheme';
 import { Text } from '../ui';
 
@@ -47,13 +47,15 @@ function MarkPattern(props: { id: string; mark: SeriesMark; color: string; ink: 
     );
 }
 
+const SWATCH = { width: 18, height: 10 } as const;
+
 /** A series' mark in the legend: its color and pattern, or its line. */
 function Swatch({ slot, name, type }: { slot: number | 'comparison'; name: string; type: 'bar' | 'line' }) {
     const palette = CHART_COLORS[useScheme()];
     const gray = palette[4];
     const ink = useColors().card;
     return (
-        <Svg width={18} height={10}>
+        <Svg {...SWATCH}>
             <Defs>
                 {slot === 'comparison' ? null : (
                     <MarkPattern
@@ -102,84 +104,132 @@ interface LegendProps {
     type: 'bar' | 'line';
 }
 
-/** The legend under its hint, or with the figures of `column`; alone where there is nothing to tap (`null`). */
-function Legend(props: LegendProps & { column: ChartColumn | undefined | null }) {
+/** What the legend says first: the hint, or the column's name; nothing where there is nothing to tap (`null`). */
+function LegendTitle({ column }: { column: ChartColumn | undefined | null }) {
     const say = useSay();
-    const { chart, column } = props;
     return (
-        <View className="gap-1">
-            <View className="flex-row flex-wrap items-baseline gap-x-2">
-                {column === null ? null : column === undefined ? (
-                    <Text variant="footnote" tone="muted">
-                        {say(dashboards('chart.tap'))}
+        <View className="w-full shrink-0 flex-row flex-wrap items-baseline gap-x-2">
+            {column === null ? null : column === undefined ? (
+                <Text variant="footnote" tone="muted">
+                    {say(dashboards('chart.tap'))}
+                </Text>
+            ) : (
+                <Text variant="footnote" weight="semibold" style={TABULAR}>
+                    {say(columnTitle(column))}
+                </Text>
+            )}
+            {column?.unverified ? (
+                <Text variant="footnote" tone="muted">
+                    {say(dashboards('block.unverified'))}
+                </Text>
+            ) : null}
+        </View>
+    );
+}
+/** Digits of one width, so that figures with as many of them take the same room (`legendRoom`). */
+const TABULAR = { fontVariant: ['tabular-nums' as const] };
+
+/** The series' names, with the figures of `column`; only the marks' places in a `room`. */
+function LegendEntries({
+    chart,
+    name,
+    type,
+    column,
+    room = false,
+}: LegendProps & { column: ChartColumn | undefined | null; room?: boolean }) {
+    const say = useSay();
+    return (
+        <View className="w-full shrink-0 flex-row flex-wrap gap-x-4 gap-y-1">
+            {(column?.figures ?? chart.legend).map((entry) => (
+                <View key={String(entry.slot)} className="max-w-full flex-row items-center gap-1.5">
+                    {entry.slot === 'total' ? null : room ? (
+                        <View style={SWATCH} />
+                    ) : (
+                        <Swatch slot={entry.slot} name={name} type={type} />
+                    )}
+                    <Text variant="footnote" tone="muted" className="shrink">
+                        {say(entry.label)}
+                        {'value' in entry ? (
+                            <Text variant="footnote" weight="semibold" style={TABULAR}>
+                                {` ${entry.value}`}
+                            </Text>
+                        ) : null}
                     </Text>
-                ) : (
-                    <Text variant="footnote" weight="semibold">
-                        {say(columnTitle(column))}
-                    </Text>
-                )}
-                {column?.unverified ? (
-                    <Text variant="footnote" tone="muted">
-                        {say(dashboards('block.unverified'))}
-                    </Text>
-                ) : null}
-            </View>
-            <View className="flex-row flex-wrap gap-x-4 gap-y-1">
-                {(column?.figures ?? chart.legend).map((entry) => (
-                    <View key={String(entry.slot)} className="max-w-full flex-row items-center gap-1.5">
-                        {entry.slot === 'total' ? null : (
-                            <Swatch slot={entry.slot} name={props.name} type={props.type} />
-                        )}
-                        <Text variant="footnote" tone="muted" className="shrink">
-                            {say(entry.label)}
-                            {'value' in entry ? (
-                                <Text variant="footnote" weight="semibold" style={{ fontVariant: ['tabular-nums'] }}>
-                                    {` ${entry.value}`}
-                                </Text>
-                            ) : null}
-                        </Text>
-                    </View>
-                ))}
-            </View>
+                </View>
+            ))}
         </View>
     );
 }
 
-/**
- * The legend, which says the figures of the column that was tapped. What it can say lies unseen in
- * the same place, one over the other in a row as high as the highest, so that nothing under the
- * chart moves on a tap, whatever the text size.
- */
-function Figures(props: LegendProps & { picked: ChartColumn | undefined }) {
-    const { name, picked, ...legend } = props;
+/** The legend under its hint, or with the figures of `column`; alone where there is nothing to tap (`null`). */
+function Legend({ column, ...props }: LegendProps & { column: ChartColumn | undefined | null }) {
     return (
-        <View className="flex-row" testID={`dashboard-chart-${name}-legend`}>
-            {[undefined, widestColumn(legend.chart.columns)].map((column, i) => (
-                <View
-                    key={i}
-                    className="w-full shrink-0 opacity-0"
-                    style={i === 0 ? undefined : OVER}
-                    pointerEvents="none"
-                    accessibilityElementsHidden
-                    importantForAccessibility="no-hide-descendants"
-                    testID={`dashboard-chart-${name}-room`}
-                >
-                    <Legend {...legend} name={`${name}-room${i}`} column={column} />
-                </View>
-            ))}
+        <View className="gap-1">
+            <LegendTitle column={column} />
+            <LegendEntries {...props} column={column} />
+        </View>
+    );
+}
+
+/** Everything the legend can say, one over the other in a row as high as the highest. */
+const Over = ({ children }: { children: ReactNode[] }) => (
+    <View className="flex-row">
+        {children.map((child, i) => (
+            <View key={i} className="w-full shrink-0" style={i === 0 ? undefined : OVER}>
+                {child}
+            </View>
+        ))}
+    </View>
+);
+/** Over the one before it in a row. */
+const OVER = { marginLeft: '-100%' } as const;
+
+/**
+ * The room the legend takes, unseen: the phone lays out every name and every column's figures, so
+ * that nothing under the chart moves on a tap, whatever the width, the font and the text size.
+ */
+function Room(props: LegendProps) {
+    const { titles, figures } = legendRoom(props.chart.columns);
+    return (
+        <View
+            className="w-full shrink-0 gap-1 opacity-0"
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            testID={`dashboard-chart-${props.name}-room`}
+        >
+            <Over>
+                {[undefined, ...titles].map((column, i) => (
+                    <LegendTitle key={i} column={column} />
+                ))}
+            </Over>
+            <Over>
+                {[undefined, ...figures].map((column, i) => (
+                    <LegendEntries key={i} {...props} column={column} room />
+                ))}
+            </Over>
+        </View>
+    );
+}
+
+/** The legend, which says the figures of the column that was tapped, over the room for any column's. */
+function Figures({ picked, ...legend }: LegendProps & { picked: ChartColumn | undefined }) {
+    return (
+        <View className="flex-row" testID={`dashboard-chart-${legend.name}-legend`}>
+            <Room {...legend} />
             <View
                 className="w-full shrink-0"
                 style={OVER}
+                // The chart says them itself, as its value.
+                accessibilityElementsHidden
                 importantForAccessibility="no-hide-descendants"
-                testID={`dashboard-chart-${name}-figures`}
+                testID={`dashboard-chart-${legend.name}-figures`}
             >
-                <Legend {...legend} name={name} column={picked} />
+                <Legend {...legend} column={picked} />
             </View>
         </View>
     );
 }
-/** Over the one before it in a row. */
-const OVER = { marginLeft: '-100%' } as const;
 
 /** A column as a screen reader says it: "Nov 2026, partial. Sales $71,970. Refunds $3,158". */
 function useSpoken() {
@@ -204,11 +254,16 @@ export function DashboardChart(props: { name: string; type: 'bar' | 'line'; char
     const spoken = useSpoken();
     const { chart } = props;
     const { columns } = chart;
-    const [at, setAt] = useState<{ index: number; title: string } | null>(null);
-    // Other dates have other columns: what was tapped is let go, not said of the one in its place.
-    const index = at !== null && columns[at.index]?.title === at.title ? at.index : null;
+    // Other dates have other columns: what was tapped is let go for good, not said of the one in its
+    // place nor said again when the first ones are back. New figures of the same columns keep it.
+    const named = JSON.stringify(columns.map(({ title }) => title));
+    const [at, setAt] = useState<{ named: string; index: number | null }>({ named, index: null });
+    if (at.named !== named) {
+        setAt({ named, index: null });
+    }
+    const index = at.named === named ? at.index : null;
     const picked = index === null ? undefined : columns[index];
-    const pick = (next: number | null) => setAt(next === null ? null : { index: next, title: columns[next]!.title });
+    const pick = (next: number | null) => setAt({ named, index: next });
     const geometry = width > 0 ? chartGeometry(chart.model, props.type, chart.stacked, width) : null;
     const drawn = geometry?.drawable === true;
     /** To the column before or after; from none, to the last or the first. */
