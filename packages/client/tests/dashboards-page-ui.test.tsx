@@ -1031,6 +1031,18 @@ describe('sharing to a Space', () => {
         ]);
     });
 
+    it.each([
+        ['no_access', 'You can’t see all its data yourself, so we can’t say who else can.'],
+        ['shared_area', 'Some of its data is in a socio’s shared area, so we can’t say who else can read it.'],
+    ])('says why it can’t tell who reads the data (%s)', async (unknown, line) => {
+        server.audience = () => Response.json({ schema: 1, people: 12, unknown });
+        show(inSpaces(sales, reads));
+        await open();
+        await until(() => dialog()!.textContent.includes('11 people gain access'), 'the count');
+        expect(dialog()!.textContent).toContain(line);
+        expect(dialog()!.textContent).not.toContain('of them');
+    });
+
     it('picks the only Space there is, and says nobody gains access to a draft yet', async () => {
         show(inSpaces(sales, reads), { status: 'draft' });
         await open();
@@ -1132,6 +1144,14 @@ describe('metrics whose nightly history stopped', () => {
         act(() => root.render(null));
         await opened([ORDERS, STOCK]);
         expect(notice()!.textContent).toContain('The nightly history of 2 metrics has stopped.');
+    });
+
+    it('doesn’t say it beside a figure from that history', async () => {
+        const { kpis } = salesRun.blocks;
+        const past = kpis!.status === 'ok' ? { ...kpis!, result: { ...kpis!.result, sampled: true as const } } : kpis!;
+        server.run = without('kpis', past);
+        await opened([ORDERS, STOCK]);
+        expect(notice()!.querySelector('p')!.textContent!.trim()).toBe('The nightly history of 2 metrics has stopped.');
     });
 
     it('doesn’t say it while the header says that something on the page is older', async () => {

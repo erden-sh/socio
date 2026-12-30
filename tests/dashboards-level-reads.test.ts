@@ -9,6 +9,7 @@ import { sqliteData } from '@socio/data/open';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { SampleGroup } from '@socio/shared/metrics/samples';
 
+import { dataReads } from '../src/server/dashboards/agent-read.js';
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
 import { Dashboards } from '../src/server/dashboards/service.js';
 
@@ -220,8 +221,11 @@ it('gives a client that can’t say the day no figure of another day, and leaves
     const figures = (result: SpecResult) => result.rows.map(({ values }) => values.open_orders);
     const [older, newer] = await Promise.all([f.result(id, false), f.result(id, true)]);
     expect(figures(older)).toEqual([300, null, 740]);
-    expect(older.rows[1]!.empty).toEqual({ open_orders: 'not_sampled' });
-    expect(JSON.stringify(older)).not.toMatch(/sampledOn|450/);
+    expect(older.rows[1]).toEqual({
+        values: { time: '2026-11-01', open_orders: null },
+        empty: { open_orders: 'not_sampled' },
+    });
+    expect(older).not.toHaveProperty('totalsRecorded');
     expect(figures(newer)).toEqual([300, 450, 740]);
     // From the cache the older one's run left, too.
     const again = await f.result(id, true);
@@ -236,8 +240,7 @@ it('shows the past only to who reads the data now, in the unit it was saved with
     expect((await f.result(id, true, 'bob')).totals).toEqual({ open_orders: 450 });
     await f.share(f.sales, false);
     const refused = await f.run(id, true, 'bob');
-    expect(refused).toMatchObject({ status: 'no_access' });
-    expect(JSON.stringify(refused)).not.toContain('450');
+    expect(refused).toEqual({ status: 'no_access', source: expect.any(String) });
     // Lost while the samples were read.
     await f.share(f.sales);
     const between = f.samples.between.bind(f.samples);
@@ -268,6 +271,56 @@ it.each([
     const today = { last_n: { count: 1, unit: 'day' } };
     const got = await f.result(await f.make({ ...open, window: today }, { timeZone: 'UTC' }));
     expect(got.totals).toEqual({ open_orders: 740 });
+});
+
+it('tells an agent the day in words', async () => {
+    const f = await world();
+    await f.keep('2026-11-28', 450);
+    const id = await f.make({ ...open, window: OCTOBER_ON, bucket: 'month' });
+    const reads = dataReads({ specs: f.specs, dashboards: f.dashboards } as never);
+    const preview = (await reads.previewDashboard({ kind: 'user', userId: 'alice' }, { id })) as unknown as {
+        blocks: Json[];
+    };
+    expect(preview.blocks[0]).toMatchObject({
+        recordedInRows: {
+            0: { open_orders: { recordedSince: '2026-11-28' } },
+            1: { open_orders: { recordedOn: '2026-11-28' } },
+        },
+    });
+});
+
+it('says nothing of rows it leaves out of a preview that is too large', async () => {
+    const texts = ['a', 'b', 'c', 'd', 'e'];
+    const row: SpecResult['rows'][number] = {
+        values: Object.fromEntries(texts.map((name) => [name, name.repeat(5000)])),
+        recorded: { a: { sampledOn: '2026-11-28' } },
+        other: true,
+    };
+    const result: SpecResult = {
+        ...{ engine: 'sqlite', rows: [row], totals: null, truncated: false, timeZone: 'UTC', today: '2026-12-10' },
+        columns: texts.map((name) => ({ name, kind: 'text', role: 'group' })),
+        ...{ sourceRange: { from: '2026-11-01', to: '2026-11-30' }, at: 1, cached: false },
+    };
+    const names = Array.from({ length: 40 }, (_, i) => `b${i}`);
+    const run = {
+        ...{ schema: 1, version: 1, params: {}, timeZone: 'UTC', checks: [], at: 1 },
+        blocks: Object.fromEntries(names.map((name) => [name, { status: 'ok', result }])),
+    };
+    const reads = dataReads({ specs: {}, dashboards: { run: async () => run } } as never);
+    const { blocks, truncated } = (await reads.previewDashboard(
+        { kind: 'user', userId: 'alice' },
+        {
+            id: 'd',
+        },
+    )) as unknown as { blocks: Json[]; truncated: boolean };
+    expect(truncated).toBe(true);
+    const about = blocks.map((block) => [
+        (block.sample as unknown[]).length > 0,
+        'recordedInRows' in block,
+        'otherValuesRows' in block,
+    ]);
+    expect(about).toContainEqual([false, false, false]);
+    expect(about.filter(([rows, ...said]) => said.some((is) => is !== rows))).toEqual([]);
 });
 
 it('doesn’t explain the past from today’s rows, and explains what stands beside it', async () => {
@@ -433,6 +486,20 @@ it('leaves a level empty in what a month opens to, and gives the figures beside 
             expect(totals).toEqual({ open_orders: null, gross_sales: 500 });
             expect(totalsRecorded).toEqual({ open_orders: why });
         }
+        // By month itself, it lists the month that was opened, not the ones around it.
+        for (const detail of [open, { metrics: both }, { metrics: both.toReversed() }]) {
+            const byMonth = { ...detail, window: OCTOBER_ON, bucket: 'month' };
+            for (const compare of [undefined, 'previous']) {
+                const id = await f.make({ ...table, ...dated }, {}, { ...byMonth, ...(compare ? { compare } : {}) });
+                const { rows, window } = await row(id);
+                expect(rows).toHaveLength(1);
+                expect(rows[0]).toMatchObject({
+                    values: { time: '2026-11-01', open_orders: null, ...(detail === open ? {} : { gross_sales: 500 }) },
+                    recorded: { open_orders: why },
+                });
+                expect(window).toMatchObject({ from: '2026-10-01', to: '2026-12-31' });
+            }
+        }
         // What it is now isn't what it was in that month: its table isn't read for it.
         const alone = await f.make({ ...table, ...dated }, {}, { ...open, window: OCTOBER_ON });
         expect(await row(alone)).toMatchObject({
@@ -440,8 +507,44 @@ it('leaves a level empty in what a month opens to, and gives the figures beside 
             totalsRecorded: { open_orders: why },
         });
     }
+    // Sales alone list that month alone too, and by region as well; weeks are those with a day in it.
+    const sales = { metric: 'gross_sales', window: OCTOBER_ON };
+    const steps = async (detail: Json) =>
+        (await row(await f.make({ metric: 'gross_sales', ...dated }, {}, detail))).rows.map(
+            ({ values }) => values.time,
+        );
+    expect(await steps({ ...sales, bucket: 'month' })).toEqual(['2026-11-01']);
+    expect(await steps({ ...sales, bucket: 'month', groupBy: ['kind'] })).toEqual(['2026-11-01']);
+    const weeks = await steps({ ...sales, bucket: 'week' });
+    expect([weeks[0], weeks.at(-1)]).toEqual(['2026-10-26', '2026-11-30']);
     // Compared, the sales are still held against the month before.
     const compared = { metrics: both, window: OCTOBER_ON, compare: 'previous' };
     const { totals } = await row(await f.make({ ...open, ...dated }, {}, compared));
     expect(totals).toMatchObject({ open_orders: null, 'open_orders:previous': null, gross_sales: 500 });
+});
+
+it('sends a choice’s label with its column, from the table and from samples alone, as it is named now', async () => {
+    const f = await world();
+    await f.keep('2026-11-30', [{ group: 'n', value: 400 }]);
+    const live = await f.make({ metric: 'gross_sales', window: NOVEMBER, groupBy: ['region'] });
+    const past = await f.make({ ...open, window: NOVEMBER, groupBy: ['region'] });
+    const region = async (id: string) => (await f.result(id)).columns.find(({ name }) => name === 'region');
+    const named = (label: string) => ({
+        ...{ name: 'region', kind: 'select', role: 'group', field: 'region' },
+        options: [
+            { id: 'n', label },
+            { id: 's', label: 'South' },
+        ],
+    });
+    expect(await region(live)).toEqual(named('North'));
+    expect(await region(past)).toEqual(named('North'));
+    // The rows keep the id: what a row is opened by.
+    expect((await f.result(live)).rows.map(({ values }) => values.region)).toContain('n');
+    const options = [
+        { id: 'n', label: 'Far North', color: 'green' },
+        { id: 's', label: 'South', color: 'blue' },
+    ];
+    await f.declare(f.sales, 'region', { kind: 'select', settings: { options } }, 1);
+    expect(await region(live)).toEqual(named('Far North'));
+    expect(await region(past)).toEqual(named('Far North'));
 });

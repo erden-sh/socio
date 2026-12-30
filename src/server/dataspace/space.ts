@@ -3934,9 +3934,9 @@ export class DataSpace implements DataSpaceShape {
             );
         }
     }
-    /** The workspace's people by name, to sort and name person fields (CB-451). */
+    /** The people the dataset views name, by name: whom they don't, a query doesn't sort by name or name either. */
     specPeople(): Array<{ id: string; name: string }> {
-        return this.options.workspace.users().map((user) => ({ id: user.id, name: user.name }));
+        return this.viewPeople().map(({ id, name }) => ({ id, name }));
     }
     detailFor(userId: string, id: string, options: { counts?: boolean } = {}): DatasetDetail {
         const row = this.readable(userId, id);
@@ -4866,6 +4866,13 @@ export class DataSpace implements DataSpaceShape {
         } catch {
             return false;
         }
+    }
+    /** Whether a person may be told who else reads a dataset (`DataSpecsShape.readersKnown`). */
+    readersKnown(userId: string, datasetId: string) {
+        if (!this.readsDataset(userId, datasetId)) {
+            return 'no_access' as const;
+        }
+        return reservedUserId(this.row(datasetId)!.ownerUserId) ? ('shared_area' as const) : ('known' as const);
     }
     /** Stops sharing a dataset with a plugin's pages (step 15b), whether or not it is installed now. */
     async unsharePluginPage(userId: string, datasetId: string, pluginId: string) {

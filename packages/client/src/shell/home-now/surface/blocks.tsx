@@ -34,6 +34,7 @@ import { useHome } from '../home-context';
 import { ago, IconTile, when } from '../rows';
 import { ShortcutsBlock } from '../shortcuts-block';
 
+import { OLD_CARDS } from './old-cards';
 import { usePlaceText } from './place-text';
 import { useResource, type Resource } from './use-resource';
 
@@ -60,6 +61,10 @@ export const PLACES: Record<string, { span: number; h: number; rows?: number }> 
     'assigned-issues': { span: 6, h: listHeight(3), rows: 3 },
     upcoming: { span: 6, h: listHeight(3), rows: 3 },
     'issue-chart': { span: 4, h: 240 },
+    socios: { span: 12, h: 224 },
+    apps: { span: 8, h: 360 },
+    glance: { span: 4, h: 240 },
+    'recent-chats': { span: 4, h: 288 },
     page: { span: 6, h: 240 },
     chat: { span: 6, h: 240 },
     space: { span: 4, h: 240 },
@@ -659,6 +664,10 @@ function BlockContent({
     }
     if (type === 'ask') {
         return <AskBlock />;
+    }
+    const old = OLD_CARDS[type];
+    if (old) {
+        return <Card title={placeText(type).title}>{old()}</Card>;
     }
     return type === 'shortcuts' ? <ShortcutsBlock config={config} /> : null;
 }

@@ -18,7 +18,7 @@ import {
 import { METRIC_ROUTE_CODES, type MetricFigure, type MetricSummary } from '@socio/shared/metrics/api';
 import { currencyDigits } from '@socio/shared/metrics/column-unit';
 import { RANGE_EXAMPLES, rangeWindow } from '@socio/shared/metrics/range-text';
-import type { NotSampled, SampleNote } from '@socio/shared/metrics/samples';
+import { recordedWords } from '@socio/shared/metrics/sample-words';
 import type { AmountUnit, MetricUnit } from '@socio/shared/metrics/units';
 import type { ToolRefusal } from '@socio/shared/runs/tool-outcomes';
 
@@ -146,32 +146,6 @@ const NO_VALUE: Record<EmptyReason, string> = {
     no_dates: 'There are no such dates.',
     not_sampled: 'What this level was wasn’t recorded at the end of these days.',
 };
-/** Why a night wasn't recorded, for an agent to say. */
-const NOT_SAMPLED: Record<NonNullable<NotSampled['why']>, string> = {
-    too_many_groups: 'It had too many groups.',
-    other_values: 'Some values aren’t on the field’s list.',
-    unit_changed: 'Its unit changed and its owner hasn’t confirmed it.',
-    owner_left: 'Its owner had left.',
-    owner_no_access: 'Its owner could no longer read the data.',
-    timed_out: 'Reading it took too long.',
-    too_slow: 'Reading it takes too long.',
-    failed: 'Reading it failed.',
-};
-/** The day a level's value is from, or what is known of why it has none. */
-const sampled = (note: SampleNote | undefined) => {
-    if (!note) {
-        return {};
-    }
-    if ('sampledOn' in note) {
-        return { recordedOn: note.sampledOn };
-    }
-    const { why, last, since } = note.notSampled;
-    return {
-        ...(why ? { whyNotRecorded: NOT_SAMPLED[why] } : {}),
-        ...(last ? { lastRecordedOn: last } : {}),
-        ...(since ? { recordedSince: since } : {}),
-    };
-};
 /** What a figure leaves out because nobody entered an amount, or that it wasn't checked. */
 const lacking = ({ missing, amountsUnchecked }: Pick<MetricFigure, 'missing' | 'amountsUnchecked'>) => ({
     ...(missing
@@ -223,7 +197,7 @@ export function figure(
         ...(range && !chosen ? { defaultRange: true } : {}),
         ...range,
         ...(asOf ? { asOf } : {}),
-        ...sampled(sample),
+        ...(sample ? recordedWords(sample) : {}),
         timeZone,
         ...(series ? stepsOf(series, unit) : {}),
     };
@@ -234,7 +208,7 @@ function stepsOf(series: NonNullable<MetricFigure['series']>, unit: MetricUnit) 
     const day = (from: string) => from.slice(0, 10);
     const why = series.flatMap(({ from, empty }) => (empty && empty !== 'no_rows' ? [[day(from), empty]] : []));
     const without = series.flatMap(({ from, missing }) => (missing ? [[day(from), missing]] : []));
-    const recorded = series.flatMap(({ from, sample }) => (sample ? [[day(from), sampled(sample)]] : []));
+    const recorded = series.flatMap(({ from, sample }) => (sample ? [[day(from), recordedWords(sample)]] : []));
     return {
         steps: series.map((step) => [day(step.from), amount(step.value, unit)]),
         ...(why.length ? { noValueInSteps: Object.fromEntries(why) as Record<string, EmptyReason> } : {}),

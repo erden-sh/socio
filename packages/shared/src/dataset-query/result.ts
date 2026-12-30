@@ -34,6 +34,8 @@ export interface SpecColumn {
     /** A currency measure's ISO 4217 code, and whether it is in minor units (cents). */
     currency?: string;
     minorUnits?: boolean;
+    /** The choices of a one-of-a-list field, as its settings name them now: the rows hold their ids. */
+    options?: readonly { id: string; label: string }[];
 }
 
 export type SpecCell = string | number | boolean | null;
@@ -150,6 +152,8 @@ export interface SpecResult {
     ungrouped?: RecordedFigures;
     /** The zone whose days a level is recorded by, where it isn't `timeZone`. */
     recordedZone?: string;
+    /** Some of its figures are levels' past ones, from their nightly samples: not what they are now. */
+    sampled?: true;
     /**
      * With two groupings (the time bucket counts as one), the totals by
      * each one alone: a total column and a total row. Keyed by the

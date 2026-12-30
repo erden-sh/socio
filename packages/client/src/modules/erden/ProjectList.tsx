@@ -1,5 +1,6 @@
 import { Archive, ArchiveRestore, BookA, MoreHorizontal, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { CreateErdenProjectBody, ErdenProject, ErdenProjectSummary } from '@socio/shared/erden/api';
@@ -39,6 +40,7 @@ export function ProjectList() {
     const { t } = useTranslation(['erden']);
     const errorText = useErrorText(['erden']);
     const { workspace } = useShell();
+    const navigate = useNavigate();
     const admin = isAdmin(workspace.user);
     const [lists, setLists] = useState<{ current: ErdenProjectSummary[]; archived: ErdenProjectSummary[] }>();
     const [error, setError] = useState<unknown>();
@@ -71,8 +73,8 @@ export function ProjectList() {
     useLiveTopic('erden', () => load(!!lists));
 
     const create = async (body: CreateErdenProjectBody) => {
-        await api<ErdenProject>('/erden/projects', 'POST', body);
-        await load();
+        const { id } = await api<ErdenProject>('/erden/projects', 'POST', body);
+        await navigate(`/erden/${id}`);
     };
     const move = async (project: ErdenProjectSummary) => {
         setChanging(project.id);
@@ -95,9 +97,18 @@ export function ProjectList() {
     const row = (project: ErdenProjectSummary) => {
         const kept = project.archivedAt === null;
         return (
-            <li key={project.id} data-slot="erden-project" className="flex min-w-0 items-center gap-3 px-4 py-3">
+            <li
+                key={project.id}
+                data-slot="erden-project"
+                className="relative flex min-w-0 items-center gap-3 px-4 py-3 hover:bg-accent/50"
+            >
                 <div className="min-w-0 flex-1">
-                    <p className="font-medium wrap-anywhere">{project.name}</p>
+                    <Link
+                        to={`/erden/${project.id}`}
+                        className="font-medium wrap-anywhere outline-none after:absolute after:inset-0 focus-visible:underline"
+                    >
+                        {project.name}
+                    </Link>
                     <p className="text-sm text-muted-foreground">
                         <Trans
                             t={t}
@@ -114,7 +125,7 @@ export function ProjectList() {
                             <Button
                                 variant="ghost"
                                 size="icon"
-                                className="shrink-0 text-muted-foreground max-[700px]:size-11"
+                                className="relative z-1 shrink-0 text-muted-foreground max-[700px]:size-11"
                                 aria-label={t('erden:list.more', { name: project.name })}
                                 disabled={changing !== ''}
                             >
