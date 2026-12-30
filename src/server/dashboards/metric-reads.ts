@@ -35,6 +35,7 @@ import type { DataReader } from '../dataspace/contract.js';
 import type { MetricUse, UsedMetric } from '../metrics/contract.js';
 
 import type { StoredDashboard } from './domain/repositories.js';
+import { quiet } from './locked.js';
 import { savedMetrics, type DashboardMetrics } from './metric-saves.js';
 
 /** Why a query over metrics doesn't run. */
@@ -164,7 +165,12 @@ function veiled(def: MetricDashboard, unread: ReadonlySet<string>): { told: Metr
             },
         ];
     });
-    return { told: { ...def, blocks: Object.fromEntries(blocks) as MetricDashboard['blocks'] }, locked };
+    const told = quiet(
+        Object.fromEntries(blocks),
+        (name) => locked.includes(name),
+        (figure) => figure,
+    );
+    return { told: { ...def, blocks: told as MetricDashboard['blocks'] }, locked };
 }
 
 const failed = (code: DashboardRunCode, message?: string): NotRun => ({

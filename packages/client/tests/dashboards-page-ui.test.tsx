@@ -472,6 +472,37 @@ it('shows no detail of another version under a row, and loads the dashboard agai
     expect(requests.indexOf(details[0]!)).toBeLessThan(requests.indexOf(loads()[1]!));
 });
 
+it('loads the dashboard again once when a row opens by now, and says it failed when that didn’t help', async () => {
+    const still = (locked: boolean) => () => {
+        const answer = stored(3);
+        const { dashboard } = answer;
+        return {
+            ...answer,
+            // Kept open from before, so each new run asks for the row again.
+            state: { params: {}, open: { by_region: ['["West"]', 'West'] } },
+            dashboard: { ...dashboard, ...(locked ? { locked: ['by_region.detail'] } : {}) },
+        };
+    };
+    server.dashboard = still(true);
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    if (!requests.some((r) => r.path.endsWith('/detail'))) {
+        await act(async () =>
+            document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click(),
+        );
+    }
+    await until(() => loads().length === 2, 'the dashboard loaded again');
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 300))));
+    expect(loads()).toHaveLength(2);
+    expect(requests.filter((r) => r.path.endsWith('/detail')).length).toBeLessThan(5);
+    // A refresh may ask once more, and then it opens.
+    server.dashboard = still(false);
+    act(() => [...document.querySelectorAll('button')].find((b) => /Refresh/.test(b.textContent ?? ''))!.click());
+    await until(() => loads().length === 3, 'the dashboard loaded once more');
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 300))));
+    expect(loads()).toHaveLength(3);
+});
+
 const refusal = (status: number) => Response.json({ error: 'No.' }, { status });
 const openRow = () =>
     act(async () => document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click());

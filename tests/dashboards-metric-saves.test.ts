@@ -1084,6 +1084,7 @@ describe('someone who can open it but not read its metrics’ data', () => {
                 choice('area'),
                 choice('unit'),
                 { name: 'dates', label: 'Dates', kind: 'window', default: 'previous_month' },
+                { name: 'between', label: 'Paid', kind: 'date_range', default: ['2025-01-01', '2025-01-31'] },
             ],
             blocks: {
                 refunds: tiles({ window, metric: 'refunds', filter: filter('area') }, 'refunds'),
@@ -1097,7 +1098,13 @@ describe('someone who can open it but not read its metrics’ data', () => {
                     },
                     query: { window, metric: 'refunds', bucket: 'day', filter: filter('unit') },
                 },
-                rate: both.blocks.rate,
+                rate: tiles(
+                    {
+                        ...{ window, metric: 'refund_rate' },
+                        filter: { field: 'paid_on', op: 'between', value: { $param: 'between' } },
+                    },
+                    'refund_rate',
+                ),
             },
             layout: { rows: [{ blocks: ['refunds', 'trend', 'rate'] }] },
         };
@@ -1109,28 +1116,29 @@ describe('someone who can open it but not read its metrics’ data', () => {
         const whole = await f.dashboards.shown('bob', answer.dashboard, true);
         const written = await f.dashboards.written('bob', answer.dashboard);
         for (const form of [seen.definition, whole.definition, written]) {
-            expect(names(form)).toEqual(['dates']);
+            expect(names(form)).toEqual(['dates', 'between']);
         }
         const drawn = readDashboardDefinition(seen.definition)!;
         expect(Object.values(drawn.blocks).map(({ type }) => type)).toEqual(['tiles', 'bar', 'tiles']);
         const run = await f.dashboards.run('bob', f.id, { params: { area: 'area_code' } });
-        expect(run.params).toEqual({ dates: 'previous_month' });
+        expect(run.params).toEqual({ dates: 'previous_month', between: ['2025-01-01', '2025-01-31'] });
         const state = await f.dashboards.saveState('bob', f.id, { params: { area: 'area_code' } });
         expect(JSON.stringify([seen, whole, written, run, state])).not.toMatch(/_code|The (area|unit)|West/);
         // Its author has them all.
         const own = (await f.dashboards.read('alice', f.id)).answer.dashboard;
-        expect(names((await f.dashboards.shown('alice', own, false)).definition)).toHaveLength(3);
-        expect(Object.keys((await f.dashboards.run('alice', f.id, {})).params)).toHaveLength(3);
+        expect(names((await f.dashboards.shown('alice', own, false)).definition)).toHaveLength(4);
+        expect(Object.keys((await f.dashboards.run('alice', f.id, {})).params)).toHaveLength(4);
     });
 
     it('gets no more of it when this server can’t read its form, as after going back to an older one', async () => {
         const f = await world();
         f.editors.delete('bob');
         const filter = { field: 'region', op: 'is', value: 'internal_west_code' };
-        const query = { ...month, metric: 'refunds', filter, groupBy: ['region'] };
+        const query = { window: { $param: 'dates' }, metric: 'refunds', filter, groupBy: ['region'] };
         const stored = {
             ...both,
             more: { about: query },
+            parameters: [{ name: 'dates', label: 'Dates', kind: 'window', default: 'previous_month' }],
             blocks: {
                 ...both.blocks,
                 refunds: { ...tiles(query, 'refunds'), newer: { than: 'this' } },
@@ -1153,6 +1161,8 @@ describe('someone who can open it but not read its metrics’ data', () => {
             ...['Sales', 'Sales', 'Later', 'Nested'],
         ]);
         expect(seen.definition).not.toHaveProperty('metrics');
+        // Its dates are the page's.
+        expect(seen.definition).toMatchObject({ parameters: [{ name: 'dates' }] });
         expect(seen.definition).not.toHaveProperty('more');
         // Its author gets it as it was saved.
         const own = (await f.dashboards.read('alice', f.id)).answer.dashboard;

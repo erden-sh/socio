@@ -1420,13 +1420,21 @@ export class Dashboards {
             ...withoutValues(rememberedParams(def, resolveParams(def, before, asked)), withheld),
             ...Object.fromEntries(Object.entries(before).filter(([name]) => withheld.has(name))),
         });
+        // A control the person doesn't get is a name the dashboard doesn't have, and choosing it changes nothing.
+        const params = Object.entries(body.params ?? {}).filter(
+            ([name]) => !withheld.has(name) && def.parameters?.some((param) => param.name === name),
+        );
+        if (!params.length && !changed.length) {
+            const before = await this.ports.repo.state(id, userId);
+            return { params: withoutValues(before?.params ?? {}, withheld), open: openAfter(before?.open ?? {}) };
+        }
         // Merged with the state before inside the write, so a person's
         // concurrent saves (open rows here, a parameter there) don't undo each other.
         const saved = await this.ports.repo.updateState(
             id,
             userId,
             (before) => ({
-                params: body.params ? chosen(before?.params, body.params) : (before?.params ?? {}),
+                params: params.length ? chosen(before?.params, Object.fromEntries(params)) : (before?.params ?? {}),
                 open: openAfter(before?.open ?? {}),
             }),
             this.now(),

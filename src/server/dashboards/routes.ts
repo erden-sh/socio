@@ -36,7 +36,6 @@ import { dashboardExplainBody, dashboardExplainRowsBody } from '@socio/shared/da
 import {
     metricDashboardJsonSchema,
     updateMetricDashboardBody,
-    usesMetrics,
     validateMetricDashboardBody,
 } from '@socio/shared/dashboards/metric-refs';
 
@@ -158,13 +157,10 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
             const { definition, metrics, locked } = read.dashboard;
             // A copy kept with the whole definition's tag isn't this one. A metric changes without the dashboard:
             // its words, its unit, whether it is still there. So does what the person may read.
-            const form =
-                locked || usesMetrics(stored.dashboard.definition)
-                    ? createHash('sha256')
-                          .update(JSON.stringify([definition, metrics, locked]))
-                          .digest('base64url')
-                          .slice(0, 16)
-                    : 'read';
+            const form = createHash('sha256')
+                .update(JSON.stringify([definition, metrics, locked]))
+                .digest('base64url')
+                .slice(0, 16);
             const etag = read.dashboard === stored.dashboard ? whole : whole.replace(/"$/, `.${form}"`);
             c.header('ETag', etag);
             c.header('Cache-Control', 'private, no-cache');
