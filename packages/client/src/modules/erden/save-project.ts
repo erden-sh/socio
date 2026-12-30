@@ -101,3 +101,24 @@ export async function saveProject(from: ErdenProject, drafts: Drafts): Promise<S
         return { status: 'refused', error };
     }
 }
+
+/**
+ * Makes the files what they were in this earlier save, as a new save on top of
+ * the newest one they knew of when it was read. Undefined: they are the same.
+ * Whoever saved since isn't written over: that is refused as a conflict.
+ */
+export async function bringBack({ id, files, latestRevision }: ErdenProject): Promise<ErdenProject | undefined> {
+    const newest = await api<ErdenProject>(`/erden/projects/${encodeURIComponent(id)}?revision=${latestRevision}`);
+    const paths = new Set([...Object.keys(newest.files), ...Object.keys(files)]);
+    const changes = [...paths].flatMap((path) =>
+        files[path] === newest.files[path] ? [] : [[path, files[path] ?? null] as const],
+    );
+    if (!changes.length) {
+        return undefined;
+    }
+    const answer = await put(id, { baseRevision: latestRevision, files: Object.fromEntries(changes) });
+    if (!answer.project) {
+        throw answer.error;
+    }
+    return answer.project;
+}

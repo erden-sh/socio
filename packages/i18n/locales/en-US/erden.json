@@ -63,7 +63,12 @@
     },
     "earlier": {
         "line": "You are reading an earlier save.",
-        "back": "Read the newest"
+        "back": "Read the newest",
+        "bring-back": "Bring this save back",
+        "is-back": "The save of <time/> is back, as a new save.",
+        "same": "The newest save has the same files.",
+        "changed": "Someone saved this project in the meantime. Read the newest first, or bring this save back all the same.",
+        "failed": "This save couldn’t be brought back. Try again in a moment."
     },
     "words": {
         "kind-of": "A kind of <words/>",
