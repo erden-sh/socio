@@ -9,8 +9,8 @@
  * version it was saved over and no other. An id is never in a definition, in
  * an answer or in a request.
  */
-import { checkDashboardDefinition, withoutSchemaRef } from '@socio/shared/dashboards/definition';
-import { expandMetricDashboard, type ExpandedDashboard } from '@socio/shared/dashboards/metric-expand';
+import { checkDashboardDefinition, DASHBOARD_LIMITS, withoutSchemaRef } from '@socio/shared/dashboards/definition';
+import { expandMetricDashboard, planColumns, type ExpandedDashboard } from '@socio/shared/dashboards/metric-expand';
 import {
     checkMetricDashboard,
     metricUseProblems,
@@ -23,6 +23,7 @@ import { coded, type SpecProblem } from '@socio/shared/dataset-query/spec';
 import type { DataReader } from '../dataspace/contract.js';
 import type { MetricUse, MetricUsesShape, UsedMetric } from '../metrics/contract.js';
 
+import { columnProblems, type QueryAnswer } from './columns.js';
 import type { SavedMetric, StoredDashboard } from './domain/repositories.js';
 
 /** Metrics, for the people who have them. */
@@ -177,16 +178,26 @@ export async function checkMetricPage(
     const known = new Map(found.map(({ standing, metric }) => [standing.metric, metric]));
     const all = new Map(uses.map((use) => [use.metric, known.get(use.metric) ?? standIn(use)]));
     const expanded = expandMetricDashboard(def, all);
+    const shown = expandMetricDashboard(def, known);
     const whole = checkDashboardDefinition(expanded.definition);
-    // How many tables there are in all isn't known without every metric.
-    const counted = (p: SpecProblem) => known.size === all.size || p.code !== 'sources_max';
+    // The stand-ins' table isn't one of the page's.
+    const tooMany = Object.keys(shown.definition.sources).length > DASHBOARD_LIMITS.sources;
+    const wrong = whole.ok ? [] : whole.problems.filter(({ code }) => tooMany || code !== 'sources_max');
+    // What a block shows of a query is checked with the query where that is; here, for those left out of it.
+    const columns = new Map<string, QueryAnswer[]>(
+        [...expanded.plans].flatMap(([block, { query }]) => {
+            const left = !!query && 'reads' in query && 'missing' in shown.plans.get(block)!.query!;
+            const answer = left && { values: {}, columns: new Set(planColumns(query)), time: !!query.bucket };
+            return answer ? [[`blocks.${block}.query`, [answer]] as const] : [];
+        }),
+    );
     const problems = [
         ...metricUseProblems(def, known),
-        ...(whole.ok ? [] : authored(expanded, whole.problems.filter(counted))),
+        ...authored(expanded, [...wrong, ...columnProblems(expanded.definition, columns)]),
     ];
     return problems.length
         ? { ok: false, problems }
-        : { ok: true, definition: def, metrics: pinsOf(found), expanded: expandMetricDashboard(def, known) };
+        : { ok: true, definition: def, metrics: pinsOf(found), expanded: shown };
 }
 
 /** A metric nothing is known of, for the checks of what is around it: the layout, the block's own parts, its parameters. */

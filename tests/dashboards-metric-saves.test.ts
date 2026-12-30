@@ -400,14 +400,43 @@ describe('an unsaved dashboard, tried', () => {
                 { ...page({ a: good, b: good }, ['gross_sales']), layout: { rows: [{ blocks: ['a'] }] } },
                 page({ a: { ...two, query, tiles: [...two.tiles, ...two.tiles] } }, ['gross_sales']),
                 page({ a: good, b: { ...good, query: { block: 'nowhere' } } }, ['gross_sales']),
+                // Names alone say these: a split twice, a column nothing gives, in a table's query and in its detail's.
+                ...[
+                    { groupBy: ['region', 'region'] },
+                    { groupBy: ['region'], sort: [{ field: 'nothing', dir: 'asc' }] },
+                    { groupBy: ['region', 'gross_sales'] },
+                ].flatMap((more) => {
+                    const shown = table('gross_sales');
+                    const asked = { ...query, ...more };
+                    return [
+                        page({ a: { ...shown, query: asked } }, ['gross_sales']),
+                        page({ a: { ...shown, detail: { query: asked } } }, ['gross_sales']),
+                    ];
+                }),
+                page({ a: { ...table('gross_sales'), columns: [{ column: 'nothing', label: 'N' }] } }, ['gross_sales']),
+                page({ a: tiles(query, 'nothing', { label: 'N' }) }, ['gross_sales']),
+                {
+                    ...page({ a: good }, ['gross_sales']),
+                    sources: Object.fromEntries(
+                        Array.from({ length: 11 }, (_, i) => [`s${i}`, { dataset: f.sales, table: 'payments' }]),
+                    ),
+                },
             ];
             for (const definition of wrong) {
                 const [alices, bobs] = await Promise.all(
                     ['alice', 'bob'].map((who) => refused(f.dashboards.preview(who, definition, undefined, onPage))),
                 );
                 expect(alices!.length).toBeGreaterThan(0);
-                expect(bobs).toEqual(alices);
+                // Alice is told also what only the metric says, such as a split it doesn't have.
+                const own = alices!.filter(({ code }) => code !== 'split_unknown');
+                expect(own.length, JSON.stringify(alices)).toBeGreaterThan(0);
+                expect(bobs).toEqual(own);
             }
+            // Ten tables of its own are allowed, whatever the metric he can't use reads.
+            const ten = Array.from({ length: 10 }, (_, i) => [`s${i}`, { dataset: f.sales, table: `t${i}` }]);
+            const full = { ...page({ a: good }, ['gross_sales']), sources: Object.fromEntries(ten) };
+            const { blocks } = await f.dashboards.preview('bob', full, undefined, onPage);
+            expect(blocks).toEqual({ a: { status: 'no_access', source: 'gross_sales' } });
         });
 
         it('still refuses what is wrong for everyone, and goes on with an archived metric', async () => {

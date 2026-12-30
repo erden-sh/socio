@@ -454,7 +454,7 @@ export function metricUseProblems(def: MetricDashboard, metrics: ReadonlyMap<str
     return [
         ...metricQueries(def.blocks).flatMap(({ query: written, path }) => {
             const named = found(queryMetrics(written));
-            return named ? [...dateProblems(def, written, named, path), ...fieldProblems(written, named, path)] : [];
+            return [...(named ? dateProblems(def, written, named, path) : []), ...fieldProblems(written, named, path)];
         }),
         ...Object.keys(def.blocks).flatMap((name) => figureProblems(def, name, found)),
     ];
@@ -508,18 +508,22 @@ function windowValues(def: MetricDashboard, window: NonNullable<MetricQueryForm[
     return param?.kind === 'window' && param.choices ? param.choices : [undefined];
 }
 
-/** What a query splits, filters and sorts by, against its metrics' dimensions. */
+/**
+ * What a query splits, filters and sorts by, against its metrics' dimensions. Without
+ * `metrics`, one of them isn't known: only what its own names say.
+ */
 function fieldProblems(
-    { groupBy = [], filter, sort = [], bucket, compare }: MetricQueryForm,
-    metrics: readonly DashboardMetric[],
+    query: MetricQueryForm,
+    metrics: readonly DashboardMetric[] | undefined,
     path: Path,
 ): SpecProblem[] {
     const { problems, problem } = collector();
-    const names = metrics.map((m) => m.definition.metric);
-    const dimensions = sharedDimensions(metrics);
+    const { groupBy = [], filter, sort = [], bucket, compare } = query;
+    const names = queryMetrics(query);
+    const dimensions = metrics && sharedDimensions(metrics);
     const who = names.map((name) => `"${name}"`).join(', ');
     const fits = (field: string, at: Path, code: string, verb: string) => {
-        if (!dimensions.includes(field)) {
+        if (dimensions && !dimensions.includes(field)) {
             const allowed = dimensions.length ? `can be ${verb} by ${either(dimensions)}` : `can’t be ${verb}`;
             const params = { field, metrics: names.join(', '), dimensions: dimensions.join(', ') };
             problem(at, code, `${who} ${allowed}, not by "${field}".`, params);
@@ -533,7 +537,7 @@ function fieldProblems(
     });
     if (filter) {
         conditions(filter, [...path, 'filter']).forEach((c) => fits(c.field, c.path, 'filter_unknown', 'filtered'));
-        const long = metrics.find((m) => readsOf(m).some((def) => metricFilter(def, filter).tooLong));
+        const long = metrics?.find((m) => readsOf(m).some((def) => metricFilter(def, filter).tooLong));
         if (long) {
             const params = { name: long.definition.metric, max: QUERY_SPEC_LIMITS.filterConditions };
             const message = `With what "${params.name}" leaves out, this filter takes more than ${params.max} conditions: use fewer.`;
