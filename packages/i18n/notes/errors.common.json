@@ -33,7 +33,7 @@
     "last_method": "Settings › Account: the person tried to unlink their only sign-in method.",
     "METHOD_OFF": "An admin turned off this sign-in method (email and password, passkeys, sign-in links, a provider) or closed sign-up; shown on the sign-in screen.",
     "method_off": "A sign-in method is turned off, or the person must sign in again first; shown on the sign-in screen and the add-device flow.",
-    "no_access": "A dataset view the person can't read; shown in a page's dataset view. Space is a product noun.",
+    "no_access": "In a page's dataset view, in place of its rows: the dataset was deleted, or isn't shared with the viewer. It must not say which.",
     "no_backups": "Settings › Platform › Updates: an update can't start without backups.",
     "no_feed": "Settings › Platform › Updates: no release feed is set.",
     "nonce_invalid": "A Google or Apple sign-in expired or was replayed; shown on the sign-in screen.",
