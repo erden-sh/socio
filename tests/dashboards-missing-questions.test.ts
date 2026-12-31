@@ -10,7 +10,7 @@ import { withoutWorkings } from '../src/server/dashboards/told.js';
 
 const TODAY = '2026-12-10';
 const measure = (name: string, more: object = {}) => ({ name, op: 'sum', field: 'cents', ...more });
-const asked = (more: object = {}, state: string | undefined = 'v1', today = TODAY) =>
+const asked = (more: object = {}, at: object = {}) =>
     missingQuestions(
         { amounts: { total: 'amounts_1' } },
         {
@@ -21,8 +21,7 @@ const asked = (more: object = {}, state: string | undefined = 'v1', today = TODA
             timeZone: 'UTC',
             ...more,
         } as never,
-        today,
-        state,
+        { today: TODAY, me: 'u-ada', state: 'v1', ...at },
     );
 
 it('is the same however the same rows are asked for', () => {
@@ -43,8 +42,7 @@ it('is the same however the same rows are asked for', () => {
             window: { between: ['2026-12-04', '2026-12-10'] },
             timeZone: 'UTC',
         } as never,
-        TODAY,
-        'v1',
+        { today: TODAY, me: 'u-ada', state: 'v1' },
     );
     expect(renamed.other).toBe(total);
 });
@@ -63,25 +61,34 @@ it('is another for anything that decides which rows they are', () => {
         asked({ time: { field: 'entered_on' } }),
         asked({ window: { between: ['2026-12-03', '2026-12-10'] } }),
         asked({ timeZone: 'America/New_York' }),
-        asked({}, 'v2'),
+        asked({}, { state: 'v2' }),
         // A block still showing yesterday's answer.
-        asked({}, 'v1', '2026-12-11'),
+        asked({}, { today: '2026-12-11' }),
     ].map(({ total }) => total);
     expect(new Set(all).size).toBe(all.length);
 });
 
-it('is nobody else’s where the data changed while it was read', () => {
-    const [one, two] = [
-        asked({}, undefined as never),
-        missingQuestions(
-            { amounts: { total: 'a' } },
-            { source: { dataset: 'd', table: 'payments' }, measures: [measure('total')] } as never,
-            TODAY,
-            undefined,
-        ),
+it('is nobody else’s where the data changed while it was read, asked the same twice too', () => {
+    const [one, two] = [1, 2].map(() => asked({}, { state: undefined }).total);
+    expect([one, two]).toEqual([1, 2].map(() => expect.stringMatching(/^[0-9a-f]{32}$/)));
+    expect(two).not.toBe(one);
+});
+
+it('takes “me” for the person who asks, wherever a condition has it', () => {
+    const mine = { field: 'owner', op: 'is', value: { $me: true } };
+    const ada = { field: 'owner', op: 'is', value: 'u-ada' };
+    const ways = [
+        (when: object) => ({ filter: { all: [when, { field: 'kind', op: 'is', value: 'charge' }] } }),
+        (when: object) => ({ measures: [measure('total', { where: when })] }),
+        (when: object) => ({ source: { dataset: 'd', table: 'payments', verified: when } }),
     ];
-    expect(one.total).toMatch(/./);
-    expect(two.total).not.toBe(one.total);
+    for (const way of ways) {
+        const { total } = asked(way(mine));
+        expect(asked(way(ada)).total).toBe(total);
+        expect(asked(way(mine), { me: 'u-bob' }).total).not.toBe(total);
+    }
+    // Nothing of the person's where it says nothing of them.
+    expect(asked({}, { me: 'u-bob' }).total).toBe(asked().total);
 });
 
 it('shows nothing of what it is made of, and can’t be made again by who guesses that', async () => {
@@ -110,8 +117,7 @@ it('shows nothing of what it is made of, and can’t be made again by who guesse
             ...{ source: parts.source, measures: [measure('total')], filter },
             ...{ time: { field: 'paid_on' }, window: { between: ['2026-12-04', '2026-12-10'] }, timeZone: 'UTC' },
         } as never,
-        TODAY,
-        'v1',
+        { today: TODAY, me: 'u-ada', state: 'v1' },
     );
     expect(elsewhere.total).toMatch(/^[0-9a-f]{32}$/);
     expect(elsewhere.total).not.toBe(total);

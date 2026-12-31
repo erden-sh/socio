@@ -19,6 +19,7 @@ import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboar
 import { Dashboards } from '../src/server/dashboards/service.js';
 
 import { flowMetric, metricsWorld, publishAsIs, published, ratioMetric } from './helpers/metrics-world.js';
+import { namesOnlyInTotals } from './helpers/missing-names.js';
 
 type Json = Record<string, unknown>;
 const cleanup: Array<() => unknown> = [];
@@ -163,7 +164,7 @@ async function world(
     const result = async (id: string, dated = true, who = 'alice') => {
         const answer = await run(id, dated, who);
         expect(answer).toMatchObject({ status: 'ok' });
-        return (answer as { result: SpecResult }).result;
+        return namesOnlyInTotals((answer as { result: SpecResult }).result);
     };
     return { ...f, dashboards, keep, make, run, result, runs };
 }
@@ -1849,4 +1850,11 @@ it('says which rows lack an amount of what a level is now, and not of a past nig
     const question = expect.stringMatching(/^[0-9a-f]{32}$/);
     expect(alone.totalsMissing).toEqual({ open_orders: [{ ...missing[0], question }] });
     expect(stepped.totalsMissing).toEqual(alone.totalsMissing);
+    // Its last step is what it is today, too: that row says how many, and not which.
+    expect(stepped.rows.at(-1)!.missing).toEqual({ open_orders: missing });
+    const split = { ...open, window: OCTOBER_ON, bucket: 'month', groupBy: ['kind'] };
+    const each = await f.result(await f.make(split));
+    expect(each.subtotals![each.columns.find(({ role }) => role === 'time')!.name]!.at(-1)!.missing).toEqual({
+        open_orders: missing,
+    });
 });

@@ -8,7 +8,7 @@
 import { z } from 'zod';
 
 import type { EmptyReason, MissingAmounts, SpecCell, SpecResult, SqlStepName } from '../dataset-query/result.js';
-import type { BaseMeasure, FilterNode, MeasureExpr } from '../dataset-query/spec.js';
+import { QUERY_SPEC_LIMITS, type BaseMeasure, type FilterNode, type MeasureExpr } from '../dataset-query/spec.js';
 import type { FieldDisplay } from '../dataset-views/contract.js';
 import type { MetricRange } from '../metrics/api.js';
 import type { MetricDefinition, MetricKind } from '../metrics/definition.js';
@@ -146,8 +146,11 @@ export interface DashboardExplainResponse {
 export const dashboardExplainRowsBody = dashboardExplainBody.extend({
     /** Whose rows: a ratio's divisor is 1 (`ExplainedFigure.reads`). */
     read: z.number().int().min(0).max(1).default(0),
-    /** Only the rows without an amount, which a long list of them all may not reach. Says nothing of a query. */
-    lacking: z.literal(true).optional(),
+    /**
+     * Only the rows that hold no amount for one of these measures (`MissingAmounts.measure`), which a long list of
+     * them all may not reach. Of one, they are exactly those its count and its `question` are of. Says nothing of a query.
+     */
+    lacking: z.array(z.string().min(1).max(64)).min(1).max(QUERY_SPEC_LIMITS.measures).optional(),
 });
 export type DashboardExplainRowsBody = z.input<typeof dashboardExplainRowsBody>;
 

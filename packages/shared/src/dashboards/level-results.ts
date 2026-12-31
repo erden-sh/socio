@@ -257,6 +257,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         rows,
         totals: total.values,
         total,
+        ...(live?.questions && containsDay(all, today) ? { questions: live.questions } : {}),
         ...(absent.size ? { absent } : {}),
         ...(groupsOf.size ? { groupsOf } : {}),
         ...(ungroupedNote ? { ungroupedNote } : {}),

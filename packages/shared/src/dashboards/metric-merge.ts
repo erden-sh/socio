@@ -51,8 +51,6 @@ export interface EarlierAnswers {
 export interface ReadRow extends SpecRow {
     figure?: Figure;
     note?: SampleNote;
-    /** Of a total read from its table: by measure, which rows those without an amount are (`MissingAmounts.question`). */
-    questions?: Readonly<Record<string, string>>;
     /** The sample it is of. */
     sample?: SampleOf;
     /** Its block was drawn with the level then (`LevelAsked.drawn`), which this isn't: whether that had a figure isn't known. */
@@ -70,6 +68,8 @@ export interface ReadResult extends SpecResult {
     subtotals?: Record<string, ReadRow[]>;
     /** Its total, where that is made already. */
     total?: ReadRow;
+    /** Of its total, where that was read from its table: by measure, which rows lack an amount (`MissingAmounts.question`). */
+    questions?: Readonly<Record<string, string>>;
     /** By step (`''` without steps): what stands for a group it has no row for, where that isn't told by there being none. */
     absent?: ReadonlyMap<string, ReadRow>;
     /** By step, as `absent`: the sample its groups are of, those it doesn't have too. */
@@ -130,6 +130,8 @@ function figuresOf(
     { reads, figures }: MetricPlan,
     results: readonly ReadResult[],
     rows: ReadonlyArray<ReadRow | undefined>,
+    /** They are the block's total, the one place that says which rows lack an amount. */
+    total: boolean,
 ): Array<readonly [string, Figure, SampleNote | undefined]> {
     /** Each read's own figure, before any is taken for 0. */
     const found = reads.map(
@@ -142,7 +144,7 @@ function figuresOf(
     /** A read's figure, its missing amounts with which rows they are. */
     const asked = (i: number, part?: 0 | 1): Figure => {
         const { missing, ...own } = found[i]!;
-        const questions = rows[i]?.questions;
+        const questions = total ? results[i]!.questions : undefined;
         return {
             ...own,
             ...(missing
@@ -181,14 +183,15 @@ function cellsOf(
     results: readonly ReadResult[],
     rows: ReadonlyArray<ReadRow | undefined>,
     earlier: EarlierAnswers | undefined,
+    total = false,
 ): Pick<SpecRow, 'values' | 'empty' | 'missing' | 'recorded' | 'cannotAdd'> {
     const { compare, figures } = plan;
     const none: Figure = { value: null, why: 'no_dates' };
     const before = earlier
-        ? figuresOf(plan, earlier.results, rows.slice(results.length))
+        ? figuresOf(plan, earlier.results, rows.slice(results.length), false)
         : figures.map(({ metric }) => [metric, none, undefined] as const);
     const all = [
-        ...figuresOf(plan, results, rows.slice(0, results.length)),
+        ...figuresOf(plan, results, rows.slice(0, results.length), total),
         ...(compare ? before.map(([metric, ...figure]) => [`${metric}:${compare}`, ...figure] as const) : []),
     ];
     const empty = all.flatMap(([metric, { why }]) => (why ? [[metric, why] as const] : []));
@@ -503,6 +506,7 @@ export function mergeMetricResults(
         results,
         every.map((result) => result.total ?? { values: result.totals ?? {} }),
         earlier,
+        true,
     );
     const unchecked = plan.figures.filter((of) =>
         ('read' in of ? [of.read] : [of.numerator, of.denominator]).some((i) => amountsUnchecked(plan.reads[i]!)),
