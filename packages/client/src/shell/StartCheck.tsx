@@ -25,7 +25,7 @@ export const ServerNonce = createContext<string | undefined>(undefined);
  * in the page itself, first in its head, where no other file can hold it up.
  *
  * The one rule: it reloads at most once, only when a script has failed, the
- * server answers and nothing was typed. In every other case it says so with
+ * server answers within 5 s and nothing was typed. In every other case it says so with
  * a button, and takes that back when the app starts after all. "Once" is
  * chunk-reload.ts's own mark (`CHUNK_RELOAD_KEY`, 30 s, one tab), so the two
  * never take turns.

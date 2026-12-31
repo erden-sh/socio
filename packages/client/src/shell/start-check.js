@@ -28,7 +28,8 @@
         button.style.cssText =
             'min-width:44px;min-height:44px;padding:8px 16px;font:inherit;background:ButtonFace;color:ButtonText;border:1px solid GrayText;border-radius:8px;cursor:pointer';
         button.onclick = function () {
-            location.reload();
+            fetchLost().then(reload, reload);
+            setTimeout(reload, 5000);
         };
         notice.append(button);
         var body = document.body;
@@ -40,10 +41,35 @@
             document.documentElement.append(notice);
         }
     }
-    function fetchAgain(url) {
-        return fetch(url, { cache: 'reload' }).then(function (answer) {
-            return answer.blob();
-        });
+    function fetchLost() {
+        return Promise.all(
+            lost.map(function (url) {
+                return fetch(url, { cache: 'reload' }).then(function (answer) {
+                    return answer.blob();
+                });
+            }),
+        );
+    }
+    function reload() {
+        location.reload();
+    }
+    function ask() {
+        fetch('/healthz', { cache: 'no-store' })
+            .then(function (answer) {
+                return answer.ok ? fetchLost() : Promise.reject();
+            })
+            .then(function () {
+                if (typed) {
+                    show();
+                } else if (!over && !notice) {
+                    reload();
+                }
+            })
+            .catch(function () {
+                if (!over && !notice) {
+                    setTimeout(ask, 1000);
+                }
+            });
     }
     function failed() {
         if (over || tried) {
@@ -62,20 +88,8 @@
         } catch {
             return show();
         }
-        var late = setTimeout(show, 5000);
-        fetch('/healthz', { cache: 'no-store' })
-            .then(function (answer) {
-                return answer.ok ? Promise.all(lost.map(fetchAgain)) : Promise.reject();
-            })
-            .then(function () {
-                clearTimeout(late);
-                if (typed) {
-                    show();
-                } else if (!over && !notice) {
-                    location.reload();
-                }
-            })
-            .catch(show);
+        setTimeout(show, 5000);
+        ask();
     }
     addEventListener(
         'input',

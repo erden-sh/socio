@@ -142,7 +142,19 @@ it.each<[string, Parameters<typeof load>[0], ((page: ReturnType<typeof load>) =>
     await vi.advanceTimersByTimeAsync(5_000);
     expect([page.reload.mock.calls.length, !!notice()]).toEqual([0, true]);
     document.querySelector('button')!.click();
+    await page.settle();
     expect(page.reload).toHaveBeenCalledTimes(1);
+});
+
+it('waits out a short gap in the network, for 5 seconds', async () => {
+    let up = false;
+    const page = load({ health: () => (up ? HEALTHY() : Promise.reject(new TypeError('Load failed'))) });
+    page.lose();
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect([page.reload.mock.calls.length, notice()]).toEqual([0, null]);
+    up = true;
+    await vi.advanceTimersByTimeAsync(500);
+    expect([page.reload.mock.calls.length, notice()]).toEqual([1, null]);
 });
 
 it('keeps what is typed while it asks the server', async () => {
@@ -182,8 +194,14 @@ it('fetches the lost files again before it reloads, and says so when that fails 
     });
     bad.loseFile('/assets/a.js');
     bad.lose();
-    await bad.settle();
+    await vi.advanceTimersByTimeAsync(5_000);
     expect([bad.reload.mock.calls.length, !!notice()]).toEqual([0, true]);
+    // The button fetches them too, and reloads whatever comes of it.
+    const asked = bad.fetched.mock.calls.length;
+    document.querySelector('button')!.click();
+    await bad.settle();
+    expect(bad.fetched.mock.calls.slice(asked)).toEqual([['/assets/a.js', { cache: 'reload' }]]);
+    expect(bad.reload).toHaveBeenCalledTimes(1);
 });
 
 it('counts a page as failed that lost a file and hasn’t started 3 seconds after it loaded', async () => {
