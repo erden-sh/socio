@@ -25,9 +25,9 @@ import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio
 import type { ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult } from '@socio/shared/dataset-query/result';
 import type { BaseMeasure, FilterNode } from '@socio/shared/dataset-query/spec';
-import type { FieldDisplay } from '@socio/shared/dataset-views/contract';
+import type { FieldDisplay, ViewFile, ViewUser } from '@socio/shared/dataset-views/contract';
 import { cellItems, formatCell } from '@socio/shared/dataset-views/format';
-import { resolveTitleField } from '@socio/shared/dataset-views/presentation';
+import { resolveTitleField, visibleFields } from '@socio/shared/dataset-views/presentation';
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
 import { fitsQuery, readFigure } from '@socio/shared/metrics/figure';
 import { keptRows } from '@socio/shared/metrics/query';
@@ -123,7 +123,31 @@ export const readsBehind = ({ figures, reads }: MetricPlan, metric: string): Met
     return ('read' in figure ? [figure.read] : [figure.numerator, figure.denominator]).map((place) => reads[place]!);
 };
 
-/** The rows as they are shown: each by its title in the view of the table this person used last, else by its key. */
+/** A column of numbers that names a row rather than measures it: "order_number", "invoice_no". */
+const NUMBERED = /(^|[_\s])(number|num|no|nr|code|ref|reference)$/i;
+
+/**
+ * What tells rows apart that share a title: the first column, as the view shows them, in which each says something
+ * else. A text, or a number that is called one; undefined when only their key does, or nothing.
+ */
+function tellsApart(
+    view: Parameters<typeof visibleFields>[0],
+    fields: readonly FieldDisplay[],
+    texts: (field: FieldDisplay) => string[],
+): FieldDisplay | undefined {
+    return visibleFields(view, fields)
+        .map((name) => fields.find(({ field }) => field === name)!)
+        .filter(({ isKey, kind, field }) => !isKey && (kind === 'text' || (kind === 'number' && NUMBERED.test(field))))
+        .find((one) => {
+            const all = texts(one);
+            return all.every(Boolean) && new Set(all).size === all.length;
+        });
+}
+
+/**
+ * The rows as they are shown: each by its title in the view of the table this person used last, else by its key.
+ * Where several have one title, by what tells them apart, with that title beside it.
+ */
 export function explainedRows(
     views: Pick<DataTableViewsShape, 'list' | 'get' | 'fileNames'> | undefined,
     who: DataReader,
@@ -134,26 +158,46 @@ export function explainedRows(
     const field = definition.time?.field;
     const dateFields = field === undefined ? [] : typeof field === 'string' ? [field] : field.coalesce;
     let fields: FieldDisplay[] = [];
+    let view: Parameters<typeof visibleFields>[0] | undefined;
     let titled: string | null = null;
     if (views) {
         const { lastUsedViewId } = views.list(who, dataset, table, DATASET_VIEWS_SCHEMA);
         const used = views.get(who, dataset, table, lastUsedViewId, DATASET_VIEWS_SCHEMA);
         fields = used.fields.filter((one) => !one.missing);
-        titled = resolveTitleField(used.view, fields);
+        view = used.view;
+        titled = resolveTitleField(view, fields);
     }
     const shown = ({ field, label, kind, fallback, settings }: FieldDisplay): ExplainedField => ({
         ...{ field, label, kind, fallback, settings },
     });
-    const title = fields.find((one) => one.field === titled && !one.isKey);
     const key = fields.filter((one) => one.isKey);
+    const called = fields.find((one) => one.field === titled && !one.isKey);
+    const fileIds = called?.kind === 'file' ? rows.flatMap(({ values }) => cellItems(values[called.field])) : [];
+    const words = {
+        timeZone,
+        users: (users ?? {}) as Record<string, ViewUser>,
+        files: (fileIds.length
+            ? views!.fileNames(who, dataset, table, [...new Set(fileIds.map(String))])
+            : {}) as Record<string, ViewFile>,
+    };
     // As it is shown: an empty list, or what no client can show, names nothing.
-    const says = (values: Record<string, SpecCell>, one: FieldDisplay) =>
-        (values[one.field] ?? null) !== null && !!formatCell(values[one.field], one, { timeZone }).trim();
+    const textOf = (values: Record<string, SpecCell>, one: FieldDisplay) =>
+        (values[one.field] ?? null) === null ? '' : formatCell(values[one.field], one, words).trim();
+    const names = called ? rows.flatMap(({ values }) => textOf(values, called) || []) : [];
+    const repeats = new Set(names).size < names.length;
+    /** A number that names a row is shown as it is, not as an amount. */
+    const nameOf = (values: Record<string, SpecCell>, one: FieldDisplay) =>
+        one.kind === 'number' ? String(values[one.field] ?? '') : textOf(values, one);
+    const apart =
+        repeats && view ? tellsApart(view, fields, (one) => rows.map(({ values }) => nameOf(values, one))) : undefined;
+    // Without a column or a key that tells them apart, a title that repeats is all there is.
+    const also = repeats && (apart || key.length) ? called : undefined;
+    const title = also ? apart : called;
     const dates = dateFields.flatMap((name) => fields.find((one) => one.field === name) ?? []);
     const people = new Set<string>();
     const files = new Set<string>();
     const listed = rows.map(({ values, brings, counted }) => {
-        const names = title && says(values, title) ? [title] : key;
+        const names = [...(title && textOf(values, title) ? [title] : key), ...(also ? [also] : [])];
         const date = datedBy(dates, values);
         for (const { field, kind } of names) {
             const named = kind === 'person' || kind === 'people' ? people : kind === 'file' ? files : undefined;
@@ -166,6 +210,7 @@ export function explainedRows(
     return {
         status: 'ok',
         ...(title ? { title: shown(title) } : {}),
+        ...(also ? { also: shown(also) } : {}),
         key: key.map(shown),
         dates: dates.map(shown),
         rows: listed,

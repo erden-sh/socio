@@ -188,18 +188,21 @@ it('lists the rows behind a figure, with their names, dates and amounts and noth
     const before = reads();
     const listed = (await f.rows(id, 'net_sales')) as ExplainedRows;
     expect(reads() - before).toBe(1);
-    // Its first text is `kind`, and `id` is its key.
+    // Its first text is `kind`, which two of them share, and no other tells them apart: so `id`, its key, does.
+    expect(listed).not.toHaveProperty('title');
     expect(listed).toMatchObject({
-        title: { field: 'kind', kind: 'text' },
+        also: { field: 'kind', kind: 'text' },
         key: [{ field: 'id' }],
         dates: [{ field: 'paid_on', kind: 'datetime' }],
         total: { rows: 3, counted: 3 },
         ...{ truncated: false, timeZone: 'UTC' },
     });
     expect(listed.rows).toEqual([
-        { values: { kind: 'refund', paid_on: '2025-11-03T00:00:00Z' }, brings: { refunded: '25000' }, counted: true },
-        { values: { kind: 'charge', paid_on: '2025-11-02T00:00:00Z' }, brings: { charges: '50050' }, counted: true },
-        { values: { kind: 'charge', paid_on: '2025-11-01T00:00:00Z' }, brings: { charges: '100000' }, counted: true },
+        ...[
+            ['p3', 'refund', '2025-11-03T00:00:00Z', { refunded: '25000' }] as const,
+            ['p2', 'charge', '2025-11-02T00:00:00Z', { charges: '50050' }] as const,
+            ['p1', 'charge', '2025-11-01T00:00:00Z', { charges: '100000' }] as const,
+        ].map(([id, kind, paid_on, brings]) => ({ values: { id, kind, paid_on }, brings, counted: true })),
     ]);
     const { reads: made } = await f.figure(id, 'net_sales');
     expect(listed.rows.map((row) => rowAmounts(made[0]!, row)[0]!.value)).toEqual(['-25000', '50050', '100000']);
@@ -227,14 +230,109 @@ it('names a row by the title of the view a person used last, and by its key when
     await published(f, f.net);
     const id = await f.make(['net_sales'], { metric: 'net_sales', window: NOVEMBER });
     await titledByRegion(f);
-    const listed = (await f.rows(id, 'net_sales')) as ExplainedRows;
-    expect(listed.title).toMatchObject({ field: 'region' });
-    expect(listed.rows.map(({ values: { paid_on: _, ...names } }) => names)).toEqual([
-        { id: 'p6' },
-        { region: 'north' },
-        { region: 'south' },
-        { region: 'north' },
+    const names = async () => {
+        const listed = (await f.rows(id, 'net_sales', { fresh: true })) as ExplainedRows;
+        const { title, also } = listed;
+        const rows = listed.rows.map(({ values: { paid_on: _, ...rest } }) => rest);
+        return { title: title?.field, also: also?.field, rows };
+    };
+    // Two are in the north: then the key tells them apart, and the region stands beside it.
+    expect(await names()).toEqual({
+        ...{ title: undefined, also: 'region' },
+        rows: [
+            { id: 'p6', region: ' ' },
+            { id: 'p3', region: 'north' },
+            { id: 'p2', region: 'south' },
+            { id: 'p1', region: 'north' },
+        ],
+    });
+    // Of a shared dataset the write would wait for approval.
+    await f.share(f.sales, false);
+    const west = [row('p1', 'charge', 100_000, '2025-11-01', { region: 'west' })];
+    await f.data.write(f.socio, f.sales, { op: 'upsert', table: 'payments', rows: west, key: ['id'] });
+    // Each in its own: its title is enough, and the one without one has its key.
+    expect(await names()).toEqual({
+        ...{ title: 'region', also: undefined },
+        rows: [{ id: 'p6' }, { region: 'north' }, { region: 'south' }, { region: 'west' }],
+    });
+});
+
+it('tells titles that are people or files apart by their names', async () => {
+    const f = await world([
+        row('p1', 'charge', 100, '2025-11-02', { region: 'alice' }),
+        row('p2', 'charge', 100, '2025-11-01', { region: 'bob' }),
     ]);
+    await published(f, flowMetric(f.sales));
+    const id = await f.make(['gross_sales'], { metric: 'gross_sales', window: NOVEMBER });
+    await titledByRegion(f);
+    const listed = async () => (await f.rows(id, 'gross_sales', { fresh: true })) as ExplainedRows;
+    await f.declare(f.sales, 'region', { kind: 'person', settings: {} });
+    const people = await listed();
+    expect(people).toMatchObject({ title: { field: 'region', kind: 'person' } });
+    expect(people).not.toHaveProperty('also');
+    await f.share(f.sales, false);
+    const upload = async (fileName: string) =>
+        (await f.data.uploadDatasetFile('alice', f.sales, { fileName, body: async () => Buffer.from('%PDF-1.4') }))
+            .file;
+    const [one, two] = [await upload('one.pdf'), await upload('two.pdf')];
+    await f.declare(f.sales, 'region', { kind: 'file', settings: {} }, 1);
+    const store = (second: string) =>
+        f.data.write(f.socio, f.sales, {
+            ...{ op: 'upsert', table: 'payments', key: ['id'] },
+            rows: [
+                row('p1', 'charge', 100, '2025-11-02', { region: one.id }),
+                row('p2', 'charge', 100, '2025-11-01', { region: second }),
+            ],
+        });
+    await store(two.id);
+    const files = await listed();
+    expect(files).toMatchObject({ title: { kind: 'file' }, files: { [two.id]: { name: 'two.pdf' } } });
+    expect(files).not.toHaveProperty('also');
+    // One file twice: then the key tells them apart.
+    await store(one.id);
+    const same = await listed();
+    expect(same).toMatchObject({ also: { field: 'region' } });
+    expect(same).not.toHaveProperty('title');
+});
+
+it.each([
+    ['a text', { name: 'order_ref', type: 'TEXT' }, (i: number) => `A-${i}`, 'text'],
+    ['a number that is called one', { name: 'order_number', type: 'INTEGER' }, (i: number) => 1040 + i, 'number'],
+    ['numbers alike as amounts', { name: 'order_number', type: 'REAL' }, (i: number) => 1042 + i / 10, 'number'],
+])('names rows of one status by the column that tells them apart: %s', async (_, column, value, kind) => {
+    const f = await world();
+    await f.share(f.sales, false);
+    await f.data.write(f.socio, f.sales, {
+        op: 'create_table',
+        input: {
+            table: 'orders',
+            columns: [
+                { name: 'id', type: 'TEXT', primaryKey: true },
+                { name: 'status', type: 'TEXT' },
+                { name: 'weight', type: 'INTEGER' },
+                column,
+            ],
+        },
+    } as never);
+    if (column.type === 'REAL') {
+        const whole = { schema: 1, kind: 'number', settings: { decimals: 0 }, baseVersion: 0 } as const;
+        expect((await f.data.saveFieldSetting('alice', f.sales, 'orders', column.name, whole)).ok).toBe(true);
+    }
+    const rows = [1, 2, 3].map((i) => ({ id: `row-${i}`, status: 'placed', weight: 70 + i, [column.name]: value(i) }));
+    await f.data.write(f.socio, f.sales, { op: 'insert', table: 'orders', rows } as never);
+    await published(f, {
+        ...{ schema: 1, metric: 'open_orders', label: 'Open orders', meaning: 'Not sent yet.', kind: 'balance' },
+        source: { dataset: f.sales, table: 'orders' },
+        measures: [{ name: 'open', op: 'count', where: { field: 'status', op: 'is', value: 'placed' } }],
+        value: 'open',
+    } as never);
+    const id = await f.make(['open_orders'], { metric: 'open_orders' });
+    const listed = (await f.rows(id, 'open_orders')) as ExplainedRows;
+    // Never the weights, though each has its own.
+    expect(listed).toMatchObject({ title: { field: column.name, kind }, also: { field: 'status' } });
+    expect(listed.rows.map(({ values }) => values)).toEqual(
+        expect.arrayContaining([1, 2, 3].map((i) => ({ [column.name]: value(i), status: 'placed' }))),
+    );
 });
 
 it('names a row by its key when its title is an empty list, and by a file’s name', async () => {

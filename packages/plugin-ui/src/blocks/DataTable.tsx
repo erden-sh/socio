@@ -11,6 +11,8 @@ import {
     formatRatio,
     rowLabel,
     rowPartial,
+    shortCut,
+    stepOf,
     tableRowKey,
     type Better,
     type Bucket,
@@ -24,7 +26,7 @@ import {
     type RecordedNotes,
 } from '@socio/shared/dashboards/recorded-notes';
 import { NUMBER_KINDS } from '@socio/shared/dataset-query/kinds';
-import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 
 import {
@@ -38,6 +40,7 @@ import {
     type BlockStatus,
 } from './Block';
 import { explainable, ExplainCell, ExplainHead, type ExplainRow } from './ExplainButton';
+import { usePartialMark } from './partial-mark';
 import { DatedFigure, RecordedLines, useNoteWords } from './Recorded';
 
 export interface TableColumn {
@@ -55,7 +58,9 @@ export interface TableColumn {
 }
 
 type TableResult = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'excluded' | 'truncated' | 'listedOf'> &
-    Partial<Pick<SpecResult, 'limited' | 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows' | 'today'>> &
+    Partial<
+        Pick<SpecResult, 'step' | 'limited' | 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows' | 'today'>
+    > &
     FigureReasons;
 type LabelColumn = TableColumn & { bucket?: Bucket };
 type CellOf = (
@@ -76,6 +81,8 @@ export interface DataTableProps {
     loadDetail?: (row: SpecRow) => Promise<TableResult>;
     /** The detail's own row label (the nested grouping). */
     detailLabel?: TableColumn;
+    /** The step of the dates in one of the detail's columns, whatever the table's is (`stepIn` its query). */
+    detailBucket?: (column: SpecColumn) => Bucket | undefined;
     /** Which rows are open, by key; kept by the host across refreshes. Uncontrolled without it. */
     expanded?: readonly string[];
     onExpandedChange?: (keys: string[]) => void;
@@ -85,6 +92,16 @@ export interface DataTableProps {
     onExplainRow?: ExplainRow;
     id?: string;
 }
+
+/**
+ * How a detail's row is named: a date of no known step is that day, never a longer period. Only a date: a text that
+ * begins like one ("2026-12-08-001") stays as it is, and so does a time.
+ */
+const asDetail = (label: LabelColumn, result: Pick<TableResult, 'columns'>): LabelColumn => {
+    const column = columnOf(result, label.column);
+    const bucket = label.bucket ?? (column?.role === 'time' || column?.kind === 'date' ? 'day' : undefined);
+    return bucket ? { ...label, bucket } : label;
+};
 
 const NO_NOTES: RecordedNotes = { notes: [], reasons: [], oneDay: false };
 
@@ -98,6 +115,7 @@ type Detail = { status: 'loading' } | { status: 'ready'; result: TableResult } |
  */
 export function DataTable(props: DataTableProps) {
     const { t } = useTranslation(['blocks']);
+    const partialMark = usePartialMark();
     const [own, setOwn] = useState<string[]>([]);
     const [details, setDetails] = useState<Record<string, Detail>>({});
     const regionId = useId();
@@ -174,7 +192,7 @@ export function DataTable(props: DataTableProps) {
                           { column, label, dated: show !== 'change' && show !== 'share' },
                           ...(show === 'change' && comparison ? [{ column: comparison, label, dated: false }] : []),
                       ]),
-                      rowName: (row) => rowLabel(source, row, of, 'full', values),
+                      rowName: (row) => rowLabel(source, row, detail ? asDetail(of, source) : of, 'period', values),
                       ...(of.bucket ? { bucket: of.bucket } : {}),
                       ...(of.label && columnOf(source, of.column)?.role === 'group' ? { split: of.label } : {}),
                       // A detail shows its rows alone.
@@ -251,7 +269,7 @@ export function DataTable(props: DataTableProps) {
     const titleOf = (row: SpecRow) => {
         const others = (result?.columns ?? []).filter(({ name, role }) => role !== 'measure' && name !== label.column);
         return [label, ...others.map(({ name }) => ({ column: name }))]
-            .map((one) => rowLabel(result!, row, one, 'full', values))
+            .map((one) => rowLabel(result!, row, one, 'period', values))
             .join(', ');
     };
 
@@ -285,7 +303,7 @@ export function DataTable(props: DataTableProps) {
                                 const open = expanded.includes(key);
                                 const detail = details[key];
                                 const detailId = `${regionId}-d${index}`;
-                                const name = rowLabel(result!, row, label, 'full', values);
+                                const name = rowLabel(result!, row, label, 'period', values);
                                 return (
                                     <Fragment key={key || index}>
                                         <tr data-rest={row.other}>
@@ -312,7 +330,7 @@ export function DataTable(props: DataTableProps) {
                                                         name
                                                     )}
                                                     {rowPartial(row) && (
-                                                        <Mark tone="partial">{t('blocks:mark.partial')}</Mark>
+                                                        <Mark tone="partial">{partialMark(shortCut(row))}</Mark>
                                                     )}
                                                     {row.unverified && (
                                                         <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>
@@ -341,6 +359,7 @@ export function DataTable(props: DataTableProps) {
                                                 detail={detail}
                                                 columns={columns}
                                                 label={props.detailLabel}
+                                                bucket={props.detailBucket}
                                                 parentLabel={label}
                                                 notesOf={notesOf}
                                                 cell={cell}
@@ -412,6 +431,7 @@ function DetailRows({
     detail,
     columns,
     label,
+    bucket,
     parentLabel,
     notesOf,
     cell,
@@ -423,7 +443,8 @@ function DetailRows({
     id: string;
     detail: Detail;
     columns: TableColumn[];
-    label: LabelColumn | undefined;
+    label: TableColumn | undefined;
+    bucket: DataTableProps['detailBucket'];
     parentLabel: LabelColumn;
     notesOf: (source: TableResult, of: LabelColumn, detail: true) => RecordedNotes;
     cell: CellOf;
@@ -435,13 +456,20 @@ function DetailRows({
     onRetry: () => void;
 }) {
     const { t } = useTranslation(['blocks']);
+    const partialMark = usePartialMark();
     const values = useValueWords(true);
     const said = useNoteWords('recorded');
     // Without a label of its own, the detail is labeled by its first column that isn't a figure.
     const first = detail.status === 'ready' && detail.result.columns.find((column) => column.role !== 'measure')?.name;
     // Nobody gave that one a label: it has the parent's only when it is the parent's column.
-    const named: LabelColumn =
+    const called: LabelColumn =
         label ?? (first && first !== parentLabel.column ? { ...parentLabel, column: first, label: '' } : parentLabel);
+    // The table's step isn't its rows': a week opens to days.
+    const { bucket: _parents, ...column } = called;
+    const dates = detail.status === 'ready' ? columnOf(detail.result, column.column) : undefined;
+    // The query's own, or the one the server chose for it.
+    const step = detail.status === 'ready' && dates && stepOf(detail.result, dates.name, bucket?.(dates));
+    const named: LabelColumn = step ? { ...column, bucket: step } : column;
     const {
         notes: recorded,
         reasons,
@@ -481,8 +509,8 @@ function DetailRows({
                 >
                     <th scope="row">
                         <span className="row-label">
-                            {rowLabel(detail.result, row, named, 'full', values)}
-                            {rowPartial(row) && <Mark tone="partial">{t('blocks:mark.partial')}</Mark>}
+                            {rowLabel(detail.result, row, asDetail(named, detail.result), 'period', values)}
+                            {rowPartial(row) && <Mark tone="partial">{partialMark(shortCut(row))}</Mark>}
                             {row.unverified && <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>}
                         </span>
                     </th>

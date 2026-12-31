@@ -553,7 +553,7 @@ describe('a row opened to its detail', () => {
             ),
         });
         await f.goLive(id);
-        expect(await open(id, ['West'], f.bob)).toEqual({ status: 'no_access', source: 'The refunds' });
+        expect(await open(id, ['West'], f.bob)).toEqual({ status: 'no_access', source: 'refunds' });
     });
 });
 
@@ -570,8 +570,8 @@ it('gives who can’t read one of the metrics the blocks without it, and says wh
     expect(notes!.meanings).toEqual({ sales: { sales: { meaning: expect.any(String) as string, owner: 'Alice' } } });
     const refused = (source: string) => ({ status: 'no_access', source });
     expect(blocks).toMatchObject({
-        regions: refused('The refunds'),
-        rate: refused('Refund rate'),
+        regions: refused('refunds'),
+        rate: refused('refund_rate'),
         sales: { result: { totals: { sales: 2400 } } },
     });
     const alices = (await run(f.alice, id)).blocks;

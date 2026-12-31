@@ -1170,6 +1170,18 @@ describe('the ⋯ menu', () => {
         await until(() => document.body.textContent!.includes(`can’t publish it ${undone}`), 'the banner');
     });
 
+    it('tells an owner without metrics why there is no Edit, and nobody else', async () => {
+        const why = 'This dashboard uses metrics, so you can’t edit it until an admin turns on metrics for you.';
+        show({ needsMetrics: true, canEdit: false });
+        await until(() => document.body.textContent!.includes(why), 'why');
+        act(() => root.unmount());
+        root = createRoot(host);
+        show({ needsMetrics: true, canEdit: false, ownerUserId: 'u-someone' });
+        await until(() => loads().length === 2, 'the other one');
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+        expect(document.body.textContent).not.toContain(why);
+    });
+
     it('says nobody loses access to a draft, and loads the newest version after a conflict', async () => {
         show({ status: 'draft', canUnshare: true });
         await choose('Unshare from Sales');

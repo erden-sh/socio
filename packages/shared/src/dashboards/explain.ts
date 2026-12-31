@@ -160,8 +160,13 @@ export interface ExplainedRows extends Pick<RowsBehind, 'truncated' | 'timeZone'
     status: 'ok';
     /** All there are; absent when `rows` isn't all of them and counting the others takes too long. */
     total?: RowsBehind['total'];
-    /** What the table's view titles a row by; absent when that is its key, or nothing. */
+    /**
+     * What the table's view titles a row by, or where several rows have one title, a column that tells them
+     * apart; absent when that is its key, or nothing.
+     */
     title?: ExplainedField;
+    /** Beside that: the title several of them have. */
+    also?: ExplainedField;
     /** What tells a row without a title apart; empty for a table without a key. */
     key: ExplainedField[];
     /** The dates a row may count on, of which it has the first that isn't empty; none for a level. */
