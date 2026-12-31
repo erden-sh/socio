@@ -1033,6 +1033,7 @@ it('ends a session renewed since, after the first cookies have run out', async (
     vi.useFakeTimers({ toFake: ['Date'], now: start });
     cleanups.push(() => void vi.useRealTimers());
     const { b, as, jar } = await adaByProvider();
+    expect((await b.call(jar, '/api/workspace')).status).toBe(200);
     vi.setSystemTime(start + 2 * day);
     const renewed = (await b.call(jar, '/api/workspace')).headers.getSetCookie();
     expect(renewed).toEqual([
