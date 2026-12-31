@@ -2,6 +2,7 @@
 import axe from 'axe-core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
@@ -109,15 +110,17 @@ const show = (
                     } as unknown as Shell
                 }
             >
-                <MetricList
-                    range={last90}
-                    timeZone="UTC"
-                    versionOn={() => undefined}
-                    live={false}
-                    onPick={({ metric }, version) => picked.push([metric, version])}
-                    onAsk={() => undefined}
-                    {...props}
-                />
+                <MemoryRouter>
+                    <MetricList
+                        range={last90}
+                        timeZone="UTC"
+                        versionOn={() => undefined}
+                        live={false}
+                        onPick={({ metric }, version) => picked.push([metric, version])}
+                        onAsk={() => undefined}
+                        {...props}
+                    />
+                </MemoryRouter>
             </ShellContext.Provider>,
         ),
     );
@@ -148,6 +151,23 @@ it('lists each metric with its meaning, its basis and its figure over the dashbo
     expect(violations.map(({ id }) => id)).toEqual([]);
     act(() => button('Net sales').click());
     expect(picked).toEqual([['net_sales', 1]]);
+});
+
+it('tells a ratio’s owner under it that a part has a newer version, with a way to compare', async () => {
+    const newerParts = [{ metric: 'orders', version: 1, newer: 2, label: 'Orders' }];
+    const rate = summary('refund_rate', 'Refund rate', { kind: 'ratio', unit: { unit: 'percent' } });
+    listed = () => ({ schema: 1, metrics: [{ ...rate, newerParts }, open] });
+    figures.refund_rate = () => figure(rate, 0.05);
+    show();
+    await until(() => text().includes('$42,302'), 'the figures');
+    const line = row('Refund rate').querySelector('[data-slot="newer-parts-line"]')!;
+    expect(line.textContent).toBe('Refund rate uses Orders, which has a newer definition. Compare');
+    // A link of its own, and not a part of the button that picks the metric.
+    expect(line.closest('button')).toBeNull();
+    expect(line.querySelector('a')!.getAttribute('href')).toBe('/metrics/refund_rate/newer-parts');
+    expect(document.querySelectorAll('[data-slot="newer-parts-line"]')).toHaveLength(1);
+    const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
+    expect(violations.map(({ id }) => id)).toEqual([]);
 });
 
 it('goes on without a figure that takes too long, or fails', async () => {
