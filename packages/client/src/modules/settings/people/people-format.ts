@@ -1,5 +1,11 @@
 import { useTranslation } from '@socio/i18n/react';
-import { ASSET_KINDS, type AssetKind, type DeactivationImpact, type RosterPerson } from '@socio/shared/auth';
+import {
+    ASSET_KINDS,
+    type AssetKind,
+    type DeactivationImpact,
+    type OwnedKind,
+    type RosterPerson,
+} from '@socio/shared/auth';
 import { APP_LOCALE, compareText, lowerText } from '@socio/shared/locale';
 import { normalizeRole } from '@socio/shared/roles';
 import type { Role } from '@socio/shared/types';
@@ -378,7 +384,10 @@ export function useAssetWords() {
     const { t } = useTranslation(['settings.person']);
     const assetTitle = (kind: AssetKind) => t(`settings.person:assets.${kind}.title`);
     /** What moves of the kind. */
-    const assetWhat = (kind: AssetKind) => t(`settings.person:assets.${kind}.what`);
+    const assetWhat = ({ kind, items }: OwnedKind) =>
+        kind === 'data' && items.some(({ type }) => type === 'metric')
+            ? t('settings.person:assets.data.what-metrics')
+            : t(`settings.person:assets.${kind}.what`);
     /** "3 schedules", "1 Space membership". */
     const assetCount = (kind: AssetKind, count: number) => t(`settings.person:assets.${kind}.count`, { count });
     /** The preview's "Also ends", non-zero lines only; `first` is their first name. */

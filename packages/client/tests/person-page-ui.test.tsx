@@ -610,6 +610,24 @@ it('transfers everything by default: every kind ticked, active people only, then
     await until(() => requests.filter((r) => r.path.endsWith('/assets')).length >= 3, 'the reload');
 });
 
+it('says that the metrics they published move, only where there are some', async () => {
+    const data = () => document.querySelector('[data-slot="transfer-kind"][data-kind="data"]')!.textContent;
+    const { items } = assets.kinds.find(({ kind }) => kind === 'data')!;
+    for (const metric of [false, true]) {
+        if (metric) {
+            items.push({ id: 'net_sales', name: 'net_sales', type: 'metric' });
+        }
+        await open(admin, '/settings/people/cleo?tab=owns');
+        await until(() => all('person-owned-kind').length === 5, 'the owned kinds');
+        click(button(slot('person-owns-summary')!, 'Transfer everything…'));
+        await until(() => all('transfer-kind').length === 5, 'the kinds');
+        expect(data()?.includes('and the metrics they published')).toBe(metric);
+        act(() => root.unmount());
+        root = createRoot(host);
+    }
+    items.pop();
+});
+
 it('warns before a partial transfer, keeps data with apps, and sends the chosen kinds', async () => {
     await open(admin, '/settings/people/cleo?tab=owns');
     await until(() => all('person-owned-kind').length === 5, 'the owned kinds');
