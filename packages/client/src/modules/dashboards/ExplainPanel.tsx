@@ -37,6 +37,7 @@ import { isRowGone, isTooLongAgo, type FigureAsked } from './explain-asked';
 import { ExplainQuery } from './ExplainQuery';
 import { RecordedFigure, RecordedPart, useExplainWords } from './ExplainRecorded';
 import { ExplainRows } from './ExplainRows';
+import { NewerPartsLine } from './NewerPartsLine';
 import { CompareLink } from './NewerVersions';
 import './explain.css';
 
@@ -339,6 +340,13 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     {t('dashboards:newer.since', { version: known.newer.version })}{' '}
                     <CompareLink dashboardId={dashboardId} />
                 </p>
+            )}
+            {known && 'newerParts' in known && (
+                <NewerPartsLine
+                    ratio={{ metric, label: known.label }}
+                    parts={known.newerParts}
+                    className="explain-quiet"
+                />
             )}
             {result?.status === 'no_access' && words && (
                 <dl>

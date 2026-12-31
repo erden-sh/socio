@@ -213,6 +213,8 @@
         "several_one": "{{count, number}} metric has a newer definition.",
         "several_other": "{{count, number}} metrics have newer definitions.",
         "since": "Version {{version, number}} has been published since.",
+        "parts_one": "{{ratio}} uses {{names, list}}, which has a newer definition.",
+        "parts_other": "{{ratio}} uses {{names, list}}, which have newer definitions.",
         "compare": "Compare"
     },
     "unrecorded": {

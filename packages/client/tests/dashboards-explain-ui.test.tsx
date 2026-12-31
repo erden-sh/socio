@@ -318,6 +318,30 @@ it('tells who may move the dashboard of newer versions in one line, and in the p
     expect(panel()!.querySelector(`a[href="${LINK}"]`)).not.toBeNull();
 });
 
+it('tells a ratio’s owner that its parts have a newer version, on the page and in the panel, unless they keep theirs', async () => {
+    const lines = () => [...document.querySelectorAll('[data-slot="newer-parts-line"]')].map((one) => one.textContent);
+    const part = (label: string, more = {}) => ({ metric: label.toLowerCase(), version: 1, newer: 2, label, ...more });
+    const { names } = server.dashboard.dashboard.metrics!;
+    const newerParts = [part('Refunds', { kept: true }), part('Orders')];
+    names.net = { ...info('Refund rate'), newerParts } as never;
+    // One they may see and not change: it is about their metric.
+    server.dashboard.dashboard.canEdit = false;
+    await page();
+    const said = 'Refund rate uses Orders, which has a newer definition. Compare';
+    expect(lines()).toEqual([said]);
+    await open();
+    expect(lines()).toEqual([said, said]);
+    expect(panel()!.querySelector('a[href="/metrics/net/newer-parts"]')).not.toBeNull();
+    act(() => root.render(null));
+    names.net = { ...info('Refund rate'), newerParts: [part('Refunds'), part('Orders')] } as never;
+    await page();
+    expect(lines()).toEqual(['Refund rate uses Refunds and Orders, which have newer definitions. Compare']);
+    act(() => root.render(null));
+    names.net = { ...info('Refund rate'), newerParts: [part('Orders', { kept: true })] } as never;
+    await page();
+    expect(lines()).toEqual([]);
+});
+
 it('ends the request when the panel closes, and when the page is left', async () => {
     server.explain = () => new Promise(() => {});
     await page();

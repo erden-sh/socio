@@ -169,6 +169,7 @@
     "newer.several_one": "As newer.one, for several metrics.",
     "newer.several_other": "As newer.one, for several metrics.",
     "newer.since": "In the panel on how a figure is worked out: a newer version of its definition exists. The link newer.compare follows.",
+    "newer.parts": "One quiet line for the owner of {{ratio}}, a figure that divides one figure by another, such as Refund rate. {{names}}: one or both of the two it divides, such as Orders, which were redefined since. The link newer.compare follows.",
     "newer.compare": "Link to the page that shows the figures by both definitions side by side.",
     "unrecorded.one.read": "Line above a dashboard's figures, for the owner of a figure and for admins. The figure on the page is read live and right; the value kept of it each night, for its past, isn't kept any more. metric: the figure's name. day: the first day without one, such as \"November 30\".",
     "unrecorded.one.read-why": "As unrecorded.one.read, with why. reason: one of unrecorded.why, a clause that follows \"because\".",
