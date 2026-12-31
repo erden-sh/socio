@@ -270,7 +270,7 @@ it('shows it as it is now when someone changed it, and why it can’t come back'
 const comparing = (metric: MetricSummary, value: number, more: object = {}) => ({
     schema: 1,
     comparison: {
-        ...{ of: `mark ${metric.revision}`, revision: metric.revision, problems: [], losesDashboards: [] },
+        ...{ of: `mark ${metric.revision}`, revision: metric.revision, problems: [], losesDashboards: [], at: 88 },
         draft: {
             ...{ version: metric.draftVersion, label: metric.label, meaning: metric.meaning, unit: metric.unit },
             figure: { value },
@@ -570,9 +570,23 @@ it('says how its figure is worked out in the panel dashboards have, and how a dr
     server[at] = () => explaining(5, 9_000);
     await click('How version 4 is worked out');
     await until(() => !!panel()?.textContent.includes('$90'), 'the draft’s figure');
-    expect(posted(at).at(-1)).toEqual({ version: 4 });
+    // As of when the comparison was read: at another time the last 90 days are others.
+    expect(posted(at).at(-1)).toEqual({ version: 4, at: 88 });
     // Both open from this page: it says which one it is.
     expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesCollectedVersion 4, draft');
+});
+
+it('reads the page again when the data is lost while a figure is explained', async () => {
+    server['GET /api/metrics/net'] = () => whole(net);
+    server['POST /api/metrics/net/query'] = () => ({ metric: net, value: 10_000, range: null, at: 77 });
+    server['POST /api/dashboards/metrics/net/explain'] = () => {
+        server['GET /api/metrics/net'] = () => ({ schema: 1, outline });
+        return refuse(404, 'metrics.not_found');
+    };
+    await show('/metrics/net', '$100');
+    await click('How it’s worked out');
+    await until(() => text().includes('Its data is no longer available'), 'what they may still see');
+    expect(text()).not.toContain('$100');
 });
 
 it('reads the page again when the draft explained was saved since, and stays open', async () => {

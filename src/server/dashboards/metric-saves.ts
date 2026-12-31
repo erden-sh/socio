@@ -191,6 +191,16 @@ export async function checkMetricSave(
 const pinsOf = (found: Iterable<UsedMetric>): SavedMetric[] =>
     [...found].map(({ standing: { metric, version, versionId } }) => ({ metric, version, versionId }));
 
+/** Drafts as they would be published now (`MetricUse.goingLive`), for their owner to decide by. */
+export const draftsAsPublished = ({ used }: Pick<DashboardMetrics, 'used'>): Pick<DashboardMetrics, 'used'> => ({
+    used: (reader, uses, ...how) =>
+        used(
+            reader,
+            uses.map((use) => ({ ...use, goingLive: true })),
+            ...how,
+        ),
+});
+
 /** What a plugin's page may know of metrics: only those whose data the person and the plugin read, at any moment of a run. */
 export const metricsOnPage = ({ used }: Pick<DashboardMetrics, 'used'>): Pick<DashboardMetrics, 'used'> => ({
     used: (reader, uses, _, unread) => used(reader, uses, 'data', unread),

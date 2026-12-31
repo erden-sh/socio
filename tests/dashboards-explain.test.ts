@@ -1040,3 +1040,76 @@ it('explains an archived one, a ratio never published and a level by themselves 
     // Its past dates aren't asked for: the whole table, as it is now.
     expect((answer as ExplainedFigure).value).toBe(150_000 + 100_000 + 50_050 + 900);
 });
+
+/** Alice's `net_sales` published, with a draft of version 2 that leaves nothing out. */
+async function drafting() {
+    const f = await alone();
+    await published(f, f.net);
+    const save = async (exclude: unknown[]) => {
+        const { versions, revision: baseRevision } = (await f.repo.get('net_sales'))!;
+        const definition = { ...f.net, exclude };
+        await f.service.save('alice', 'net_sales', { version: versions[0]!.version, baseRevision, definition });
+    };
+    await save([]);
+    return { ...f, save };
+}
+
+it('says of which save a draft’s explanation is, also of one that comes while it is looked up', async () => {
+    const f = await drafting();
+    const south = { label: 'The south', when: { field: 'region', op: 'is', value: 'south' } };
+    const before = await f.revisionOf('net_sales');
+    const used = f.service.used.bind(f.service);
+    let calls = 0;
+    vi.spyOn(f.service, 'used').mockImplementation(async (...asked) => {
+        const found = await used(...asked);
+        if (++calls === 1) {
+            await f.save([south]);
+        }
+        return found;
+    });
+    const { version, answer } = await f.how('net_sales', 2);
+    expect((answer as ExplainedFigure).value).toBe(75_300);
+    expect(version).toBe(await f.revisionOf('net_sales'));
+    expect(version).toBeGreaterThan(before);
+});
+
+it('explains a draft in the unit it would be published in, as its comparison shows it', async () => {
+    const f = await drafting();
+    await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'USD', minorUnits: false } }, 1);
+    const { comparison } = await f.service.compareDraft('alice', 'net_sales');
+    expect(comparison!.problems).toEqual([]);
+    const { answer, metric } = await f.how('net_sales', 2);
+    expect(answer).toMatchObject({ status: 'ok', value: 125_300 });
+    expect(metric!.unit).toEqual(comparison!.draft.unit);
+    expect(metric!.unit).toMatchObject({ currency: 'USD', minorUnits: false });
+    // What is published was confirmed in the other one.
+    expect((await f.how('net_sales', 1)).answer).toMatchObject({ status: 'error', code: 'dashboards.figure_changed' });
+});
+
+it('explains a draft ratio in its parts’ units: a draft part’s now, a published one’s only as confirmed', async () => {
+    const f = await alone();
+    await make(f, flowMetric(f.sales));
+    await make(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'USD', minorUnits: false } }, 1);
+    const { comparison } = await f.service.compareDraft('alice', 'refund_rate');
+    const { answer } = await f.how('refund_rate', 1);
+    expect(answer).toMatchObject({ status: 'ok', value: (comparison!.draft.figure as { value: number }).value });
+    expect((answer as ExplainedFigure).reads.map(({ unit }) => unit)).toEqual([
+        expect.objectContaining({ minorUnits: false }),
+        expect.objectContaining({ minorUnits: false }),
+    ]);
+});
+
+it('says that there is no such metric to who loses its data while it is read', async () => {
+    const f = await alone();
+    await f.share(f.sales);
+    await published(f, f.net);
+    const query = f.dashboards['runs'].query.bind(f.dashboards['runs']);
+    vi.spyOn(f.dashboards['runs'], 'query').mockImplementation(async (...asked) => {
+        const answer = await query(...asked);
+        await f.share(f.sales, false);
+        return answer;
+    });
+    await expect(f.how('net_sales', 1, 'bob')).rejects.toMatchObject(ABSENT);
+});

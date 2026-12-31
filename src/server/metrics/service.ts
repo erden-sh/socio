@@ -868,6 +868,18 @@ export class Metrics implements MetricUsesShape {
         return undefined;
     }
 
+    /** The unit a draft would be published in, as `check` finds it; none while a published part no longer has its own. */
+    private async unitLive(access: Access, version: StoredMetricVersion): Promise<MetricUnit | undefined> {
+        const data = dataOf(version);
+        for (const pin of data && 'parts' in data ? data.parts : []) {
+            const part = await this.pinned(access, pin, pin.id);
+            if (part && isPublished(part.version) && (await this.unitChange(access, part.version))) {
+                return undefined;
+            }
+        }
+        return (await this.unitNow(access, version)) ?? undefined;
+    }
+
     /** Whether the figures of a listed version are in another unit now, by its definition as it is stored. */
     private async unitChangedOf(access: Access, name: string, version: number) {
         const stored = (await access.find(name))?.versions.find((v) => v.version === version);
@@ -1853,7 +1865,15 @@ export class Metrics implements MetricUsesShape {
                     }
                     parts.push(part);
                 }
-                const [numerator, denominator] = parts;
+                const { unit: live, ...said } = reads ? await this.unitOf(access, version, unread, use.goingLive) : {};
+                const [numerator, denominator] = await Promise.all(
+                    parts.map(async (part) => ({
+                        ...resolvedPart(part),
+                        ...(live && !part.standing.published
+                            ? { unit: (await this.unitNow(access, part.version)) ?? part.unit }
+                            : {}),
+                    })),
+                );
                 // Who reads a ratio reads both.
                 const readsParts = await Promise.all(
                     parts.map((part) => reads || this.sees(access, part.metric, part.version)),
@@ -1862,18 +1882,16 @@ export class Metrics implements MetricUsesShape {
                     standing,
                     metric: {
                         definition,
-                        unit,
+                        unit: live ?? unit,
                         version: version.version,
-                        ...(numerator && denominator
-                            ? { parts: { numerator: resolvedPart(numerator), denominator: resolvedPart(denominator) } }
-                            : {}),
+                        ...(numerator && denominator ? { parts: { numerator, denominator } } : {}),
                     },
                     parts: parts.map((part) => part.standing),
                     readsParts,
                     archived: found.metric.archivedAt !== null,
                     ...(standing.ownerUserId === access.reader.userId ? { revision: found.metric.revision } : {}),
                     reads,
-                    ...(reads ? await this.unitOf(access, version, unread) : {}),
+                    ...said,
                     // By its own data: the version meant may be over some they don't read.
                     ...(await this.newerThan(access, found)),
                     madeAt: found.metric.createdAt,
@@ -1887,8 +1905,13 @@ export class Metrics implements MetricUsesShape {
         access: Access,
         version: StoredMetricVersion,
         unread: 'told' | undefined,
-    ): Promise<Pick<UsedMetric, 'unitChanged' | 'unread'>> {
+        goingLive = false,
+    ): Promise<Pick<UsedMetric, 'unitChanged' | 'unread'> & { unit?: MetricUnit }> {
         try {
+            if (goingLive && !isPublished(version)) {
+                const unit = await this.unitLive(access, version);
+                return unit ? { unit } : { unitChanged: true };
+            }
             return (await this.unitChange(access, version)) ? { unitChanged: true } : {};
         } catch (error) {
             // Its file is missing, damaged or in use.
@@ -2411,6 +2434,7 @@ export class Metrics implements MetricUsesShape {
                     comparison: {
                         ...told,
                         losesDashboards: (await this.usingDraft(reader, is.id)).dashboards,
+                        at,
                         draft: { ...draft, ...(counts ? { figure: counts } : {}) },
                         ...(published ? { published: { ...published, ...(counted ? { figure: counted } : {}) } } : {}),
                         ...(flows

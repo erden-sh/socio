@@ -91,6 +91,7 @@ function WordedMetricDraft({ metric, busy, onChange, onStale, onRefused }: Metri
     const archived = metric.archivedAt !== undefined;
     const how = useMetricExplain({
         draft: true,
+        at: comparison?.at,
         metric: { ...metric, version, unit: undefined, ...comparison?.draft },
         shown:
             comparison?.draft.figure && 'value' in comparison.draft.figure ? comparison.draft.figure.value : undefined,
