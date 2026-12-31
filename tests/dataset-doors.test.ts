@@ -202,7 +202,7 @@ describe('jobs at the door', () => {
         const late = { path, sql: 'SELECT 1', params: [], maxRows: 1, maxBytes: 100 };
         expect(await code(runner.run(late, 5_000))).toBe('dataspace.dataset_file_missing');
         vi.spyOn(doors, 'admits').mockReturnValue(true);
-        expect(await code(runner.vacuum({ path }, 5_000, () => undefined))).toBe('dataspace.compact_failed');
+        expect(await code(runner.vacuum({ path }, 5_000, () => undefined))).toBe('dataspace.dataset_file_missing');
         expect(existsSync(path)).toBe(false);
     });
 

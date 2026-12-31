@@ -54,7 +54,7 @@ import {
     type StagedPart,
 } from './analytics/declare.js';
 import { type DatasetDoors, DatasetFileMissingError } from './doors.js';
-import { whileOneFile } from './one-file.js';
+import { openToWrite, whileOneFile } from './one-file.js';
 import type { BatchOutcome, BatchRun, QueryRunner } from './query-runner.js';
 import {
     NothingWritten,
@@ -655,7 +655,7 @@ export class DatasetEngine {
         if (this.held.has(path)) {
             throw datasetBusy();
         }
-        const db = new DatabaseSync(path, { allowExtension: false });
+        const db = openToWrite(path);
         try {
             db.enableDefensive(true);
             const as = guardWrites(db);
@@ -2336,7 +2336,7 @@ export class DatasetEngine {
     recover(path: string, marker?: string) {
         // Deleted meanwhile: opening it would make an empty one.
         this.existing(path);
-        const db = new DatabaseSync(path, { allowExtension: false });
+        const db = openToWrite(path);
         try {
             db.exec('PRAGMA busy_timeout=5000');
             db.prepare('SELECT count(*) AS n FROM sqlite_master').get();

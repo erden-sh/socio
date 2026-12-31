@@ -1,9 +1,17 @@
 import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 
 import { datasetBusy } from '@socio/foundation/dataspace/dataset-busy';
 
 /** SQLite's "busy", whichever of its forms. */
 const busy = (error: unknown) => ((error as { errcode?: number } | undefined)?.errcode ?? 0) % 256 === 5;
+
+/** Opens a dataset to write to it. Never makes a file: a dataset that was deleted or moved stays gone. */
+export function openToWrite(path: string) {
+    const url = pathToFileURL(path);
+    url.searchParams.set('mode', 'rw');
+    return new DatabaseSync(url, { allowExtension: false });
+}
 
 /** Between two tries to bring a file in WAL mode into one. */
 const RETRY_MS = 20;
@@ -23,7 +31,7 @@ const RETRY_MS = 20;
  */
 export function whileOneFile<T>(path: string, work: () => T, waitMs: number): T {
     const until = performance.now() + waitMs;
-    const db = new DatabaseSync(path, { allowExtension: false });
+    const db = openToWrite(path);
     const mode = () => (db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode;
     /** Holds the lock with everything in the one file; false when that isn't possible at this moment. */
     const locked = () => {

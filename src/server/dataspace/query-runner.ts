@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { datasetBusy } from '@socio/foundation/dataspace/dataset-busy';
@@ -371,6 +372,9 @@ interface Ticket {
     leave: () => void;
 }
 
+/** A job's failure, or that its dataset was deleted or moved just as it started. */
+const unlessGone = (path: string, error: DataError) => (existsSync(path) ? error : new DatasetFileMissingError(path));
+
 const canceled = () =>
     new DataError('The request was canceled, so its query was stopped.', 409, 'dataspace.query_canceled');
 
@@ -618,7 +622,7 @@ export class QueryRunner {
                         ms: reply.ms,
                     });
                 } else {
-                    reject(reply.busy ? datasetBusy() : queryError(reply.error));
+                    reject(reply.busy ? datasetBusy() : unlessGone(job.path, queryError(reply.error)));
                 }
             };
             const onExit = () => {
@@ -727,7 +731,7 @@ export class QueryRunner {
                 if (reply.ok) {
                     resolve({ changes: reply.changes, results: reply.results, sizes: reply.sizes });
                 } else {
-                    reject(batchError(reply, job));
+                    reject(unlessGone(job.path, batchError(reply, job)));
                 }
             };
             const onExit = () => {
@@ -852,7 +856,7 @@ export class QueryRunner {
                     // The file's lock, not a statement's own fault.
                     reject(datasetBusy());
                 } else {
-                    const error = queryError(reply.error);
+                    const error = unlessGone(job.path, queryError(reply.error));
                     reject(
                         reply.index >= 0
                             ? // The statement's own reason, by its code, with which statement it was.
@@ -963,10 +967,13 @@ export class QueryRunner {
                     reply.ok
                         ? end(undefined, reply.sizes)
                         : end(
-                              new DataError(
-                                  `Compacting failed: ${reply.error.replace(/^SQLITE_[A-Z_]+:?\s*/, '').slice(0, 200)}`,
-                                  400,
-                                  'dataspace.compact_failed',
+                              unlessGone(
+                                  job.path,
+                                  new DataError(
+                                      `Compacting failed: ${reply.error.replace(/^SQLITE_[A-Z_]+:?\s*/, '').slice(0, 200)}`,
+                                      400,
+                                      'dataspace.compact_failed',
+                                  ),
                               ),
                           ),
             );
