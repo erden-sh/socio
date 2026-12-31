@@ -5,6 +5,7 @@
  */
 import {
     finishMove,
+    HELD_MS,
     type HeldSource,
     holdSource,
     isBusy,
@@ -15,9 +16,7 @@ import {
     syncToDisk,
 } from './table-move.js';
 
-/** Nobody may keep others from writing to a dataset for longer, whatever became of the server. */
-const HELD_MS = 30_000;
-/** How often it tries to commit, for half a second each, before it leaves it to `finishMoves`. */
+/** How often it tries to commit, for half a second each, before it leaves it to a later `finish`. */
 const COMMITS = 15;
 
 const say = (reply: MoveReply) => process.send!(reply);
@@ -32,37 +31,45 @@ const word = async (wanted: MoveWord) => {
     words.splice(words.indexOf(wanted), 1);
 };
 
+/** Tries until the source gives its tables up; between two tries who waits to read gets in. */
+async function settle(attempt: () => 'done' | 'changed' | 'busy') {
+    for (let tries = 0; tries < COMMITS; tries++) {
+        const left = attempt();
+        if (left !== 'busy') {
+            return left;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    return 'busy' as const;
+}
+
 async function run(task: MoveTask) {
     if (task.kind === 'finish') {
+        setTimeout(() => process.exit(), HELD_MS);
         task.durable.forEach(syncToDisk);
-        say({ step: 'over', left: finishMove(task.source, task.moving, task.mark) });
+        say({ step: 'over', left: await settle(() => finishMove(task.source, task.moving, task.mark)) });
         return;
     }
+    // The server stops this process in time too (`moves.ts`); this is for when it's gone.
+    let late: ReturnType<typeof setTimeout> | undefined;
     const held: HeldSource = await holdSource(
         task,
         async () => {
             say({ step: 'ready' });
             await word('hold');
+            late = setTimeout(() => process.exit(), HELD_MS);
         },
-        () => say({ step: 'again' }),
+        () => {
+            clearTimeout(late);
+            say({ step: 'again' });
+        },
     );
-    const late = setTimeout(() => process.exit(), HELD_MS);
     say({ step: 'held', mark: held.mark ?? null });
     await word('commit');
-    clearTimeout(late);
     // The new dataset is saved, but a power cut could still undo that: the app's
     // database doesn't wait for the disk. The source's tables go only after it.
     task.durable.forEach(syncToDisk);
-    // Between two tries who waits to read gets in.
-    for (let attempt = 0; attempt < COMMITS; attempt++) {
-        const left = held.commit();
-        if (left !== 'busy') {
-            say({ step: 'over', left });
-            return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-    say({ step: 'over', left: 'busy' });
+    say({ step: 'over', left: await settle(held.commit) });
 }
 
 process.once('message', (task: MoveTask) => {
