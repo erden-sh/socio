@@ -25,6 +25,7 @@ import type {
     FigureMeasures,
     FilterValue,
     FirstGroups,
+    FirstRows,
     SpecProblem,
 } from '@socio/shared/dataset-query/spec';
 import { rowidKey, rowKey, type KeyValue } from '@socio/shared/dataset-views/schema';
@@ -390,8 +391,8 @@ export class SpecRunner {
         figure?: FigureMeasures,
         /** One of many a person asked for by opening a dashboard. */
         patient?: PatientRead,
-        /** Only the first groups (`CompileInput.first`), or every one of them, for the server to choose from. */
-        groups?: FirstGroups | EveryGroup,
+        /** Only the first groups (`CompileInput.first`), or every one of them, for the server to choose from; or the first rows. */
+        groups?: FirstGroups | EveryGroup | FirstRows,
     ): Promise<SpecResult | SpecRunRefusal> {
         if (signal?.aborted) {
             throw stopped(signal);
@@ -483,6 +484,7 @@ export class SpecRunner {
             ...(exact?.length ? { exact } : {}),
             ...(figure ? { figure } : {}),
             ...(first ? { first } : {}),
+            ...(groups && 'listed' in groups ? { listed: groups.listed } : {}),
             table: { name: table.name, columns: table.columns },
             timeZone,
             now: at ?? started,
@@ -971,9 +973,11 @@ export function shapeResult(
             return { key, values };
         });
         const count = raw.rows.length ? Number(raw.rows[0]![raw.columns.length - 1] ?? 0) : 0;
+        const cut = plan.listed !== undefined && count > rows.length;
         const window = plan.windows[0] ? windowInfo(plan.windows[0]) : undefined;
         return {
             ...base,
+            ...(cut ? { truncated: true, listedOf: count } : {}),
             columns,
             rows,
             totals: plan.totals ? { count } : null,

@@ -32,6 +32,8 @@ export interface Figure {
     why?: EmptyReason;
     /** The amounts it lacks, by the measure that would add them up; none named where they weren't counted (`amountsUnchecked`). */
     missing?: MissingAmounts[];
+    /** Empty since it is of several groups whose figures can't be added up, whatever they are (`SpecRow.cannotAdd`). */
+    cannotAdd?: true;
 }
 type PartKind = Exclude<MetricKind, 'ratio'>;
 
@@ -87,7 +89,14 @@ export function readFigure(
 export function dividedFigure(top: Figure, bottom: Figure, kind: PartKind): Figure {
     const lacks = [...(top.missing ?? []), ...(bottom.missing ?? [])];
     const missing = lacks.length ? { missing: lacks } : {};
-    const unknown = [top, bottom].find(({ value, why }) => value === null && why !== 'no_rows');
+    const none = bottom.value === null ? bottom.why === 'no_rows' : Number(bottom.value) === 0;
+    if (top.cannotAdd && none) {
+        // Whatever it is, there is nothing to divide it by.
+        return { value: null, why: 'no_divisor', ...missing };
+    }
+    const unknowns = [top, bottom].filter(({ value, why }) => value === null && why !== 'no_rows');
+    // One that lacks amounts or a record has no figure either way: that comes before one that can't be added up.
+    const unknown = unknowns.find(({ why }) => why) ?? unknowns[0];
     if (unknown) {
         return { ...unknown, ...missing };
     }

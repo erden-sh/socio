@@ -41,6 +41,7 @@ import { DashboardRuns } from '../src/server/dashboards/runs.js';
 
 import { unreadIn0780, V0_78_0 } from './helpers/dashboard-releases.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
+import { hasFigure } from './support/figures.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -1132,20 +1133,13 @@ it('sends someone who can’t read the data none of how its blocks are worked ou
         list,
         await json(f.bob(`/dashboards/${id}/versions`)),
     ]);
-    for (const word of [
-        f.dataset.id,
-        '"payments"',
-        '"kind"',
-        '"amount"',
-        'card',
-        '12345',
-        '98765',
-        '55555',
-        'total.amount',
-        'booked_on',
-        '0.25',
-    ]) {
+    for (const word of [f.dataset.id, '"payments"', '"kind"', '"amount"', 'card', 'total.amount', 'booked_on']) {
         expect(told, word).not.toContain(word);
+    }
+    const hers = JSON.stringify([alices, await read(f.alice, '?form=edit')]);
+    for (const figure of [12345, 98765, 55555, 0.25]) {
+        expect([figure, hasFigure(hers, figure)]).toEqual([figure, true]);
+        expect([figure, hasFigure(told, figure)]).toEqual([figure, false]);
     }
     // Its author's words, its layout and what it holds of data he reads are as they were.
     const shown = bobs.dashboard.definition as typeof definition;

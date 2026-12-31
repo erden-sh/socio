@@ -130,6 +130,10 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
         answer(async (c, userId) => service.keepParts(userId, c.req.param('name')!, await body(c, keepPartsBody))),
     );
     app.post(
+        '/metrics/:name/newer-parts/compare',
+        answer((c, userId) => service.compareParts(userId, c.req.param('name')!, c.req.raw.signal)),
+    );
+    app.post(
         '/metrics/:name/take-over',
         answer((c, userId) => service.takeOver(userId, c.req.param('name')!)),
     );

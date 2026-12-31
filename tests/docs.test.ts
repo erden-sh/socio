@@ -9,11 +9,14 @@ import type { AppEnv } from '@socio/foundation/http/app-env';
 import type { Role, User } from '@socio/shared/types';
 
 import { buildDocsCatalog, readDocs } from '../src/server/docs/catalog.js';
-import type { DocsFile } from '../src/server/docs/contract.js';
-import { FLAGGED_GUIDES } from '../src/server/docs/flagged.js';
+import { Docs, type DocsFile } from '../src/server/docs/contract.js';
+import { FLAGGED_GUIDES, NAMED_GUIDES } from '../src/server/docs/flagged.js';
 import { mountDocsExports } from '../src/server/docs/http.js';
+import { helpDocsModule } from '../src/server/docs/module.js';
+import { Flags } from '../src/server/flags/contract.js';
 import type { WebOptions } from '../src/server/web/contract.js';
 import { userServices, type WebServiceSources } from '../src/server/web/services.js';
+import { People } from '../src/server/workspace/contract.js';
 
 const page = (audience: DocsFile['audience'], name: string, body: string): DocsFile => ({
     audience,
@@ -146,14 +149,54 @@ describe('server-only documentation catalog', () => {
         expect(docs.list('admin').map(({ url }) => url)).toEqual(['/docs', '/docs/admin', '/docs/operate']);
         expect(docs.screen('/docs/numbers', 'admin')).toEqual(docs.screen('/docs/no-such-page', 'admin'));
     });
+    it('tells a socio of a guide that needs a flag only while the flag is on for the person it acts for', async () => {
+        const docs = await buildDocsCatalog([...files, page('user', 'numbers.md', 'NUMBERS_SENTINEL')], {
+            '/docs/numbers': 'metrics',
+        });
+        const services = new Map<unknown, unknown>([
+            [Docs, docs],
+            [People, { users: () => [] }],
+        ]);
+        const get = (tag: unknown) => {
+            if (!services.has(tag)) {
+                throw new Error('not there');
+            }
+            return services.get(tag);
+        };
+        const told = async (userId: string) => {
+            const turn = { userId, contextWindow: 131_072, check: () => {} };
+            const tools = helpDocsModule.dotTools!({ services: { get } } as never, turn as never);
+            const said = async (name: string, input: object) =>
+                JSON.stringify(await tools.find((tool) => tool.name === name)!.execute!(input as never));
+            return [
+                (await said('list_docs', {})).includes('/docs/numbers'),
+                (await said('read_docs', { path: '/docs/numbers' })).includes('NUMBERS_SENTINEL'),
+                (await said('search_docs', { query: 'NUMBERS_SENTINEL' })).includes('/docs/numbers'),
+            ];
+        };
+        // Without flags to ask, none is on.
+        expect(await told('ada')).toEqual([false, false, false]);
+        services.set(Flags, { enabled: (flag: string, id: string) => flag === 'metrics' && id === 'ada' });
+        expect(await told('ada')).toEqual([true, true, true]);
+        expect(await told('bob')).toEqual([false, false, false]);
+    });
     it('refuses a link to a guide that needs a flag from one that doesn’t need it, and a flag for no guide', async () => {
         const linked = [...files, page('user', 'numbers.md', 'n'), page('user', 'chats.md', '[n](/docs/numbers#top)')];
         await expect(buildDocsCatalog(linked, { '/docs/numbers': 'metrics' })).rejects.toThrow('needs a flag');
         const other = { '/docs/numbers': 'metrics', '/docs/chats': 'erden-projects' } as const;
         await expect(buildDocsCatalog(linked, other)).rejects.toThrow('needs a flag');
         await expect(buildDocsCatalog(files, { '/docs/numbers': 'metrics' })).rejects.toThrow('missing page');
-        // The guides as they are: those about a feature behind a flag are told of only with it.
+        // By this site's own address too, which nothing here knows: any site's link to that path is refused.
+        for (const link of ['https://socio.example/docs/numbers?a=1', 'https://socio.example/docs/numbers.md']) {
+            const away = [...files, page('user', 'numbers.md', 'n'), page('user', 'chats.md', `[n](${link})`)];
+            await expect(buildDocsCatalog(away, { '/docs/numbers': 'metrics' })).rejects.toThrow('needs a flag');
+            await expect(buildDocsCatalog(away)).resolves.toBeDefined();
+        }
+        // One that the app or its tools name themselves can't be hidden, and each of those is there.
+        await expect(buildDocsCatalog(files, { '/docs/admin': 'metrics' })).rejects.toThrow('names itself');
         const real = await buildDocsCatalog(await readDocs(), FLAGGED_GUIDES);
+        expect(NAMED_GUIDES.filter((url) => real.markdown(url, 'admin') === null)).toEqual([]);
+        // Those behind a flag now are told of only with it.
         const without = real.llms(true, 'admin');
         for (const [url, flag] of Object.entries(FLAGGED_GUIDES)) {
             expect(without).not.toContain(url);

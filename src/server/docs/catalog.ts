@@ -26,13 +26,15 @@ import {
     type DocsFile,
     type ReaderHas,
 } from './contract.js';
-import { FLAGGED_GUIDES } from './flagged.js';
+import { FLAGGED_GUIDES, NAMED_GUIDES } from './flagged.js';
 
 interface Page extends DocsPage {
     audience: Audience;
     markdown: string;
     text: string;
     links: string[];
+    /** The paths of its links to other sites, any of which may be this one's own address. */
+    away: string[];
 }
 const rank = { user: 0, admin: 1, operate: 2 };
 // Admins read the guides to running Socio too (CB-390: no operator role).
@@ -121,6 +123,7 @@ async function compile(file: DocsFile): Promise<Page> {
         );
     }
     const links: string[] = [];
+    const away: string[] = [];
     const pipeline = unified()
         .use(remarkParse)
         .use(remarkGfm)
@@ -141,6 +144,9 @@ async function compile(file: DocsFile): Promise<Page> {
                     );
                     if (node.url.startsWith('/docs')) {
                         links.push(node.url.split(/[?#]/)[0]);
+                    } else if (node.url.startsWith('https://')) {
+                        insist(URL.canParse(node.url), 'only HTTPS or local links allowed');
+                        away.push(new URL(node.url).pathname.replace(/(?:\.md|\/)$/, ''));
                     }
                 }
             });
@@ -168,6 +174,7 @@ async function compile(file: DocsFile): Promise<Page> {
         markdown: file.markdown,
         text: toText(body),
         links,
+        away,
     };
 }
 
@@ -184,11 +191,14 @@ export async function buildDocsCatalog(
             pages.some((p) => p.url === url),
             'a flag for a missing page',
         );
+        insist(!NAMED_GUIDES.includes(url), 'a flag for a page the app names itself');
     }
     for (const page of pages) {
         for (const link of page.links) {
             const target = pages.find((p) => p.url === link);
             insist(target && rank[target.audience] <= rank[page.audience], 'missing or restricted cross-audience link');
+        }
+        for (const link of [...page.links, ...page.away]) {
             const needs = flagOf.get(link);
             insist(!needs || flagOf.get(page.url) === needs, 'link to a page that needs a flag this one does not');
         }

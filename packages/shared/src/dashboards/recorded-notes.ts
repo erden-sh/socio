@@ -364,6 +364,59 @@ function emptyReasons(
     });
 }
 
+/**
+ * Whether a row of the other values together has no figure since theirs can't be added up, such as averages or
+ * distinct counts: only where the server says so. One may be empty without a reason for others, such as amounts
+ * too large to tell their sum.
+ */
+export const isNotAddedUp = ({ other, values, empty, recorded, cannotAdd }: SpecRow, column: string): boolean =>
+    !!other &&
+    values[column] === null &&
+    !!cannotAdd?.includes(column) &&
+    !empty?.[column] &&
+    !(recorded?.[column] && 'notSampled' in recorded[column]);
+
+/**
+ * That the other values together have no figure in these `columns`, or none before the one they have now, told
+ * for each column on its own: one may have figures from an earlier day than another. Nothing for a column that
+ * lacks one after it had another, or where another of its rows is empty and nothing says why: that isn't this.
+ */
+function notAddedUp(
+    result: Pick<SpecResult, 'columns' | 'rows'>,
+    columns: ReadonlyMap<string, string>,
+    lineNames: readonly string[],
+): RecordedText[] {
+    const time = result.columns.find(({ role }) => role === 'time')?.name;
+    const step = ({ values }: SpecRow) => String((time === undefined ? null : values[time]) ?? '');
+    /** The columns with the same to say, by what that is. */
+    const said = new Map<string, { others: string[]; earlier: boolean; labels: string[] }>();
+    for (const [column, label] of columns) {
+        const empty = result.rows.flatMap((row, line) =>
+            isNotAddedUp(row, column) ? [{ row, name: lineNames[line]! }] : [],
+        );
+        const known = result.rows.filter(({ other, values }) => other && (values[column] ?? null) !== null);
+        const unsaid = result.rows.some(
+            (row) => row.other && row.values[column] === null && !row.empty?.[column] && !isNotAddedUp(row, column),
+        );
+        if (!empty.length || unsaid || !empty.every(({ row }) => known.every((one) => step(row) < step(one)))) {
+            continue;
+        }
+        const others = [...new Set(empty.map(({ name }) => name))];
+        const earlier = known.length > 0;
+        const key = JSON.stringify([earlier, others]);
+        const same = said.get(key) ?? { others, earlier, labels: [] };
+        same.labels.push(label);
+        said.set(key, same);
+    }
+    return [...said.values()].map(({ others, earlier, labels }) => {
+        const some = labels.length < columns.size;
+        return text(`not-added-up${earlier ? '-earlier' : ''}${some ? '-under' : ''}`, {
+            others: named(others),
+            ...(some ? { parts: named(labels) } : {}),
+        });
+    });
+}
+
 /** A tile's own note and that of what it is compared with, over the dates its figure is of; and why it has none. */
 export function tileRecorded(
     result: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'totalsRecorded' | 'window' | 'windows' | 'today'> &
@@ -612,7 +665,11 @@ export function recordedNotes(
             result.columns.some(({ name, window }) => name === column && window !== undefined) ? [] : [[column, label]],
         ),
     );
-    reasons.push(...emptyReasons(result, own, lineNames, total !== undefined && !!totals, bucket));
+    reasons.push(
+        ...emptyReasons(result, own, lineNames, total !== undefined && !!totals, bucket),
+        // A row called by its month doesn't show that it is of the other values.
+        ...(time === undefined ? notAddedUp(result, own, lineNames) : []),
+    );
     /** The columns whose rows, of another day than their total, don't add up to it, where they otherwise would. */
     const apart = columns.filter(({ column, dated }) => {
         const whole = totals?.[column];

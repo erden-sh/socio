@@ -56,6 +56,8 @@ export async function startFakeChatGpt(options: { port?: number } = {}) {
         /** The refresh tokens that still work (each works once). */
         refreshTokens: new Set<string>(),
         accessTokens: new Set<string>(),
+        /** Every token it ever gave out, of each kind. */
+        issued: [] as string[],
         refreshCount: 0,
         /** Delay refresh answers, to overlap concurrent callers. */
         refreshDelayMs: 0,
@@ -92,16 +94,14 @@ export async function startFakeChatGpt(options: { port?: number } = {}) {
         const refreshToken = `rt_${randomBytes(24).toString('base64url')}`;
         state.accessTokens.add(accessToken);
         state.refreshTokens.add(refreshToken);
-        return {
-            access_token: accessToken,
-            refresh_token: refreshToken,
-            id_token: fakeJwt({
-                email: FAKE_EMAIL,
-                name: FAKE_NAME,
-                'https://api.openai.com/profile': { email: FAKE_EMAIL },
-                'https://api.openai.com/auth': auth,
-            }),
-        };
+        const idToken = fakeJwt({
+            email: FAKE_EMAIL,
+            name: FAKE_NAME,
+            'https://api.openai.com/profile': { email: FAKE_EMAIL },
+            'https://api.openai.com/auth': auth,
+        });
+        state.issued.push(accessToken, refreshToken, idToken);
+        return { access_token: accessToken, refresh_token: refreshToken, id_token: idToken };
     };
 
     const json = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {

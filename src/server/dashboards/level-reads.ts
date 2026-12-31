@@ -12,7 +12,7 @@ import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-exp
 import type { ReadResult } from '@socio/shared/dashboards/metric-merge';
 import { containsDay, todayIn, windowLabel, windowRange, type ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecResult } from '@socio/shared/dataset-query/result';
-import type { QueryMeasure, QueryWindow } from '@socio/shared/dataset-query/spec';
+import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 
 import type { DataReader } from '../dataspace/contract.js';
 import type { MetricUse, MetricUsesShape } from '../metrics/contract.js';
@@ -97,9 +97,7 @@ export async function readLevel(
         if (answer.status !== 'ok') {
             return answer;
         }
-        live = isChoice
-            ? withOthersTogether(answer.result, read.query.measures as QueryMeasure[], splits[0]!, isChoice)
-            : answer.result;
+        live = isChoice ? withOthersTogether(answer.result, read, splits[0]!, isChoice) : answer.result;
     }
     const never = plan.dated?.filtered ? 'filtered' : splits.length > 1 ? 'several_splits' : kept.never;
     return {

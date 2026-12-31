@@ -1292,6 +1292,20 @@ describe('tables', () => {
             'Showing the first 2 rows. Totals count every row.',
         ]);
         expect(rows.map((row) => row.hasAttribute('data-detail-last'))).toEqual([false, false, true]);
+        // A list of rows says how many there are; it has no totals.
+        render(
+            <DataTable
+                key="listed"
+                title="Regions"
+                result={salesByRegion}
+                label={{ column: 'region', label: 'Region' }}
+                columns={regionColumns.slice(0, 2)}
+                loadDetail={() => Promise.resolve({ ...detail, listedOf: 2431 })}
+                expanded={['West']}
+            />,
+        );
+        await act(async () => undefined);
+        expect(host.querySelector('[data-slot="block-truncated"]')!.textContent).toBe('2 of 2,431 shown');
     });
 
     it('labels detail rows by the detail’s own first column, even when it repeats the parent’s', async () => {
