@@ -466,6 +466,39 @@ it.each(['sqlite', 'duckdb'] as const)(
     },
 );
 
+it.each(['sqlite', 'duckdb'] as const)(
+    'gives the rows that lack an amount by their date alone, whatever else they bring: %s',
+    async (engine) => {
+        const columns = [
+            { name: 'id', type: 'INTEGER', primaryKey: true },
+            { name: 'ordered_on', type: 'TEXT', analyticalType: 'DATE' },
+            ...['price', 'shipping'].map((name) => ({ name, type: 'INTEGER' })),
+        ];
+        const row = (id: number, price: number | null, shipping: number | null) => ({
+            ...{ id, ordered_on: `2026-11-0${id}`, price, shipping },
+        });
+        // The oldest brings nothing at all; the next at least its shipping.
+        const rows = [row(1, null, null), row(2, null, 5), row(3, 70, 5), row(4, null, 5)];
+        const orders = { name: 'orders', columns, rows, settings: [{ column: 'ordered_on', kind: 'date' }] };
+        const f = await specFixture([orders as typeof PAYMENTS], {}, {}, { engine });
+        try {
+            const measures = ['price', 'shipping'].map((field) => ({ name: field, op: 'sum', field }));
+            const spec = { measures, source: { dataset: f.dataset.id, table: 'orders' } };
+            const list = async (more: object, limit = 500) => {
+                const behind = { measures: ['price', 'shipping'], limit, oldest: ['ordered_on'], ...more };
+                const answer = rowsBehind((await f.run(spec as never, { figure: { behind } })) as SpecResult);
+                return answer.rows.map(({ values }) => values.id);
+            };
+            expect(await list({ lacking: ['price'] })).toEqual([1, 2, 4]);
+            expect(await list({ lacking: ['price'] }, 1)).toEqual([1]);
+            // Of all of them, those that bring something come first.
+            expect(await list({})).toEqual([2, 3, 4, 1]);
+        } finally {
+            f.close();
+        }
+    },
+);
+
 it('decides nothing over more rows than SQLite reads twice in a moment, and claims nothing of them', async () => {
     const f = await specFixture([PAYMENTS]);
     const measures = [{ name: 'n', op: 'count' }];

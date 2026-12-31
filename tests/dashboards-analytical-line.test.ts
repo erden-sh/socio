@@ -10,7 +10,7 @@ import type { DashboardDefinition } from '@socio/shared/dashboards/definition';
 
 import { DashboardRuns, RUN_MS } from '../src/server/dashboards/runs.js';
 import { Line, type Turn } from '../src/server/dataspace/analytics/line.js';
-import { engineBusy, type DataReader } from '../src/server/dataspace/contract.js';
+import { engineBusy, outOfTime, type DataReader } from '../src/server/dataspace/contract.js';
 import { QueryBudget, SpecRunner } from '../src/server/dataspace/query-spec/run.js';
 
 import { specFixture } from './helpers/spec-fixture.js';
@@ -289,6 +289,37 @@ it('stops the reads under way of someone who left for good', async () => {
     await left;
     await until(() => line.running === 0);
     expect(begun.map(({ stopped }) => stopped)).toEqual([true, true]);
+});
+
+it('stops a read at once that its asker goes on without, so that what they ask next has its place', async () => {
+    quick = false;
+    const specs = runner();
+    const runs = new DashboardRuns({
+        specs: {
+            run: (reader, body, surface, at, exact, figure, stop, patient) =>
+                specs.run(reader, body, surface, 'person', at, exact, stop, figure, patient),
+        },
+    });
+    const ctx = { workspaceTimeZone: 'UTC' };
+    const slow = (def: DashboardDefinition) =>
+        runs.within({ fresh: true, at: Date.now() }, (how) => runs.run('u_ana', def, {}, ctx, how), 300, outOfTime);
+    // Both places are taken by what takes too long, of which someone else waits for one.
+    const deciding = slow(dashboard(2));
+    await until(() => begun.length === 2);
+    const other = open(specs, dashboard(1), { fresh: true });
+    const { blocks } = await deciding;
+    expect(Object.values(blocks)).toEqual(
+        Array(2).fill(expect.objectContaining({ status: 'error', code: 'dataspace.query_timeout' })),
+    );
+    expect(begun.map(({ stopped }) => stopped)).toEqual([false, true]);
+    // Well before the two seconds a read is kept for someone who reloads.
+    quick = true;
+    const asked = performance.now();
+    expect(await open(specs, dashboard(1, 50))).toEqual(['ok']);
+    expect(performance.now() - asked).toBeLessThan(1_500);
+    expect(line.running).toBe(1);
+    begun[0]!.end();
+    expect(await other).toEqual(['ok']);
 });
 
 it('counts the two seconds from the last one to leave, and not at all for one whose time ran out', async () => {

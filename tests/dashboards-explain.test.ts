@@ -427,8 +427,12 @@ it('says when and about whom a level’s rows are, the oldest first by a date th
         const [, , , , , how, of] = asked;
         return of && 'oldest' in of
             ? new Promise((resolve) => {
-                  const busy = () => resolve({ status: 'error', code: 'dataspace.analytics_busy' });
-                  how.signal!.addEventListener('abort', busy, { once: true });
+                  const { signal } = how as { signal: AbortSignal };
+                  const stop = () => {
+                      const { code } = signal.reason as { code: 'dataspace.query_timeout' };
+                      resolve({ status: 'error', code });
+                  };
+                  signal.addEventListener('abort', stop, { once: true });
               })
             : rowsBehind(...asked);
     });

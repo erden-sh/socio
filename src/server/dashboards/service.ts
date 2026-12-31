@@ -137,6 +137,7 @@ import { canonicalJson } from '@socio/shared/metrics/definition';
 
 import {
     draftsOnly,
+    outOfTime,
     readerOf,
     writerOf,
     writerReader,
@@ -2749,19 +2750,9 @@ export class Dashboards {
         const behind = (more: BehindAsked, how: RunHow) =>
             this.runs.rowsBehind(who, def, read, values, ctx, how, { exact, lacking: body.lacking, ...more });
         const decided = async () => {
-            let late = false;
-            const answer = await this.runs.within(
-                asOf,
-                async (within) => {
-                    const given = await behind(shown.decide, within);
-                    late = !!within.signal?.aborted;
-                    return given;
-                },
-                DECIDE_MS,
-            );
+            const answer = await this.runs.within(asOf, (within) => behind(shown.decide, within), DECIDE_MS, outOfTime);
             // Not for someone who has left.
-            const slow = answer.status !== 'ok' && (late || tookTooLong(answer)) && !asOf.signal?.aborted;
-            return slow ? undefined : answer;
+            return tookTooLong(answer) && !asOf.signal?.aborted ? undefined : answer;
         };
         // Rather the first rows in no order it names than none.
         const found = (Object.keys(shown.decide).length && (await decided())) || (await behind({}, asOf));

@@ -699,14 +699,15 @@ export class SpecRunner {
      * Nobody waits for a run any more: it stops. One the analytics process has
      * goes on for `ABANDONED_MS`, for whoever reloads the page or refreshes it
      * again to join. When it was the asker's time that ran out it is left to
-     * finish, since they are still there: asked again, it is ready.
+     * finish, since they are still there: asked again, it is ready. One they go
+     * on without (`outOfTime`) stops at once: what they ask next needs its place.
      */
     private abandon(shared: Shared, reason: DataError) {
         const stop = () => {
             shared.abort.abort(reason);
             shared.forget();
         };
-        if (!shared.begun) {
+        if (!shared.begun || reason.code === 'dataspace.query_timeout') {
             stop();
         } else if (reason.code !== 'dataspace.analytics_busy') {
             shared.stopping = setTimeout(stop, ABANDONED_MS).unref();

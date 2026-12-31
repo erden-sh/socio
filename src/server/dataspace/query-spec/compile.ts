@@ -1208,7 +1208,7 @@ class Compiler {
      * The rows behind a figure (`FigureMeasures.behind`): its query's own
      * dates, filter and narrowing, and of those the rows one of its measures
      * takes, verified as it needs them. Those that bring it something first;
-     * `lacking`: only those that one of these takes but that hold no amount for it. What else is asked
+     * `lacking`: only those that one of these takes but that hold no amount for it, whatever else they bring. What else is asked
      * (`BehindAsked`) is decided over all of them, beside how many there are.
      */
     private compileBehind({ limit, lacking, oldest = [], same }: NonNullable<FigureMeasures['behind']>): CompiledSpec {
@@ -1245,7 +1245,8 @@ class Compiler {
         const dates = oldest.map((name) => (this.kindOf(name) === 'date' ? this.refs.day(name) : this.refs.ms(name)));
         const one = same === undefined ? undefined : this.refs.raw(same);
         const order = [
-            '(CASE WHEN c_has THEN 0 ELSE 1 END)',
+            // Of the rows that lack an amount, one may still bring another: they all go by their dates.
+            ...(lacking ? [] : ['(CASE WHEN c_has THEN 0 ELSE 1 END)']),
             // By the first that all of them have; the others' terms are the same for every row then.
             ...dates.map((date, i) => `CASE WHEN c_by = ${i} THEN ${date} END`),
             ...(extreme ? [`${amount}${extreme === 'max' ? ' DESC' : ''}`] : []),
