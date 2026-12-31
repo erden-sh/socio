@@ -805,6 +805,25 @@ describe('promotion on a company socio (CB-354)', () => {
         expect(tablesOf(f, moved.id)).toEqual(['prices']);
     });
 
+    it('says so when it finds, by itself later, that the old dataset was written since (analytics-90)', async () => {
+        const made = await companyFixture();
+        const { f, shared } = made;
+        const { data } = f.platform;
+        Object.assign(data, { movesAgainMs: 50 });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const actor = { kind: 'dot' as const, userId: 'alice', dotId: f.dot.id };
+        await promoteWith(made, (move) => ({
+            ...move,
+            done: async () => {
+                await move.undo();
+                await data.write(actor, undefined, { op: 'insert', table: 'notes', rows: [{ text: 'later' }] });
+            },
+        }));
+        await vi.waitFor(() => expect(warn.mock.calls.flat().join()).toContain('are still in it too'), 10_000);
+        expect(tablesOf(f, shared.id)).toEqual(['notes', 'prices']);
+        expect(f.workspace.db.prepare('SELECT count(*) AS n FROM data_table_moves').get()).toEqual({ n: 0 });
+    });
+
     it('forgets a move whose old dataset was purged (analytics-90)', async () => {
         const made = await companyFixture();
         const { f, shared } = made;
@@ -831,7 +850,14 @@ describe('promotion on a company socio (CB-354)', () => {
                 await data.write(actor, undefined, { op: 'insert', table: 'notes', rows: [{ text: 'later' }] });
             }
             const done = how === 'written' ? { finished: 0, kept: 1 } : { finished: 1, kept: 0 };
+            const [log, warn] = [vi.spyOn(console, 'log'), vi.spyOn(console, 'warn')];
             expect(await data.finishMoves()).toEqual(done);
+            const lines = [log, warn].map((spy) => spy.mock.calls.flat().filter((line) => /move/.test(String(line))));
+            expect(lines).toEqual(
+                how === 'written'
+                    ? [[], [expect.stringContaining('are still in it too')]]
+                    : [['Data space: finished 1 interrupted move(s) of tables.'], []],
+            );
             expect(tablesOf(f, shared.id)).toEqual(how === 'written' ? ['notes', 'prices'] : ['notes']);
             expect(tablesOf(f, moved.id)).toEqual(['prices']);
             const told = f.workspace.db

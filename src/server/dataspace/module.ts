@@ -170,13 +170,8 @@ export const makeDataModule = (jobRoutes: (services: ModuleServicesAccess) => Ho
             if (swept) {
                 log(`Data space: removed ${swept} file(s) interrupted analytical appends left.`);
             }
-            // Moves of tables that a stop left halfway (analytics-90).
-            const moves = await data.finishMoves();
-            if (moves.finished || moves.kept) {
-                log(
-                    `Data space: finished ${moves.finished} interrupted move(s) of tables${moves.kept ? `; ${moves.kept} left the tables in both datasets, because the old one was written since` : ''}.`,
-                );
-            }
+            // Moves of tables that a stop left halfway (analytics-90); it logs what it did.
+            await data.finishMoves();
             // Row history (CB-369 Phase H): once a night, off-hours.
             if (data.historyMaintenanceDue()) {
                 // Partition retention first (CB-387): what it retires leaves

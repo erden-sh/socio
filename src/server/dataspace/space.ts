@@ -3390,6 +3390,9 @@ export class DataSpace implements DataSpaceShape {
         await transaction(this.db, 'table move over', () => this.repos.datasets.forgetMoveNow(datasetId));
         const source = this.withDeletedDataset(sourceId)!;
         if (left === 'changed') {
+            console.warn(
+                `Data space: ${tables.length} table(s) moved out of dataset ${sourceId} are still in it too, because it was written since they were copied into ${datasetId}.`,
+            );
             this.audit({ kind: 'system', userId: source.ownerUserId }, 'move_tables', 'error', {
                 datasetId: source.id,
                 target: source.name,
@@ -3449,6 +3452,9 @@ export class DataSpace implements DataSpaceShape {
                 await this.endMove(move, left);
                 told[left === 'done' ? 'finished' : 'kept']++;
             }
+        }
+        if (told.finished) {
+            console.log(`Data space: finished ${told.finished} interrupted move(s) of tables.`);
         }
         const folder = join(this.options.dir, MOVES_DIR);
         for (const name of await readdir(folder).catch(() => [])) {
