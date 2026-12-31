@@ -1,4 +1,4 @@
-import { Navigate, useParams, type LoaderFunctionArgs } from 'react-router';
+import { useParams, type LoaderFunctionArgs } from 'react-router';
 
 import { routeI18n } from '../../i18n/page-i18n';
 import { revalidateOn } from '../../lib/page-loader';
@@ -6,6 +6,7 @@ import { useFlag } from '../../shell/flags';
 import { useShell } from '../../shell/shell-context';
 
 import { NewerParts } from './NewerParts';
+import { PageUnavailable } from './PageUnavailable';
 
 // As the review page's: the ratio's name once it is loaded.
 export { handle } from './Review.route';
@@ -20,5 +21,5 @@ export default function NewerPartsRoute() {
     const { id = '' } = useParams();
     const me = useShell().workspace.user.id;
     // Another person's page once somebody else signs in, in another tab too.
-    return useFlag('metrics') ? <NewerParts key={`${me} ${id}`} name={id} /> : <Navigate to="/dashboards" replace />;
+    return useFlag('metrics') ? <NewerParts key={`${me} ${id}`} name={id} /> : <PageUnavailable />;
 }

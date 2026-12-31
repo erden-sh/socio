@@ -45,6 +45,16 @@ export interface MetricStanding extends Required<Omit<MetricUse, 'goingLive'>> {
     published: boolean;
 }
 
+/** A newer published version that counts otherwise, of those whose data the reader reads. */
+export interface Recounted {
+    /** The newest one, and when it came out. */
+    version: number;
+    publishedAt: number;
+    /** When its way of counting came out, which a later one may only have worded anew, and who published that. */
+    changedAt: number;
+    changedBy: string | null;
+}
+
 /** A version as a dashboard shows and publishes it. */
 export interface UsedMetric {
     standing: MetricStanding;
@@ -66,6 +76,8 @@ export interface UsedMetric {
     unread?: true;
     /** The newest version published since this one whose data the reader reads, whether or not they read this one's. */
     newer?: number;
+    /** What that one counts otherwise than this one; absent when both always show one figure, whatever else it says. */
+    recounted?: Recounted;
     /** When the metric was made: what named one of its name before meant another. */
     madeAt: number;
 }

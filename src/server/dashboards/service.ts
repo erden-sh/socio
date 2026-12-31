@@ -57,6 +57,7 @@ import {
     type MoveDashboardBody,
     type PublishDashboardBody,
     type DashboardNotes,
+    type FigureMeaning,
 } from '@socio/shared/dashboards/api';
 import { tileFigure } from '@socio/shared/dashboards/blocks';
 import {
@@ -290,9 +291,14 @@ function notesOf(
         const info = names[name];
         return name === metric || (!!info && 'parts' in info && !!info.parts?.some((part) => part.metric === metric));
     };
-    const meaningOf = ({ metric, standing }: UsedMetric) => {
+    const meaningOf = ({ metric, standing, recounted }: UsedMetric): FigureMeaning => {
         const owner = personName(standing.ownerUserId);
-        return { meaning: metric.definition.meaning, ...(owner ? { owner } : {}) };
+        const by = recounted?.changedBy ? personName(recounted.changedBy) : undefined;
+        return {
+            meaning: metric.definition.meaning,
+            ...(owner ? { owner } : {}),
+            ...(recounted ? { recounted: { at: recounted.changedAt, ...(by ? { by } : {}) } } : {}),
+        };
     };
     const meanings = Object.entries(blocks).flatMap(([block, shown]) => {
         const own = shown.flatMap((name) => {
@@ -2657,6 +2663,8 @@ export class Dashboards {
         const asked = await this.explaining(who, of, body, how, dated);
         const { version, metric } = asked;
         const since = typeof of === 'string' ? await this.usedSince(of, asked) : undefined;
+        // On a dashboard, which stays with its version: a metric's own page is of the one it names.
+        const recounted = typeof of === 'string' ? metric?.recounted : undefined;
         const answered = (answer: DashboardExplainResponse['answer']): DashboardExplainResponse => ({
             schema: DASHBOARDS_SCHEMA,
             version,
@@ -2664,6 +2672,9 @@ export class Dashboards {
                 ? {
                       ...explainedWords(metric.standing, metric.metric, metric.reads && answer.status !== 'no_access'),
                       ...(since ? { since } : {}),
+                      ...(recounted && metric.reads && answer.status !== 'no_access'
+                          ? { recounted: { version: recounted.version, publishedAt: recounted.publishedAt } }
+                          : {}),
                   }
                 : null,
             answer,
