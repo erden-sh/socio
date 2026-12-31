@@ -248,7 +248,7 @@
 .data-tile .tile-line {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 0 6px;
     align-items: center;
     margin: 0;
     color: var(--muted-foreground);

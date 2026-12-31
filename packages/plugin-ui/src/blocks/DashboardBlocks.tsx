@@ -365,7 +365,9 @@ function OneBlock({
     const versus = (column: string, measure: string) => {
         const window = windowOf(column);
         const days = result && window && comparedDays(result, measure, column)?.days;
-        return window && t('dashboards:page.vs', { window: days || versusOf(window) });
+        // Beside other tiles they may take two lines: then they part after the dash, not within a date.
+        const whole = days && days.replaceAll(' ', '\u00A0').replace('\u2009\u2013', '\u202F\u2013');
+        return window && t('dashboards:page.vs', { window: whole || versusOf(window) });
     };
     switch (block.type) {
         case 'tiles': {
