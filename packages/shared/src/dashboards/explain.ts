@@ -53,6 +53,8 @@ export type ExplainedWords = Omit<ExplainedMetric, 'unit'> &
     Partial<Pick<ExplainedMetric, 'unit'>> & {
         /** The day since which the dashboard uses this version, when it used another one before. */
         since?: string;
+        /** The newest version published since, when it came out, where it counts otherwise and the person reads its data. */
+        recounted?: { version: number; publishedAt: number };
     };
 
 /** One of the sums or counts a figure is made of. */
@@ -67,11 +69,12 @@ export interface ExplainedMeasure {
 
 /**
  * Rows an exclusion leaves out that none before it does, in the definition's order: each row is in one of them,
- * so that they add up to all that is missing.
+ * so that they add up to all that is missing. Only rows the figure would count otherwise: not those of another
+ * kind than its measures take, nor those without the amount they add up.
  */
 export interface ExplainedLeftOut {
     label: string;
-    /** Null when they weren't counted: past `EXPLAIN_LIMITS.leftOut`, or more than one query may ask for. */
+    /** Null when they weren't counted: past `EXPLAIN_LIMITS.leftOut`, or more than one query or filter may ask for. */
     rows: number | null;
     /** What the figure would be over these rows alone. */
     value: SpecCell;
