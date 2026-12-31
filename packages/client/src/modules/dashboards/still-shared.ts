@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import type { DashboardResponse } from '@socio/shared/dashboards/api';
 
@@ -32,8 +32,10 @@ export function useStillShared(
     const latest = useRef({ ...page, refresh });
     latest.current = { ...page, refresh };
     const last = useRef(0);
+    /** The next question's number; whatever was asked before says nothing any more. */
+    const next = useCallback(() => ++last.current, []);
     const ask = async () => {
-        const n = ++last.current;
+        const n = next();
         const reads = page.reads();
         const stands = () => n === last.current && reads === latest.current.reads();
         try {
@@ -66,9 +68,9 @@ export function useStillShared(
         }, STILL_SHARED_MS);
         return () => {
             clearInterval(timer);
-            last.current++;
+            next();
         };
-    }, [isOpen]);
+    }, [isOpen, next]);
     // One that couldn't be read may be there by then.
     useLiveTopic('dashboards', () => (isOpen ? ask() : page.state === 'failed' ? page.load() : undefined));
 }

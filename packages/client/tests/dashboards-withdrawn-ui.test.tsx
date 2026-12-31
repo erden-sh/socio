@@ -3,6 +3,7 @@
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
@@ -634,4 +635,25 @@ it('takes the review off when publishing finds no dashboard, and shows no checks
     clickOn('Publish');
     await saysGone();
     expect(reviewed()).not.toMatch(/88,321|77,123/);
+});
+
+it('keeps the review when its question fails, and when publishing alone isn’t allowed any more', async () => {
+    await openReview();
+    for (const fails of [
+        () => new Response('no', { status: 500 }),
+        () => Promise.reject(new TypeError('Failed to fetch')),
+        () => Response.json({ error: 'Later.', code: 'http.rate_limited' }, { status: 429 }),
+    ]) {
+        dashboard = fails;
+        await act(async () => tick!());
+        await act(() => refreshShown());
+    }
+    expect(reviewed()).toMatch(/88,321/);
+    dashboard = () => readable();
+    const words = vi.spyOn(toast, 'error');
+    send = () => Response.json({ error: 'You can’t publish this.', code: 'dashboards.not_allowed' }, { status: 403 });
+    clickOn('Publish');
+    await until(() => words.mock.calls.length === 1, 'why not');
+    expect(reviewed()).toMatch(/88,321/);
+    expect([...document.querySelectorAll('button')].find((one) => one.textContent === 'Publish')!.disabled).toBe(false);
 });
