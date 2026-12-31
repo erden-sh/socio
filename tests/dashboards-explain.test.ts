@@ -219,18 +219,24 @@ it('lists only the rows without an amount: as many as the figure says it lacks, 
     await published(f, f.net);
     const id = await f.make(['net_sales'], { metric: 'net_sales', window: NOVEMBER });
     const { missing } = await f.figure(id, 'net_sales');
-    const listed = (await f.rows(id, 'net_sales', { lacking: true })) as ExplainedRows;
-    expect(listed.rows.map(({ values, counted }) => [values.kind, counted])).toEqual([
-        ['refund', false],
-        ['charge', false],
+    const list = async (...lacking: string[]) => (await f.rows(id, 'net_sales', { lacking })) as ExplainedRows;
+    // Of one amount, exactly its own; of both, each once.
+    expect(missing!.map(({ measure, rows }) => [measure, rows])).toEqual([
+        ['charges', 1],
+        ['refunded', 1],
     ]);
-    expect(missing!.reduce((sum, { rows }) => sum + rows, 0)).toBe(listed.rows.length);
-    expect(listed.total).toEqual({ rows: 2, counted: 0 });
+    const kinds = ({ rows }: ExplainedRows) => rows.map(({ values, counted }) => [values.kind, counted]);
+    expect(kinds(await list('charges'))).toEqual([['charge', false]]);
+    expect(kinds(await list('refunded'))).toEqual([['refund', false]]);
+    const both = await list('charges', 'refunded');
+    expect(kinds(both)).toEqual([...kinds(await list('refunded')), ...kinds(await list('charges'))]);
+    expect(both.total).toEqual({ rows: 2, counted: 0 });
+    expect((await list('nothing_of_it')).rows).toEqual([]);
     // Asked for before, all of them are another answer.
     expect(((await f.rows(id, 'net_sales')) as ExplainedRows).rows).toHaveLength(3);
     await published(f, flowMetric(f.ledger, 'secret_sales'));
     const secret = await f.make(['secret_sales'], { metric: 'secret_sales', window: NOVEMBER });
-    expect(await f.rows(secret, 'secret_sales', { lacking: true }, 'bob')).toMatchObject({ status: 'no_access' });
+    expect(await f.rows(secret, 'secret_sales', { lacking: ['total'] }, 'bob')).toMatchObject({ status: 'no_access' });
 });
 
 /** Alice opens a view of the payments that is titled by region, which makes it the last one used. */

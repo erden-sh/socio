@@ -53,11 +53,11 @@ export interface RowsBehind {
     at: number;
 }
 
-/** What the runner is asked for: the rows behind a figure worked out as `value`; `lacking`: only those without an amount. */
+/** What the runner is asked for: the rows behind a figure worked out as `value`; `lacking`: only those without an amount for one of these. */
 export const behindFigure = (
     value: MeasureExpr,
     limit: number,
-    { lacking, ...of }: BehindAsked & { lacking?: boolean | undefined } = {},
+    { lacking, ...of }: BehindAsked & { lacking?: readonly string[] | undefined } = {},
 ): FigureMeasures => ({
     behind: {
         measures: [...new Set(exprMeasures(value).map(({ name }) => name))],

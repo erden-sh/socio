@@ -2,7 +2,7 @@
  * Which rows a figure leaves out for having no amount, as one text (`MissingAmounts.question`): everything that
  * decides them. Two figures leave out the same rows when theirs is the same, never because as many are missing.
  */
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 
 import type { MetricRead } from '@socio/shared/dashboards/metric-expand';
 import { windowRange, type DateRange } from '@socio/shared/dataset-query/dates';
@@ -16,15 +16,27 @@ import { canonicalJson } from '@socio/shared/metrics/definition';
  */
 const KEY = randomBytes(32);
 
+/** `value` with "me" as the person who asks: the same words are other rows for someone else. */
+function asking(value: unknown, me: string): unknown {
+    if (!value || typeof value !== 'object') {
+        return value;
+    }
+    return Array.isArray(value)
+        ? value.map((one) => asking(one, me))
+        : '$me' in value
+          ? me
+          : Object.fromEntries(Object.entries(value).map(([key, one]) => [key, asking(one, me)]));
+}
+
 /**
- * By measure of `read` that works with amounts. `spec`: its query as it ran, `today` in its zone. `state`: that of
- * its data; undefined where that changed meanwhile, and then no other figure's rows are surely the same.
+ * By measure of `read` that works with amounts, 32 characters. `spec`: its query as it ran, `today` in its zone, for
+ * `me`. `state`: that of its data; undefined where that changed meanwhile, and then no other figure's rows are
+ * surely the same.
  */
 export function missingQuestions(
     read: Pick<MetricRead, 'amounts'>,
     spec: Pick<QuerySpec, 'source' | 'measures' | 'filter' | 'time' | 'window' | 'timeZone'>,
-    today: string,
-    state: string | undefined,
+    { today, me, state }: { today: string; me: string; state: string | undefined },
 ): Record<string, string> {
     const range: DateRange | null = spec.window ? windowRange(spec.window, today) : null;
     // Its days as they came out, not how they were chosen. `today` too: a filter may go by it.
@@ -35,18 +47,15 @@ export function missingQuestions(
             .map(({ name, field, where, verified }) => [
                 name,
                 state === undefined
-                    ? randomUUID()
+                    ? randomBytes(16).toString('hex')
                     : createHmac('sha256', KEY)
                           .update(
-                              canonicalJson({
-                                  source: spec.source,
-                                  field,
-                                  where,
-                                  verified,
-                                  filter: spec.filter,
-                                  days,
-                                  state,
-                              }),
+                              canonicalJson(
+                                  asking(
+                                      { source: spec.source, field, where, verified, filter: spec.filter, days, state },
+                                      me,
+                                  ),
+                              ),
                           )
                           .digest('hex')
                           .slice(0, 32),

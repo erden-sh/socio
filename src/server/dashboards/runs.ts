@@ -1249,9 +1249,9 @@ export class DashboardRuns {
         }
         const { spec } = resolved;
         const today = todayIn((spec.timeZone && ianaTimeZone(spec.timeZone)) || 'UTC', at);
-        const questions = missingQuestions(read, spec, today, before === version() ? before : undefined);
-        const total: ReadResult['total'] = { values: totals, questions };
-        return { ...answer, result: { ...answer.result, total } as ReadResult };
+        const state = before === version() ? before : undefined;
+        const questions = missingQuestions(read, spec, { today, me: readerOf(who).userId, state });
+        return { ...answer, result: { ...answer.result, questions } as ReadResult };
     }
 
     /**
@@ -1672,8 +1672,8 @@ export class DashboardRuns {
      * The rows one of a metric's reads makes its figure of (`RowsBehind`):
      * read as the block's figure is, by the same query's dates, filter and
      * settings, as the person asking, in one read. `exact`: only those of one
-     * place in the block. `lacking`: only those without an amount; what else is
-     * asked is decided over all of them. A figure's total is never these rows added up.
+     * place in the block. `lacking`: only those without an amount for one of these; what
+     * else is asked is decided over all of them. A figure's total is never these rows added up.
      */
     async rowsBehind(
         who: string | DataReader,
@@ -1682,7 +1682,10 @@ export class DashboardRuns {
         values: ParamValues,
         ctx: ResolveContext,
         how: RunHow,
-        { exact, ...of }: BehindAsked & { exact?: RowGroup[] | undefined; lacking?: boolean | undefined } = {},
+        {
+            exact,
+            ...of
+        }: BehindAsked & { exact?: RowGroup[] | undefined; lacking?: readonly string[] | undefined } = {},
     ): Promise<{ status: 'ok'; result: RowsBehind } | NotRun> {
         const {
             groupBy: _,

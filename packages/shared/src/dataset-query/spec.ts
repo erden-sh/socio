@@ -369,14 +369,14 @@ export type ExactGroup =
  * - `amounts`: the counts of a field that count only what a sum of it would read, not text that is no number.
  * - `rows`: for each measure that adds up amounts, the one that counts its rows. With rows and no amount the figure isn't known.
  * - `behind`: instead of the figure, the rows these base measures take, at most `limit` of them (`../metrics/rows-behind.ts`);
- *   `lacking`: only those that hold no amount for one that takes them. `oldest`: the oldest first, by the first of these
+ *   `lacking`: only those that hold no amount for one of these, which takes them. `oldest`: the oldest first, by the first of these
  *   dates that every one of all the rows has. `same`: whether all of them have one value in this column.
  */
 export interface FigureMeasures {
     zeroFilled?: readonly string[];
     amounts?: readonly string[];
     rows?: Readonly<Record<string, string>>;
-    behind?: { measures: readonly string[]; limit: number; lacking?: boolean } & BehindAsked;
+    behind?: { measures: readonly string[]; limit: number; lacking?: readonly string[] } & BehindAsked;
 }
 
 /** What is decided over all the rows behind a figure, however many are given. */

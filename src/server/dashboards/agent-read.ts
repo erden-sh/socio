@@ -255,7 +255,7 @@ function blockSummary(answer: BlockAnswer) {
     const sample = result.rows.slice(0, BLOCK_SAMPLE_ROWS).map(rowValues);
     const lacking = result.rows
         .slice(0, sample.length)
-        .flatMap(({ missing }, i) => (missing ? [[i, missing] as const] : []));
+        .flatMap(({ missing }, i) => (missing ? [[i, withoutQuestions(missing)] as const] : []));
     const whyEmpty = result.rows
         .slice(0, sample.length)
         .flatMap(({ empty }, i) => (empty ? [[i, empty] as const] : []));
