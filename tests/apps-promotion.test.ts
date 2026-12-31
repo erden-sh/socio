@@ -751,6 +751,26 @@ describe('promotion on a company socio (CB-354)', () => {
         expect(f.workspace.db.prepare('SELECT count(*) AS n FROM data_table_moves').get()).toEqual({ n: 0 });
     });
 
+    it('tells who writes to the old dataset meanwhile that it is in use, at once, and lets others read (analytics-90)', async () => {
+        const made = await companyFixture();
+        const { f, shared } = made;
+        const { data } = f.platform;
+        const actor = { kind: 'dot' as const, userId: 'alice', dotId: f.dot.id };
+        const write = () => data.write(actor, undefined, { op: 'insert', table: 'notes', rows: [{ text: 'now' }] });
+        let waited = 0;
+        const promoted = await promoteWith(made, async (move) => {
+            const from = performance.now();
+            await expect(write()).rejects.toMatchObject({ code: 'dataspace.dataset_busy' });
+            waited = performance.now() - from;
+            expect(tablesOf(f, shared.id)).toEqual(['notes', 'prices']);
+            return move;
+        });
+        expect(promoted.status).toBe(200);
+        // Not the two seconds a write waits for a lock.
+        expect(waited).toBeLessThan(1_500);
+        await write();
+    });
+
     it('changes nothing when somebody else is writing all the while (analytics-90)', async () => {
         const made = await companyFixture();
         const { f, shared } = made;
