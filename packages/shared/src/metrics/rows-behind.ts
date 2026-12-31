@@ -49,9 +49,13 @@ export interface RowsBehind {
     at: number;
 }
 
-/** What the runner is asked for: the rows behind a figure worked out as `value`. */
-export const behindFigure = (value: MeasureExpr, limit: number): FigureMeasures => ({
-    behind: { measures: [...new Set(exprMeasures(value).map(({ name }) => name))], limit },
+/** What the runner is asked for: the rows behind a figure worked out as `value`; `lacking`: only those without an amount. */
+export const behindFigure = (value: MeasureExpr, limit: number, lacking = false): FigureMeasures => ({
+    behind: {
+        measures: [...new Set(exprMeasures(value).map(({ name }) => name))],
+        limit,
+        ...(lacking ? { lacking } : {}),
+    },
 });
 
 /** The runner's answer to it. */

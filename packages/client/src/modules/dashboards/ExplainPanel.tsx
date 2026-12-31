@@ -120,7 +120,12 @@ export function ExplainPanel(props: ExplainPanelProps) {
                 {last.current && (
                     <Explained
                         // Another figure starts afresh, even while the last one slides away.
-                        key={JSON.stringify([last.current.block, last.current.metric, last.current.row?.key])}
+                        key={JSON.stringify([
+                            last.current.block,
+                            last.current.metric,
+                            last.current.row?.key,
+                            last.current.lacking,
+                        ])}
                         {...props}
                         asked={last.current}
                         open={!!asked}
@@ -381,6 +386,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     label={words.label}
                     unit={unit}
                     split={asked.row?.split}
+                    lacking={!!asked.lacking}
                     owner={ownerName}
                     ownerUserId={words.ownerUserId}
                     asked={{
@@ -486,6 +492,7 @@ function Details({
     label,
     unit,
     split,
+    lacking,
     owner,
     ownerUserId,
     asked,
@@ -494,6 +501,8 @@ function Details({
     label: string;
     unit: MetricUnit;
     split: string | undefined;
+    /** It was opened for the rows without an amount. */
+    lacking: boolean;
     owner: string | undefined;
     ownerUserId: string;
     asked: FigureAsked;
@@ -507,6 +516,19 @@ function Details({
         ...(definition ? [{ label, definition }] : []),
         ...reads.map((read) => ({ label: read.label, definition: read.definition })),
     ];
+    /** Whether any of its rows has no amount: they can be shown by themselves. */
+    const lacks = reads.some((read) => !read.recorded && !!read.missing?.length);
+    const [chosen, setOnly] = useState(lacking);
+    const only = chosen && lacks;
+    const list = useRef<HTMLDivElement>(null);
+    /** Opened for them, the panel goes to those rows once they are there: before, it has no room to scroll. */
+    const sought = useRef(lacking);
+    const onListed = () => {
+        if (sought.current) {
+            sought.current = false;
+            list.current?.scrollIntoView?.({ block: 'start' });
+        }
+    };
     const people = usePeopleNames(ratio ? [...new Set(reads.map((read) => read.ownerUserId))] : [], {});
     const rest = (
         <>
@@ -557,30 +579,46 @@ function Details({
                 </section>
             ))}
             {ratio && (figure.filter || owner) && <dl>{rest}</dl>}
-            <Tabs defaultValue="rows">
+            <Tabs defaultValue="rows" ref={list}>
                 <TabsList aria-label={t('dashboards:explain.tabs')}>
                     <TabsTrigger value="rows">{t('dashboards:explain.rows.tab')}</TabsTrigger>
                     <TabsTrigger value="definition">{t('dashboards:explain.definition')}</TabsTrigger>
                     <TabsTrigger value="query">{t('dashboards:explain.query.tab')}</TabsTrigger>
                 </TabsList>
                 <TabsContent value="rows" className="explain-tab">
-                    {reads.map((read, i) => (
-                        // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
-                        <section key={i}>
-                            {ratio && <h3>{t('dashboards:explain.rows.of', { label: read.label })}</h3>}
-                            {read.recorded ? (
-                                <p className="explain-quiet">
-                                    {t(
-                                        hasRecorded(read)
-                                            ? 'dashboards:explain.recorded.no-rows'
-                                            : 'dashboards:explain.recorded.no-figure',
-                                    )}
-                                </p>
-                            ) : (
-                                <ExplainRows asked={asked} read={read} at={i ? 1 : 0} ofTwo={ratio} />
-                            )}
-                        </section>
-                    ))}
+                    {lacks && (
+                        <button type="button" className="explain-more" onClick={() => setOnly(!only)}>
+                            {t(only ? 'dashboards:explain.rows.show-all' : 'dashboards:explain.rows.only-without')}
+                        </button>
+                    )}
+                    {reads.map((read, i) =>
+                        only && !read.missing?.length ? null : (
+                            // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
+                            <section key={i}>
+                                {ratio && <h3>{t('dashboards:explain.rows.of', { label: read.label })}</h3>}
+                                {read.recorded ? (
+                                    <p className="explain-quiet">
+                                        {t(
+                                            hasRecorded(read)
+                                                ? 'dashboards:explain.recorded.no-rows'
+                                                : 'dashboards:explain.recorded.no-figure',
+                                        )}
+                                    </p>
+                                ) : (
+                                    <ExplainRows
+                                        // The other list starts afresh.
+                                        key={String(only)}
+                                        asked={asked}
+                                        read={read}
+                                        at={i ? 1 : 0}
+                                        ofTwo={ratio}
+                                        lacking={only}
+                                        onListed={onListed}
+                                    />
+                                )}
+                            </section>
+                        ),
+                    )}
                 </TabsContent>
                 <TabsContent value="definition" className="explain-tab">
                     {definitions.map((one, i) => (

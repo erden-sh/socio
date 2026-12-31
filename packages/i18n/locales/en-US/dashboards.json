@@ -562,6 +562,8 @@
             "row": "Row",
             "amount": "Amount",
             "no-amount": "No amount",
+            "only-without": "Show only rows without an amount",
+            "show-all": "Show all rows",
             "unnamed": "No name",
             "more_one": "Show {{count, number}} more",
             "more_other": "Show {{count, number}} more",

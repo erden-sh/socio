@@ -296,38 +296,60 @@ function emptyText(
     });
 }
 
-/**
- * That rows without an amount aren't in the figures of these `columns`, each with its label. Beside other
- * metrics it says of which: a line each for two, one for them all from three on. Only of those that are
- * `shown`: a figure that isn't there leaves nothing out.
- */
-export function missingAmounts(
+/** The amounts one metric's rows lack, and the figures that is said of. */
+export interface Lack {
+    metric: string;
+    /** The metric's own figure, or where it is only a part of others, those: their columns, with their labels. */
+    of: Map<string, string>;
+    /** `of` is its own figure. */
+    own: boolean;
+    /** By measure, how many rows have none. */
+    rows: Map<string, number>;
+}
+
+/** What the figures of these `columns` lack, by metric. Only of those that are `shown`: a figure that isn't there leaves nothing out. */
+export function lackingIn(
     { totalsMissing }: Pick<SpecResult, 'totalsMissing'>,
     columns: ReadonlyMap<string, string>,
     isShown: (column: string) => boolean,
-): RecordedText[] {
-    /** What is lacking, by the figures it is said of: the metric's own, or where only a part of others, those. */
-    const lacks = new Map<string, { others: Set<string>; rows: Map<string, number> }>();
+): Lack[] {
+    const lacks = new Map<string, Lack>();
     const shown = [...columns].filter(([column]) => isShown(column));
     for (const [column, label] of shown) {
         for (const { metric, measure, rows } of totalsMissing?.[column] ?? []) {
-            const own = shown.find(([name]) => name === metric)?.[1];
-            const known = lacks.get(metric) ?? { others: new Set(), rows: new Map() };
-            known.others.add(own ?? label);
+            const own = shown.find(([name]) => name === metric);
+            const known = lacks.get(metric) ?? { metric, of: new Map(), own: !!own, rows: new Map() };
+            known.of.set(own?.[0] ?? column, own?.[1] ?? label);
             known.rows.set(measure, rows);
             lacks.set(metric, known);
         }
     }
-    if (lacks.size > 2) {
-        return [text('no-amount-some')];
-    }
-    return [...lacks.values()].map(({ others, rows }) => {
-        const [count = 0] = rows.values();
-        // One row may lack the amounts of several measures, so their counts don't add up.
-        const key = rows.size === 1 ? 'no-amount' : 'no-amount-some';
-        const values: RecordedText['values'] = rows.size === 1 ? { count } : {};
-        return columns.size > 1 ? text(`${key}-for`, { ...values, others: [...others] }) : text(key, values);
-    });
+    return [...lacks.values()];
+}
+
+/** That the rows of one metric without an amount aren't counted; `named`: of which figures. */
+export function lackText({ of, rows }: Pick<Lack, 'of' | 'rows'>, named: boolean): RecordedText {
+    const [count = 0] = rows.values();
+    // One row may lack the amounts of several measures, so their counts don't add up.
+    const key = rows.size === 1 ? 'no-amount' : 'no-amount-some';
+    const values: RecordedText['values'] = rows.size === 1 ? { count } : {};
+    return named ? text(`${key}-for`, { ...values, others: [...new Set(of.values())] }) : text(key, values);
+}
+
+/** The same of several metrics together, which it doesn't name. */
+export const someLackText = (): RecordedText => text('no-amount-some');
+
+/**
+ * That rows without an amount aren't in the figures of these `columns`, each with its label. Beside other
+ * metrics it says of which: a line each for two, one for them all from three on.
+ */
+export function missingAmounts(
+    result: Pick<SpecResult, 'totalsMissing'>,
+    columns: ReadonlyMap<string, string>,
+    isShown: (column: string) => boolean,
+): RecordedText[] {
+    const lacks = lackingIn(result, columns, isShown);
+    return lacks.length > 2 ? [someLackText()] : lacks.map((lack) => lackText(lack, columns.size > 1));
 }
 
 /** Why the empty figures of these `columns` are, each reason once and with the figures it is of where it isn't all of them. */

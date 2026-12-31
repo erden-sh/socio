@@ -176,6 +176,21 @@
     color: var(--muted-foreground);
     font-size: 12px;
 }
+.block-note button {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--foreground);
+    font: inherit;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+}
+@media (pointer: coarse) {
+    .block-note button {
+        min-height: 44px;
+    }
+}
 
 /* A state's pill: icon and word. */
 .block-mark {

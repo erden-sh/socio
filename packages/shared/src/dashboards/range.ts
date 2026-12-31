@@ -251,6 +251,15 @@ function queryOf(def: ReadDefinition, name: string, params: ParamValues): Query 
     return source ? (filled(def, source.query, params) as Query) : undefined;
 }
 
+/**
+ * Which rows a block's figures are of, but for what each metric counts: blocks with the same key read the same
+ * ones. How they are grouped, sorted or cut says nothing of it. Undefined for a block without a query.
+ */
+export function rowsKey(def: ReadDefinition, name: string, params: ParamValues): string | undefined {
+    const query = queryOf(def, name, params);
+    return query && JSON.stringify([query.source, query.filter, query.window ?? query.windows, query.timeZone]);
+}
+
 /** The dates a block's figures cover; undefined for one without a query. */
 export function blockDates(def: ReadDefinition, name: string, params: ParamValues): Dates | undefined {
     const query = queryOf(def, name, params);

@@ -83,10 +83,10 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         window: { between: [DAY.from, DAY.to] },
         filter: { field: 'is_test', op: 'is', value: false },
     };
-    const behind = async (query: object, names: string[], limit = 500, exact?: never) =>
+    const behind = async (query: object, names: string[], limit = 500, exact?: never, lacking = false) =>
         rowsBehind(
             (await f.run({ ...base, source: { dataset: f.dataset.id, table: 'payments' }, ...query } as never, {
-                figure: { behind: { measures: names, limit } },
+                figure: { behind: { measures: names, limit, ...(lacking ? { lacking } : {}) } },
                 ...(exact ? { exact } : {}),
             })) as SpecResult,
         );
@@ -124,6 +124,22 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         expect([whole.rows.length, whole.total, whole.truncated]).toEqual([5, { rows: 5, counted: 4 }, false]);
         const none = await behind({ window: { between: ['2020-01-01', '2020-01-31'] } }, ['charges']);
         expect([none.rows, none.total, none.truncated]).toEqual([[], { rows: 0, counted: 0 }, false]);
+    });
+
+    it('gives only the rows without an amount when asked to, which a long list may not reach', async () => {
+        const lacking = (names: string[], query: object = {}, limit = 500) =>
+            behind(query, names, limit, undefined, true);
+        const some = await lacking(['charges', 'refunds']);
+        expect([ids(some.rows), some.total, some.truncated]).toEqual([[4], { rows: 1, counted: 0 }, false]);
+        expect(some.rows[0]).toMatchObject({ brings: { charges: null }, counted: false });
+        // Not reached among all of them.
+        expect(ids((await behind({}, ['charges', 'refunds'], 2)).rows)).not.toContain(4);
+        expect(ids((await lacking(['charges', 'refunds'], {}, 1)).rows)).toEqual([4]);
+        // Of the measure it is asked for alone, and none of a count, which has no amounts.
+        expect((await lacking(['refunds'])).rows).toEqual([]);
+        expect((await lacking(['rows_1'])).rows).toEqual([]);
+        // In the figure's own dates and filter.
+        expect((await lacking(['charges'], { window: { between: ['2026-11-01', '2026-11-28'] } })).rows).toEqual([]);
     });
 
     it('counts a row on its first date that is there, and narrows to one place', async () => {

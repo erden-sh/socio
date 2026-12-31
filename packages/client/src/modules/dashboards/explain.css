@@ -221,6 +221,11 @@
     text-underline-offset: 3px;
     cursor: pointer;
 }
+/* Over a list, at its start. */
+.explain-tab > .explain-more {
+    justify-self: start;
+    margin-top: 0;
+}
 @media (pointer: coarse) {
     .explain-more {
         min-height: 44px;

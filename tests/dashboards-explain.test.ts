@@ -209,6 +209,30 @@ it('lists the rows behind a figure, with their names, dates and amounts and noth
     expect(addsUp(made[0]!, listed)).toBe(true);
 });
 
+it('lists only the rows without an amount: as many as the figure says it lacks, to who may read them', async () => {
+    const f = await world([
+        row('p1', 'charge', 100_000, '2025-11-01'),
+        row('p2', 'charge', null as never, '2025-11-02'),
+        row('p3', 'refund', null as never, '2025-11-03'),
+        row('p4', 'charge', null as never, '2025-10-01'),
+    ]);
+    await published(f, f.net);
+    const id = await f.make(['net_sales'], { metric: 'net_sales', window: NOVEMBER });
+    const { missing } = await f.figure(id, 'net_sales');
+    const listed = (await f.rows(id, 'net_sales', { lacking: true })) as ExplainedRows;
+    expect(listed.rows.map(({ values, counted }) => [values.kind, counted])).toEqual([
+        ['refund', false],
+        ['charge', false],
+    ]);
+    expect(missing!.reduce((sum, { rows }) => sum + rows, 0)).toBe(listed.rows.length);
+    expect(listed.total).toEqual({ rows: 2, counted: 0 });
+    // Asked for before, all of them are another answer.
+    expect(((await f.rows(id, 'net_sales')) as ExplainedRows).rows).toHaveLength(3);
+    await published(f, flowMetric(f.ledger, 'secret_sales'));
+    const secret = await f.make(['secret_sales'], { metric: 'secret_sales', window: NOVEMBER });
+    expect(await f.rows(secret, 'secret_sales', { lacking: true }, 'bob')).toMatchObject({ status: 'no_access' });
+});
+
 /** Alice opens a view of the payments that is titled by region, which makes it the last one used. */
 async function titledByRegion({ data, sales }: Awaited<ReturnType<typeof world>>) {
     const views = data.tableViews;

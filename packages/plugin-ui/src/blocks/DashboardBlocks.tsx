@@ -1,16 +1,8 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ComponentProps, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { BlockAnswer, DashboardMetricsInfo, DashboardNotes, FigureMeaning } from '@socio/shared/dashboards/api';
-import {
-    chartX,
-    formatMoment,
-    formatShare,
-    stepIn,
-    stepOf,
-    tableRowKey,
-    tileFigure,
-} from '@socio/shared/dashboards/blocks';
+import { chartX, formatMoment, formatShare, stepIn, stepOf, tableRowKey } from '@socio/shared/dashboards/blocks';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
@@ -21,9 +13,9 @@ import {
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
 import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
+import { missingLines, type MissingLine } from '@socio/shared/dashboards/missing-lines';
 import { blockDates, checksOtherDates, filled } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
-import { missingAmounts } from '@socio/shared/dashboards/recorded-notes';
 import { todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
@@ -35,7 +27,7 @@ import { DataTable } from './DataTable';
 import { ExplainButton, type ExplainRow } from './ExplainButton';
 import { MeaningButton, type SaidMeaning } from './MeaningButton';
 import { useRangeWords } from './range-words';
-import { RecordedLines, RecordedZone } from './Recorded';
+import { MissingRows, RecordedZone } from './Recorded';
 import { Callout, Notes, TextBlock } from './Text';
 import { Tiles, type TileProps } from './Tiles';
 import './dashboard.css';
@@ -88,6 +80,8 @@ export interface ExplainAsked {
     metrics: string[];
     /** Of what the block's rows open to, rather than of the block itself. */
     detail?: true;
+    /** For the rows without an amount, which its figures leave out: those first. */
+    lacking?: true;
     metric?: string;
     /**
      * One of its rows, by its key (`tableRowKey`) and as the block calls it: "Nov 2026".
@@ -207,6 +201,20 @@ export function DashboardBlocks(props: DashboardBlocksProps) {
         ),
         checks: run?.checks ?? [],
     };
+    const places = def.layout.rows.flatMap(({ blocks }) =>
+        blocks.filter((name) => Object.hasOwn(def.blocks, name) && shown(def.blocks[name]!, run, figures)),
+    );
+    const lacking = missingLines(def, run?.params ?? {}, props.failed ? [] : places, figures.results);
+    const opened = (lines: readonly MissingLine[] = []) =>
+        lines.map(({ text, block, columns }) => {
+            const metrics = explainedIn(props.explain, block, columns);
+            return {
+                text,
+                ...(metrics.length
+                    ? { open: (from: HTMLElement) => props.explain!.open({ block, metrics, lacking: true, from }) }
+                    : {}),
+            };
+        });
     return (
         <div className="dashboard-rows" data-slot="dashboard-blocks">
             {def.layout.rows.map((row, i) => {
@@ -219,22 +227,45 @@ export function DashboardBlocks(props: DashboardBlocksProps) {
                 if (!places.length) {
                     return null;
                 }
+                const together = places.flatMap(({ name }) => opened(lacking.shared[name]));
                 return (
-                    <div
-                        // Rows have no names; their order is the definition's.
-                        // oxlint-disable-next-line react/no-array-index-key -- a layout row is its place
-                        key={i}
-                        className="dashboard-row"
-                        style={{ gridTemplateColumns: places.map((p) => `minmax(0, ${p.width}fr)`).join(' ') }}
-                    >
-                        {places.map(({ name }) => (
-                            <OneBlock key={name} name={name} block={def.blocks[name]!} figures={figures} {...props} />
-                        ))}
-                    </div>
+                    // Rows have no names; their order is the definition's.
+                    // oxlint-disable-next-line react/no-array-index-key -- a layout row is its place
+                    <Fragment key={i}>
+                        <div
+                            className="dashboard-row"
+                            style={{ gridTemplateColumns: places.map((p) => `minmax(0, ${p.width}fr)`).join(' ') }}
+                        >
+                            {places.map(({ name }) => (
+                                <OneBlock
+                                    key={name}
+                                    name={name}
+                                    block={def.blocks[name]!}
+                                    figures={figures}
+                                    missing={opened(lacking.own[name])}
+                                    {...props}
+                                />
+                            ))}
+                        </div>
+                        {together.length > 0 && (
+                            <div className="dashboard-missing" data-slot="dashboard-missing">
+                                <MissingRows lines={together} />
+                            </div>
+                        )}
+                    </Fragment>
                 );
             })}
         </div>
     );
+}
+
+/** The metrics among `columns` of a block that can be explained, a comparison's under its own metric. */
+function explainedIn(explain: DashboardBlocksProps['explain'], block: string, columns: readonly string[]): string[] {
+    const known = explain?.metrics.blocks[block] ?? [];
+    return [...new Set(columns.map((column) => column.split(':')[0]!))].filter((metric) => {
+        const is = explain?.metrics.names[metric];
+        return known.includes(metric) && !!is && !('gone' in is);
+    });
 }
 
 /** Under a block that shows something from before a refresh that couldn't read it: since when. The page says why, once. */
@@ -251,18 +282,28 @@ function OneBlock({
     name,
     block,
     figures,
+    missing,
     ...props
 }: DashboardBlocksProps & {
     name: string;
     block: DashboardBlock | UnsupportedBlock;
     figures: DashboardFigures;
+    /** The rows it alone leaves out for having no amount. */
+    missing: ComponentProps<typeof MissingRows>['lines'];
 }): ReactNode {
     const versusOf = useVersusWords();
     const saidRange = useRangeWords();
     const { t } = useTranslation(['dashboards']);
     const id = `block-${name}`;
     const answer: BlockAnswer | undefined = props.run?.blocks[name];
-    const result = answer?.status === 'ok' ? answer.result : undefined;
+    const whole = answer?.status === 'ok' ? answer.result : undefined;
+    // The amounts it lacks are said under it, or once for several blocks: not in its card too.
+    const result = whole?.totalsMissing
+        ? once(whole, 'without-missing', () => {
+              const { totalsMissing: _, ...rest } = whole;
+              return rest;
+          })
+        : whole;
     const refused = answer?.status === 'error' ? answer : undefined;
     const inRange = !!refused && !!props.dates && blockDates(props.def, name, props.run?.params ?? {}) === 'range';
     const hint = refused && props.blockErrorHint?.(refused.code, refused.message);
@@ -302,6 +343,7 @@ function OneBlock({
     /** Under the block: whose dates, since when it is from, and whose days its levels are recorded by. */
     const kept = (
         <>
+            <MissingRows lines={missing} />
             {result && !props.failed && <RecordedZone result={result} />}
             {dates && !asOf && (
                 <p className="block-note" data-slot="block-dates">
@@ -312,14 +354,7 @@ function OneBlock({
         </>
     );
     const { explain } = props;
-    /** The metrics among `columns` that can be explained, a comparison's under its own metric. */
-    const explained = (columns: readonly string[]) => {
-        const known = explain?.metrics.blocks[name] ?? [];
-        return [...new Set(columns.map((column) => column.split(':')[0]!))].filter((metric) => {
-            const is = explain?.metrics.names[metric];
-            return known.includes(metric) && !!is && !('gone' in is);
-        });
-    };
+    const explained = (columns: readonly string[]) => explainedIn(explain, name, columns);
     /** The button for them; none without any. */
     const corner = (label: string, figures: readonly Named[]) => {
         const metrics = explained(figures.map(({ column }) => column));
@@ -392,15 +427,6 @@ function OneBlock({
             return (
                 <div id={id} className="dashboard-block" data-block={name}>
                     <Tiles label={block.title} tiles={tiles} />
-                    {result && (
-                        <RecordedLines
-                            notes={missingAmounts(
-                                result,
-                                new Map(block.tiles.map(({ measure, label }) => [measure, label])),
-                                (measure) => tileFigure(result, measure) !== null,
-                            )}
-                        />
-                    )}
                     {kept}
                 </div>
             );

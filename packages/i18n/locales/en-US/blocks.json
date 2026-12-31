@@ -149,6 +149,7 @@
         "why-no-dates": "no such dates",
         "no-amount_one": "{{count, number}} row has no amount, so it isn’t counted.",
         "no-amount_other": "{{count, number}} rows have no amount, so they aren’t counted.",
+        "open-rows": "Show these rows",
         "no-amount-some": "Some rows have no amount, so they aren’t counted.",
         "no-amount-for_one": "{{count, number}} row has no amount for {{others, list}}, so it isn’t counted.",
         "no-amount-for_other": "{{count, number}} rows have no amount for {{others, list}}, so they aren’t counted.",
