@@ -21,7 +21,11 @@ export type SaidMeaning = FigureMeaning & {
     shown?: SpecCell;
 };
 /** Asks what a metric's figure comes to the newer way; nothing where there is none to say. */
-export type AskNewer = (metric: string, signal: AbortSignal) => Promise<NewerFigure | undefined>;
+export interface AskNewer {
+    /** What the block shows, and of when: what was answered beside another is dropped. */
+    beside: string;
+    ask: (metric: string, signal: AbortSignal) => Promise<NewerFigure | undefined>;
+}
 
 /**
  * Says what a card's figures mean and who defined them, in a small box over the card. It stands where
@@ -92,8 +96,10 @@ function Recounted({
 }: NonNullable<FigureMeaning['recounted']> & { of: SaidMeaning; askNewer: AskNewer | undefined }) {
     const { t } = useTranslation(['blocks']);
     // Drawn only while the box is open: nothing is asked for before.
-    const newer = useAskedFigure(askNewer && of.metric, (signal) => askNewer!(of.metric, signal));
-    const comes = useNewerFigure()(newer, of.shown);
+    const newer = useAskedFigure(askNewer && JSON.stringify([of.metric, at, askNewer.beside]), (signal) =>
+        askNewer!.ask(of.metric, signal),
+    );
+    const comes = useNewerFigure()(newer, at, of.shown);
     const what = useRecountWords()(changes, 'now');
     const day = formatDayOf(at);
     if (what === undefined && comes === undefined) {

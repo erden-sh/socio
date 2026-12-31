@@ -11,7 +11,7 @@ import { z } from 'zod';
 import type { MetricUnit } from '../metrics/units.js';
 
 import { drawnAt } from './api.js';
-import { figureShown, formatFigure } from './blocks.js';
+import { figureShown, formatDifference, formatFigure } from './blocks.js';
 import { dashboardName, type DASHBOARDS_SCHEMA } from './definition.js';
 import { unitColumn } from './explain-lines.js';
 import { sameFigure } from './explain-words.js';
@@ -167,6 +167,11 @@ export interface CountedFigure {
 export interface NewerFigure {
     from: CountedFigure;
     to: CountedFigure;
+    /**
+     * When the newer way came out, as what is said about it has it (`changedAt`, or `at` with what a
+     * figure means): beside words for another way this isn't their figure.
+     */
+    since: number;
     /** As it is now, over no dates. */
     level?: true;
 }
@@ -201,5 +206,5 @@ export function figureStep(from: CountedFigure, to: CountedFigure): FigureStep {
     const how = is.value < was.value ? 'less' : 'more';
     return after.kind === 'percent'
         ? { is: how, value, points: apart }
-        : { is: how, value, difference: formatFigure(apart, { ...after, minorUnits: false }) };
+        : { is: how, value, difference: formatDifference(apart, after) };
 }

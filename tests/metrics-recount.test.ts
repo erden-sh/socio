@@ -111,6 +111,26 @@ it.each<[string, unknown, number, unknown, number, unknown]>([
         { is: 'less', value: '$339,217', difference: '$16,597' },
     ],
     ['small amounts', money('USD'), 10.5, money('USD'), 12.75, { is: 'more', value: '$12.75', difference: '$2.25' }],
+    ['half a cent, up', money('USD'), 1.005, money('USD'), 1.01, { is: 'almost' }],
+    ['from half a cent', money('USD'), 0, money('USD'), 1.005, { is: 'more', value: '$1.01', difference: '$1.01' }],
+    [
+        'cents left between them',
+        ...([money('USD'), 999.25, money('USD'), 2_100] as const),
+        { is: 'more', value: '$2,100', difference: '$1,100.75' },
+    ],
+    [
+        'below nothing and above',
+        ...([money('USD'), -999.25, money('USD'), 500.5] as const),
+        { is: 'more', value: '$500.50', difference: '$1,499.75' },
+    ],
+    [
+        'a percentage, half a tenth up',
+        { unit: 'percent' },
+        0.0105,
+        { unit: 'percent' },
+        0.0045,
+        { is: 'less', value: '0.5%', points: 0.6 },
+    ],
     ['a count', count, 105, count, 98, { is: 'less', value: '98', difference: '7' }],
     [
         'a percentage, in points',

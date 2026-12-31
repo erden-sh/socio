@@ -59,12 +59,21 @@ export function useRecountWords(): (told: CountChanges | undefined, of: 'now' | 
  * What a figure comes to the newer way, as a sentence of its own beside what
  * is shown ("For these dates it comes to $900, which is $100 less."), and
  * nothing where the page shows another figure than the one it was worked out
- * beside. `useEarlierFigure`: what it comes to the earlier way, beside the newer one.
+ * beside, or its words are for another way than the one `since` then.
+ * `useEarlierFigure`: what it comes to the earlier way, beside the newer one.
  */
-export function useNewerFigure(): (figure: NewerFigure | undefined, shown?: SpecCell) => string | undefined {
+export function useNewerFigure(): (
+    figure: NewerFigure | undefined,
+    since: number | undefined,
+    shown?: SpecCell,
+) => string | undefined {
     const { t } = useTranslation(['blocks']);
-    return (figure, shown) => {
-        if (!figure || (shown !== undefined && !sameFigure(shown, figure.from.value, figure.from.unit))) {
+    return (figure, since, shown) => {
+        if (
+            !figure ||
+            figure.since !== since ||
+            (shown !== undefined && !sameFigure(shown, figure.from.value, figure.from.unit))
+        ) {
             return undefined;
         }
         const step = figureStep(figure.from, figure.to);
@@ -79,7 +88,7 @@ export function useNewerFigure(): (figure: NewerFigure | undefined, shown?: Spec
     };
 }
 
-export function useEarlierFigure(): (figure: NewerFigure) => string {
+export function useEarlierFigure(): (figure: Omit<NewerFigure, 'since'>) => string {
     const { t } = useTranslation(['blocks']);
     return (figure) => {
         // The other way around: the page shows the newer one.

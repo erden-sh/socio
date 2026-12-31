@@ -251,7 +251,7 @@ export function figureOf(
     { figures, unsteady, from, to }: VersionComparison,
     is: Pick<Standing, 'from' | 'to'>,
     dated: boolean,
-): NewerFigure | undefined {
+): Omit<NewerFigure, 'since'> | undefined {
     const [figure] = figures;
     const levels = [is.from, is.to].map((side) => partsOf(side).some(({ part }) => part.definition.kind === 'balance'));
     const { from: before, to: after } = figure ?? {};

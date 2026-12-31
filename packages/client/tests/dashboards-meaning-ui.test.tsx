@@ -220,17 +220,18 @@ it.each<[string, CountChanges, string | undefined]>([
 });
 
 describe('what the new way comes to', () => {
+    type Figure = Omit<NewerFigure, 'since'> & { since?: number };
     const at = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
     const USD: MetricUnit = { unit: 'money', currency: 'USD', minorUnits: false, basis: 'collected' };
     const recounted = { at, by: 'Ada', changes: left('added', 'Gift cards') };
     const start = 'On December 31, Ada published a new way to count this';
     const stays = 'This dashboard keeps counting it the way it did before, until one of its editors changes that.';
-    const shown = async (figure: NewerFigure | undefined | Error, of: object = recounted) => {
+    const shown = async (figure: Figure | undefined | Error, of: object = recounted) => {
         const askNewer = vi.fn(async () => {
             if (figure instanceof Error) {
                 throw figure;
             }
-            return figure;
+            return figure && { since: at, ...figure };
         });
         render({ meanings: { tiles: { net: { ...NET, recounted: of } } }, askNewer } as never);
         expect(askNewer).not.toHaveBeenCalled();
@@ -240,7 +241,7 @@ describe('what the new way comes to', () => {
     };
     const { net } = result.totals as { net: number };
 
-    it.each<[string, NewerFigure, string]>([
+    it.each<[string, Figure, string]>([
         ['less', { from: { value: net, unit: USD }, to: { value: net - 1, unit: USD } }, 'which is $1 less.'],
         ['more', { from: { value: net, unit: USD }, to: { value: net + 2, unit: USD } }, 'which is $2 more.'],
         ['the same', { from: { value: net, unit: USD }, to: { value: net, unit: USD } }, 'it comes to the same.'],
@@ -280,7 +281,9 @@ describe('what the new way comes to', () => {
             expect(signals[0]!.aborted).toBe(false);
             await act(async () => vi.advanceTimersByTime(1));
             expect(signals[0]!.aborted).toBe(true);
-            await act(async () => answers[0]!({ from: { value: net, unit: USD }, to: { value: net - 1, unit: USD } }));
+            await act(async () =>
+                answers[0]!({ since: at, from: { value: net, unit: USD }, to: { value: net - 1, unit: USD } }),
+            );
             expect(box()[0]![2]).toBe(`${start}: it also leaves out “Gift cards”. ${stays}`);
             await act(async () => buttons()[0]!.click());
             await act(async () => buttons()[0]!.click());
@@ -292,16 +295,53 @@ describe('what the new way comes to', () => {
         }
     });
 
+    it('is asked for again when the open box’s block shows something else', async () => {
+        const answers: Array<(figure: NewerFigure) => void> = [];
+        const askNewer = () => new Promise<NewerFigure>((resolve) => answers.push(resolve));
+        const blocks = { tiles: { status: 'ok', result } };
+        const show = (run: object, of = recounted) =>
+            render({
+                meanings: { tiles: { net: { ...NET, recounted: of } } },
+                run: { schema: 1, params: {}, timeZone: 'UTC', at: 1, checks: [], blocks, ...run },
+                askNewer,
+            } as never);
+        const comes = (to: number, since = at) =>
+            act(async () => answers.at(-1)!({ since, from: { value: net, unit: USD }, to: { value: to, unit: USD } }));
+        show({});
+        await act(async () => buttons()[0]!.click());
+        await comes(net - 1);
+        expect(box()[0]![2]).toContain('which is $1 less');
+        // Drawn again with nothing new, it isn't.
+        show({});
+        expect(answers).toHaveLength(1);
+        const later = { ...recounted, at: at + 1 };
+        for (const [i, change] of [
+            () => show({ at: 2 }),
+            () => show({ at: 2, params: { dates: ['2026-01-01', '2026-01-31'] } }),
+            () => show({ at: 2, params: { dates: ['2026-01-01', '2026-01-31'] } }, later),
+        ].entries()) {
+            change();
+            expect(answers).toHaveLength(i + 2);
+            expect(box()[0]![2]).not.toContain('For these dates');
+            await comes(net - 2, i === 2 ? at + 1 : at);
+            expect(box()[0]![2]).toContain('which is $2 less');
+        }
+    });
+
     it('stands without words for the change, and the words without it', async () => {
-        const figure: NewerFigure = { from: { value: net, unit: USD }, to: { value: net - 1, unit: USD } };
+        const figure: Figure = { from: { value: net, unit: USD }, to: { value: net - 1, unit: USD } };
         expect(await shown(figure, { at, by: 'Ada' })).toMatch(
             /^On December 31, Ada published a new way to count this\. For these dates it comes to /,
         );
     });
 
-    it.each<[string, NewerFigure | undefined | Error]>([
+    it.each<[string, Figure | undefined | Error]>([
         ['there is none', undefined],
         ['it failed', new Error('x')],
+        [
+            'it is counted yet another way since',
+            { since: 2, from: { value: net, unit: USD }, to: { value: net - 1, unit: USD } },
+        ],
         ['the page shows another figure', { from: { value: net + 5, unit: USD }, to: { value: net, unit: USD } }],
     ])('leaves the words alone when %s', async (_, figure) => {
         expect(await shown(figure)).toBe(`${start}: it also leaves out “Gift cards”. ${stays}`);

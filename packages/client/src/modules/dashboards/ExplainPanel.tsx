@@ -278,7 +278,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
     const what = useRecountWords()(recounted?.changes, 'now');
     const whole = 'dashboardId' in on && row === undefined && !detail && result?.status === 'ok';
     const newerFigure = useAskedFigure(
-        open && whole && recounted ? JSON.stringify([settings, at, recounted.version]) : undefined,
+        open && whole && recounted ? JSON.stringify([settings, at, response!.version, recounted.changedAt]) : undefined,
         (signal) =>
             askNewerFigure(
                 (on as { dashboardId: string }).dashboardId,
@@ -286,7 +286,11 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 signal,
             ),
     );
-    const comes = useNewerFigure()(newerFigure, result?.status === 'ok' ? result.value : undefined);
+    const comes = useNewerFigure()(
+        newerFigure,
+        recounted?.changedAt,
+        result?.status === 'ok' ? result.value : undefined,
+    );
     const newer = known && 'newer' in known ? known.newer : undefined;
     const unit = words?.unit ?? { unit: 'number' as const };
     const basis = unit.unit === 'money' ? unit.basis : undefined;

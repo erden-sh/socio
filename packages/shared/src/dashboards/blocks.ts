@@ -272,13 +272,33 @@ export function figureShown(value: number, column: FigureColumn | undefined) {
     if (Math.abs(amount) >= HUGE_FIGURE || Math.abs(value) > Number.MAX_SAFE_INTEGER) {
         return undefined;
     }
-    const rounded = (number: number, digits: number) => ({ value: Number(number.toFixed(digits)), digits });
+    // As `formatFigure` rounds: `toFixed` makes 1.00 of 1.005, which is shown as 1.01.
+    const rounded = (number: number, digits: number, style: 'decimal' | 'percent' = 'decimal') => {
+        const text = numberFormat({ style, maximumFractionDigits: digits, useGrouping: false }, 'en-US').format(number);
+        return { value: Number(text.replace('%', '')), digits };
+    };
     if (column?.kind === 'currency' && column.currency) {
         const whole = Math.abs(amount) >= 1000 || Number.isInteger(amount);
-        const cents = numberFormat({ style: 'currency', currency: column.currency }).resolvedOptions();
-        return rounded(amount, whole ? 0 : (cents.maximumFractionDigits ?? 2));
+        return rounded(amount, whole ? 0 : currencyDigits(column.currency));
     }
-    return column?.kind === 'percent' ? rounded(amount * 100, 1) : rounded(value, 2);
+    return column?.kind === 'percent' ? rounded(amount, 1, 'percent') : rounded(value, 2);
+}
+
+const currencyDigits = (currency: string) =>
+    numberFormat({ style: 'currency', currency }).resolvedOptions().maximumFractionDigits ?? 2;
+
+/** How far two shown figures are apart, with the cents that are left between them however much it is. */
+export function formatDifference(apart: number, column: FigureColumn): string {
+    if (column.kind !== 'currency' || !column.currency) {
+        return numberFormat({ maximumFractionDigits: 2 }).format(apart);
+    }
+    const digits = Number.isInteger(apart) ? 0 : currencyDigits(column.currency);
+    return numberFormat({
+        style: 'currency',
+        currency: column.currency,
+        minimumFractionDigits: digits,
+        maximumFractionDigits: digits,
+    }).format(apart);
 }
 
 /** A whole number's digits (as a result gives one past 2^53) with the point `places` further left. */

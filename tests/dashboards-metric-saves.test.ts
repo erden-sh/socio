@@ -2130,8 +2130,8 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
                 { id: 'd1', title: 'Acme', status: 'published', versionId },
             ];
             const { dashboards } = await f.service.dashboards(who, metric);
-            const { countedUntil, changes } = dashboards[0]!;
-            const listed = countedUntil === undefined ? undefined : { countedUntil, changes };
+            const { countedUntil, newest, changes } = dashboards[0]!;
+            const listed = countedUntil === undefined ? undefined : { countedUntil, newest, changes };
             return [notes!.meanings?.sales?.[metric]?.recounted, words!.recounted, listed];
         };
         return { f, next, told, day };
@@ -2152,8 +2152,8 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
         const changes = { changes: [{ what: 'leaves_out', how: 'removed', names: ['Test orders'] }] };
         const third = [
             { at: 300, by: 'Alice', changes },
-            { version: 3, publishedAt: 300, changes },
-            { countedUntil: 300, changes },
+            { version: 3, publishedAt: 300, changedAt: 300, changes },
+            { countedUntil: 300, newest: 3, changes },
         ];
         expect(await told('bob', saved)).toEqual(third);
         // Who may change the dashboard, too, and still when they keep its version.
@@ -2162,7 +2162,11 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
         expect(await told('alice', saved)).toEqual(third);
         // A later one that counts the same as the third: the way it counts came out before.
         await next(4, { exclude: undefined, dimensions: [] });
-        const fourth = [third[0], { version: 4, publishedAt: 400, changes }, third[2]];
+        const fourth = [
+            third[0],
+            { version: 4, publishedAt: 400, changedAt: 300, changes },
+            { ...third[2], newest: 4 },
+        ];
         expect(await told('bob', saved)).toEqual(fourth);
         // Over data Bob can't read: he is told what he was, and nothing of this one.
         await next(5, { source: { dataset: f.ledger, table: 'payments' } });
@@ -2170,8 +2174,8 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
         const moved = { changes: [{ what: 'table' }] };
         expect(await told('alice', saved)).toEqual([
             { at: 500, by: 'Alice', changes: moved },
-            { version: 5, publishedAt: 500, changes: moved },
-            { countedUntil: 300, changes: moved },
+            { version: 5, publishedAt: 500, changedAt: 500, changes: moved },
+            { countedUntil: 300, newest: 5, changes: moved },
         ]);
         // Without metrics: the day and a name, no version, and nothing that says there are any.
         f.flag.without.push('bob');
@@ -2306,8 +2310,8 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
         expect(await told('alice', saved, 'refund_rate')).toEqual([
             // Which numbers it divides is for who has metrics.
             { at: 301, by: 'Alice', changes: { changes: [{ what: 'other' }] } },
-            { version: 3, publishedAt: 301, changes: part },
-            { countedUntil: 301, changes: part },
+            { version: 3, publishedAt: 301, changedAt: 301, changes: part },
+            { countedUntil: 301, newest: 3, changes: part },
         ]);
     });
 });

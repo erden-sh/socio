@@ -353,9 +353,9 @@ describe('what the newer version comes to', () => {
     const publishedAt = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
     const changes = { changes: [{ what: 'leaves_out', how: 'added', names: ['Gift cards'] }] };
     const unit = { unit: 'money', currency: 'USD', minorUnits: true };
-    const comes = (from: number, to: number) => ({
+    const comes = (from: number, to: number, since = publishedAt) => ({
         schema: 1,
-        figure: { from: { value: from, unit }, to: { value: to, unit } },
+        figure: { since, from: { value: from, unit }, to: { value: to, unit } },
     });
     const words = 'Version 2 also leaves out “Gift cards”.';
     const calls = () => asked.filter(({ path }) => path.endsWith('/newer/figure'));
@@ -365,7 +365,7 @@ describe('what the newer version comes to', () => {
             const answer = explain(metric) as DashboardExplainResponse;
             return {
                 ...answer,
-                metric: { ...answer.metric!, recounted: { version: 2, publishedAt, changes } },
+                metric: { ...answer.metric!, recounted: { version: 2, publishedAt, changedAt: publishedAt, changes } },
             } as never;
         };
     });
@@ -387,8 +387,8 @@ describe('what the newer version comes to', () => {
         );
     });
 
-    it('leaves the words alone where it fails, or belongs to another figure than the one shown', async () => {
-        for (const given of [refusal(500), comes(900_000, 105_050)]) {
+    it('leaves the words alone where it fails, or belongs to another figure than the one shown, or to another way to count', async () => {
+        for (const given of [refusal(500), comes(900_000, 105_050), comes(125_050, 105_050, 1)]) {
             asked = [];
             server.newer = () => given;
             await page();

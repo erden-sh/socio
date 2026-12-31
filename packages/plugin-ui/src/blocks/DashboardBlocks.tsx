@@ -20,7 +20,7 @@ import {
     type DashboardCheckResult,
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
-import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
+import { isNotNow, keptNote, keptTime, readAt, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
 import { missingLines, type LackingParts, type MissingLine } from '@socio/shared/dashboards/missing-lines';
 import { blockDates, checksOtherDates, filled } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
@@ -387,7 +387,15 @@ function OneBlock({
         const { askNewer } = props;
         if (meanings.length) {
             const ask: AskNewer | undefined =
-                askNewer && ((metric, signal) => askNewer({ block: name, metric }, signal));
+                askNewer && props.run
+                    ? {
+                          beside: JSON.stringify([
+                              ...[name, props.run.params, props.run.at, readAt(props.run as ShownRun, name)],
+                              'version' in props.run ? props.run.version : null,
+                          ]),
+                          ask: (metric, signal) => askNewer({ block: name, metric }, signal),
+                      }
+                    : undefined;
             return { corner: <MeaningButton label={label} meanings={meanings} askNewer={ask} /> };
         }
         return explain && metrics.length

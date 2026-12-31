@@ -62,10 +62,13 @@ export function useMetricUses(metric: string, answer: object | undefined): Metri
 export function CountedEarlier({ uses, figure }: { uses: MetricUses; figure: MetricFigure }) {
     const { t } = useTranslation(['dashboards.metrics']);
     const words = useRecountWords();
-    const earlier = (uses.dashboards ?? []).filter(({ countedUntil }) => countedUntil !== undefined);
+    const { metric: now, value } = figure;
+    // Told of the version the figure is of: beside one published since, they are words for another difference.
+    const earlier = (uses.dashboards ?? []).filter(
+        ({ countedUntil, newest }) => countedUntil !== undefined && newest === now.version,
+    );
     const first = earlier[0];
     const changes = first && words(first.changes, 'still');
-    const { metric: now, value } = figure;
     // Read once the page is there, for its dates: the words don't wait for it, and stand without it.
     const before = useAskedFigure(
         changes === undefined || value === null

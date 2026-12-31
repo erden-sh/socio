@@ -2358,7 +2358,8 @@ export class Dashboards {
             },
         );
         const figure = comparison && figureOf(comparison, is, isDated(asked));
-        return { ...none, ...(figure ? { figure } : {}) };
+        const { changedAt: since } = is.from.recounted!;
+        return { ...none, ...(figure ? { figure: { ...figure, since } } : {}) };
     }
 
     /** One version's figures, on the dashboard of tiles made for it. */
@@ -2746,6 +2747,7 @@ export class Dashboards {
                                 recounted: {
                                     version: recounted.version,
                                     publishedAt: recounted.publishedAt,
+                                    changedAt: recounted.changedAt,
                                     ...(recounted.changes ? { changes: recounted.changes } : {}),
                                 },
                             }

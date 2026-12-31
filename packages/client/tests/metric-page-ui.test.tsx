@@ -224,7 +224,7 @@ it('says which dashboards count it as before, where the figures differ', async (
 
 describe('when a dashboard still counts it the earlier way', () => {
     const line = () => host.querySelector('[data-slot="counted-earlier"]');
-    const use = { status: 'published', spaceId: 's1', version: 1, countedUntil: 1 } as const;
+    const use = { status: 'published', spaceId: 's1', version: 1, countedUntil: 1, newest: 3 } as const;
     const gifts = { changes: [{ what: 'leaves_out', how: 'added', names: ['Gift cards'] }] };
     const lists = (...dashboards: object[]) => {
         server['GET /api/metrics/net/dashboards'] = () => ({ schema: 1, dashboards });
@@ -303,6 +303,13 @@ describe('when a dashboard still counts it the earlier way', () => {
             expect(host.textContent).toContain('$105,829');
             act(() => root.render(null));
         }
+    });
+
+    it('says nothing beside another version than the one it was told of', async () => {
+        lists({ ...use, id: 'd1', title: 'Shop', changes: gifts, newest: 4 });
+        await show('/metrics/net', 'counted the way it was before');
+        expect(line()).toBeNull();
+        expect(asked()).toHaveLength(1);
     });
 
     it('says nothing where none does, or the server doesn’t say what', async () => {

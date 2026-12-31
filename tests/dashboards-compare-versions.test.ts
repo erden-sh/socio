@@ -482,6 +482,7 @@ const USD = { unit: 'money', currency: 'USD', minorUnits: true };
 const pair = (from: number, to: number) => ({
     from: { value: from, unit: expect.objectContaining(USD) },
     to: { value: to, unit: expect.objectContaining(USD) },
+    since: expect.any(Number),
 });
 
 it('tells who sees a figure what it comes to the newer way, for the dates and rows its block shows', async () => {
@@ -512,11 +513,24 @@ it('tells who sees a figure what it comes to the newer way, for the dates and ro
             pair(1_470, 1_000),
         );
     }
+    // It says which way it is of, as the words beside it do: one published in between is told apart.
+    const told = async () =>
+        (await f.service.used('bob', [{ metric: 'gross_sales', version: 1 }], 'dashboard'))[0]!.recounted!.changedAt;
+    const [figure, since] = [await newer(f, id), await told()];
+    expect(figure!.since).toBe(since);
     // The south's sales are all it had in December: no figure is no amount to say.
     expect(await newer(f, id, { params: { dates: DECEMBER.between } })).toBeUndefined();
     for (const other of [{ block: 'none' }, { metric: 'refunds' }]) {
         expect(await newer(f, id, other)).toBeUndefined();
     }
+    await f.service.save('alice', 'gross_sales', {
+        ...{ version: 2, baseRevision: (await f.repo.get('gross_sales'))!.revision },
+        definition: flowMetric(f.sales, 'gross_sales', { exclude: [SOUTH] }),
+    });
+    await publishMetric(f, 'gross_sales', 3, (await f.repo.get('gross_sales'))!.revision);
+    f.db.prepare('UPDATE metric_versions SET publishedAt = publishedAt + 5 WHERE version = 3').run();
+    expect((await newer(f, id))!.since).toBe(await told());
+    expect(await told()).not.toBe(since);
 });
 
 it('says no figure to who doesn’t read both versions’ data, nor over data that changed meanwhile', async () => {

@@ -55,7 +55,13 @@ export type ExplainedWords = Omit<ExplainedMetric, 'unit'> &
         /** The day since which the dashboard uses this version, when it used another one before. */
         since?: string;
         /** The newest version published since, when it came out, where it counts otherwise and the person reads its data. */
-        recounted?: { version: number; publishedAt: number; changes?: CountChanges };
+        recounted?: {
+            version: number;
+            publishedAt: number;
+            /** When the way it counts came out, with it or with a version before it (`NewerFigure.since`). */
+            changedAt?: number;
+            changes?: CountChanges;
+        };
     };
 
 /** One of the sums or counts a figure is made of. */
