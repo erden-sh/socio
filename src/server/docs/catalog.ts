@@ -174,7 +174,7 @@ async function compile(file: DocsFile): Promise<Page> {
 /** Separate server-only indexes and trees: inaccessible content is never serialized. */
 export async function buildDocsCatalog(
     files: DocsFile[],
-    flagged: Readonly<Record<string, FlagKey>> = FLAGGED_GUIDES,
+    flagged: Readonly<Record<string, FlagKey>> = {},
 ): Promise<DocsCatalogShape> {
     const pages = await Promise.all(files.map(compile));
     insist(new Set(pages.map((p) => p.url)).size === pages.length, 'duplicate page URL');
@@ -314,5 +314,5 @@ export type DocsCatalog = Awaited<ReturnType<typeof buildDocsCatalog>>;
 let startup: Promise<DocsCatalog> | undefined;
 /** Shared process catalog, compiled once before serving; identity is never cached here. */
 export function getDocsCatalog() {
-    return (startup ??= readDocs().then((files) => buildDocsCatalog(files)));
+    return (startup ??= readDocs().then((files) => buildDocsCatalog(files, FLAGGED_GUIDES)));
 }

@@ -10,6 +10,7 @@ import type { Role, User } from '@socio/shared/types';
 
 import { buildDocsCatalog, readDocs } from '../src/server/docs/catalog.js';
 import type { DocsFile } from '../src/server/docs/contract.js';
+import { FLAGGED_GUIDES } from '../src/server/docs/flagged.js';
 import { mountDocsExports } from '../src/server/docs/http.js';
 import type { WebOptions } from '../src/server/web/contract.js';
 import { userServices, type WebServiceSources } from '../src/server/web/services.js';
@@ -151,7 +152,13 @@ describe('server-only documentation catalog', () => {
         const other = { '/docs/numbers': 'metrics', '/docs/chats': 'erden-projects' } as const;
         await expect(buildDocsCatalog(linked, other)).rejects.toThrow('needs a flag');
         await expect(buildDocsCatalog(files, { '/docs/numbers': 'metrics' })).rejects.toThrow('missing page');
-        await expect(buildDocsCatalog(await readDocs())).resolves.toBeDefined();
+        // The guides as they are: those about a feature behind a flag are told of only with it.
+        const real = await buildDocsCatalog(await readDocs(), FLAGGED_GUIDES);
+        const without = real.llms(true, 'admin');
+        for (const [url, flag] of Object.entries(FLAGGED_GUIDES)) {
+            expect(without).not.toContain(url);
+            expect(real.markdown(url, 'member', (one) => one === flag)).not.toBeNull();
+        }
     });
     it('rejects executable markup, unsafe URLs, audience overrides, collisions and restricted public links', async () => {
         for (const body of [
