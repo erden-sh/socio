@@ -33,6 +33,7 @@ import {
     metricFreedNames,
     metricKeptParts,
     metricLostAccess,
+    metricRemovedVersions,
     metricRevisions,
     metrics,
     metricSamples,
@@ -334,21 +335,25 @@ export class SqliteMetrics implements MetricRepository {
                 .returning({ ownerUserId: m.ownerUserId, revision: m.revision })
                 .all();
             for (const metric of gone) {
-                await this.freeName(name, metric);
+                await this.endedAt(name, metric.ownerUserId, metric.revision);
             }
             return gone.length ? 'metric' : 'version';
         });
     }
 
-    private async freeName(name: string, { ownerUserId, revision }: Pick<StoredMetric, 'ownerUserId' | 'revision'>) {
+    /** Where a metric of this name ended for someone: their next one goes on from there. */
+    private async endedAt(name: string, ownerUserId: string, revision: number) {
         await this.db
             .insert(freed)
             .values({ name, ownerUserId, revision })
-            .onConflictDoUpdate({ target: [freed.name, freed.ownerUserId], set: { revision } })
+            .onConflictDoUpdate({
+                target: [freed.name, freed.ownerUserId],
+                set: { revision: sql`max(${freed.revision}, excluded.revision)` },
+            })
             .run();
     }
 
-    remove(name: string, baseRevision: number) {
+    remove(name: string, baseRevision: number, by: string) {
         return this.write('remove metric', async () => {
             const [gone] = await this.db
                 .delete(metrics)
@@ -359,26 +364,52 @@ export class SqliteMetrics implements MetricRepository {
                 return false;
             }
             const ids = this.db.select({ id: v.id }).from(v).where(eq(v.metric, name));
+            const known = (await ids.all()).flatMap(({ id }) => (id === null ? [] : [{ id }]));
+            if (known.length) {
+                await this.db.insert(metricRemovedVersions).values(known).onConflictDoNothing().run();
+            }
             await this.db.delete(metricSamples).where(inArray(metricSamples.versionId, ids)).run();
             await this.db.delete(metricLostAccess).where(inArray(metricLostAccess.versionId, ids)).run();
             await this.db.delete(metricKeptParts).where(eq(kept.metric, name)).run();
             await this.db.delete(metricRevisions).where(eq(r.metric, name)).run();
             await this.db.delete(metricVersions).where(eq(v.metric, name)).run();
-            await this.freeName(name, { ...gone, revision: gone.revision + 1 });
+            const before = await this.db
+                .select({ ownerUserId: freed.ownerUserId })
+                .from(freed)
+                .where(eq(freed.name, name))
+                .all();
+            for (const person of new Set([gone.ownerUserId, by, ...before.map((one) => one.ownerUserId)])) {
+                await this.endedAt(name, person, gone.revision + 1);
+            }
             return true;
         });
     }
 
-    handOver(name: string, from: string, to: string, at: number) {
+    async wasRemoved(versionId: string) {
+        const row = this.db.select().from(metricRemovedVersions).where(eq(metricRemovedVersions.id, versionId));
+        return !!(await row.get());
+    }
+
+    handOver(name: string, from: string, to: string, at: number, { unseen = false }: { unseen?: boolean } = {}) {
         return this.write('hand over metric', async () => {
             // Past where a metric of this name that they discarded ended: a request meant for that one conflicts.
             const before = await this.freedAt(name, to);
-            const { changes } = await this.db
+            const [given] = await this.db
                 .update(m)
-                .set({ ownerUserId: to, revision: sql`1 + max(${m.revision}, ${before})`, updatedAt: at })
+                .set({
+                    ownerUserId: to,
+                    revision: sql`1 + max(${m.revision}, ${before})`,
+                    updatedAt: at,
+                    ...(unseen ? { unseenTo: sql`1 + max(${m.revision}, ${before})` } : {}),
+                })
                 .where(and(named(name), eq(m.ownerUserId, from)))
-                .run();
-            return Number(changes) > 0;
+                .returning({ revision: m.revision })
+                .all();
+            if (given) {
+                // They may make another of its name once this one is removed.
+                await this.endedAt(name, from, given.revision);
+            }
+            return !!given;
         });
     }
 

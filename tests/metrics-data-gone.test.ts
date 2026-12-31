@@ -4,6 +4,9 @@
  */
 import { afterEach, expect, it } from 'vitest';
 
+import type { DataReader } from '../src/server/dataspace/contract.js';
+import { metricOwnership } from '../src/server/metrics/infra/sqlite/ownership.js';
+
 import {
     flowMetric as flow,
     make,
@@ -41,7 +44,7 @@ it('tells only its owner and admins of a metric whose dataset was deleted, and a
     expect(await names(f, 'alice')).toEqual([]);
     f.data.deleteDataset('alice', f.sales);
 
-    const told = { metric: 'gross_sales', ownerUserId: 'alice', revision: 2, status: 'published' };
+    const told = { metric: 'gross_sales', ownerUserId: 'alice', revision: 2, version: 1, status: 'published' };
     const admins = await f.service.openGone('carol', 'gross_sales');
     // All of it: no label, meaning, table or column.
     expect(admins).toEqual({
@@ -189,4 +192,116 @@ it('lets an admin take one over and count other data, without reading what it wa
     await expect(f.service.read('bob', 'gross_sales', 1)).rejects.toMatchObject(NOT_FOUND);
     await f.service.publish('bob', 'gross_sales', { version: 2, baseRevision: dataGone.revision + 1 });
     expect((await f.service.read('bob', 'gross_sales')).metric).toMatchObject({ version: 2, label: 'Sales now' });
+});
+
+it('still knows a ratio as gone once the part it lost is removed, a draft of it too', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await published(f, refunds(f.sales));
+    await published(f, rate());
+    await published(f, flow(f.sales, 'net_sales', { exclude: [] }));
+    // Its next version, and a ratio never published.
+    await f.service.save('alice', 'refund_rate', {
+        version: 1,
+        baseRevision: 2,
+        definition: rate(1, {
+            numerator: { metric: 'gross_sales', version: 1 },
+            denominator: { metric: 'refunds', version: 1 },
+        }),
+    });
+    await make(
+        f,
+        rate(1, {
+            metric: 'draft_rate',
+            denominator: { metric: 'net_sales', version: 1 },
+        }),
+    );
+    f.data.deleteDataset('alice', f.sales);
+    for (const name of ['refunds', 'gross_sales', 'net_sales']) {
+        await f.service.archive('alice', name, { baseRevision: 2 });
+        await f.service.remove('alice', name, { baseRevision: 3 });
+    }
+    expect(await names(f, 'alice')).toEqual(['draft_rate', 'refund_rate']);
+    expect(await names(f, 'carol')).toEqual(['refund_rate']);
+    // Who acts for its owner gets nothing of it, as before its parts were removed.
+    for (const who of [f.agent, f.socio] as DataReader[]) {
+        for (const name of ['draft_rate', 'refund_rate']) {
+            await expect(f.service.open(who, name)).rejects.toMatchObject(NOT_FOUND);
+            await expect(f.service.read(who, name)).rejects.toMatchObject(NOT_FOUND);
+        }
+    }
+    await f.service.remove('alice', 'draft_rate', { baseRevision: 1 });
+    await f.service.archive('carol', 'refund_rate', { baseRevision: 3 });
+    await f.service.remove('carol', 'refund_rate', { baseRevision: 4 });
+});
+
+it('keeps a ratio whose part was a draft someone discarded: nothing of its data was deleted', async () => {
+    const f = await fixture();
+    await make(f, flow(f.sales));
+    await make(f, refunds(f.sales));
+    await make(f, rate());
+    await f.service.discard('alice', 'refunds', { version: 1, baseRevision: 1 });
+    expect(await names(f, 'alice')).toEqual([]);
+    expect((await f.service.read('alice', 'refund_rate')).metric.status).toBe('draft');
+});
+
+it('lets no late request for one that was removed through to another of its name, whoever had it', async () => {
+    const f = await fixture();
+    const late = async (by: string, name: string, to: number) => {
+        for (let baseRevision = 1; baseRevision < to; baseRevision++) {
+            await expect(f.service.archive(by, name, { baseRevision })).rejects.toMatchObject({
+                code: 'metrics.conflict',
+            });
+        }
+    };
+    await published(f, flow(f.sales));
+    await published(f, refunds(f.sales));
+    f.data.deleteDataset('alice', f.sales);
+    await f.service.takeOver('carol', 'gross_sales');
+    await f.service.archive('carol', 'gross_sales', { baseRevision: 3 });
+    await f.service.remove('carol', 'gross_sales', { baseRevision: 4 });
+    await make(f, flow(f.ledger));
+    const { revision } = (await f.service.read('alice', 'gross_sales')).metric;
+    expect(revision).toBe(6);
+    await late('alice', 'gross_sales', revision!);
+    // The same after her data went to someone else.
+    metricOwnership(f.db).transfer({ from: 'alice', to: 'bob', fromName: 'Alice', toName: 'Bob' });
+    await f.service.archive('bob', 'refunds', { baseRevision: 3 });
+    await f.service.remove('bob', 'refunds', { baseRevision: 4 });
+    await make(f, refunds(f.ledger));
+    await late('alice', 'refunds', (await f.service.read('alice', 'refunds')).metric.revision!);
+});
+
+it('never shows who took one over what the owner before wrote, a draft they never published least of all', async () => {
+    const f = await fixture();
+    f.admins.add('bob');
+    await published(f, flow(f.sales, 'gross_sales', { label: 'Hers' }));
+    const secret = flow(f.sales, 'gross_sales', { label: 'Secret', meaning: 'Not for him.', exclude: [] });
+    await f.service.save('alice', 'gross_sales', { version: 1, baseRevision: 2, definition: secret });
+    f.data.deleteDataset('alice', f.sales);
+    await f.share(f.ledger);
+    const taken = await f.service.takeOver('bob', 'gross_sales');
+    const { version, revision } = (taken as { dataGone: { version: number; revision: number } }).dataGone;
+    // Her draft is what a save goes over: he is told its number, and no more.
+    expect([version, JSON.stringify(taken)]).toEqual([2, expect.not.stringContaining('Secret')]);
+    const definition = flow(f.ledger, 'gross_sales', { label: 'His' });
+    const saved = await f.service.save('bob', 'gross_sales', { version, baseRevision: revision, definition });
+    await f.service.publish('bob', 'gross_sales', { version, baseRevision: revision + 1 });
+    const later = await f.service.read('bob', 'gross_sales');
+    for (const { wordings, versions, metric } of [saved, later]) {
+        expect(metric.label).toBe('His');
+        expect(wordings.map(({ label }) => label)).toEqual(['His']);
+        expect(versions.map((one) => one.version)).toEqual([2]);
+    }
+});
+
+it('lets its owner go on past a draft whose data was deleted', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await f.service.save('alice', 'gross_sales', { version: 1, baseRevision: 2, definition: flow(f.ledger) });
+    f.data.deleteDataset('alice', f.ledger);
+    await f.service.discard('alice', 'gross_sales', { version: 2, baseRevision: 3 });
+    const next = flow(f.sales, 'gross_sales', { exclude: [] });
+    const saved = await f.service.save('alice', 'gross_sales', { version: 1, baseRevision: 4, definition: next });
+    expect(saved.metric.version).toBe(2);
 });

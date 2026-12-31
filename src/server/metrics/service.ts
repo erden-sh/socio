@@ -310,6 +310,10 @@ const uncheckedOf = (counted: CountedRows): Pick<MetricTry, 'amountsUnchecked'> 
     amountsUnchecked(counted) ? { amountsUnchecked: true } : {};
 const isPublished = (version: Pick<StoredMetricVersion, 'publishedAt'>) => version.publishedAt !== null;
 
+/** Whether a version was last saved before its owner took it over without ever having read its data. */
+const isUnseen = ({ unseenTo }: Pick<StoredMetric, 'unseenTo'>, { revision }: Pick<StoredMetricVersion, 'revision'>) =>
+    unseenTo !== null && revision <= unseenTo;
+
 /** Why an admin could take a metric over, as the audit says it. */
 const TAKEN_WHY: Record<'left' | 'unreadable' | 'gone', string> = {
     left: ', who is no longer active',
@@ -506,7 +510,7 @@ export class Metrics implements MetricUsesShape {
             const part = await this.pinned(access, pin, pin.id);
             // Someone else's draft under the same name is no more there for this person than none.
             const there = part && (isPublished(part.version) || part.metric.ownerUserId === access.reader.userId);
-            if (!there && goneParts) {
+            if (!there && goneParts && !(part === undefined && (await this.partRemoved(pin)))) {
                 continue;
             }
             const under = dataOf(part?.version);
@@ -523,10 +527,12 @@ export class Metrics implements MetricUsesShape {
         const { reader } = access;
         const metric = await access.find(name);
         const versions: StoredMetricVersion[] = [];
+        const owner = metric?.ownerUserId === reader.userId;
         for (const version of metric?.versions ?? []) {
             // A ratio that lost a part stays its owner's to correct, discard or archive.
             if (
-                (await this.sees(access, metric!, version, { goneParts: metric!.ownerUserId === reader.userId })) ||
+                (!(owner && isUnseen(metric, version)) &&
+                    (await this.sees(access, metric!, version, { goneParts: owner }))) ||
                 (isPublished(version) &&
                     version.id &&
                     (await this.ports.onDashboard?.(reader, {
@@ -551,12 +557,7 @@ export class Metrics implements MetricUsesShape {
         const owner = metric.ownerUserId === userId;
         const versions: StoredMetricVersion[] = [];
         for (const version of metric.versions) {
-            // Whoever took it over once its data was gone may never have read that: they get only what they saved.
-            if (
-                owner
-                    ? version.savedBy === userId || !(await this.versionGone(access, version))
-                    : await this.sees(access, metric, version)
-            ) {
+            if (owner ? !isUnseen(metric, version) : await this.sees(access, metric, version)) {
                 versions.push(version);
             }
         }
@@ -574,12 +575,17 @@ export class Metrics implements MetricUsesShape {
         }
         for (const pin of data.parts) {
             const part = await this.pinned(access, pin, pin.id);
-            // A published version's part is published too: it is only ever removed because its own data was gone.
-            if (part ? await this.versionGone(access, part.version) : pin.id !== null && isPublished(version)) {
+            // One that is only missing was a draft someone discarded.
+            if (part ? await this.versionGone(access, part.version) : await this.partRemoved(pin)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** Whether a part that isn't there was removed for good, as its own data was deleted. */
+    private async partRemoved({ id }: SavedPin) {
+        return id !== null && (await this.ports.repo.wasRemoved(id));
     }
 
     /**
@@ -589,7 +595,7 @@ export class Metrics implements MetricUsesShape {
      */
     private async dataGone(access: Access, name: string): Promise<StoredMetricWithVersions | undefined> {
         const { reader } = access;
-        if (reader.kind !== 'user' || reader.agent || reader.plugin !== undefined) {
+        if (!this.isPerson(reader)) {
             return undefined;
         }
         const metric = await access.find(name);
@@ -607,6 +613,11 @@ export class Metrics implements MetricUsesShape {
         return metric;
     }
 
+    /** Whether a reader is the person themselves, not who acts for them. */
+    private isPerson(reader: DataReader) {
+        return reader.kind === 'user' && !reader.agent && reader.plugin === undefined;
+    }
+
     /** What its owner or an admin is told of one, and may do. */
     private goneTo(
         userId: string,
@@ -619,6 +630,7 @@ export class Metrics implements MetricUsesShape {
             metric: name,
             ownerUserId,
             revision,
+            version: versions[0]!.version,
             status: published ? 'published' : 'draft',
             ...(archived ? { archivedAt } : {}),
             ...(versions.some(({ id }) => id !== null && pinned.has(id)) ? { onDashboards: true as const } : {}),
@@ -643,10 +655,24 @@ export class Metrics implements MetricUsesShape {
         return { schema: METRICS_SCHEMA, metrics: gone.map((metric) => this.goneTo(userId, metric, pinned)) };
     }
 
-    /** One the reader's person may change, at the revision they saw. Its owner may still save one over other data once its own is gone. */
+    /**
+     * One the reader's person may change, at the revision they saw. A version whose data was deleted is
+     * still its owner's to save over other data or to discard, or its draft would stand in the way for good.
+     */
     private async editable(reader: DataReader, name: string, baseRevision?: number) {
         const access = this.access(reader);
-        const metric = (await this.dataGone(access, name)) ?? (await this.visible(access, name));
+        let metric = (await this.dataGone(access, name)) ?? (await this.visible(access, name));
+        if (metric.ownerUserId === reader.userId && this.isPerson(reader)) {
+            const { versions } = (await access.find(name))!;
+            const seen = new Set(metric.versions);
+            const theirs = [];
+            for (const version of versions) {
+                if (seen.has(version) || (await this.versionGone(access, version))) {
+                    theirs.push(version);
+                }
+            }
+            metric = { ...metric, versions: theirs };
+        }
         if (metric.ownerUserId !== reader.userId) {
             throw new MetricError('Only its owner can change this metric.', 403, METRIC_ROUTE_CODES.forbidden);
         }
@@ -838,7 +864,7 @@ export class Metrics implements MetricUsesShape {
             return undefined;
         }
         const shown = metric.versions.find(isPublished) ?? metric.versions[0]!;
-        const wrote = metric.ownerUserId === userId && shown.savedBy === userId;
+        const wrote = metric.ownerUserId === userId && shown.savedBy === userId && !isUnseen(metric, shown);
         return {
             schema: METRICS_SCHEMA,
             dataGone: {
@@ -861,7 +887,8 @@ export class Metrics implements MetricUsesShape {
             throw notFound();
         }
         // Others see a published version from the save it was published with: its drafts stay its owner's.
-        const from = reader.userId === metric.ownerUserId ? 0 : (shown.publishedRevision ?? 0);
+        const from =
+            reader.userId === metric.ownerUserId ? (metric.unseenTo ?? -1) + 1 : (shown.publishedRevision ?? 0);
         const wordings = await this.ports.repo.wordings(name, shown.version, from, METRIC_API_LIMITS.wordings);
         const unitChanged = (await this.sees(access, metric, shown)) && (await this.unitChange(access, shown));
         const recording = await this.recording(reader, metric, shown);
@@ -2375,7 +2402,7 @@ export class Metrics implements MetricUsesShape {
             return metric;
         };
         await this.checkedTwice(check, async ({ ownerUserId }) => {
-            if (!(await this.ports.repo.remove(name, baseRevision))) {
+            if (!(await this.ports.repo.remove(name, baseRevision, userId))) {
                 throw await this.conflict(reader, name);
             }
             this.ports.audit({
@@ -2465,7 +2492,12 @@ export class Metrics implements MetricUsesShape {
             return { ownerUserId, why };
         };
         await this.checkedTwice(check, async (from) => {
-            if (from && (await this.ports.repo.handOver(name, from.ownerUserId, userId, this.now()))) {
+            if (
+                from &&
+                (await this.ports.repo.handOver(name, from.ownerUserId, userId, this.now(), {
+                    unseen: from.why === 'gone',
+                }))
+            ) {
                 this.ports.audit({
                     actor: userId,
                     action: 'transfer',

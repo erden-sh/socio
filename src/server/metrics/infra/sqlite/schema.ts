@@ -21,6 +21,7 @@ export const metrics = sqliteTable('metrics', {
     updatedAt: ms().notNull(),
     archivedAt: ms(),
     archivedBy: str(),
+    unseenTo: int(),
 });
 
 export const metricVersions = sqliteTable(
@@ -91,6 +92,8 @@ export const metricKeptParts = sqliteTable(
     (table) => [primaryKey({ columns: [table.metric, table.ownerUserId, table.part] })],
 );
 
+export const metricRemovedVersions = sqliteTable('metric_removed_versions', { id: str().primaryKey() });
+
 export const metricTables = [
     metrics,
     metricVersions,
@@ -98,5 +101,6 @@ export const metricTables = [
     metricFreedNames,
     metricSamples,
     metricLostAccess,
+    metricRemovedVersions,
     metricKeptParts,
 ] as const;

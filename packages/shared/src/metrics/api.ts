@@ -282,6 +282,8 @@ export interface MetricDataGone {
     ownerUserId: string;
     /** What a change names as `baseRevision`. */
     revision: number;
+    /** Its newest version, which a save over other data starts from. */
+    version: number;
     status: MetricVersion['status'];
     archivedAt?: number;
     /** Published dashboards use it: once it is removed, they say that it is gone. */

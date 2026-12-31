@@ -12,6 +12,8 @@ export interface StoredMetric {
     updatedAt: number;
     archivedAt: number | null;
     archivedBy: string | null;
+    /** The last revision its owner may not see: they took it over once its data was deleted, which they may never have read. */
+    unseenTo: number | null;
 }
 
 /** The ids of the versions a ratio was saved over; null for one that wasn't there. */
@@ -134,16 +136,20 @@ export interface MetricRepository {
     discard(name: string, version: number, baseRevision: number): Promise<false | 'version' | 'metric'>;
     /**
      * A metric removed whole, published or not, with its saves and what was recorded
-     * of it. Its owner's next one of that name goes on from its revision. False when
-     * it isn't at `baseRevision`. The caller has checked that nothing can count it any more.
+     * of it. The next one of that name goes on from its revision, for its owner, those before
+     * them and `by`: a late request of theirs conflicts. False when it isn't at
+     * `baseRevision`. The caller has checked that nothing can count it any more.
      */
-    remove(name: string, baseRevision: number): Promise<boolean>;
+    remove(name: string, baseRevision: number, by: string): Promise<boolean>;
+    /** Whether a version of this id was removed so. */
+    wasRemoved(versionId: string): Promise<boolean>;
     /**
      * A metric given from one owner to another; false when it is no longer
      * `from`'s. Its draft gets a new id: it may come to mean something else, and
-     * what the owner before saved over it meant theirs.
+     * what the owner before saved over it meant theirs. `unseen`: the new one doesn't get to see
+     * what was saved before.
      */
-    handOver(name: string, from: string, to: string, at: number): Promise<boolean>;
+    handOver(name: string, from: string, to: string, at: number, options?: { unseen?: boolean }): Promise<boolean>;
     /** What a version's saves came through, each once (`savedVia`). */
     savers(name: string, version: number): Promise<Array<string | null>>;
     /** The person's draft ratios saved over the version of this id, by name. */

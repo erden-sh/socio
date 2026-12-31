@@ -180,5 +180,13 @@ export const metricsSchema: SchemaSet = {
         PRIMARY KEY(metric, ownerUserId, part)
       );`,
         },
+        {
+            // A metric removed for good once its dataset was deleted, and one taken over then: which
+            // versions a ratio lost that way, and the saves its new owner never sees. Expand only.
+            version: 7,
+            name: 'metrics whose dataset was deleted',
+            up: `CREATE TABLE metric_removed_versions(id TEXT PRIMARY KEY NOT NULL);
+      ALTER TABLE metrics ADD COLUMN unseenTo INTEGER;`,
+        },
     ],
 };
