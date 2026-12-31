@@ -23,6 +23,7 @@ import {
     sameFigure,
 } from '@socio/shared/dashboards/explain-words';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
+import type { ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
 import type { FilterNode } from '@socio/shared/dataset-query/spec';
 import { canonicalJson } from '@socio/shared/metrics/definition';
@@ -61,6 +62,12 @@ export interface ExplainPanelProps {
     waiting: boolean;
     /** The figure the page shows, in the row with this key if there is one, or undefined when it shows none to compare with. */
     shown: (block: string, metric: string, row?: string) => SpecCell | undefined;
+    /** The figure of the column that the block's figure is compared with, and its days; nothing without those. */
+    compared?: (
+        block: string,
+        metric: string,
+        comparison: string,
+    ) => { days: ClosedRange; value: SpecCell } | undefined;
     /** When the block's figures on the page were read; undefined when it shows none. */
     readAt: (block: string) => number | undefined;
     /** The block's figure has changed since. */
@@ -345,6 +352,12 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                             split={asked.row?.split}
                             changed={answer.changed}
                             shownToo={sameFigure(props.shown(block, metric, row), result.value, unit)}
+                            // Of the figure shown there: a row's own days may be fewer.
+                            compared={
+                                row === undefined && !answer.changed && asked.comparison
+                                    ? props.compared?.(block, metric, asked.comparison)
+                                    : undefined
+                            }
                         />
                     )
                 )}
@@ -431,6 +444,7 @@ function Figure({
     split,
     changed,
     shownToo,
+    compared,
 }: {
     figure: ExplainedFigure;
     unit: MetricUnit;
@@ -440,6 +454,7 @@ function Figure({
     changed: boolean;
     /** The page behind shows it by now; its refresh may take a while, or fail. */
     shownToo: boolean;
+    compared: { days: ClosedRange; value: SpecCell } | undefined;
 }) {
     const { t } = useTranslation(['dashboards']);
     const { range, asOf } = figure;
@@ -448,6 +463,7 @@ function Figure({
     const text = formatFigure(value, unitColumn(unit));
     const days = range && formatDays(range.from, range.to);
     const why = changed && changedText(figure, text, shownToo);
+    const earlier = compared && formatDays(compared.days.from, compared.days.to);
     return (
         <>
             {value === null ? (
@@ -462,6 +478,16 @@ function Figure({
             )}
             {/* Beside a period too: a ratio may divide what a period had by what there is on a day. */}
             {asOf && <p className="explain-quiet">{t('dashboards:explain.as-of', { day: formatMoment(asOf) })}</p>}
+            {earlier && (
+                <p className="explain-quiet">
+                    {compared.value === null
+                        ? t('dashboards:explain.compared-none', { days: earlier })
+                        : t('dashboards:explain.compared', {
+                              days: earlier,
+                              figure: formatFigure(numberOf(compared.value), unitColumn(unit)),
+                          })}
+                </p>
+            )}
             {why && <p className="explain-note">{said(why)}</p>}
             <RecordedFigure figure={figure} />
             {value === null && <Lacking figure={figure} />}

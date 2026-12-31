@@ -23,7 +23,7 @@ import {
 import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
 import { blockDates, checksOtherDates, filled } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
-import { missingAmounts } from '@socio/shared/dashboards/recorded-notes';
+import { comparedDays, missingAmounts } from '@socio/shared/dashboards/recorded-notes';
 import { type ClosedRange, todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
@@ -91,6 +91,8 @@ export interface ExplainAsked {
     /** Of what the block's rows open to, rather than of the block itself. */
     detail?: true;
     metric?: string;
+    /** The column its tile compares it with, for a tile that does: another of the block may not, or with other days. */
+    comparison?: string;
     /**
      * One of its rows, by its key (`tableRowKey`) and as the block calls it: "Nov 2026".
      * `split`: what the block calls the one field it is split by.
@@ -323,7 +325,7 @@ function OneBlock({
         });
     };
     /** The button for them; none without any. */
-    const corner = (label: string, figures: readonly Named[]) => {
+    const corner = (label: string, figures: readonly Named[], comparison?: string) => {
         const metrics = explained(figures.map(({ column }) => column));
         const meanings = explain ? [] : meaningsOf(figures, props.meanings?.[name]);
         if (meanings.length) {
@@ -332,7 +334,12 @@ function OneBlock({
         return explain && metrics.length
             ? {
                   corner: (
-                      <ExplainButton label={label} onOpen={(from) => explain.open({ block: name, metrics, from })} />
+                      <ExplainButton
+                          label={label}
+                          onOpen={(from) =>
+                              explain.open({ block: name, metrics, from, ...(comparison ? { comparison } : {}) })
+                          }
+                      />
                   ),
               }
             : {};
@@ -361,8 +368,14 @@ function OneBlock({
         };
     };
     const bindings = (markdown: string) => bindingsFor(markdown, figures);
-    const versus = (column?: string) =>
-        windowOf(column) && t('dashboards:page.vs', { window: versusOf(windowOf(column)) });
+    /** What a tile is compared with: its days, or the name of its window where the answer doesn't say them. */
+    const versus = (column: string, measure: string) => {
+        const window = windowOf(column);
+        const days = result && window && comparedDays(result, measure, column)?.days;
+        // Beside other tiles they may take two lines: then they part after the dash, not within a date.
+        const whole = days && days.replaceAll(' ', '\u00A0').replace('\u2009\u2013', '\u202F\u2013');
+        return window && t('dashboards:page.vs', { window: whole || versusOf(window) });
+    };
     switch (block.type) {
         case 'tiles': {
             const unverified = blockUnverified(block, figures);
@@ -376,7 +389,7 @@ function OneBlock({
                     ...(tile.comparison
                         ? {
                               comparison: tile.comparison,
-                              comparisonLabel: tile.comparisonLabel ?? versus(tile.comparison),
+                              comparisonLabel: tile.comparisonLabel ?? versus(tile.comparison, tile.measure),
                           }
                         : {}),
                     ...(tile.showPrevious ? { showPrevious: true } : {}),
@@ -390,7 +403,7 @@ function OneBlock({
                     ...(above ? { above } : {}),
                     ...(asOf ? { asOf } : {}),
                     ...(state ? { state } : {}),
-                    ...corner(tile.label, [{ column: tile.measure, label: tile.label }]),
+                    ...corner(tile.label, [{ column: tile.measure, label: tile.label }], tile.comparison),
                 };
             });
             return (
