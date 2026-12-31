@@ -10,7 +10,7 @@ import { readAnswer } from './answer.mjs';
 /** After this many answers, one that starts this many times later than usual is slow too, if it took this long. */
 const USUAL = { after: 5, times: 3, ms: 10_000 };
 
-/** After this many failures in a row, whatever they are, the model is left alone. */
+/** After this many failures in a row the model is left alone: any request that brought no answer (`readAnswer`, `well`). */
 const FAILURES = 3;
 
 const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
@@ -29,6 +29,8 @@ export async function carefulModel({ to, pause, start, gap, whole, mostTokens = 
     let slow;
     /** Gives up the request that is with the model now. */
     let giveUp = () => {};
+    /** Ends the pause there is now. */
+    let wake = () => {};
     let last = Promise.resolve();
     const refuse = (response) => {
         if (!response.headersSent) {
@@ -40,6 +42,7 @@ export async function carefulModel({ to, pause, start, gap, whole, mostTokens = 
         if (!slow) {
             slow = why;
             onStop(why);
+            wake();
         }
     };
 
@@ -103,7 +106,7 @@ export async function carefulModel({ to, pause, start, gap, whole, mostTokens = 
             }
             heard(reading.end());
             response.end();
-            if (answer.ok) {
+            if (answer.ok && reading.well()) {
                 failures = 0;
             } else {
                 failed();
@@ -156,8 +159,12 @@ export async function carefulModel({ to, pause, start, gap, whole, mostTokens = 
                     return;
                 }
                 await forward(request, Buffer.concat(parts), response);
-                // Without holding up the end of the process.
-                await new Promise((done) => setTimeout(done, slow ? 0 : pause).unref());
+                if (!slow) {
+                    await new Promise((done) => {
+                        const timer = setTimeout(done, pause);
+                        wake = () => (clearTimeout(timer), done());
+                    });
+                }
             });
         });
     });
@@ -172,6 +179,7 @@ export async function carefulModel({ to, pause, start, gap, whole, mostTokens = 
         },
         close: () =>
             new Promise((closed) => {
+                wake();
                 server.close(closed);
                 server.closeAllConnections();
             }),
