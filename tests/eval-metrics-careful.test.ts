@@ -38,7 +38,13 @@ async function behind(answer: RequestListener, limits: Record<string, unknown> =
         });
         return { status: response.status, text: await response.text().catch(() => 'cut off') };
     };
-    return { ask, onStop, timings: careful.timings as unknown[], url: `${careful.baseUrl}/chat/completions` };
+    return {
+        ask,
+        onStop,
+        timings: careful.timings as unknown[],
+        url: `${careful.baseUrl}/chat/completions`,
+        stop: careful.stop,
+    };
 }
 
 it('passes a request and its answer on unchanged, one at a time, with a pause between', async () => {
@@ -127,6 +133,46 @@ it('ends it all when a stream is kept open but says nothing new', async () => {
     await ask();
     expect(onStop.mock.calls[0]![0]).toContain('silent');
     expect((await ask()).status).toBe(503);
+});
+
+it('gives up at once when it is told to, and asks nothing more', async () => {
+    let asked = 0;
+    let left = false;
+    const { ask, onStop, stop } = await behind((_, response) => {
+        asked++;
+        response.once('close', () => (left = true));
+        response.write(chunk({ content: 'Y' }));
+    });
+    // One is with the model, and one waits.
+    const both = [ask(), ask()];
+    await vi.waitFor(() => expect(asked).toBe(1));
+    stop('interrupted');
+    expect((await both[1]!).status).toBe(503);
+    expect((await ask()).status).toBe(503);
+    await vi.waitFor(() => expect(left).toBe(true));
+    expect(asked).toBe(1);
+    expect(onStop).toHaveBeenCalledExactlyOnceWith('interrupted');
+});
+
+it('leaves a model alone that fails three times in a row, answers or not', async () => {
+    const says = [500, 200, 429, 0, 503];
+    let asked = 0;
+    const { ask, onStop } = await behind((_, response) => {
+        const status = says[asked++]!;
+        if (!status) {
+            response.destroy();
+            return;
+        }
+        response.writeHead(status);
+        response.end(chunk({ content: 'Yes.' }));
+    });
+    const got = [];
+    for (let n = 0; n < 7; n++) {
+        got.push((await ask()).status);
+    }
+    expect(got).toEqual([500, 200, 429, 502, 503, 503, 503]);
+    expect(asked).toBe(5);
+    expect(onStop.mock.calls).toEqual([['the model failed 3 times in a row']]);
 });
 
 it('counts the tokens of every request, as the provider did or else by size, and stops over the limit', async () => {

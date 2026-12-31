@@ -14,7 +14,7 @@
 // A model on another machine is asked only when --allow-host names that machine.
 // Requests go to it one at a time, with --pause seconds (2) after each, and
 // everything stops when an answer takes more than --slowest-start seconds (30) to
-// start, stops saying anything new for that long, or starts much later than the ones before: others may be
+// start, stops saying anything new for that long, fails three times in a row, or starts much later than the ones before: others may be
 // using it (careful.mjs).
 //
 // --out <new folder> keeps the report (report.txt), the replies a person has to
@@ -65,9 +65,12 @@ const freePort = () =>
 /** What runs now. An interruption ends all of it, and the run then unwinds as after any failure. */
 const running = new Set();
 let interrupted = false;
+/** Leaves the model alone at once: the server would still finish the turns it is at. */
+let stopAsking = () => {};
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     process.on(signal, () => {
         interrupted = true;
+        stopAsking('interrupted');
         running.forEach(({ child }) => child.kill());
     });
 }
@@ -150,6 +153,7 @@ async function once({ standIn, cases, today, mostTokens, pause, slowestStart, fl
             mostTokens,
             onStop: stop,
         });
+        stopAsking = careful.stop;
         const database = join(folder, 'brain.sqlite');
         const data = join(folder, 'data');
         let socio;
@@ -195,7 +199,7 @@ async function once({ standIn, cases, today, mostTokens, pause, slowestStart, fl
         });
         const session = (login.headers.get('set-cookie') ?? '').split(';')[0];
         const results = await runMetrics({ site, session, socio, cases, today });
-        return { results, stopped: interrupted ? 'stopped: interrupted' : stopped, timings: careful.timings };
+        return { results, stopped, timings: careful.timings };
     } finally {
         const left = [...running];
         left.forEach(({ child }) => child.kill());

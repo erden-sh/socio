@@ -1,6 +1,6 @@
 // Stands between the eval's server and a model that other people use too: one
 // request at a time, with a pause after each, and an end to all of it once
-// answers get slow or have cost too many tokens. Requests and answers pass through unchanged. Loopback only.
+// answers get slow, fail again and again or have cost too many tokens. Requests and answers pass through unchanged. Loopback only.
 import { createServer } from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { Readable } from 'node:stream';
@@ -9,6 +9,9 @@ import { readAnswer } from './answer.mjs';
 
 /** After this many answers, one that starts this many times later than usual is slow too, if it took this long. */
 const USUAL = { after: 5, times: 3, ms: 10_000 };
+
+/** After this many failures in a row, whatever they are, the model is left alone. */
+const FAILURES = 3;
 
 const median = (list) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
 
@@ -22,7 +25,10 @@ export async function carefulModel({ to, pause, start, gap, whole, mostTokens = 
     /** How long each answer took to start, and in all. */
     const timings = [];
     let tokens = 0;
+    let failures = 0;
     let slow;
+    /** Gives up the request that is with the model now. */
+    let giveUp = () => {};
     let last = Promise.resolve();
     const refuse = (response) => {
         if (!response.headersSent) {
@@ -37,8 +43,15 @@ export async function carefulModel({ to, pause, start, gap, whole, mostTokens = 
         }
     };
 
+    const failed = () => {
+        if (++failures === FAILURES) {
+            stop(`the model failed ${FAILURES} times in a row`);
+        }
+    };
+
     const forward = async (request, body, response) => {
         const abort = new AbortController();
+        giveUp = () => abort.abort();
         const began = performance.now();
         const reading = readAnswer();
         let output = 0;
@@ -90,6 +103,11 @@ export async function carefulModel({ to, pause, start, gap, whole, mostTokens = 
             }
             heard(reading.end());
             response.end();
+            if (answer.ok) {
+                failures = 0;
+            } else {
+                failed();
+            }
             const before = timings.map((one) => one.start);
             if (started !== undefined) {
                 timings.push({ start: started, whole: performance.now() - began });
@@ -101,6 +119,10 @@ export async function carefulModel({ to, pause, start, gap, whole, mostTokens = 
                 }
             }
         } catch {
+            // Not when whoever asked has left.
+            if (!slow && !abort.signal.aborted) {
+                failed();
+            }
             if (slow) {
                 refuse(response);
             } else if (!response.headersSent) {
@@ -134,7 +156,8 @@ export async function carefulModel({ to, pause, start, gap, whole, mostTokens = 
                     return;
                 }
                 await forward(request, Buffer.concat(parts), response);
-                await new Promise((done) => setTimeout(done, slow ? 0 : pause));
+                // Without holding up the end of the process.
+                await new Promise((done) => setTimeout(done, slow ? 0 : pause).unref());
             });
         });
     });
@@ -142,6 +165,11 @@ export async function carefulModel({ to, pause, start, gap, whole, mostTokens = 
     return {
         baseUrl: `http://127.0.0.1:${server.address().port}`,
         timings,
+        /** From outside: the model gets nothing more, and what it is at is given up. */
+        stop: (why) => {
+            stop(why);
+            giveUp();
+        },
         close: () =>
             new Promise((closed) => {
                 server.close(closed);
