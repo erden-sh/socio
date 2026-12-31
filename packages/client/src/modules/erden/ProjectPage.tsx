@@ -9,8 +9,9 @@ import {
     erdenFilesInOrder,
     type ErdenProject,
     type ErdenProjectSave,
+    type ErdenSavedFile,
 } from '@socio/shared/erden/api';
-import { dateTimeFormat } from '@socio/shared/locale';
+import { dateTimeFormat, listFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 import { turtleTokens } from '@socio/shared/text/turtle-tokens';
 
@@ -354,7 +355,8 @@ export function ProjectPage({ id }: { id: string }) {
                             <Skeleton className="h-24" />
                         ) : (
                             <ul className="grid max-h-[60vh] gap-0.5 overflow-y-auto">
-                                {saves.map(({ revision, savedByName, savedAt }, i) => {
+                                {saves.map((each, i) => {
+                                    const { revision, savedByName, savedAt } = each;
                                     const open = save ? save === String(revision) : i === 0;
                                     return (
                                         <li key={revision}>
@@ -375,6 +377,7 @@ export function ProjectPage({ id }: { id: string }) {
                                                 <span className="text-xs wrap-anywhere text-muted-foreground">
                                                     {savedByName ?? t('erden:saves.someone')}
                                                 </span>
+                                                <SaveFiles save={each} />
                                             </Link>
                                         </li>
                                     );
@@ -385,6 +388,36 @@ export function ProjectPage({ id }: { id: string }) {
                 </div>
             )}
         </WorkspacePage>
+    );
+}
+
+/** What a save was about, a line for each kind of change. */
+function SaveFiles({ save: { revision, files, moreFiles = 0, did } }: { save: ErdenProjectSave }) {
+    const { t } = useTranslation(['erden']);
+    if (!files) {
+        return null;
+    }
+    const named = (change?: ErdenSavedFile['change']) =>
+        listFormat({ type: 'unit' }).format(
+            files.filter((file) => !change || file.change === change).map(({ name }) => name),
+        );
+    const lines = files.length
+        ? [
+              ...(revision === 1
+                  ? [t('erden:saves.first', { files: named() })]
+                  : (['removed', 'added', 'changed'] as const).map(
+                        (change) => named(change) && t(`erden:saves.${change}`, { files: named(change) }),
+                    )),
+              moreFiles > 0 && t('erden:saves.more', { count: moreFiles }),
+          ]
+        : [revision > 1 && t(`erden:saves.${did ?? 'no-file'}`)];
+    return lines.map(
+        (line) =>
+            line && (
+                <span key={line} className="text-xs wrap-anywhere text-muted-foreground">
+                    {line}
+                </span>
+            ),
     );
 }
 
