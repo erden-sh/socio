@@ -77,6 +77,7 @@ const everyRoute = (id: string) => {
         [`${at}/restore`, 'POST', { baseRevision: 3 }],
         [`${at}/newer-parts`, 'PUT', { keep: {} }],
         [`${at}/newer-parts/compare`, 'POST'],
+        [`${at}/newer-parts/publish`, 'POST', { version: 1, take: { refunds: 2 } }],
         [`${at}/take-over`, 'POST'],
     ] as const;
 };
@@ -202,6 +203,7 @@ it('says to someone without its data what it says of a metric that isn’t there
         'POST /metrics/gross_sales/restore': '403 metrics.forbidden',
         'PUT /metrics/gross_sales/newer-parts': '403 metrics.forbidden',
         'POST /metrics/gross_sales/newer-parts/compare': '403 metrics.forbidden',
+        'POST /metrics/gross_sales/newer-parts/publish': '403 metrics.forbidden',
         'POST /metrics/gross_sales/take-over': '403 metrics.not_yours',
     });
     await w.share(w.id, null);
@@ -286,6 +288,10 @@ it('answers a dashboard anew when a part of its ratio is published, and when the
     for (const keep of [{ gross_sales: 0 }, { a: 1, b: 1, c: 1 }, undefined]) {
         expect(await code(w.alice(parts, 'PUT', { keep }), 400)).toBe('metrics.bad_request');
     }
+    for (const take of [{}, { gross_sales: 0 }, { a: 1, b: 1, c: 1 }]) {
+        expect(await code(w.alice(`${parts}/publish`, 'POST', { version: 1, take }), 400)).toBe('metrics.bad_request');
+    }
+    await json(w.alice(`${parts}/publish`, 'POST', { version: 1, take: { gross_sales: 2 } }));
 });
 
 it('lists what the person sees by words, dataset, kind and basis, a page at a time', async () => {
