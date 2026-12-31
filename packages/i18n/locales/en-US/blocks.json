@@ -21,6 +21,11 @@
         "truncated_one": "Showing the first {{count, number}} row. Totals count every row.",
         "truncated_other": "Showing the first {{count, number}} rows. Totals count every row."
     },
+    "meaning": {
+        "title": "What it means",
+        "name": "What it means: {{label}}",
+        "owner": "Defined by {{name}}"
+    },
     "explain": {
         "title": "How it’s worked out",
         "name": "How it’s worked out: {{label}}",

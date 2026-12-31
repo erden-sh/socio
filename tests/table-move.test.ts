@@ -215,6 +215,12 @@ describe.each(['delete', 'wal'] as const)('tables leaving a dataset in %s mode',
         expect(f.held.has(f.source)).toBe(false);
         writer.exec('ROLLBACK');
         writer.close();
+        // While the door is shut: it gets no hold once that opens.
+        const doors = new DatasetDoors();
+        const alone = doors.alone(f.source, () => new Promise(() => {}));
+        await expect(holdMove(files, doors, { heldMs: 100 })).rejects.toThrow('The tables could not be moved');
+        await alone;
+        expect(doors.has(f.source)).toBe(false);
         // While nobody says how the promotion went.
         const silent = await holdMove(files, f.held, { heldMs: 2_000 });
         await vi.waitFor(() => expect([silent.holds(), f.held.has(f.source)]).toEqual([false, false]), 5_000);

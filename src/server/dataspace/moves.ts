@@ -105,20 +105,29 @@ export async function holdMove(
     const worker = start({ kind: 'hold', ...files }, entry);
     let release = () => {};
     /** Holds the source, and stops the process if it takes too long, whatever it is doing. */
-    const hold = () => {
-        const letGo = doors.hold(task.source);
+    const hold = async () => {
         const late = setTimeout(worker.stop, heldMs);
+        let over = false;
+        let letGo = () => {};
         release = () => {
             clearTimeout(late);
+            over = true;
             letGo();
         };
+        const held = await doors.hold(task.source);
+        if (over) {
+            // The process ended while the door was shut.
+            held();
+        } else {
+            letGo = held;
+        }
     };
     void worker.over.then(() => release());
     let reply = await worker.next();
     // Once for each copy it makes; between two of them others write.
     while (reply?.step === 'ready' || reply?.step === 'again') {
         if (reply.step === 'ready') {
-            hold();
+            await hold();
             worker.tell('hold');
         } else {
             release();
@@ -158,7 +167,7 @@ export async function finishHeldMove(
     { entry = workerEntry(), heldMs = HELD_MS }: MoveTestOptions = {},
 ): Promise<'done' | 'changed' | 'busy'> {
     const { datasetId, ...rest } = task;
-    const release = doors.hold(task.source);
+    const release = await doors.hold(task.source);
     const worker = start({ kind: 'finish', ...rest }, entry);
     const late = setTimeout(worker.stop, heldMs);
     const reply = await worker.next();
