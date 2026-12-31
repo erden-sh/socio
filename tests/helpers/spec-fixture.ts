@@ -190,6 +190,7 @@ function finish(
         query: (actor, id, sql, params, ...more) =>
             alsoReadable(params, sql, (text, bound) => space.query(actor, id, text, bound, ...more)),
         socioReach: (socio, id) => space.socioReach(socio, id),
+        analyticsRowCap: () => space.analyticsRowCap(),
         specAnalyticsQuery: (who, id, sql, params, ...more) =>
             alsoReadable(params, sql, (text, bound) => space.specAnalyticsQuery(who, id, text, bound, ...more)),
         // The field settings hook (build step 4 stores them).
