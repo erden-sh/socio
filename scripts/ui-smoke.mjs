@@ -63,6 +63,8 @@
 // prices, defines and publishes a metric over them and makes a dashboard.
 // From the dashboard at 390 px, it adds the metric over time by keyboard:
 // the preview, then the block with the focus, still there after a reload.
+// Then taps the chart's columns: the box with their figures is in view, clear
+// of the chart, and the page stays where it is from one to the next.
 // research: signs in as alice and asks for a web-sourced answer with a URL.
 // links: loopback only, no model needed. Creates two pages and clicks an
 // external, a javascript: and an old-style (`/#/spaces/…`) page link in the
@@ -2981,6 +2983,48 @@ try {
                 await page.reload();
                 await block.locator('svg[data-chart="bar"]').waitFor();
                 step('and is still there after a reload');
+                const chart = block.locator('svg[data-chart="bar"]');
+                const tip = block.locator('.series-chart-tip');
+                // Its lower edge at the screen's: what opens under it is out of view at first.
+                await chart.evaluate((svg) => svg.scrollIntoView({ block: 'end' }));
+                const touch = await page.context().newCDPSession(page);
+                await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+                const tap = async (share) => {
+                    const at = await chart.boundingBox();
+                    const point = { x: at.x + at.width * share, y: at.y + at.height / 2 };
+                    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+                    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+                };
+                const tops = [];
+                for (const share of [0.3, 0.9]) {
+                    const before = (await tip.count()) ? await tip.innerText() : '';
+                    await tap(share);
+                    await page.waitForFunction(
+                        ([id, text]) => {
+                            const now = document.querySelector(`#block-${id} .series-chart-tip`);
+                            return now && now.innerText !== text;
+                        },
+                        [metric, before],
+                    );
+                    const [frame, drawn, box] = await Promise.all(
+                        [block.locator('.series-chart'), chart, tip].map((part) => part.boundingBox()),
+                    );
+                    // One under the other, both whole in the frame (which scrolls what doesn't fit) and on the
+                    // screen, but for a pixel that the browser rounds.
+                    const edges = [frame.y, drawn.y, drawn.y + drawn.height, box.y, box.y + box.height];
+                    edges.push(Math.min(frame.y + frame.height, 844));
+                    if (edges.some((edge, i) => i > 0 && edge < edges[i - 1] - 1)) {
+                        throw new Error(`The box of a tapped column is out of place: ${edges.join(', ')}`);
+                    }
+                    tops.push(drawn.y);
+                }
+                if (Math.abs(tops[0] - tops[1]) > 1) {
+                    throw new Error(`The page moved from one tapped column to the next: ${tops.join(', ')}`);
+                }
+                await tap(0.9);
+                await tip.waitFor({ state: 'detached' });
+                await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+                step('a tapped column says its figures under the chart, until it is tapped again');
             } finally {
                 await api(`/dashboards/${dashboard.id}`, 'DELETE').catch(() => {});
             }
