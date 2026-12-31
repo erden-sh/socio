@@ -177,6 +177,11 @@ export interface SpecResult {
      * now too where any is of its days. Only where one isn't: the workspace has changed its zone since.
      */
     recordedIn?: string[];
+    /**
+     * When its groups' past figures were read, for the days that had more than an hour to go then: a level's
+     * whole figure never is, so the groups may not add up to it. `ofPart`: only a ratio uses them.
+     */
+    recordedEarly?: Array<{ day: string; takenAt: number; timeZone: string; ofPart?: true }>;
     /** Some of its figures are levels' past ones, from their nightly samples: not what they are now. */
     sampled?: true;
     /**
