@@ -323,6 +323,8 @@ export type PublishPartsBody = z.infer<typeof publishPartsBody>;
 
 export interface MetricNewerParts {
     schema: typeof METRICS_SCHEMA;
+    /** The ratio's version published now, whose parts are fixed: what was compared with another one is out of date. */
+    version?: number;
     newerParts: NewerPart[];
 }
 

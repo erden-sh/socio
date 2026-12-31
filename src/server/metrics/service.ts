@@ -1740,7 +1740,10 @@ export class Metrics implements MetricUsesShape {
                 await this.ports.repo.keepParts(name, userId, kept);
             }
         });
-        return { schema: METRICS_SCHEMA, newerParts: await this.partsSince(this.access(userId), name) };
+        const access = this.access(userId);
+        const newerParts = await this.partsSince(access, name);
+        const current = (await access.find(name))?.versions.find(isPublished);
+        return { schema: METRICS_SCHEMA, ...(current ? { version: current.version } : {}), newerParts };
     }
 
     /** Refuses anyone but a metric's owner as a change of it does: it isn't theirs, or it isn't there. */
