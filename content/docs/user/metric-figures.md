@@ -29,14 +29,16 @@ A period is also partial when the dashboard's dates start or end in the middle o
 
 Compare a partial period with the same days of an earlier one, not with a whole one.
 
+Figures that say how much there is at one time, such as open orders, aren't marked. They don't add up over days, so an unfinished month doesn't make them smaller.
+
 ## Figures recorded each night
 
-Some metrics say how much there is at one time, such as open orders or stock. The data tells only how much there is now, so Socio records these figures once a night, in the last hour of the workspace's day. A chart over time shows what was recorded.
+Some metrics say how much there is at one time, such as open orders or stock. The data tells only how much there is now, so Socio records these figures once a night, in the last hour of the workspace's day. A period with today in it, such as this month, shows how much there is now. Past periods show what was recorded:
 
 - **Records start when the metric is published.** Earlier dates stay empty. They can't be filled in later.
-- **A period shows its last day.** For May, that is the figure recorded on May 31. If that night is missing, the last one recorded among the period's final seven days is used, with a small date that says which day it's from. With none of those, the period stays empty.
+- **A past period shows its last day.** For May, that is the figure recorded on May 31. If that night is missing, the last one recorded among the period's final seven days is used, with a small date that says which day it's from. With none of those, the period stays empty.
 - **Splits are recorded too,** for up to five fields that have a list of choices, one field at a time. A chart filtered to only some rows has no recorded figures.
-- **The rows aren't kept.** The panel says when a figure was recorded, but it can't list the rows behind it.
+- **The rows aren't kept.** The panel says when a figure was recorded, but it can't list the rows behind it. For how much there is now, it can.
 
 **Not recorded** means that there is no record for that time. It doesn't mean zero.
 
@@ -53,7 +55,7 @@ An empty figure isn't zero either. The panel says why it's empty:
 | There is nothing to divide by | A ratio's lower number is zero or missing                               |
 | There was too much to read    | Choose a shorter period                                                 |
 
-When only some rows have no amount, the figure is shown and the panel says how many rows aren't counted.
+When only some rows have no amount, the figure is shown without them. The panel says how many there are, or, if it couldn't count them, that some rows may have no amount.
 
 ## When two figures don't match
 
