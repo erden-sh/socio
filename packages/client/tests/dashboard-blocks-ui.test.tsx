@@ -235,6 +235,28 @@ describe.each(['light', 'dark'])('in %s', (scheme) => {
 });
 
 describe('charts', () => {
+    it('names the whole week a bar stands for, where it is named alone', () => {
+        const result = { ...payoutsByWeek, rows: payoutsByWeek.rows.slice(-2) };
+        const view = render(
+            <BarChart
+                title="Payouts by week"
+                result={result}
+                x="week"
+                xLabel="Week"
+                bucket="week"
+                series={[{ column: 'payout', label: 'Payout' }]}
+            />,
+        );
+        key(view.querySelector<SVGElement>('svg[data-chart="bar"]')!, 'End');
+        const said = (text: string | null | undefined) => text?.replaceAll(/\s/g, ' ');
+        expect(said(view.querySelector('.tip-title')!.textContent)).toBe('Nov 30 – Dec 6, 2026Partial');
+        expect(said(view.querySelector('[aria-live="polite"]')!.textContent)).toMatch(
+            /^Nov 30 – Dec 6, 2026, Partial\./,
+        );
+        // The axis has room for its first day.
+        expect(said(view.querySelector('svg[data-chart="bar"]')!.textContent)).toContain('Nov 30*');
+    });
+
     it('moves a tooltip by keyboard that lists every figure of the column, reads it out, and closes on Escape', () => {
         const view = render(
             <BarChart
@@ -1390,7 +1412,7 @@ describe('tables', () => {
             />,
         );
         const rows = [...view.querySelectorAll('tbody tr')].map((row) => row.textContent);
-        expect(rows[4]).toBe('Nov 30, 2026Partial$3,026');
+        expect(rows[4]!.replaceAll(/\s/g, ' ')).toBe('Nov 30 – Dec 6, 2026Partial$3,026');
         expect(rows.slice(-2)).toEqual(['Total$71,414', 'Unverified, not in total$2,310']);
         render(
             <DataTable

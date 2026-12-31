@@ -174,7 +174,7 @@ export function DataTable(props: DataTableProps) {
                           { column, label, dated: show !== 'change' && show !== 'share' },
                           ...(show === 'change' && comparison ? [{ column: comparison, label, dated: false }] : []),
                       ]),
-                      rowName: (row) => rowLabel(source, row, of, 'full', values),
+                      rowName: (row) => rowLabel(source, row, of, 'period', values),
                       ...(of.bucket ? { bucket: of.bucket } : {}),
                       ...(of.label && columnOf(source, of.column)?.role === 'group' ? { split: of.label } : {}),
                       // A detail shows its rows alone.
@@ -251,7 +251,7 @@ export function DataTable(props: DataTableProps) {
     const titleOf = (row: SpecRow) => {
         const others = (result?.columns ?? []).filter(({ name, role }) => role !== 'measure' && name !== label.column);
         return [label, ...others.map(({ name }) => ({ column: name }))]
-            .map((one) => rowLabel(result!, row, one, 'full', values))
+            .map((one) => rowLabel(result!, row, one, 'period', values))
             .join(', ');
     };
 
@@ -285,7 +285,7 @@ export function DataTable(props: DataTableProps) {
                                 const open = expanded.includes(key);
                                 const detail = details[key];
                                 const detailId = `${regionId}-d${index}`;
-                                const name = rowLabel(result!, row, label, 'full', values);
+                                const name = rowLabel(result!, row, label, 'period', values);
                                 return (
                                     <Fragment key={key || index}>
                                         <tr data-rest={row.other}>
@@ -481,7 +481,7 @@ function DetailRows({
                 >
                     <th scope="row">
                         <span className="row-label">
-                            {rowLabel(detail.result, row, named, 'full', values)}
+                            {rowLabel(detail.result, row, named, 'period', values)}
                             {rowPartial(row) && <Mark tone="partial">{t('blocks:mark.partial')}</Mark>}
                             {row.unverified && <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>}
                         </span>

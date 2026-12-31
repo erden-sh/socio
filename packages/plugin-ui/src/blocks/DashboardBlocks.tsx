@@ -16,6 +16,7 @@ import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@soc
 import { blockDates, checksOtherDates } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
 import { missingAmounts } from '@socio/shared/dashboards/recorded-notes';
+import { todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
 
@@ -63,7 +64,7 @@ export interface DashboardBlocksProps {
     blockErrorHint?: BlockErrorText;
     /** The page has the dashboard's date range: a block with other dates says which, and one that follows it for which dates it is checked. */
     dates?: boolean;
-    /** The blocks without dates of their own to say (`datelessBlocks`). */
+    /** The blocks that show how much there is now, whatever the dates (`datelessBlocks`): each says so. */
     dateless?: readonly string[];
     /** How a figure is worked out: with it, each block over metrics has a small button that asks for it. */
     explain?: { metrics: DashboardMetricsInfo; open: (asked: ExplainAsked) => void };
@@ -260,14 +261,25 @@ function OneBlock({
     const note = props.failed ? undefined : keptNote(name, block, props.run);
     const params = props.run?.params ?? {};
     const dates =
-        props.dates && props.run && !props.failed
-            ? blockDatesLine(props.def, name, params, figures, props.dateless, answer?.status === 'error')
+        props.run && !props.failed && (props.dates || props.dateless?.length)
+            ? blockDatesLine(
+                  props.def,
+                  name,
+                  params,
+                  figures,
+                  props.dateless,
+                  answer?.status === 'error',
+                  todayIn(props.run.timeZone, props.run.at),
+              )
             : undefined;
+    /** A level's tiles say in themselves that they are as of now; its other blocks say it under them. */
+    const asOf =
+        dates && result && block.type === 'tiles' && props.dateless?.includes(name) ? saidRange(dates) : undefined;
     /** Under the block: whose dates, since when it is from, and whose days its levels are recorded by. */
     const kept = (
         <>
             {result && !props.failed && <RecordedZone result={result} />}
-            {dates && (
+            {dates && !asOf && (
                 <p className="block-note" data-slot="block-dates">
                     {saidRange(dates)}
                 </p>
@@ -344,6 +356,7 @@ function OneBlock({
                         ? { warning: { mark: t('dashboards:page.warning') } }
                         : {}),
                     ...(unverified ? { unverified: true } : {}),
+                    ...(asOf ? { asOf } : {}),
                     ...(state ? { state } : {}),
                     ...corner(tile.label, [tile.measure]),
                 };

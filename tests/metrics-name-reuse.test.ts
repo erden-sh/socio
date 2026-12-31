@@ -20,7 +20,10 @@ import {
 } from './helpers/metrics-world.js';
 
 const cleanup: Array<() => unknown> = [];
+/** Who can't change the dashboard. */
+const readers = new Set<string>();
 afterEach(async () => {
+    readers.clear();
     for (const fn of cleanup.splice(0).reverse()) {
         await fn();
     }
@@ -50,7 +53,7 @@ async function world() {
     const metrics = f.service;
     const dashboards: Dashboards = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
-        spaces: { spaces: () => [], readsSpace: () => true, editsSpace: () => true },
+        spaces: { spaces: () => [], readsSpace: () => true, editsSpace: (who: string) => !readers.has(who) },
         specs: f.specs,
         metrics: {
             on: () => true,
@@ -114,6 +117,19 @@ async function world() {
     };
     return { ...f, dashboards, id, old, asShown };
 }
+
+it('says the same to a reader of a metric that is gone as of one they can’t read', async () => {
+    const f = await world();
+    readers.add('bob');
+    const answer = async () => (await f.dashboards.run('bob', f.id, {})).blocks.sales;
+    expect((await f.dashboards.read('bob', f.id)).answer.dashboard.canEdit).toBe(false);
+    // As `no_access` is of any metric: by the name the dashboard has it under.
+    expect(await answer()).toEqual({ status: 'no_access', source: 'gross_sales' });
+    // Alice, who can change it, is told what to replace.
+    expect((await f.dashboards.run('alice', f.id, {})).blocks.sales).toMatchObject({
+        code: 'dashboards.figure_gone',
+    });
+});
 
 it('leaves a dashboard without its metric, until someone chooses the one that has its name now', async () => {
     const f = await world();

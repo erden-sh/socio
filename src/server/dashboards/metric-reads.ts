@@ -180,8 +180,10 @@ const failed = (code: DashboardRunCode, message?: string): NotRun => ({
     ...(message ? { message } : {}),
 });
 
-/** A block whose metric isn't there any more. */
+/** A block whose metric isn't there any more, for who can change the dashboard. */
 const gone = () => failed(DASHBOARD_RUN_CODES.figureGone, 'The metric this block shows is gone.');
+/** A metric that isn't there or can't be read, for anyone else: the same answer, which doesn't say which it is. */
+export const outOfReach = ([name]: readonly string[]): NotRun => ({ status: 'no_access', source: name! });
 
 /**
  * `d`, which `reader` may open, with its metrics filled in; undefined for a form
@@ -222,6 +224,9 @@ export async function readMetrics(
         }
         const uses = names.map((name) => metrics.get(name)!);
         if (!uses.every((use) => use.reads)) {
+            if (without === outOfReach) {
+                return outOfReach(names.filter((name) => !metrics.get(name)!.reads));
+            }
             // As any block over a table they can't read, but by the metric's name: which table it is isn't said.
             return {
                 status: 'no_access' as const,

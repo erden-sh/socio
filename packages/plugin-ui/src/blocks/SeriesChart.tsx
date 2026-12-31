@@ -870,7 +870,7 @@ function tooltipText(
     const { rows, versus } = tooltipRows(model, index, stacked, words, format);
     const marks = [model.partial[index] ? words.partial : '', model.unverified[index] ? words.unverified : ''];
     return [
-        [model.titles[index], ...marks].filter(Boolean).join(', '),
+        [model.periods[index], ...marks].filter(Boolean).join(', '),
         ...rows.map((row) => `${row.label} ${row.value}`),
         versus ?? '',
     ]
@@ -905,7 +905,7 @@ function BlockTooltip({
     return (
         <div className="series-chart-tip" data-held={!!ask || undefined} aria-hidden={!ask} style={style} ref={tipRef}>
             <div className="tip-title">
-                <span>{model.titles[index]}</span>
+                <span>{model.periods[index]}</span>
                 {model.partial[index] && <span className="tip-mark">{words.partial}</span>}
                 {model.unverified[index] && <span className="tip-mark">{words.unverified}</span>}
             </div>

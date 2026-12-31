@@ -1,3 +1,4 @@
+import { addDays } from '../dataset-query/dates.js';
 import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 /**
  * The headless half of dashboard blocks (CB-452): what a block draws,
@@ -335,8 +336,15 @@ const day = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
 
 const isDay = (value: SpecCell): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value);
 
-/** A bucket's first day as an axis label (`short`: "Jan", "Apr – Jun") or a tooltip title ("Jan 2026"). */
-export function bucketLabel(value: SpecCell, bucket: Bucket | undefined, size: 'short' | 'full'): string {
+/**
+ * How long a bucket's name is: on an axis (`short`: "Jan", "Dec 7"), beside others with its year (`full`:
+ * "Jan 2026", "Dec 7, 2026"), or on its own (`period`), where a week's first day would read as that day alone:
+ * "Dec 7 – 13, 2026".
+ */
+export type LabelSize = 'short' | 'full' | 'period';
+
+/** A bucket's name, from its first day. */
+export function bucketLabel(value: SpecCell, bucket: Bucket | undefined, size: LabelSize): string {
     if (!isDay(value) || !bucket) {
         return value === null ? '' : String(value);
     }
@@ -346,12 +354,15 @@ export function bucketLabel(value: SpecCell, bucket: Bucket | undefined, size: '
         case 'year':
             return dateTimeFormat({ ...utc, year: 'numeric' }).format(at);
         case 'quarter':
-            return quarterText(value, size === 'full');
+            return quarterText(value, size !== 'short');
         case 'month':
             return dateTimeFormat(
                 size === 'short' ? { ...utc, month: 'short' } : { ...utc, month: 'short', year: 'numeric' },
             ).format(at);
         default:
+            if (bucket === 'week' && size === 'period') {
+                return daysText(value, addDays(value.slice(0, 10), 6));
+            }
             return dateTimeFormat(
                 size === 'short' ? { ...utc, month: 'short', day: 'numeric' } : { ...utc, dateStyle: 'medium' },
             ).format(at);
@@ -409,7 +420,7 @@ export function rowLabel(
     result: Pick<SpecResult, 'columns' | 'users'>,
     row: Pick<SpecRow, 'values' | 'other'>,
     label: { column: string; bucket?: Bucket },
-    size: 'short' | 'full',
+    size: LabelSize,
     words: Pick<ValueWords, 'none' | 'other' | 'checked' | 'unchecked'>,
 ): string {
     const value = row.values[label.column] ?? null;
@@ -459,6 +470,8 @@ export interface ChartModel {
     /** Axis labels ("Jan") and tooltip titles ("Jan 2026"), one per column. */
     labels: string[];
     titles: string[];
+    /** Its columns by the whole time each covers ("Dec 7 – 13, 2026"), for where one is named alone. */
+    periods: string[];
     /** Each column's year, where they are of more than one and `labels` don't say it (`axisLabels`). */
     years?: string[];
     series: ChartSeries[];
@@ -534,8 +547,7 @@ export function chartModel(
 ): ChartModel {
     const rows = result.rows;
     const x = { column: input.x, bucket: input.bucket };
-    const labels = (size: 'short' | 'full') =>
-        rows.map((row) => rowLabel(result, row, x, size, input.words ?? NO_WORDS));
+    const labels = (size: LabelSize) => rows.map((row) => rowLabel(result, row, x, size, input.words ?? NO_WORDS));
     const column = columnOf(result, input.series[0]?.column ?? '');
     const seriesOf = ({ column: name, label }: SeriesInput): ChartSeries => {
         const days = rows.map(({ recorded }) => {
@@ -561,6 +573,7 @@ export function chartModel(
     return {
         labels: labels('short'),
         titles: labels('full'),
+        periods: labels('period'),
         ...(dated && new Set(years.filter(Boolean)).size > 1 ? { years } : {}),
         series: input.series.map(seriesOf),
         ...(input.comparison ? { comparison: seriesOf(input.comparison) } : {}),

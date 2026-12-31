@@ -239,7 +239,7 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
                                           open: (i: number, series: number | undefined, from: SVGSVGElement) =>
                                               onExplainRow(
                                                   result.rows[i]!,
-                                                  model.titles[i]!,
+                                                  model.periods[i]!,
                                                   from,
                                                   series === undefined ? undefined : props.series[series]?.column,
                                               ),
@@ -349,7 +349,7 @@ function ChartTable({
                     </tr>
                 </thead>
                 <tbody>
-                    {model.titles.map((label, i) => (
+                    {model.periods.map((label, i) => (
                         <tr key={i} data-rest={model.others?.[i] || undefined}>
                             <th scope="row">
                                 <span className="row-label">

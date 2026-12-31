@@ -5,6 +5,7 @@ import {
     axisLabels,
     besideLimit,
     chartCell,
+    type Bucket,
     bucketLabel,
     cellText,
     change,
@@ -228,6 +229,14 @@ describe('figures', () => {
         expect(bucketLabel('2026-11-01', 'month', 'full')).toBe('Nov 2026');
         expect(bucketLabel('2026-11-15', 'week', 'full')).toBe('Nov 15, 2026');
         expect(bucketLabel('West', undefined, 'full')).toBe('West');
+        // Named alone, a week's first day would read as that day.
+        const alone = (value: string, bucket: Bucket) => bucketLabel(value, bucket, 'period').replaceAll(/\s/g, ' ');
+        expect(alone('2026-12-07', 'week')).toBe('Dec 7 – 13, 2026');
+        expect(alone('2026-11-30', 'week')).toBe('Nov 30 – Dec 6, 2026');
+        expect(alone('2026-12-28', 'week')).toBe('Dec 28, 2026 – Jan 3, 2027');
+        expect(alone('2026-10-01', 'quarter')).toBe('Oct – Dec 2026');
+        expect(alone('2026-12-01', 'month')).toBe('Dec 2026');
+        expect(alone('2026-12-07', 'day')).toBe('Dec 7, 2026');
     });
 
     it('names a quarter by its months, not by the first of them', () => {
