@@ -11,6 +11,7 @@ import {
     type DashboardStateBody,
 } from '@socio/shared/dashboards/api';
 import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
+import { standIn } from '@socio/shared/dashboards/stand-in';
 
 import { createDashboardCopies, rowOf, type StoredDashboard } from '../../src/sync/dashboard-copies';
 import {
@@ -21,6 +22,8 @@ import {
     STATE_DEBOUNCE_MS,
 } from '../../src/sync/dashboard-reader';
 import { type DashboardRead, type DashboardSource, DashboardSourceError } from '../../src/sync/dashboard-source';
+
+import { syncSetup } from './helpers';
 
 // One dashboard while a screen shows it (CB-452): the stored copy first, the
 // definition read with its ETag (a 304 keeps it), a run unless one with the
@@ -887,9 +890,12 @@ describe('catching up after no answer', () => {
         'rows opened offline before the dashboard changed, %s',
         (when) => {
             /** Opens West offline on version 3; version 4 is `definition`. What shows then, and what each save sends. */
-            const changed = async (definition: object) => {
+            const changed = async (definition: object, before: object = salesDashboard) => {
                 const fake = fakeSource();
-                const { copies } = memoryCopies();
+                const kept = when === 'over a restart' ? await syncSetup() : null;
+                // As the app closes and starts: another store, over the same cache.db.
+                const store = () => (kept === null ? memoryCopies().copies : createDashboardCopies({ db: kept.db }));
+                let copies = store();
                 const { setTimer, clearTimer, fire, size } = manualTimers();
                 const { read, saveState } = fake.source;
                 const saves: Array<[open: unknown, version: number]> = [];
@@ -903,10 +909,11 @@ describe('catching up after no answer', () => {
                 };
                 fake.source.read = async (id, tag) => {
                     const answer = await read(id, tag);
-                    if (answer.status !== 'fresh' || answer.response.dashboard.version < 4) {
+                    if (answer.status !== 'fresh') {
                         return answer;
                     }
-                    const next = { ...answer.response.dashboard, definition } as DashboardResponse['dashboard'];
+                    const { dashboard: is } = answer.response;
+                    const next = { ...is, definition: is.version < 4 ? before : definition } as typeof is;
                     return { ...answer, response: { ...answer.response, dashboard: next } };
                 };
                 const open = () =>
@@ -922,8 +929,11 @@ describe('catching up after no answer', () => {
                 fake.offline(false);
                 down = false;
                 fake.setVersion(4);
-                if (when === 'over a restart') {
+                if (kept !== null) {
                     reader.close();
+                    await copies.flush();
+                    await copies.close();
+                    copies = store();
                     reader = open();
                     await reader.open();
                 } else {
@@ -939,6 +949,8 @@ describe('catching up after no answer', () => {
                 await reader.refresh();
                 expect([size(), reader.state().open]).toEqual([0, shown]);
                 reader.close();
+                await copies.close();
+                await kept?.close();
                 return { shown, saves };
             };
             const { by_region } = salesDashboard.blocks;
@@ -959,8 +971,65 @@ describe('catching up after no answer', () => {
                 const query = { ...by_region.query, groupBy: [{ field: 'channel' }] };
                 expect(await changed(withTable({ query }))).toEqual({ shown: {}, saves: [] });
             });
+
+            it('go when the table is over metrics, whose own tables the phone isn’t told', async () => {
+                const query = { ...by_region.query, measures: [standIn('orders'), standIn('net')] };
+                const metrics = withTable({ query });
+                expect(await changed({ ...metrics, title: 'Acme, renamed' }, metrics)).toEqual({
+                    shown: {},
+                    saves: [],
+                });
+            });
         },
     );
+
+    it.each([
+        ['the same table', false],
+        ['a table with other rows', true],
+    ])('keeps a row open in a newer version of %s when an older save is answered after it', async (_, regrouped) => {
+        const fake = fakeSource();
+        const { copies } = memoryCopies();
+        const { setTimer, clearTimer, fire } = manualTimers();
+        const { saveState } = fake.source;
+        const sent: Array<[open: unknown, version: number]> = [];
+        fake.source.saveState = async (id, body, version) => {
+            sent.push([body.open, version]);
+            await saveState(id, body, version);
+        };
+        const reader = createDashboardReader({ source: fake.source, copies, id: 'db1', setTimer, clearTimer });
+        await reader.open();
+        const release = fake.holdSaves();
+        reader.toggleRow('by_region', 'West');
+        fire();
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        // Another reader hears version 4 while that save is out.
+        const { by_region } = salesDashboard.blocks;
+        const query = { ...by_region.query, groupBy: [{ field: 'channel' }] };
+        const blocks = { ...salesDashboard.blocks, by_region: { ...by_region, ...(regrouped ? { query } : {}) } };
+        fake.setVersion(4);
+        const next = dashboard(4);
+        Object.assign(next.dashboard, { definition: { ...salesDashboard, blocks } });
+        copies.hearDashboard({ ...copies.held('db1')!, tag: 'W/"4"', dashboard: next }, copies.ask());
+        expect(reader.state().dashboard?.dashboard.version).toBe(4);
+        if (regrouped) {
+            // The person opens the row there too.
+            expect(reader.state().open).toEqual({});
+            reader.toggleRow('by_region', 'West');
+        }
+        release();
+        await vi.waitFor(() => {
+            fire();
+            expect(sent).toHaveLength(2);
+        });
+        const open = { by_region: ['West'] };
+        expect(sent).toEqual([
+            [open, 3],
+            [open, 4],
+        ]);
+        await vi.waitFor(() => expect(copies.held('db1')?.unsaved).toBeUndefined());
+        expect(reader.state().open).toEqual(open);
+        reader.close();
+    });
 
     it('sends open rows a server refuses only once', async () => {
         const fake = fakeSource();

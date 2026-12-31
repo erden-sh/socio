@@ -740,7 +740,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
         if (others.length > 0) {
             // The copy came without them: when they were all that waited for the server, nothing does.
-            settleOpen({});
+            endSaveOutage();
         }
     }
 
@@ -1154,9 +1154,14 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         saveQueues.get(saveOwner)?.has(id) !== true &&
         Object.keys(copies.held(id)?.unsaved ?? {}).some((block) => !pendingOpen.has(block));
 
-    /** The server took these open rows, or refused them for good. */
-    function settleOpen(sent: OpenRows) {
-        copies.saved(id, sent);
+    /** The server took these open rows, sent as this version's, or refused them for good. */
+    function settleOpen(version: number, sent: OpenRows) {
+        copies.saved(id, version, sent);
+        endSaveOutage();
+    }
+
+    /** Ends the outage of a save that got no answer, once no open rows wait for the server. */
+    function endSaveOutage() {
         if (saveLost && copies.held(id)?.unsaved === undefined) {
             saveLost = false;
             outages += 1;
@@ -1171,7 +1176,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         // The person's choices as they stand: one whose run failed was put back (`putBack`).
         const params = pendingParams ? sentParams(rememberedParams(def, valuesFor(def, state.dashboard))) : undefined;
         const rows = [...pendingOpen];
-        const { version } = state.dashboard!.dashboard;
+        const shown = state.dashboard!.dashboard.version;
         pendingParams = false;
         pendingOpen.clear();
         // One save at a time per dashboard, this reader's and any other's (a reopen while one is out),
@@ -1186,24 +1191,21 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                 }),
             );
             const some = Object.keys(open).length > 0;
+            const version = held?.dashboard.dashboard.version ?? shown;
             if (!some && Object.keys(params ?? {}).length === 0) {
                 return;
             }
             const asked = copies.ask();
             try {
                 // Remembering is a convenience: a failed save leaves the screen as it is,
-                await source.saveState(
-                    id,
-                    { ...(params ? { params } : {}), ...(some ? { open } : {}) },
-                    held?.dashboard.dashboard.version ?? version,
-                );
-                settleOpen(open);
+                await source.saveState(id, { ...(params ? { params } : {}), ...(some ? { open } : {}) }, version);
+                settleOpen(version, open);
                 answered(asked);
             } catch (error) {
                 const failed = asError(error);
                 // (its open rows wait in the copy when no answer came)
                 if (!unanswered(failed)) {
-                    settleOpen(open);
+                    settleOpen(version, open);
                 } else if (some) {
                     saveLost = true;
                 }
@@ -1213,6 +1215,10 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                     return;
                 }
                 onError(error);
+            }
+            // Rows carried on to a version that came meanwhile, which this save didn't name: they go again as its.
+            if (some && copies.held(id)?.dashboard.dashboard.version !== version && !closed) {
+                sendUnsaved();
             }
         });
     }
