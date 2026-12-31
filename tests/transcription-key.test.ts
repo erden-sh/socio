@@ -175,7 +175,7 @@ it('sends the key set in Settings to that server only, as a bearer token', async
 
 it('never shows the key: not in the state, the workspace, the reply or settings', async () => {
     const { alice, bob, store, platform, setKey } = await fixture({
-        voiceKey: 'sk-v',
+        voiceKey: 'sk-voice-of-the-fixture',
     });
     await alice('/api/settings', 'PATCH', {
         transcription: { url: SECURE, model: 'whisper-1' },
@@ -186,7 +186,7 @@ it('never shows the key: not in the state, the workspace, the reply or settings'
         for (const path of ['/api/state', '/api/workspace']) {
             const text = await (await as(path)).text();
             expect(text).not.toContain(KEY);
-            expect(text).not.toContain('sk-v');
+            expect(text).not.toContain('sk-voice-of-the-fixture');
         }
     }
     expect(JSON.stringify(store.settings())).not.toContain(KEY);
