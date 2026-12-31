@@ -3,6 +3,7 @@
     var over = false;
     var typed = false;
     var tried = false;
+    var lost = [];
     var notice;
     function shift(transform) {
         var root = document.getElementById('root');
@@ -39,6 +40,11 @@
             document.documentElement.append(notice);
         }
     }
+    function fetchAgain(url) {
+        return fetch(url, { cache: 'reload' }).then(function (answer) {
+            return answer.blob();
+        });
+    }
     function failed() {
         if (over || tried) {
             return;
@@ -57,17 +63,19 @@
             return show();
         }
         var late = setTimeout(show, 5000);
-        fetch('/healthz', { cache: 'no-store' }).then(function (answer) {
-            clearTimeout(late);
-            if (over || notice) {
-                return;
-            }
-            if (answer.ok && !typed) {
-                location.reload();
-            } else {
-                show();
-            }
-        }, show);
+        fetch('/healthz', { cache: 'no-store' })
+            .then(function (answer) {
+                return answer.ok ? Promise.all(lost.map(fetchAgain)) : Promise.reject();
+            })
+            .then(function () {
+                clearTimeout(late);
+                if (typed) {
+                    show();
+                } else if (!over && !notice) {
+                    location.reload();
+                }
+            })
+            .catch(show);
     }
     addEventListener(
         'input',
@@ -82,6 +90,8 @@
             var from = event.target;
             if (from && from.tagName === 'SCRIPT' && from.type === 'module') {
                 failed();
+            } else if (from && from.tagName === 'LINK' && from.rel === 'modulepreload') {
+                lost.push(from.href);
             }
         },
         true,
@@ -90,6 +100,13 @@
         if (/import/i.test(String(event.reason && event.reason.message))) {
             failed();
         }
+    });
+    addEventListener('load', function () {
+        setTimeout(function () {
+            if (lost.length) {
+                failed();
+            }
+        }, 3000);
     });
     setTimeout(show, 30000);
     window.__socioStarted = function () {

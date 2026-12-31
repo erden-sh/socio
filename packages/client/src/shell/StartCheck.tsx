@@ -30,6 +30,11 @@ export const ServerNonce = createContext<string | undefined>(undefined);
  * chunk-reload.ts's own mark (`CHUNK_RELOAD_KEY`, 30 s, one tab), so the two
  * never take turns.
  *
+ * Safari needs two things more. It doesn't say when the app's first script is
+ * lost, only that its preload was: with one lost, a page that hasn't started 3 s
+ * after it loaded counts as failed too. And it remembers a lost file through a
+ * reload, so the lost ones are fetched again first.
+ *
  * The sentence goes above the page and pushes it down. The page's `transform`
  * keeps its fixed parts (the sidebar) below it too, instead of on top of it.
  */

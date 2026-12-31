@@ -8,7 +8,7 @@ import code from '../src/shell/start-check.js?raw';
 // the script, with the few things it touches in this test's hands. How real
 // browsers report a lost script is the smoke test's and the PR's matter.
 
-const HEALTHY = () => Promise.resolve({ ok: true });
+const HEALTHY = (_?: string) => Promise.resolve({ ok: true, blob: () => Promise.resolve() });
 let undo: Array<() => void> = [];
 beforeEach(() => {
     vi.useFakeTimers({ now: 1_000_000 });
@@ -22,7 +22,11 @@ afterEach(() => {
 });
 
 /** Loads the page: its check runs. A second load of the same tab shares `storage`. */
-function load({ health = HEALTHY, storage = new Map<string, string>(), words = {} as Record<string, string> } = {}) {
+function load({
+    health = HEALTHY as (url?: string) => Promise<unknown>,
+    storage = new Map<string, string>(),
+    words = {} as Record<string, string>,
+} = {}) {
     const listeners = new Map<string, (event: unknown) => void>();
     const reload = vi.fn();
     const page = {} as { __socioStarted: () => void };
@@ -57,12 +61,15 @@ function load({ health = HEALTHY, storage = new Map<string, string>(), words = {
         (type: string, heard: (event: unknown) => void) => listeners.set(type, heard),
     );
     undo.push(() => page.__socioStarted());
+    const loseFile = (href: string) =>
+        listeners.get('error')!({ target: { tagName: 'LINK', rel: 'modulepreload', href } });
     const lose = () => listeners.get('error')!({ target: { tagName: 'SCRIPT', type: 'module' } });
     return {
         storage,
         reload,
         fetched,
         lose,
+        loseFile,
         loseImport: (message: string) => listeners.get('unhandledrejection')!({ reason: new TypeError(message) }),
         hear: (type: string, event: unknown) => listeners.get(type)!(event),
         type: () => listeners.get('input')!({}),
@@ -139,7 +146,7 @@ it.each<[string, Parameters<typeof load>[0], ((page: ReturnType<typeof load>) =>
 });
 
 it('keeps what is typed while it asks the server', async () => {
-    let answer = (_: { ok: boolean }) => {};
+    let answer = (_: { ok: boolean; blob?: () => Promise<void> }) => {};
     const page = load({ health: () => new Promise((resolve) => (answer = resolve)) });
     page.lose();
     page.type();
@@ -160,6 +167,39 @@ it('says so after 30 seconds without an answer, and takes it back when the app s
     expect(styles()).toEqual(['auto', 'translate(0px)']);
     page.start();
     expect([notice(), ...styles(), page.reload.mock.calls.length]).toEqual([null, '', '', 0]);
+});
+
+it('fetches the lost files again before it reloads, and says so when that fails too', async () => {
+    const page = load();
+    page.loseFile('/assets/a.js');
+    page.loseFile('/assets/b.js');
+    page.lose();
+    await page.settle();
+    expect(page.fetched.mock.calls.map(([url]) => url)).toEqual(['/healthz', '/assets/a.js', '/assets/b.js']);
+    expect(page.reload).toHaveBeenCalledTimes(1);
+    const bad = load({
+        health: (url) => (url === '/healthz' ? HEALTHY() : Promise.reject(new TypeError('Load failed'))),
+    });
+    bad.loseFile('/assets/a.js');
+    bad.lose();
+    await bad.settle();
+    expect([bad.reload.mock.calls.length, !!notice()]).toEqual([0, true]);
+});
+
+it('counts a page as failed that lost a file and hasn’t started 3 seconds after it loaded', async () => {
+    const started = load();
+    started.loseFile('/assets/a.js');
+    started.hear('load', {});
+    started.start();
+    const whole = load();
+    whole.hear('load', {});
+    const dead = load();
+    dead.loseFile('/assets/entry.js');
+    dead.hear('load', {});
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(dead.reload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect([started, whole, dead].map(({ reload }) => reload.mock.calls.length)).toEqual([0, 0, 1]);
 });
 
 it('leaves other failures alone', async () => {
