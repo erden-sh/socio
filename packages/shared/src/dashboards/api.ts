@@ -228,6 +228,8 @@ export interface DashboardSummary {
     canUnshare?: true;
     /** Set when it is the person's own, in no Space: they may share it to any Space they edit (`POST /dashboards/:id/share`). */
     canShare?: true;
+    /** Set when they could change it, but it uses metrics and they don't have those: they can't edit, publish nor share it. */
+    needsMetrics?: true;
 }
 
 /**

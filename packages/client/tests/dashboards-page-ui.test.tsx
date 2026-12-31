@@ -1080,6 +1080,22 @@ describe('the ⋯ menu', () => {
         expect(dialog()).toBeNull();
     });
 
+    it('says that someone without metrics can’t undo it themselves when it uses some', async () => {
+        const undone = 'until an admin turns on metrics for you';
+        show({ canReturnToDraft: true, canUnshare: true, needsMetrics: true });
+        await choose('Return to draft');
+        expect(dialog()!.textContent).toContain(`can’t publish it again ${undone}`);
+        await until(() => !button('Cancel').disabled, 'Cancel');
+        await act(async () => button('Cancel').click());
+        await until(() => document.activeElement === more(), 'the focus back on ⋯');
+        await choose('Unshare from Sales');
+        expect(dialog()!.textContent).toContain(`can’t share it to a Space again ${undone}`);
+        act(() => root.unmount());
+        root = createRoot(host);
+        show({ status: 'draft', needsMetrics: true });
+        await until(() => document.body.textContent!.includes(`can’t publish it ${undone}`), 'the banner');
+    });
+
     it('says nobody loses access to a draft, and loads the newest version after a conflict', async () => {
         show({ status: 'draft', canUnshare: true });
         await choose('Unshare from Sales');

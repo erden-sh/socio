@@ -819,7 +819,7 @@ function OpenDashboard({ id }: { id: string }) {
         >
             {dashboard.status === 'draft' && (
                 <p data-slot="dashboard-draft" className="mb-4 rounded-md border bg-muted/50 px-3 py-2 text-sm">
-                    {t('dashboards:page.draft')}
+                    {dashboard.needsMetrics ? t('dashboards:page.draft-metrics') : t('dashboards:page.draft')}
                 </p>
             )}
             {/* It says whether the figures are up to date, so it comes with the first of them, and stays while others load. */}
