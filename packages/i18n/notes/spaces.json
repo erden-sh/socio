@@ -54,5 +54,11 @@
     "library.delete-title": "Tooltip of a card's delete button.",
     "dataset-menu.button": "Button in a Space's library that opens the dataset menu (New dataset, Add existing dataset). A dataset is a table of data.",
     "dataset-menu.new": "Menu item in the library's dataset menu: makes a new dataset in the Space.",
-    "dataset-menu.existing": "Menu item in the library's dataset menu: places a dataset the person already has in the Space."
+    "dataset-menu.existing": "Menu item in the library's dataset menu: places a dataset the person already has in the Space.",
+    "others.dashboards": "Heading on a Space's page, above links to the dashboards in that Space.",
+    "others.datasets": "Heading on a Space's page, above links to the datasets in that Space.",
+    "others.dashboards-error": "Note on a Space's page when the list of its dashboards failed to load.",
+    "others.datasets-error": "Note on a Space's page when the list of its datasets failed to load.",
+    "others.show-all": "Button beside the heading Dashboards or Datasets on a Space's page, which shows only the first three. Count is how many there are, always more than three.",
+    "others.show-fewer": "The same button once all of them show: back to the first three."
 }

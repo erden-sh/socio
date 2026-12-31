@@ -46,6 +46,7 @@ import { LibraryEmpty, PagePrimaryButton } from '../pages/page-chrome';
 import { notePageUse } from './page-commands';
 import { SpaceDatasetActions } from './PlaceDatasetDialog';
 import { spaceTitle } from './space-tabs';
+import { SpaceOthers } from './SpaceOthers';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -336,6 +337,13 @@ export function SpaceLibrary({
                         </Button>
                     </nav>
                 )}
+                {/* The Space's own, so not in a folder of it nor among a search of its pages. */}
+                <SpaceOthers
+                    key={`${user?.id}:${space.id}`}
+                    spaceId={space.id}
+                    besidePages={pages.length > 0}
+                    hidden={!!query || (byLevel && !!folder)}
+                />
                 <h2
                     className="m-0 mb-3 flex items-baseline gap-2 text-sm font-medium text-muted-foreground"
                     data-slot="library-count"
