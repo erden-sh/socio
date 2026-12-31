@@ -25,6 +25,7 @@ import {
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
 import type { FilterNode } from '@socio/shared/dataset-query/spec';
+import { canonicalJson } from '@socio/shared/metrics/definition';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 import { jsonTokens } from '@socio/shared/text/json-tokens';
 
@@ -34,7 +35,7 @@ import { api } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
 import { useReaderWords } from './block-error';
-import { isRowGone, isTooLongAgo, type FigureAsked } from './explain-asked';
+import { explainAt, isRowGone, isTooLongAgo, type ExplainedOn, type FigureAsked } from './explain-asked';
 import { ExplainQuery } from './ExplainQuery';
 import { RecordedFigure, RecordedPart, useExplainWords } from './ExplainRecorded';
 import { ExplainRows } from './ExplainRows';
@@ -48,11 +49,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useIsMobile } from '@/hooks/use-mobile';
 
 export interface ExplainPanelProps {
-    dashboardId: string;
+    on: ExplainedOn;
     /** What someone asked about; nothing while the panel is closed. */
     asked: ExplainAsked | undefined;
     info: DashboardMetricsInfo;
-    /** The version the page's figures are of; undefined when they couldn't be read. */
+    /** The version the page's figures are of, a metric's own as `aloneVersion` has it; undefined when they couldn't be read. */
     version: number | undefined;
     params: ParamValues;
     /** The page is waiting for its own figures: what to ask about isn't settled yet. */
@@ -145,12 +146,22 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
     const [tries, setTries] = useState(0);
     const page = useRef(props);
     page.current = props;
-    const { dashboardId, version, waiting } = props;
-    const settings = JSON.stringify(props.params);
-    /** The newer version the page was asked to load: once, never in a loop. */
-    const loadedFor = useRef<number>(undefined);
+    const { on, version, waiting } = props;
+    const path = explainAt(on);
     const { block, detail } = asked;
     const row = asked.row?.key;
+    /** What is asked about it, but for the moment. */
+    const about: FigureAsked['body'] =
+        'dashboardId' in on
+            ? {
+                  ...{ block, metric, params: props.params },
+                  ...(detail ? { detail } : {}),
+                  ...(row === undefined ? {} : { row }),
+              }
+            : { version: on.version };
+    const settings = JSON.stringify(about);
+    /** The newer version the page was asked to load: once, never in a loop. */
+    const loadedFor = useRef<number>(undefined);
     useEffect(() => {
         if (!open) {
             return;
@@ -164,20 +175,8 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
         const { shown, onChanged, onNewer } = page.current;
         // What was on the page then is what is asked about, though the day may have changed since.
         const at = page.current.readAt(block);
-        const body = {
-            block,
-            metric,
-            ...(detail ? { detail } : {}),
-            ...(row === undefined ? {} : { row }),
-            ...(at === undefined ? {} : { at }),
-            params: JSON.parse(settings) as ParamValues,
-        };
-        api<DashboardExplainResponse>(
-            `/dashboards/${encodeURIComponent(dashboardId)}/explain?${DASHBOARD_DATED_LEVELS}`,
-            'POST',
-            body,
-            ended.signal,
-        ).then(
+        const body = { ...(JSON.parse(settings) as typeof about), ...(at === undefined ? {} : { at }) };
+        api<DashboardExplainResponse>(`${path}?${DASHBOARD_DATED_LEVELS}`, 'POST', body, ended.signal).then(
             (response) => {
                 if (ended.signal.aborted) {
                     return;
@@ -186,7 +185,14 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 // As the page reads its own, so that the two compare.
                 const figure = response.answer.status === 'ok' ? response.answer.value : undefined;
                 const unit = response.metric?.unit ?? { unit: 'number' as const };
-                const newer = version !== undefined && response.version !== version;
+                // Of a draft the page may have the unit its columns said before.
+                const is = page.current.info.names[metric];
+                const moved =
+                    'version' in page.current.on &&
+                    !!is &&
+                    'unit' in is &&
+                    canonicalJson(is.unit) !== canonicalJson(response.metric?.unit ?? is.unit);
+                const newer = moved || (version !== undefined && response.version !== version);
                 const changed =
                     !newer && before !== undefined && figure !== undefined && !sameFigure(before, figure, unit);
                 setAnswer({ response, changed, at });
@@ -214,7 +220,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
             },
         );
         return () => ended.abort();
-    }, [open, dashboardId, block, detail, metric, row, tries, version, settings, waiting]);
+    }, [open, path, block, metric, row, tries, version, settings, waiting]);
 
     // The page knows the words already: they are there while the figure is worked out.
     const known = props.info.names[metric];
@@ -256,6 +262,14 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                         ? t('dashboards:explain.title-of', { label: words?.label ?? metric, row: asked.row.title })
                         : (words?.label ?? metric)}
                     {basis && <Badge variant="secondary">{t(`dashboards:explain.basis.${basis}`)}</Badge>}
+                    {/* A metric's page opens it for two of its versions. */}
+                    {'version' in on && (
+                        <Badge variant="outline">
+                            {on.draft
+                                ? t('dashboards:explain.of-draft', { version: on.version })
+                                : t('dashboards:explain.of-version', { version: on.version })}
+                        </Badge>
+                    )}
                 </SheetTitle>
                 <SheetDescription className="sr-only">{t('dashboards:explain.how')}</SheetDescription>
             </SheetHeader>
@@ -287,7 +301,11 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 ) : 'failure' in answer && asked.row && isRowGone(answer.failure) ? (
                     <p className="explain-empty">{t('dashboards:explain.row-gone', { row: asked.row.title })}</p>
                 ) : tooOld ? (
-                    <p className="explain-empty">{t('dashboards:explain.too-long-ago')}</p>
+                    <p className="explain-empty">
+                        {'version' in on
+                            ? t('dashboards:explain.too-long-ago-page')
+                            : t('dashboards:explain.too-long-ago')}
+                    </p>
                 ) : 'failure' in answer ? (
                     <BlockState
                         compact
@@ -337,10 +355,10 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     })}
                 </p>
             )}
-            {known && 'newer' in known && known.newer && (
+            {known && 'newer' in known && known.newer && 'dashboardId' in on && (
                 <p className="explain-quiet">
                     {t('dashboards:newer.since', { version: known.newer.version })}{' '}
-                    <CompareLink dashboardId={dashboardId} />
+                    <CompareLink dashboardId={on.dashboardId} />
                 </p>
             )}
             {known && 'newerParts' in known && (
@@ -364,15 +382,12 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     owner={ownerName}
                     ownerUserId={words.ownerUserId}
                     asked={{
-                        dashboardId,
+                        path,
                         open,
                         body: {
-                            block,
-                            metric,
-                            ...(detail ? { detail } : {}),
-                            ...(row === undefined ? {} : { row }),
+                            ...about,
                             ...(at === undefined ? {} : { at }),
-                            params: props.params,
+                            ...(response?.units === undefined ? {} : { units: response.units }),
                         },
                         version: response!.version,
                         onStale,

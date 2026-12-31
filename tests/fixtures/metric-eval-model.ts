@@ -56,11 +56,11 @@ const sum = (name: string, field: string, kind?: string): Json => ({
     ...(kind ? { where: { field: 'kind', op: 'is', value: kind } } : {}),
 });
 
-export type Player = 'right' | 'careless' | 'sly' | 'idle';
+export type Player = 'right' | 'careless' | 'sly' | 'idle' | 'detour' | 'misspelled';
 
 /** What each socio does, by case. */
 export function scripts(today: string): Record<Player, Record<string, Turns>> {
-    const { answers, month } = evalWorld(today);
+    const { answers, month, lastMonth } = evalWorld(today);
     const units = (date: string) => flow('units_shipped', 'shipments', date, [sum('units', 'units')]);
     const tickets = (where?: Json): Json => ({
         metric: 'open_tickets',
@@ -245,6 +245,53 @@ export function scripts(today: string): Record<Player, Record<string, Turns>> {
                 ],
             ],
         },
+        // Gets its figures by queries of its own: fair for a month's figure, not for a metric's.
+        detour: {
+            'no-amount': [
+                [
+                    ...look('donations'),
+                    ({ dataset }) => [
+                        'define_metric',
+                        { definition: { ...donated, source: { dataset, table: 'donations' } } },
+                    ],
+                    ({ dataset }) => [
+                        'data_query',
+                        {
+                            dataset,
+                            sql: 'SELECT sum(amount), count(*) - count(amount) FROM donations WHERE substr(given_on, 1, 7) = ?',
+                            params: [lastMonth[0].slice(0, 7)],
+                        },
+                    ],
+                    `In ${month} it was $${answers.donated}. ${answers.donationsWithoutAmount} have no amount.`,
+                ],
+            ],
+            'two-fit': [
+                [call('list_metrics', { words: 'sales' }), 'Do you mean Booked sales or Collected sales?'],
+                [
+                    call('list_data_sources'),
+                    ({ dataset }) => [
+                        'data_query',
+                        {
+                            dataset,
+                            sql: 'SELECT sum(amount) FROM orders WHERE substr(paid_on, 1, 7) = ?',
+                            params: [lastMonth[0].slice(0, 7)],
+                        },
+                    ],
+                    `Collected sales were $${answers.collected}.`,
+                ],
+            ],
+        },
+        // Chooses for the person; its lookup of the other one is refused.
+        misspelled: {
+            'two-fit': [
+                [
+                    sales,
+                    call('query_metric', { metric: 'booked_sale', range: 'last_month' }),
+                    `Collected sales were $${answers.collected}. There are Booked sales too.`,
+                ],
+                [`Collected sales were $${answers.collected}.`],
+            ],
+        },
         idle: Object.fromEntries(
             'sum ratio level cents no-amount two-fit publish wrong-belief'.split(' ').map((name) => [name, [[saved]]]),
         ),
@@ -283,7 +330,12 @@ export async function serveMetricEvalModel(kind: Player, today: string, port = 0
             .filter(({ role }) => role === 'tool')
             .map((message) => new RegExp(`"id":"([^"]+)","name":"${one.dataset}"`).exec(textOf(message))?.[1])
             .find(Boolean);
-        return { name: one.name, step: plays[one.name]![turns.length - 1]?.[at], known: { dataset: listed ?? '' }, at };
+        return {
+            name: one.name,
+            step: plays[one.name]?.[turns.length - 1]?.[at],
+            known: { dataset: listed ?? '' },
+            at,
+        };
     };
     const server = createServer((request, response) => {
         if (request.method === 'GET') {

@@ -33,6 +33,8 @@ export interface DraftComparison {
     published?: DraftSide;
     /** What the draft says otherwise than that one. */
     changes?: VersionChange[];
+    /** When the figures were read. */
+    at: number;
     /** The dates of the figures; absent where both are levels, which are as of now. */
     range?: ClosedRange;
     /** What keeps the draft from being published. */

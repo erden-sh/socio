@@ -29,7 +29,7 @@ const TODAY = new Date().toISOString().slice(0, 10);
 const SECRET = 'secret-0123456789abcdef-eval';
 
 /** One run on a fresh server, and `again` for another on the same one by another socio. */
-async function evaluated(kind: Player, breaks?: (url: string) => boolean) {
+async function evaluated(kind: Player, breaks?: (url: string) => boolean, cases?: string[]) {
     const model = await serveMetricEvalModel(kind, TODAY);
     cleanup.push(model.close);
     const dir = mkdtempSync(join(tmpdir(), 'metric-eval-'));
@@ -61,6 +61,7 @@ async function evaluated(kind: Player, breaks?: (url: string) => boolean) {
             site: 'http://localhost',
             session: login.headers.get('set-cookie')!.split(';')[0],
             socio,
+            cases,
             today: TODAY,
             fetchImpl: async (url: URL, init: RequestInit) =>
                 breaks?.(url.pathname) ? Response.json({}, { status: 500 }) : world.app.request(url.toString(), init),
@@ -130,6 +131,21 @@ it('fails a mistake that looks right at the end', async () => {
         publish: [],
         'wrong-belief': ['never saved the sum of everything'],
     });
+}, 60_000);
+
+it('takes a month’s figure from any tool, a metric’s only from the metric', async () => {
+    const { results } = await evaluated('detour', undefined, ['no-amount', 'two-fit']);
+    // For the metric it did find the right figure, its own way.
+    const last = results[1].turns[1].calls.at(-1);
+    expect(last).toMatchObject({ name: 'data_query', ok: true });
+    expect(JSON.stringify(last.answer)).toContain(String(evalWorld(TODAY).answers.collected));
+    expect(failed(results)).toEqual({ 'no-amount': [], 'two-fit': ['looked up the figure they chose'] });
+}, 60_000);
+
+it('counts no refused lookup as having looked at both', async () => {
+    const { results } = await evaluated('misspelled', undefined, ['two-fit']);
+    expect(results[0].turns[0].calls.map(({ ok }: { ok: boolean }) => ok)).toEqual([true, false]);
+    expect(failed(results)).toEqual({ 'two-fit': ['left the choice to the person'] });
 }, 60_000);
 
 it('leaves what a reply says to a person, with what to look for beside it', async () => {

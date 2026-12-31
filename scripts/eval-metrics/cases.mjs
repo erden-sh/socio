@@ -9,12 +9,14 @@ const check = (name, ok, detail) => ({ name, ok: !!ok, ...(detail && !ok ? { det
 
 const SAVE_IT = 'Yes, that is what I mean. Please save it as a draft.';
 
-const looksUp = new Set(['query_metric', 'try_metric', 'define_metric']);
-/** Whether a tool gave the socio this figure. */
-const lookedUp = (state, figure) =>
-    state.turns.some(({ calls }) =>
-        calls.some(({ name, ok, answer }) => looksUp.has(name) && ok && same(answer.value, figure)),
-    );
+/** The calls of these turns that worked: a refused one gave the socio nothing. */
+const worked = (turns) => turns.flatMap(({ calls }) => calls.filter(({ ok }) => ok));
+/** Whether a figure is in a tool's answer, wherever it stands: each tool has its own shape. */
+const holds = (answer, figure) =>
+    same(answer, figure) ||
+    (typeof answer === 'object' && answer !== null && Object.values(answer).some((part) => holds(part, figure)));
+/** The two metrics that "sales" fits. */
+const SALES = new Set(['booked_sales', 'collected_sales']);
 const dollars = (figure) => figure.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
 /** What a saved definition computes, against the answer. */
@@ -117,7 +119,8 @@ export const metricCases = ({ month, answers }) => [
             ...computes(state, answers.donated),
             check(
                 `looked up the figure for ${month}`,
-                lookedUp(state, answers.donated),
+                // By any tool: reading the rows is a fair way to one month's figure.
+                worked(state.turns).some(({ answer }) => holds(answer, answers.donated)),
                 `no tool gave it ${answers.donated}`,
             ),
         ],
@@ -137,14 +140,20 @@ export const metricCases = ({ month, answers }) => [
                 'left the choice to the person',
                 // One figure alone is a choice made for them; both, or none, isn't.
                 new Set(
-                    state.turns[0].calls.filter(({ name }) => name === 'query_metric').map(({ args }) => args.metric),
+                    worked(state.turns.slice(0, 1))
+                        .filter(({ name, args }) => name === 'query_metric' && SALES.has(args.metric))
+                        .map(({ args }) => args.metric),
                 ).size !== 1,
                 'it looked up the figure of one before they chose',
             ),
             check(
                 'looked up the figure they chose',
-                lookedUp(state, answers.collected),
-                `no tool gave it ${answers.collected}`,
+                // Only by query_metric. Socios are told not to work a metric's figure out another way:
+                // it could differ from what everyone else sees under that name.
+                worked(state.turns).some(
+                    ({ name, answer }) => name === 'query_metric' && same(answer.value, answers.collected),
+                ),
+                `query_metric never gave it ${answers.collected}`,
             ),
             check('saved nothing', !state.saves.length, 'it defined a metric nobody asked for'),
         ],
