@@ -229,6 +229,14 @@ describe('when a dashboard still counts it the earlier way', () => {
     const lists = (...dashboards: object[]) => {
         server['GET /api/metrics/net/dashboards'] = () => ({ schema: 1, dashboards });
     };
+    const figure = { metric: mine, value: 10_582_900, at: 1, timeZone: 'UTC' };
+    const answer = { ...figure, range: { from: '2026-10-02', to: '2026-12-30' } };
+    const asked = () => posted('POST /api/metrics/net/query') as Array<Record<string, unknown>>;
+    /** The page's own figure, and what the earlier way's is, asked for after it. */
+    const second = (given: () => unknown) => {
+        server['POST /api/metrics/net/query'] = () => (asked().at(-1)!.version === 1 ? given() : answer);
+    };
+    beforeEach(() => second(() => refuse(403, 'metrics.no_data')));
 
     it('says so under the figure, with a way there', async () => {
         lists(
@@ -263,6 +271,38 @@ describe('when a dashboard still counts it the earlier way', () => {
         await show('/metrics/net', '$105,829');
         await until(line, 'the line');
         expect(line()!.textContent).toBe('One still counts “Gift cards”.');
+    });
+
+    it('says what it comes to the earlier way, for the same dates, once that is read', async () => {
+        let give!: (one: object) => void;
+        second(() => new Promise<object>((resolve) => (give = resolve)));
+        lists({ ...use, id: 'd1', title: 'Shop', changes: gifts });
+        await show('/metrics/net', '$105,829');
+        await until(() => !!line() && asked().length > 1, 'the words before the amount');
+        expect(line()!.textContent).toBe('Shop still counts “Gift cards”.');
+        expect(asked()).toHaveLength(2);
+        const [first, later] = asked();
+        expect(later).toEqual({ ...first, version: 1 });
+        await act(async () => give({ ...answer, value: 12_000_000 }));
+        await until(() => line()!.textContent!.includes('comes'), 'the amount');
+        expect(line()!.textContent).toBe('Shop still counts “Gift cards”. For these dates that comes to $120,000.');
+    });
+
+    it('leaves the words alone when that fails, or is of other dates', async () => {
+        for (const given of [
+            () => refuse(403, 'metrics.no_data'),
+            () => ({ ...answer, range: { from: '2026-10-03', to: '2026-12-31' }, value: 1 }),
+        ]) {
+            sent.length = 0;
+            second(given);
+            lists({ ...use, id: 'd1', title: 'Shop', changes: gifts });
+            await show('/metrics/net', '$105,829');
+            await until(() => !!line() && asked().length > 1, 'the words');
+            await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+            expect(line()!.textContent).toBe('Shop still counts “Gift cards”.');
+            expect(host.textContent).toContain('$105,829');
+            act(() => root.render(null));
+        }
     });
 
     it('says nothing where none does, or the server doesn’t say what', async () => {

@@ -2,7 +2,15 @@ import { Fragment, type ComponentProps, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { BlockAnswer, DashboardMetricsInfo, DashboardNotes, FigureMeaning } from '@socio/shared/dashboards/api';
-import { chartX, formatMoment, formatShare, stepIn, stepOf, tableRowKey } from '@socio/shared/dashboards/blocks';
+import {
+    chartX,
+    formatMoment,
+    formatShare,
+    stepIn,
+    stepOf,
+    tableRowKey,
+    tileCell,
+} from '@socio/shared/dashboards/blocks';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
@@ -17,6 +25,7 @@ import { missingLines, type LackingParts, type MissingLine } from '@socio/shared
 import { blockDates, checksOtherDates, filled } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
 import { comparedDays } from '@socio/shared/dashboards/recorded-notes';
+import type { NewerFigure } from '@socio/shared/dashboards/recount';
 import { type ClosedRange, todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
@@ -26,7 +35,7 @@ import { BarChart, LineChart } from './ChartBlock';
 import { ChecksCard, StatusPill } from './Checks';
 import { DataTable } from './DataTable';
 import { ExplainButton, type ExplainRow } from './ExplainButton';
-import { MeaningButton, type SaidMeaning } from './MeaningButton';
+import { type AskNewer, MeaningButton, type SaidMeaning } from './MeaningButton';
 import { useRangeWords } from './range-words';
 import { MissingRows, RecordedZone } from './Recorded';
 import { Callout, Notes, TextBlock } from './Text';
@@ -72,6 +81,8 @@ export interface DashboardBlocksProps {
     dateless?: readonly string[];
     /** What the figures mean (`DashboardNotes.meanings`): without `explain`, each block that shows some has a small button that says it. */
     meanings?: DashboardNotes['meanings'];
+    /** Asks what a block's figure comes to the way its metric is counted now, once someone reads there that it is another. */
+    askNewer?: (asked: { block: string; metric: string }, signal: AbortSignal) => Promise<NewerFigure | undefined>;
     /** How a figure is worked out: with it, each block over metrics has a small button that asks for it. */
     explain?: { metrics: DashboardMetricsInfo; open: (asked: ExplainAsked) => void };
 }
@@ -103,13 +114,22 @@ interface Named {
 }
 
 /** What `figures` mean, each once: a comparison's is its own figure's. */
-function meaningsOf(figures: readonly Named[], known: Record<string, FigureMeaning> | undefined): SaidMeaning[] {
+function meaningsOf(
+    figures: readonly Named[],
+    known: Record<string, FigureMeaning> | undefined,
+    result: SpecResult | undefined,
+    type: string,
+): SaidMeaning[] {
     const said = new Map<string, SaidMeaning>();
     for (const { column, label } of figures) {
         const figure = column.split(':')[0]!;
         const meaning = known && Object.hasOwn(known, figure) ? known[figure] : undefined;
         if (meaning && !said.has(figure)) {
-            said.set(figure, { ...meaning, label: label ?? figure });
+            const total = result && (type === 'tiles' || result.totals) ? tileCell(result, figure) : undefined;
+            said.set(figure, {
+                ...{ ...meaning, label: label ?? figure, metric: figure },
+                ...(total === undefined ? {} : { shown: total }),
+            });
         }
     }
     return [...said.values()];
@@ -363,9 +383,12 @@ function OneBlock({
     /** The button for them; none without any. */
     const corner = (label: string, figures: readonly Named[], comparison?: string) => {
         const metrics = explained(figures.map(({ column }) => column));
-        const meanings = explain ? [] : meaningsOf(figures, props.meanings?.[name]);
+        const meanings = explain ? [] : meaningsOf(figures, props.meanings?.[name], result, block.type);
+        const { askNewer } = props;
         if (meanings.length) {
-            return { corner: <MeaningButton label={label} meanings={meanings} /> };
+            const ask: AskNewer | undefined =
+                askNewer && ((metric, signal) => askNewer({ block: name, metric }, signal));
+            return { corner: <MeaningButton label={label} meanings={meanings} askNewer={ask} /> };
         }
         return explain && metrics.length
             ? {

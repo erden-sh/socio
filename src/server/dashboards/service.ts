@@ -103,7 +103,7 @@ import {
 import type { CompareVersionsBody, CompareVersionsResponse } from '@socio/shared/dashboards/newer-version';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import { blockHasWindow } from '@socio/shared/dashboards/range';
-import { withoutParts } from '@socio/shared/dashboards/recount';
+import { type NewerFigureBody, type NewerFigureResponse, withoutParts } from '@socio/shared/dashboards/recount';
 import {
     blockSource,
     dashboardTimeZone,
@@ -184,7 +184,7 @@ import {
     type SaveOver,
     type DashboardMetrics,
 } from './metric-saves.js';
-import { comparedVersions } from './newer.js';
+import { comparedVersions, figureOf, isDated, type ComparedSide } from './newer.js';
 import { otherRows, type MetricReads } from './open-rows.js';
 import { fingerprint, goingLive, onDashboard, reviewed, withExact } from './review.js';
 import {
@@ -2304,14 +2304,7 @@ export class Dashboards {
         const comparison = await comparedVersions(
             { specs: this.ports.specs, metrics: this.ports.metrics! },
             { ...ctx, userId, stored, values, from: is.from, to: is.to },
-            async (side) => {
-                const { def, metrics } = await this.readable(userId, side);
-                const { blocks } = await this.runs.run(userId, def!, {}, ctx, {
-                    ...{ fresh: false, at: ctx.at, signal },
-                    metrics: steppedPlans(def!, metrics, {}, ctx),
-                });
-                return this.stillShown(userId, def!, blocks, await this.afterReads(userId, side), true);
-            },
+            (side) => this.runSide(userId, side, ctx, { fresh: false, at: ctx.at, signal }),
             async () => {
                 await this.editable(userId, id);
                 const after = await standing();
@@ -2320,6 +2313,67 @@ export class Dashboards {
             },
         );
         return { schema: DASHBOARDS_SCHEMA, version: d.version, comparison };
+    }
+
+    /**
+     * `POST /dashboards/:id/newer/figure`: what all a block shows of a metric comes to by the version it uses and by the
+     * newer one that counts otherwise, for whoever sees the dashboard and reads the data of both, with metrics or
+     * without. Nothing says why there is none: the words beside it stand without it.
+     */
+    async newerFigure(
+        userId: string,
+        id: string,
+        { block, metric, params, at }: NewerFigureBody,
+        signal?: AbortSignal,
+    ): Promise<NewerFigureResponse> {
+        const none = { schema: DASHBOARDS_SCHEMA } as const;
+        const d = await this.visible(userId, id);
+        const standing = async () => {
+            const all = await this.usedNow(userId, savedMetrics(d));
+            const from = all.find((one) => one.standing.metric === metric);
+            const [to] =
+                from?.reads && from.recounted
+                    ? await this.ports.metrics!.used(userId, [{ metric, version: from.recounted.version }], 'data')
+                    : [];
+            return from && to ? { from, to, all } : undefined;
+        };
+        const is = await standing();
+        if (!is) {
+            return none;
+        }
+        const stored = d.definition as MetricDashboard;
+        const state = await this.ports.repo.state(id, userId);
+        const values = resolveParams(stored as DashboardDefinition, state?.params, params);
+        const moment = this.momentOf({ at });
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: moment.at };
+        const asked = { ...ctx, userId, stored, values, block, from: is.from, to: is.to };
+        const comparison = await comparedVersions(
+            { specs: this.ports.specs, metrics: this.ports.metrics! },
+            asked,
+            (side) => this.runSide(userId, side, ctx, { fresh: false, ...moment, signal }),
+            async () => {
+                await this.visible(userId, id);
+                const after = await standing();
+                return after?.to.standing.version === is.to.standing.version ? after : undefined;
+            },
+        );
+        const figure = comparison && figureOf(comparison, is, isDated(asked));
+        return { ...none, ...(figure ? { figure } : {}) };
+    }
+
+    /** One version's figures, on the dashboard of tiles made for it. */
+    private async runSide(
+        userId: string,
+        side: ComparedSide,
+        ctx: { workspaceTimeZone: string; at: number },
+        how: RunHow,
+    ) {
+        const { def, metrics } = await this.readable(userId, side);
+        const { blocks } = await this.runs.run(userId, def!, {}, ctx, {
+            ...how,
+            metrics: steppedPlans(def!, metrics, {}, ctx),
+        });
+        return this.stillShown(userId, def!, blocks, await this.afterReads(userId, side), true);
     }
 
     /** A run's answers, but for the blocks whose metrics `after` refuses; `dated` as `run`'s. */

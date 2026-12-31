@@ -59,6 +59,7 @@ import { ago } from './format';
 import { KeptLine } from './KeptLine';
 import { listPrefsSession, noteOpened } from './list-prefs';
 import { LoadFailed } from './LoadFailed';
+import { askNewerFigure } from './newer-figure';
 import { NewerPartsLine } from './NewerPartsLine';
 import { NewerVersions } from './NewerVersions';
 import { ParamBar } from './ParamBar';
@@ -1051,6 +1052,16 @@ function OpenDashboard({ id }: { id: string }) {
                 dateless={datelessBlocks(def, dashboard)}
                 canEdit={dashboard.canEdit}
                 {...(dashboard.notes?.meanings ? { meanings: dashboard.notes.meanings } : {})}
+                {...(run
+                    ? {
+                          askNewer: (asked, signal) =>
+                              askNewerFigure(
+                                  id,
+                                  { ...asked, params: run.params, at: readAt(run, asked.block) },
+                                  signal,
+                              ),
+                      }
+                    : {})}
                 {...(dashboard.metrics ? { explain: { metrics: dashboard.metrics, open: setAsked } } : {})}
             />
             {dashboard.canEdit && metrics && (

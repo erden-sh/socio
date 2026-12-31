@@ -33,4 +33,5 @@ export { SeriesChart, type ChartPoint, type TooltipWords } from './SeriesChart';
 export { Callout, Notes, TextBlock, BlockMarkdown, type Bindings } from './Text';
 export { StatTile, Tiles, type TileProps } from './Tiles';
 export { useRangeWords } from './range-words';
-export { useRecountWords } from './recount-words';
+export { useEarlierFigure, useNewerFigure, useRecountWords } from './recount-words';
+export { useAskedFigure } from './use-asked-figure';

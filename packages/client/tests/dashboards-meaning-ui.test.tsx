@@ -3,11 +3,12 @@
 import axe from 'axe-core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DashboardBlocks, type DashboardBlocksProps } from '@socio/plugin-ui/blocks';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
-import type { CountChanges } from '@socio/shared/dashboards/recount';
+import type { CountChanges, NewerFigure } from '@socio/shared/dashboards/recount';
+import type { MetricUnit } from '@socio/shared/metrics/units';
 
 globalThis.ResizeObserver ??= class {
     observe() {}
@@ -216,6 +217,68 @@ it.each<[string, CountChanges, string | undefined]>([
     render({ meanings: { tiles: { net: { ...NET, recounted: { at, by: 'Ada', changes } } } } });
     await act(async () => buttons()[0]!.click());
     expect(box()[0]![2]).toBe(said ? `${start}: it ${said}. ${stays}` : `${start}. ${stays}`);
+});
+
+describe('what the new way comes to', () => {
+    const at = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    const USD: MetricUnit = { unit: 'money', currency: 'USD', minorUnits: false, basis: 'collected' };
+    const recounted = { at, by: 'Ada', changes: left('added', 'Gift cards') };
+    const start = 'On December 31, Ada published a new way to count this';
+    const stays = 'This dashboard keeps counting it the way it did before, until one of its editors changes that.';
+    const shown = async (figure: NewerFigure | undefined | Error, of: object = recounted) => {
+        const askNewer = vi.fn(async () => {
+            if (figure instanceof Error) {
+                throw figure;
+            }
+            return figure;
+        });
+        render({ meanings: { tiles: { net: { ...NET, recounted: of } } }, askNewer } as never);
+        expect(askNewer).not.toHaveBeenCalled();
+        await act(async () => buttons()[0]!.click());
+        expect(askNewer).toHaveBeenCalledExactlyOnceWith({ block: 'tiles', metric: 'net' }, expect.anything());
+        return box()[0]![2];
+    };
+    const { net } = result.totals as { net: number };
+
+    it.each<[string, NewerFigure, string]>([
+        ['less', { from: { value: net, unit: USD }, to: { value: net - 1, unit: USD } }, 'which is $1 less.'],
+        ['more', { from: { value: net, unit: USD }, to: { value: net + 2, unit: USD } }, 'which is $2 more.'],
+        ['the same', { from: { value: net, unit: USD }, to: { value: net, unit: USD } }, 'it comes to the same.'],
+        [
+            'another currency',
+            { from: { value: net, unit: USD }, to: { value: 4, unit: { ...USD, currency: 'EUR' } } },
+            'For these dates it comes to €4.',
+        ],
+        [
+            'a level',
+            { from: { value: net, unit: USD }, to: { value: net - 1, unit: USD }, level: true },
+            `Right now it comes to $${net - 1}, which is $1 less.`,
+        ],
+        [
+            'points',
+            { from: { value: net, unit: { unit: 'percent' } }, to: { value: net + 0.01, unit: { unit: 'percent' } } },
+            'which is 1 point more.',
+        ],
+    ])('is a sentence between the two, asked for once the box is open: %s', async (_, figure, said) => {
+        const text = await shown(figure);
+        expect(text).toContain(`${start}: it also leaves out “Gift cards”. `);
+        expect(text).toContain(`${said} ${stays}`);
+    });
+
+    it('stands without words for the change, and the words without it', async () => {
+        const figure: NewerFigure = { from: { value: net, unit: USD }, to: { value: net - 1, unit: USD } };
+        expect(await shown(figure, { at, by: 'Ada' })).toMatch(
+            /^On December 31, Ada published a new way to count this\. For these dates it comes to /,
+        );
+    });
+
+    it.each<[string, NewerFigure | undefined | Error]>([
+        ['there is none', undefined],
+        ['it failed', new Error('x')],
+        ['the page shows another figure', { from: { value: net + 5, unit: USD }, to: { value: net, unit: USD } }],
+    ])('leaves the words alone when %s', async (_, figure) => {
+        expect(await shown(figure)).toBe(`${start}: it also leaves out “Gift cards”. ${stays}`);
+    });
 });
 
 it('is reached, opened, read and closed without a mouse', async () => {

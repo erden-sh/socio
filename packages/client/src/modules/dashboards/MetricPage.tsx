@@ -264,7 +264,7 @@ function Whole({
             {/* A draft's own figure is the one its owner decides by, below. */}
             {metric.status === 'published' && (
                 <Figure {...{ metric, beside, onStale, onRefused }} mine={ownerId === me}>
-                    <CountedEarlier uses={uses} />
+                    {(figure) => <CountedEarlier uses={uses} figure={figure} />}
                 </Figure>
             )}
             <div className="grid gap-1 text-sm text-muted-foreground empty:hidden">
@@ -369,7 +369,7 @@ function Figure({
     onStale: () => void;
     onRefused: OnRefused;
     /** Under its dates. */
-    children: React.ReactNode;
+    children: (figure: MetricFigure) => React.ReactNode;
 }) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards.add', 'dashboards']);
     const said = useRangeWords();
@@ -464,7 +464,7 @@ function Figure({
                             })
                           : said(datesText(METRIC_RANGE))}
                 </p>
-                {children}
+                {children(figure)}
                 {how.link(t('dashboards:explain.how'))}
             </div>
             {how.panel}

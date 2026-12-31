@@ -46,6 +46,7 @@ import {
     updateMetricDashboardBody,
 } from '@socio/shared/dashboards/metric-refs';
 import { compareVersionsBody } from '@socio/shared/dashboards/newer-version';
+import { newerFigureBody } from '@socio/shared/dashboards/recount';
 
 import { DashboardError, type Dashboards } from './service.js';
 
@@ -303,6 +304,14 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         limit,
         answer(async (c, userId) =>
             service.compareVersions(userId, c.req.param('id')!, await body(c, compareVersionsBody), c.req.raw.signal),
+        ),
+    );
+    // For everyone who sees the figure: what it says is no more than who reads its data could add up.
+    app.post(
+        '/dashboards/:id/newer/figure',
+        limit,
+        answer(async (c, userId) =>
+            service.newerFigure(userId, c.req.param('id')!, await body(c, newerFigureBody), c.req.raw.signal),
         ),
     );
     // Not there without metrics, as its icon isn't.

@@ -5,6 +5,7 @@
  * the dashboard's own figures are.
  */
 import type { DashboardRunResponse } from '@socio/shared/dashboards/api';
+import { tileFigure } from '@socio/shared/dashboards/blocks';
 import { DASHBOARDS_SCHEMA, type DashboardDefinition } from '@socio/shared/dashboards/definition';
 import { metricQueries, type MetricDashboard, type MetricQueryForm } from '@socio/shared/dashboards/metric-refs';
 import {
@@ -14,6 +15,7 @@ import {
     type ComparedVersion,
     type VersionComparison,
 } from '@socio/shared/dashboards/newer-version';
+import type { NewerFigure } from '@socio/shared/dashboards/recount';
 import { dashboardTimeZone, resolveBlockQuery, type ParamValues } from '@socio/shared/dashboards/resolve';
 import { type ClosedRange, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
 import type { FilterNode, QueryWindow } from '@socio/shared/dataset-query/spec';
@@ -30,13 +32,15 @@ export interface Standing {
     to: UsedMetric;
     all: readonly UsedMetric[];
 }
-interface Comparing extends Pick<Standing, 'from' | 'to'> {
+export interface Comparing extends Pick<Standing, 'from' | 'to'> {
     userId: string;
     /** The dashboard as it is saved. */
     stored: MetricDashboard;
     values: ParamValues;
     at: number;
     workspaceTimeZone: string;
+    /** Only what this block itself shows of it. */
+    block?: string;
 }
 /** The dashboard of tiles by one of the versions. */
 export interface ComparedSide {
@@ -95,6 +99,15 @@ function figuresAsked({ stored, values, at, workspaceTimeZone, from }: Comparing
     return [...found.values()];
 }
 
+/** Those of the one block asked about, or of all. */
+const figuresShown = (asked: Comparing) =>
+    figuresAsked(asked).filter(
+        ({ blocks }) =>
+            asked.block === undefined || blocks.some(({ block, detail }) => block === asked.block && !detail),
+    );
+/** Whether what is asked about is over dates. */
+export const isDated = (asked: Comparing) => figuresShown(asked).some(({ query }) => !!query.window);
+
 const partsOf = ({ metric, standing, parts }: UsedMetric) =>
     metric.parts
         ? [metric.parts.numerator, metric.parts.denominator].map((part, i) => ({ part, standing: parts[i]! }))
@@ -115,7 +128,7 @@ export async function comparedVersions(
 ): Promise<VersionComparison | null> {
     const { userId, stored, from, to, at, workspaceTimeZone } = asked;
     const { metric } = from.standing;
-    const figures = figuresAsked(asked);
+    const figures = figuresShown(asked);
     const compared = figures.slice(0, COMPARED_FIGURES);
     const tiles = compared.map(({ query }, i) => [
         `figure_${i + 1}`,
@@ -230,5 +243,32 @@ export async function comparedVersions(
             ].map((uses) => ({ metric: standing.metric, label: ratio.definition.label, uses })),
         ),
         at,
+    };
+}
+
+/** The one figure a block shows of it, by both; nothing where one has none, or the data changed between them. */
+export function figureOf(
+    { figures, unsteady, from, to }: VersionComparison,
+    is: Pick<Standing, 'from' | 'to'>,
+    dated: boolean,
+): NewerFigure | undefined {
+    const [figure] = figures;
+    const levels = [is.from, is.to].map((side) => partsOf(side).some(({ part }) => part.definition.kind === 'balance'));
+    const { from: before, to: after } = figure ?? {};
+    if (unsteady || !from.unit || !to.unit || before?.status !== 'ok' || after?.status !== 'ok') {
+        return undefined;
+    }
+    // A level's past is a day's, which isn't said here; and one that is over dates in one version only is no pair.
+    if (levels[0] !== levels[1] || (levels[0] && dated)) {
+        return undefined;
+    }
+    const [was, now] = [before, after].map(({ result }) => tileFigure(result, is.from.standing.metric));
+    if (typeof was !== 'number' || typeof now !== 'number') {
+        return undefined;
+    }
+    return {
+        from: { value: was, unit: from.unit },
+        to: { value: now, unit: to.unit },
+        ...(levels[0] ? { level: true } : {}),
     };
 }

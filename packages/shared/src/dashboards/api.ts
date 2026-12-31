@@ -24,6 +24,8 @@
  * - `POST /dashboards/:id/run` (`dashboardRunBody`): each block's answer
  *   and the checks, every query run as the person asking (`?levels=dated`: `DASHBOARD_DATED_LEVELS`).
  * - `POST /dashboards/:id/detail` (`dashboardDetailBody`): a table row's folded detail (`?levels=dated` too).
+ * - `POST /dashboards/:id/newer/figure` (`newerFigureBody`): what a figure of a block comes to counted the way its
+ *   metric's newer version does (`NewerFigureResponse`), asked for when someone opens what is said about it.
  * - `PUT /dashboards/:id/state` (`dashboardStateBody`): the person's parameters and open rows.
  *
  * Seeing a dashboard never grants its data: a block whose source the

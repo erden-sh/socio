@@ -263,6 +263,24 @@ export function formatFigure(
     return numberFormat({ maximumFractionDigits: 2 }).format(value);
 }
 
+/**
+ * The number `formatFigure` shows at its full size, and its digits after the point: dollars without
+ * cents from a thousand on, a percentage as 5.4. Undefined for one too long to be shown whole.
+ */
+export function figureShown(value: number, column: FigureColumn | undefined) {
+    const amount = amountOf(value, column);
+    if (Math.abs(amount) >= HUGE_FIGURE || Math.abs(value) > Number.MAX_SAFE_INTEGER) {
+        return undefined;
+    }
+    const rounded = (number: number, digits: number) => ({ value: Number(number.toFixed(digits)), digits });
+    if (column?.kind === 'currency' && column.currency) {
+        const whole = Math.abs(amount) >= 1000 || Number.isInteger(amount);
+        const cents = numberFormat({ style: 'currency', currency: column.currency }).resolvedOptions();
+        return rounded(amount, whole ? 0 : (cents.maximumFractionDigits ?? 2));
+    }
+    return column?.kind === 'percent' ? rounded(amount * 100, 1) : rounded(value, 2);
+}
+
 /** A whole number's digits (as a result gives one past 2^53) with the point `places` further left. */
 function movePoint(digits: string, places: number): string {
     const sign = digits.startsWith('-') ? '-' : '';
