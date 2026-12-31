@@ -3,6 +3,7 @@
     "list": {
         "subtitle": "Tiles, charts, tables and checks over your datasets.",
         "new": "New dashboard",
+        "from-metric": "Start from a metric",
         "personal": "Personal",
         "draft": "Draft",
         "updated": "Updated <time></time>",

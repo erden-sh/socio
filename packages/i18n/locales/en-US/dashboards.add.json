@@ -74,5 +74,12 @@
         "by-year": "{{metric}} by year",
         "by-auto": "{{metric}} over time"
     },
-    "blocked": "This block can’t be added until this is fixed:"
+    "blocked": "This block can’t be added until this is fixed:",
+    "start": {
+        "title": "New dashboard",
+        "about": "Pick a metric to start with, then choose how to show it.",
+        "name": "Name of the dashboard",
+        "make": "Make dashboard",
+        "failed": "The dashboard wasn’t made."
+    }
 }
