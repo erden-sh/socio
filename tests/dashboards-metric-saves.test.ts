@@ -842,7 +842,11 @@ describe('an unsaved dashboard, tried', () => {
                 }
                 for (const answer of got.metric) {
                     // The row without an amount is told to everyone, and which amount it is isn't.
-                    const lacks = { refund_rate: [{ rows: 1, question: expect.stringMatching(/^[0-9a-f]{32}$/) }] };
+                    const lacks = { refund_rate: [{ rows: 1 }] };
+                    // Which rows they are: of a block's own total, as nothing but a text that shows no part of it.
+                    const [one] = (answer as { result: SpecResult }).result.totalsMissing!.refund_rate!;
+                    const isRow = answer === got.metric.at(-1);
+                    expect(one!.question ?? '').toMatch(isRow ? /^$/ : /^[0-9a-f]{32}$/);
                     expect(answer).toMatchObject({ result: { totals: { refund_rate: 0.2 }, totalsMissing: lacks } });
                     (end ? expect(JSON.stringify(answer)).not : expect(JSON.stringify(answer))).toMatch(WORKINGS);
                 }
