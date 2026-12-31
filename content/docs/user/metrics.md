@@ -54,7 +54,7 @@ Publish a metric on the metric's own page, or together with a dashboard that use
 
 **Together with a dashboard,** open your draft dashboard and choose **Publish**. **Review and publish** then shows:
 
-- **Metrics that go live with it,** each with what it means, its unit and its figure for the last 90 days, or how much there is now. If some rows have no amount, it says how many. **How it's worked out** explains the figure.
+- **Metrics that go live with it,** each with what it means and its figure for the last 90 days, or how much there is now. If some rows have no amount, it says how many. **How it's worked out** explains the figure.
 - **Who will see it.** If the dashboard isn't in a Space yet, only you will. To change that, choose **Share to a Space…** right there. People in the Space see the dashboard only once you publish it. Workspace admins see every Space, also those they aren't in.
 - **Checks** and anything **To fix first**
 
@@ -80,7 +80,7 @@ Then decide for each metric:
 - **Move to version 3** uses the new one. Nothing changes until you choose **Update dashboard**, or **Update for everyone** if the dashboard is published.
 - **Keep version 2** stays with the old one. You aren't told again until there is a version after that.
 
-A ratio, such as refund rate, divides one metric by another and keeps the versions it was published with. When one of those has a newer version, the ratio's owner sees a line on dashboards that use the ratio, where its figure is explained and in the list of metrics: "Refund rate uses Sales, which has a newer definition." Choose **Compare** there to see the ratio's figures as it is and with the newer version. Tick **Use version 2**, then choose **Publish version 3 of Refund rate**. Dashboards keep the version they use until someone updates them. **Keep version 1** leaves the ratio as it is, and you aren't told again until there is a version after that.
+A ratio, such as refund rate, divides one metric by another and keeps the versions it was published with. When one of those has a newer version, the ratio's owner sees a line on the ratio's own page, on dashboards that use it and where its figure is explained: "Refund rate uses Sales, which has a newer definition." Choose **Compare** there to see the ratio's figures as it is and with the newer version. Tick **Use version 2**, then choose **Publish version 3 of Refund rate**. Dashboards keep the version they use until someone updates them. **Keep version 1** leaves the ratio as it is, and you aren't told again until there is a version after that.
 
 For everyone who can edit a dashboard, its **Compare** page also says which version a ratio still uses.
 
@@ -90,7 +90,7 @@ On the web, open **Dashboards** and choose **Metrics**. The list shows every met
 
 Choose a metric to open its page: its figure, what it means, who owns it, which version is published and which dashboards use it. **How it's worked out** shows what the figure counts and leaves out, the rows behind it and its query.
 
-Once you can read two published versions of a metric, its page lists them under **Versions**, with the day each came out and who published it. Choose **What changed** to compare a version with an older one.
+Once you can read two published versions of a metric, its page lists them under **Versions**, with the day each came out and who published it. The newest one says what changed since the version before. For an older one, choose **What changed**.
 
 ## Archive a metric you no longer need
 
