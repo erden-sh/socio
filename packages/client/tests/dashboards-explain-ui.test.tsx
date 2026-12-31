@@ -1176,8 +1176,8 @@ it('names a row by the number that tells it apart, with the title several have b
     server.rows = () => rowsOf({ ...noRows, ...named, rows, total: { rows: 2, counted: 2 } }, explainedAt);
     await page();
     await openRow(0);
-    await until(() => !!panel()?.querySelector('tbody th'), 'its rows');
-    const names = [...panel()!.querySelectorAll('tbody th')].map((one) => one.textContent);
+    await until(() => !!panel()?.querySelector('.explain-rows tbody th'), 'its rows');
+    const names = [...panel()!.querySelectorAll('.explain-rows tbody th')].map((one) => one.textContent);
     expect(names).toEqual(['Order 1042placed', 'Order 1043placed']);
 });
 
