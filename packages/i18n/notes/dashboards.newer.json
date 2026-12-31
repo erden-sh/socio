@@ -82,5 +82,19 @@
     "verified.only": "A change: the metric's owner says now which rows count as verified. {{to}} is a condition such as “status is paid”.",
     "verified.other": "A change: which rows count as verified. Both are conditions.",
     "verified.all": "A change: no rows have to be verified any more. {{from}} is a condition.",
-    "changed.same-name": "A change: where the rows come from, when both datasets have the same name."
+    "changed.same-name": "A change: where the rows come from, when both datasets have the same name.",
+    "parts.loading": "For screen readers, while the page's figures are worked out.",
+    "parts.nothing": "The whole page, when there is nothing to compare: neither of the ratio's two parts has a newer version, or the ratio or that part is out of use. A ratio is a metric that divides one metric by another, such as refunds by sales.",
+    "parts.changed": "At the top of the page once it was read again, as somebody changed a metric or what this person may read.",
+    "parts.not-saved": "Before parts.changed, on the same line, when the person had just pressed Keep or Undo.",
+    "parts.description": "Under the page's title. {{label}} is the ratio's name; the count is how many of its two parts have a newer version.",
+    "parts.uses": "Under the name of one of the ratio's parts. {{ratio}} is the ratio's name; both versions are the part's.",
+    "parts.now": "Column heading over the ratio's figures as it is published now.",
+    "parts.with": "Column heading over the ratio's figures if it used that version of the part.",
+    "parts.both": "Heading of the last card: the ratio with the newer version of both its parts.",
+    "parts.with-both": "Column heading over the figures in that card.",
+    "parts.note": "Small print under the dates: what is to be known of one column's figure. {{side}} is the column's heading.",
+    "parts.as-of": "Small print under the dates: the figure divides by, or is made of, something that is only known as it is today, such as open orders.",
+    "parts.no-figures": "Over a list of reasons, above the cards: the ratio as it is published now has no figures, because of something wrong with it.",
+    "parts.cant": "Over a list of reasons why the ratio can't be published with this newer version."
 }
