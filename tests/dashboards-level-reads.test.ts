@@ -169,10 +169,15 @@ it('reads the past from its samples and the month with today from its table', as
         { open_orders: { sampledOn: '2026-11-28' } },
         undefined,
     ]);
-    expect(got.rows[2]).toMatchObject({ partial: true });
+    // December's is how much there is today, not a part of December.
+    expect(got.rows.map(({ now, partial }) => [now, partial])).toEqual([
+        [undefined, undefined],
+        [undefined, undefined],
+        [true, undefined],
+    ]);
     // Never added up over time.
     expect(got.totals).toEqual({ open_orders: 740 });
-    expect(got.window).toMatchObject({ from: '2026-10-01', to: '2026-12-31', partial: true });
+    expect(got.window).toMatchObject({ from: '2026-10-01', to: '2026-12-31', partial: false });
     expect(f.runs).toHaveBeenCalledTimes(1);
 });
 
