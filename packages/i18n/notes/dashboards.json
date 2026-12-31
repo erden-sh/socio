@@ -3,7 +3,6 @@
     "nav.label": "For screen readers: name of the two links over the list of dashboards and the list of metrics.",
     "nav.metrics": "Link to the list of metrics, beside Dashboards, and that list's title. A metric is a number the workspace defined once, such as net sales.",
     "nav.about": "Link to a metric's own page. {{label}} is the metric's name.",
-    "nav.about-aside": "As nav.about, where the page opens in a new tab.",
     "list.subtitle": "Line under the title of the list of dashboards.",
     "list.new": "Button that starts a new dashboard.",
     "list.personal": "Marks a dashboard kept for the person only, not shared in a Space (a shared area of the workspace).",

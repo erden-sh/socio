@@ -20,7 +20,6 @@ import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
-import { AboutMetric } from './AboutMetric';
 import { DashboardBlocks } from './DashboardBlocks';
 import { useProblemLine } from './problem-line';
 import './add-block.css';
@@ -213,7 +212,6 @@ function ShowOne({
     return (
         <>
             {metric.meaning && <p className="text-sm text-muted-foreground">{metric.meaning}</p>}
-            <AboutMetric aside metric={metric.metric} label={metric.label} />
             <fieldset className="add-block-shows">
                 <legend>{t('dashboards.add:show.label')}</legend>
                 {options.map((option) => (

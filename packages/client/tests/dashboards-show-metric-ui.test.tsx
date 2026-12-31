@@ -2,7 +2,6 @@
 import axe from 'axe-core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { DashboardResponse } from '@socio/shared/dashboards/api';
@@ -94,18 +93,16 @@ async function show(definition = written(range), status: 'draft' | 'published' =
 const draw = (metric = net, definition = written(range), status = 'draft') =>
     act(() =>
         root.render(
-            <MemoryRouter>
-                <ShowMetric
-                    dashboard={{ status, definition } as unknown as DashboardResponse['dashboard']}
-                    metric={metric}
-                    version={3}
-                    range="previous_month"
-                    timeZone="UTC"
-                    busy={false}
-                    onChoose={() => undefined}
-                    onAdd={(block) => added.push(block(definition))}
-                />
-            </MemoryRouter>,
+            <ShowMetric
+                dashboard={{ status, definition } as unknown as DashboardResponse['dashboard']}
+                metric={metric}
+                version={3}
+                range="previous_month"
+                timeZone="UTC"
+                busy={false}
+                onChoose={() => undefined}
+                onAdd={(block) => added.push(block(definition))}
+            />,
         ),
     );
 
@@ -130,13 +127,6 @@ it('previews each choice alone over the page’s dates, once, and gives the one 
     expect(added).toHaveLength(1);
     // What was looked at is what is added.
     expect(added[0]!.ok && added[0]!.definition.blocks.net).toEqual(previews[2]!.definition.blocks.net);
-});
-
-it('leads to the metric’s own page beside the one where something is chosen', async () => {
-    await show();
-    const link = host.querySelector('a[href="/metrics/net"]')!;
-    expect(link.textContent).toBe('About Net sales (opens in a new tab)');
-    expect(link.getAttribute('target')).toBe('_blank');
 });
 
 it('offers a level neither time nor the dashboard’s dates, and says so', async () => {
@@ -225,23 +215,18 @@ it('says when the dashboard has no room', async () => {
     const blocks = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`b${i}`, { type: 'text' }]));
     act(() =>
         root.render(
-            <MemoryRouter>
-                <ShowMetric
-                    dashboard={
-                        {
-                            status: 'draft',
-                            definition: written({ blocks }),
-                        } as unknown as DashboardResponse['dashboard']
-                    }
-                    metric={net}
-                    version={3}
-                    range="ytd"
-                    timeZone="UTC"
-                    busy={false}
-                    onChoose={() => undefined}
-                    onAdd={() => undefined}
-                />
-            </MemoryRouter>,
+            <ShowMetric
+                dashboard={
+                    { status: 'draft', definition: written({ blocks }) } as unknown as DashboardResponse['dashboard']
+                }
+                metric={net}
+                version={3}
+                range="ytd"
+                timeZone="UTC"
+                busy={false}
+                onChoose={() => undefined}
+                onAdd={() => undefined}
+            />,
         ),
     );
     await until(() => text().includes('This dashboard is full.'), 'the reason');
