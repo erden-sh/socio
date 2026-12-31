@@ -94,5 +94,15 @@
     "parts.note": "Small print under the dates: what is to be known of one column's figure. {{side}} is the column's heading.",
     "parts.as-of": "Small print under the dates: the figure divides by, or is made of, something that is only known as it is today, such as open orders.",
     "parts.no-figures": "Over a list of reasons, above the cards: the ratio as it is published now has no figures, because of something wrong with it.",
+    "parts.use": "Checkbox on a part's card: the ratio's next version uses this version of the part.",
+    "parts.use-of": "The same checkbox, for screen readers. {{label}} is the part's name.",
+    "parts.draft": "Above the cards, when someone already saved a next version of the ratio without publishing it: nothing can be published here until that one is gone.",
+    "parts.choose": "Beside the button, before any checkbox is ticked. The next sentence follows on the same line.",
+    "parts.dashboards": "Beside the button that publishes the ratio's next version: no dashboard changes by itself.",
+    "parts.publish": "The button. {{label}} is the ratio's name, {{version}} its next version.",
+    "parts.published": "Message once it is published.",
+    "parts.publish-error": "Message when publishing failed and there is nothing better to say.",
+    "parts.not-published": "Over a list of reasons, after the button was pressed.",
+    "parts.refreshed": "Above the cards, after the button was pressed: the ratio or one of its parts was changed by someone meanwhile, so the page was loaded again.",
     "parts.cant": "Over a list of reasons why the ratio can't be published with this newer version."
 }

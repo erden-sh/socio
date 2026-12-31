@@ -46,7 +46,7 @@ const comparisonOf = (more: Partial<PartsComparison> = {}): PartsComparison => (
 let host: HTMLDivElement;
 let root: Root;
 let sent: Array<{ at: string; body: unknown }>;
-/** What each request is answered, by its method; one that isn't there fails. */
+/** What each request is answered, by its method, or `publish`; one that isn't there fails. */
 let answers: Record<string, () => object | Promise<object>>;
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -56,7 +56,10 @@ beforeEach(() => {
     vi.stubGlobal('fetch', async (at: string, init: RequestInit = {}) => {
         const method = init.method ?? 'GET';
         sent.push({ at: `${method} ${at}`, body: init.body ? JSON.parse(String(init.body)) : undefined });
-        const answer = await answers[method]?.();
+        const answer = await answers[at.endsWith('/publish') ? 'publish' : method]?.();
+        if (answer instanceof Response) {
+            return answer;
+        }
         return answer
             ? Response.json(answer)
             : Response.json(
@@ -94,6 +97,17 @@ const rows = (table = 0) =>
     [...host.querySelectorAll('table')[table]!.querySelectorAll('tbody tr')].map((row) =>
         [...row.querySelectorAll('td')].map((cell) => cell.textContent),
     );
+const box = (name: string) => host.querySelector<HTMLButtonElement>(`[role=checkbox][aria-label="${name}"]`)!;
+const tick = (name: string) => act(async () => box(name).click());
+const refusal =
+    (code: string, more: object = {}, status = 409) =>
+    () =>
+        Response.json({ error: 'No.', code, ...more }, { status });
+const both = (more: Partial<PartsComparison> = {}) => {
+    const ways = [[], ['refunds'], ['orders'], ['refunds', 'orders']].map((take) => way(take, [1, 1, 1]));
+    return comparisonOf({ parts: [refunds, orders], ways, ...more });
+};
+const PUBLISH = 'Publish version 3 of Refund rate';
 /** An answer that comes when it is told to. */
 const held = () => {
     let give!: (answer: object) => void;
@@ -230,4 +244,121 @@ it('says so to anyone but the owner, and isn’t there without metrics', async (
     root = createRoot(host);
     await open(['dashboards']);
     expect(host.textContent).toBe('Dashboards');
+});
+
+it('publishes exactly the versions ticked, with nothing ticked at first', async () => {
+    answers = { POST: () => ({ comparison: both() }), publish: () => ({ metric: { version: 3 } }) };
+    await open();
+    expect(host.querySelectorAll('[role=checkbox][aria-checked=true]')).toHaveLength(0);
+    expect(button(PUBLISH).disabled).toBe(true);
+    expect(host.textContent).toContain('Choose what to use first. Dashboards keep the version they use until');
+    await tick('Use version 4 of Orders');
+    expect(host.textContent).not.toContain('Choose what to use first.');
+    answers.POST = () => ({
+        comparison: comparisonOf({
+            version: 3,
+            parts: [refunds],
+            ways: [way([], [1, 1, 1]), way(['refunds'], [1, 1, 1])],
+        }),
+    });
+    await press(PUBLISH);
+    expect(sent[1]).toEqual({
+        at: 'POST /api/metrics/refund_rate/newer-parts/publish',
+        body: { version: 2, take: { orders: 4 } },
+    });
+    // What is left to take is shown over the version just published, again with nothing ticked.
+    expect(button('Publish version 4 of Refund rate').disabled).toBe(true);
+    expect(box('Use version 2 of Refunds').getAttribute('aria-checked')).toBe('false');
+});
+
+it('says why a choice can’t be published, and doesn’t offer a part that can’t be at all', async () => {
+    const problems = [{ path: '$', message: '', code: 'ratio_currencies' }];
+    const ways = [
+        way([], [1, 1, 1]),
+        way(['refunds'], [1, 1, 1]),
+        way(['orders'], [1, 1, 1]),
+        way(['refunds', 'orders'], [1, 1, 1], { problems }),
+    ];
+    answers = { POST: () => ({ comparison: both({ ways }) }) };
+    await open();
+    const said = () => host.textContent!.match(/are in different currencies/g)?.length;
+    expect(said()).toBe(1);
+    await tick('Use version 2 of Refunds');
+    expect(button(PUBLISH).disabled).toBe(false);
+    await tick('Use version 4 of Orders');
+    expect(button(PUBLISH).disabled).toBe(true);
+    expect(said()).toBe(2);
+    await tick('Use version 2 of Refunds');
+    expect([button(PUBLISH).disabled, said()]).toEqual([false, 1]);
+
+    ways[1]!.problems = problems;
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open();
+    expect([box('Use version 2 of Refunds').disabled, box('Use version 4 of Orders').disabled]).toEqual([true, false]);
+});
+
+it('says there is a draft before anything can be ticked', async () => {
+    answers = { POST: () => ({ comparison: both({ draftVersion: 3 }) }) };
+    await open();
+    expect(host.textContent).toContain('Refund rate already has a draft, version 3. Publish or discard it first.');
+    expect([...host.querySelectorAll<HTMLButtonElement>('[role=checkbox]')].map((one) => one.disabled)).toEqual([
+        true,
+        true,
+    ]);
+    expect(button(PUBLISH)).toBeUndefined();
+});
+
+it.each(['metrics.conflict', 'metrics.draft_exists'])(
+    'shows what is there now when nothing was published: %s',
+    async (code) => {
+        answers = { POST: () => ({ comparison: both() }), publish: refusal(code) };
+        await open();
+        await tick('Use version 4 of Orders');
+        answers.POST = () => ({ comparison: both({ parts: [refunds, { ...orders, newer: 5 }] }) });
+        await press(PUBLISH);
+        expect(host.querySelector('[role=alert]')!.textContent).toContain('Nothing was published. Something changed');
+        expect(box('Use version 5 of Orders').getAttribute('aria-checked')).toBe('false');
+        // It is said until they choose again.
+        await tick('Use version 5 of Orders');
+        expect(host.querySelector('[role=alert]')).toBeNull();
+    },
+);
+
+it('says why it wasn’t published of that choice alone', async () => {
+    const problems = [{ path: '$', message: '', code: 'check_failed', metric: 'refund_rate' }];
+    answers = { POST: () => ({ comparison: both() }), publish: refusal('metrics.invalid', { problems }, 400) };
+    await open();
+    await tick('Use version 4 of Orders');
+    await press(PUBLISH);
+    expect(host.querySelector('[role=alert]')!.textContent).toBe(
+        'Nothing was published:Refund rate didn’t pass its check. Ask an admin to look at the server’s log.',
+    );
+    await tick('Use version 2 of Refunds');
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    await tick('Use version 2 of Refunds');
+    expect(host.querySelector('[role=alert]')).toBeNull();
+});
+
+it('waits for the answer, and unticks a part whose version they keep', async () => {
+    answers = {
+        POST: () => ({ comparison: both() }),
+        PUT: () => ({ newerParts: [refunds, { ...orders, kept: true }] }),
+    };
+    await open();
+    await tick('Use version 4 of Orders');
+    await press('Keep version 3 of Orders');
+    expect(box('Use version 4 of Orders').getAttribute('aria-checked')).toBe('false');
+    await tick('Use version 2 of Refunds');
+    const late = held();
+    answers.publish = late.answer;
+    await press(PUBLISH);
+    expect([
+        button(PUBLISH).disabled,
+        button('Keep version 1 of Refunds').disabled,
+        box('Use version 4 of Orders').disabled,
+    ]).toEqual([true, true, true]);
+    answers.POST = () => ({ comparison: null });
+    await late.give({ metric: { version: 3 } });
+    expect(host.textContent).toContain('This ratio already uses the newest versions');
 });

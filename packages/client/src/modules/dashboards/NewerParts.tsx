@@ -22,11 +22,12 @@ import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { useDifference } from './difference';
-import { useProblemLine } from './problem-line';
+import { Problems, usePublishParts } from './publish-parts';
 import { VersionChanges } from './VersionChanges';
 import './compare.css';
 
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Skeleton } from '@/components/ui/skeleton';
 
 const CARD = 'grid gap-4 rounded-2xl border bg-card p-5 [overflow-wrap:anywhere]';
@@ -42,6 +43,8 @@ export function NewerParts({ name }: { name: string }) {
     const errorText = useErrorText(['metrics', 'dataspace']);
     const path = `/metrics/${encodeURIComponent(name)}/newer-parts`;
     const [found, setFound] = useState<Pick<ComparePartsResponse, 'comparison'> | { failure: unknown }>();
+    /** The parts they chose to take at the newer version. */
+    const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
     const showing = useRef<AbortController>(undefined);
     /** The last time each part's Keep or Undo was pressed: an answer to one before it says what was. */
     const pressed = useRef(new Map<string, symbol>());
@@ -49,6 +52,7 @@ export function NewerParts({ name }: { name: string }) {
         showing.current?.abort();
         const { signal } = (showing.current = new AbortController());
         setFound(undefined);
+        setTicked(new Set());
         const answer = await api<ComparePartsResponse>(`${path}/compare`, 'POST', undefined, signal).catch(
             (failure: unknown) => ({ failure }),
         );
@@ -61,6 +65,7 @@ export function NewerParts({ name }: { name: string }) {
         return () => showing.current?.abort();
     }, [load]);
     const comparison = found && 'comparison' in found ? found.comparison : undefined;
+    const publish = usePublishParts(path, comparison, ticked, showing, load);
     useCrumbTitle(name, comparison?.label ?? '');
 
     const page = { slot: 'newer-parts', module: MODULE_IDS.dashboards, title: t('dashboards.newer:title') };
@@ -74,18 +79,30 @@ export function NewerParts({ name }: { name: string }) {
                     </div>
                 ) : 'failure' in found ? (
                     <div role="alert" className="grid justify-items-start gap-3 text-sm">
+                        {publish.refreshed}
                         <p className="text-destructive">{errorText(found.failure, t('dashboards.newer:error'))}</p>
                         <Button variant="outline" className="max-[700px]:min-h-11" onClick={() => void load()}>
                             {t('dashboards:page.retry')}
                         </Button>
                     </div>
                 ) : (
-                    <p className="text-sm">{t('dashboards.newer:parts.nothing')}</p>
+                    <div className="grid gap-3 text-sm">
+                        {publish.refreshed}
+                        <p>{t('dashboards.newer:parts.nothing')}</p>
+                    </div>
                 )}
             </WorkspacePage>
         );
     }
     const { label, parts, ways, unsteady } = comparison;
+    const tick = (metric: string, is: boolean) => {
+        // Over what is ticked by now: keeping a version unticks it once the server has answered.
+        setTicked((now) => {
+            const next = new Set(now);
+            next[is ? 'add' : 'delete'](metric);
+            return next;
+        });
+    };
     const keep = async ({ metric, newer }: NewerPart, kept: boolean) => {
         const { signal } = showing.current!;
         const press = Symbol(metric);
@@ -104,6 +121,9 @@ export function NewerParts({ name }: { name: string }) {
             // Something newer still came out, or a part went: they look at that instead.
             await load();
             return;
+        }
+        if (kept) {
+            tick(metric, false);
         }
         const told = answer.newerParts.find((part) => part.metric === metric)?.kept;
         setFound((now) =>
@@ -124,6 +144,8 @@ export function NewerParts({ name }: { name: string }) {
     return (
         <WorkspacePage {...page} description={t('dashboards.newer:parts.description', { label, count: parts.length })}>
             <div className="grid max-w-3xl gap-4 text-sm">
+                {publish.refreshed}
+                {publish.draft}
                 {unsteady && (
                     <div className="grid justify-items-start gap-2">
                         <p>{t('dashboards.newer:unsteady')}</p>
@@ -134,7 +156,11 @@ export function NewerParts({ name }: { name: string }) {
                 )}
                 {/* What is wrong with it either way, each card says of its own. */}
                 {!ways[0]!.unit && (
-                    <Problems heading={t('dashboards.newer:parts.no-figures')} way={ways[0]!} label={label} />
+                    <Problems
+                        heading={t('dashboards.newer:parts.no-figures')}
+                        problems={ways[0]!.problems}
+                        label={label}
+                    />
                 )}
                 {parts.map((part, i) => (
                     <Part
@@ -142,6 +168,10 @@ export function NewerParts({ name }: { name: string }) {
                         {...{ part, comparison }}
                         way={ways[i + 1]!}
                         onKeep={(kept) => void keep(part, kept)}
+                        ticked={ticked.has(part.metric)}
+                        disabled={publish.busy || !publish.canTake(part.metric)}
+                        busy={publish.busy}
+                        onTick={(is) => tick(part.metric, is)}
                     />
                 ))}
                 {both && (
@@ -156,6 +186,7 @@ export function NewerParts({ name }: { name: string }) {
                         />
                     </section>
                 )}
+                {publish.bar}
             </div>
         </WorkspacePage>
     );
@@ -166,11 +197,20 @@ function Part({
     part,
     comparison,
     way,
+    ticked,
+    disabled,
+    busy,
+    onTick,
     onKeep,
 }: {
     part: ComparedNewerPart;
     comparison: PartsComparison;
     way: PartsWay;
+    ticked: boolean;
+    /** The ratio can't be published with it. */
+    disabled: boolean;
+    busy: boolean;
+    onTick: (ticked: boolean) => void;
     onKeep: (keep: boolean) => void;
 }) {
     const { t } = useTranslation(['dashboards.newer']);
@@ -196,11 +236,22 @@ function Part({
                     <p>{t('dashboards.newer:changes-hidden', { version })}</p>
                 )}
             </div>
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
                 <p role="status" className="w-full empty:hidden">
                     {kept && t('dashboards.newer:kept', { version, next: newer + 1 })}
                 </p>
+                {/* oxlint-disable-next-line jsx-a11y/label-has-associated-control -- Checkbox renders its button inside */}
+                <label className="flex min-h-11 items-center gap-2 font-medium">
+                    <Checkbox
+                        checked={ticked}
+                        disabled={disabled}
+                        onCheckedChange={(is) => onTick(is === true)}
+                        aria-label={t('dashboards.newer:parts.use-of', { version: newer, label })}
+                    />
+                    {t('dashboards.newer:parts.use', { version: newer })}
+                </label>
                 <Button
+                    disabled={busy}
                     variant="outline"
                     size="sm"
                     className="max-[700px]:min-h-11"
@@ -305,23 +356,7 @@ function WayFigures({ comparison, way, heading }: { comparison: PartsComparison;
                     })}
                 </tbody>
             </table>
-            <Problems heading={t('dashboards.newer:parts.cant')} way={way} label={label} />
-        </div>
-    );
-}
-
-/** What is wrong with a way, a line each; the sentences name the metric a problem is of, and each is of the ratio. */
-function Problems({ heading, way, label }: { heading: string; way: PartsWay; label: string }) {
-    const line = useProblemLine();
-    const problems = way.problems.map((problem) => ({ ...problem, params: { ...problem.params, label } }));
-    return problems.length === 0 ? null : (
-        <div className="grid gap-1">
-            <p>{heading}</p>
-            <ul className="grid list-disc gap-1 pl-5">
-                {[...new Set(problems.map(line))].map((words) => (
-                    <li key={words}>{words}</li>
-                ))}
-            </ul>
+            <Problems heading={t('dashboards.newer:parts.cant')} problems={way.problems} label={label} />
         </div>
     );
 }
