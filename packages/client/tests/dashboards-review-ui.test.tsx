@@ -93,6 +93,7 @@ let server: {
     publish: () => Response | Promise<Response>;
     explains?: number;
     figures: (metric: string) => unknown;
+    share?: () => Response;
 };
 
 beforeEach(() => {
@@ -126,7 +127,7 @@ beforeEach(() => {
         }
         if (pathname.endsWith('/share')) {
             sent.push(JSON.parse(init!.body as string));
-            return Response.json(server.dashboard());
+            return server.share?.() ?? Response.json(server.dashboard());
         }
         const answer = pathname.endsWith('/review')
             ? await server.review()
@@ -199,7 +200,7 @@ it('shows the checks, what goes live and that it stays, what is live, and who wi
     expect(part('review-live')!.querySelector('a[href="/dashboards/db1/compare"]')!.textContent).toBe('Compare');
     expect(text('review-audience')).toContain('11 other people in Sales will see it.');
     expect(text('review-audience')).toContain('2 of them can’t read all of its data.');
-    expect(text('review-audience')).toContain('can read what its metrics mean');
+    expect(text('review-audience')).toContain('Whoever can read a figure can also read what it means.');
     expect(text('review-audience')).toContain('may also see the choices in its menus');
     // Only what some block shows has a figure to explain.
     expect(document.querySelectorAll('[aria-label^="How "]')).toHaveLength(1);
@@ -283,6 +284,25 @@ it('lets them share a dashboard in no Space right there, and then says who will 
         { baseVersion: 3, spaceId: 's1' },
         { baseVersion: 4, review: 'in Sales' },
     ]);
+});
+
+it('shares nothing when someone saved it meanwhile, and marks what changed', async () => {
+    const alone = { spaceId: null, audience: { schema: 1, people: 1, withoutData: 0 } } as const;
+    server.review = () => reviewed(alone);
+    server.dashboard = () => dashboard({ spaceId: null, canShare: true });
+    server.share = () => refusal('dashboards.conflict', { current: dashboard({ version: 4 }).dashboard });
+    await open();
+    await until(() => !!button('Share to a Space…'), 'the button');
+    await act(async () => button('Share to a Space…')!.click());
+    server.dashboard = () => dashboard({ spaceId: null, canShare: true, version: 4 });
+    server.review = () =>
+        reviewed({ ...alone, version: 4, review: 'newer', metrics: [rate, { ...net, meaning: 'Other.' }] });
+    await until(() => !!part('dashboard-share'), 'the dialog');
+    await act(async () => [...part('dashboard-share')!.querySelectorAll('button')].at(-1)!.click());
+    await until(() => text('review-live').includes('Other.'), 'the newer one');
+    expect(text('review-live')).toContain('Changed');
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('Something changed since you opened');
+    expect(text('review-audience')).toContain('Only you will see it.');
 });
 
 it('says nothing of metrics on a dashboard without any', async () => {
