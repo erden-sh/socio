@@ -250,7 +250,7 @@ A chart's `bucket` doesn't change with the range, so pick one that fits the defa
 Checks:
 
 - A check over the rows of a block that follows can follow too: `time` and the same `window`, in a `compare` on both sides.
-- One without dates covers all of them. That is fine, and the page says "Checked for all dates".
+- One without dates covers all of them, and the page says "Checked for all dates". That is fine for a `count` of rows that shouldn't be there. A `compare`, a `share` or an `expect: "nonzero"` may hold for all dates and not for the ones chosen, so a save asks for a window (`check_dates`) when it is over the same table as a block that follows and names it in `unverifiedWhen`: the range, or dates of its own. A check saved before that isn't asked about until it or the block changes.
 - Leave `fresh` as it is.
 - Leave a check with `"onFail": "block"` on its own dates: it runs with the default range only, so if it followed, it would say nothing of the others.
 
