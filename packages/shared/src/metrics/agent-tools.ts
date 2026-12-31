@@ -115,9 +115,11 @@ export const METRIC_TOOLS = {
             metric: metricName.describe('Its name, from list_metrics.'),
             version: z.number().int().min(1).optional().describe('The published one when absent.'),
             block: z
-                .enum(['figure', 'time', 'split'])
+                .enum(['figure', 'compared', 'time', 'split'])
                 .optional()
-                .describe('Also write its dashboard block: one figure, over time, or split by the field in splitBy.'),
+                .describe(
+                    'Also write its dashboard block: one figure, that compared with the period before, over time, or split by the field in splitBy.',
+                ),
             splitBy: z.string().min(1).max(128).optional().describe('With block "split": one of its dimensions.'),
             opensOn: range
                 .optional()

@@ -161,7 +161,7 @@ describe('the dashboard with the block', () => {
                 const { overTime, splits } = choices(name);
                 const shows: MetricShow[] = [
                     'figure',
-                    ...(overTime ? ['time' as const] : []),
+                    ...(overTime ? (['compared', 'time'] as const) : []),
                     ...splits.map(({ field }) => ({ split: field })),
                 ];
                 for (const show of shows) {
@@ -197,6 +197,13 @@ describe('the dashboard with the block', () => {
             title: 'Net sales',
             query,
             tiles: [{ measure: 'net_sales' }],
+        });
+        // Whether more is good stays the metric's to say.
+        expect(blockOf(add(def, 'net_sales', 'compared'))).toEqual({
+            type: 'tiles',
+            title: 'Net sales',
+            query: { ...query, compare: 'previous' },
+            tiles: [{ measure: 'net_sales', comparison: 'net_sales:previous', showPrevious: true }],
         });
         expect(blockOf(add(def, 'net_sales', 'time'))).toEqual({
             type: 'bar',

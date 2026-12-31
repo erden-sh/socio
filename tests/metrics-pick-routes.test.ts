@@ -272,7 +272,7 @@ it('runs a block before it is added, and shows then what the dashboard shows aft
     let [version, definition] = [dashboard.version, empty()];
     const metric = await choicesOf(w, 'gross_sales');
     const params = { range: november };
-    for (const show of ['figure', 'time', { split: 'region' }] satisfies MetricShow[]) {
+    for (const show of ['figure', 'compared', 'time', { split: 'region' }] satisfies MetricShow[]) {
         const added = addMetricBlock(definition, metric, show, words, { timeZone: 'UTC' });
         if (!added.ok) {
             throw new Error(added.full);
