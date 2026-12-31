@@ -60,7 +60,7 @@ You can publish a metric on its own page, or together with a dashboard that uses
 
 If something changes while you are looking, nothing is published. The page shows how it is now, with the changes marked.
 
-A metric that says how much there is at one time, such as open orders, is recorded every night from the day a published dashboard or ratio uses it. Days before that have no figure.
+A metric that says how much there is at one time, such as open orders, is recorded every night from the day a published dashboard or ratio uses it. A dashboard shows how much there is now; for past values, see [Figures recorded each night](/docs/metric-figures#figures-recorded-each-night).
 
 Once a metric is published, everyone who can read its data can use it, on other dashboards too. That stays so if you return the dashboard to draft. People who see the dashboard see the metric's figures, and what they mean, only if they can read its data.
 
