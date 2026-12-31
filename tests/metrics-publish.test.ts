@@ -112,8 +112,25 @@ it('archives a metric out of use: what names it still reads it, nothing new may'
     await published(f, flow(f.sales));
     await published(f, refunds(f.sales));
     await published(f, rate());
+    // Who may is said to its owner alone, and never to an agent of theirs.
+    type Who = Parameters<typeof f.service.read>[0];
+    const may = async (who: Who) => {
+        const { canArchive, canRestore } = (await f.service.read(who, 'refunds')).metric;
+        return [canArchive, canRestore];
+    };
+    const agent: Who = { kind: 'user', userId: 'alice', agent: true };
+    expect([await may('alice'), await may('bob'), await may(agent)]).toEqual([
+        [true, undefined],
+        [undefined, undefined],
+        [undefined, undefined],
+    ]);
     const { metric } = (await f.service.archive('alice', 'refunds', { baseRevision: 2 })) as MetricResponse;
     expect(metric).toMatchObject({ archivedAt: expect.any(Number), canEdit: false, revision: 3 });
+    expect([await may('alice'), await may('bob'), await may(agent)]).toEqual([
+        [undefined, true],
+        [undefined, undefined],
+        [undefined, undefined],
+    ]);
     expect((await f.service.read('bob', 'refunds')).metric.archivedAt).toBeDefined();
     expect((await f.service.read('bob', 'refund_rate')).metric.status).toBe('published');
     await expect(

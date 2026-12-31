@@ -157,6 +157,9 @@ export interface MetricSummary {
     /** For its owner alone: the draft waiting to be published. */
     draftVersion?: number;
     canEdit: boolean;
+    /** The person asking may take it out of use, or bring it back. */
+    canArchive?: true;
+    canRestore?: true;
     /** Its owner has left or can't read its data now, and the person asking is an admin who can: they may take it over. */
     canTakeOver?: true;
     /** For its owner alone: parts of its newest published version that were published anew since. */

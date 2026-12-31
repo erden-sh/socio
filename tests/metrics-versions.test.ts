@@ -221,7 +221,7 @@ it('lets an admin take over a metric once its owner has left, with the draft wai
     f.admins.add('bob');
     expect((await f.service.read('bob', 'gross_sales')).metric).toMatchObject({ canEdit: false, canTakeOver: true });
     const { metric, versions } = (await f.service.takeOver('bob', 'gross_sales')) as MetricResponse;
-    expect(metric).toMatchObject({ ownerUserId: 'bob', canEdit: true, revision: 4, draftVersion: 2 });
+    expect(metric).toMatchObject({ ownerUserId: 'bob', canEdit: true, canArchive: true, revision: 4, draftVersion: 2 });
     expect(versions).toHaveLength(2);
     expect(f.audited).toMatchObject([{ actor: 'bob', targetKind: 'metric', targetId: 'gross_sales' }]);
     // He can go on from there. What she never published stays unseen.
