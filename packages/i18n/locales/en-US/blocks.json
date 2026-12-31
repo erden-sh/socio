@@ -35,6 +35,8 @@
     },
     "mark": {
         "partial": "Partial",
+        "partial-days_one": "Partial, {{done, number}} of {{count, number}} day",
+        "partial-days_other": "Partial, {{done, number}} of {{count, number}} days",
         "unverified": "Unverified",
         "checked": "Checked",
         "error": "Error"

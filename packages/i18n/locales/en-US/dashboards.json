@@ -145,6 +145,8 @@
         "block-all": "All dates",
         "block-own": "Its own dates",
         "block-mixed": "Figures with their own dates",
+        "now": "Now",
+        "now-not-range": "Now, not for the dates above",
         "checked": "Checked",
         "checked-for": "Checked for {{dates, list}}",
         "all": "all dates",

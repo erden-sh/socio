@@ -2,7 +2,15 @@ import type { ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { BlockAnswer, DashboardMetricsInfo, DashboardNotes, FigureMeaning } from '@socio/shared/dashboards/api';
-import { chartX, formatMoment, formatShare, stepOf, tableRowKey, tileFigure } from '@socio/shared/dashboards/blocks';
+import {
+    chartX,
+    formatMoment,
+    formatShare,
+    stepIn,
+    stepOf,
+    tableRowKey,
+    tileFigure,
+} from '@socio/shared/dashboards/blocks';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
@@ -13,10 +21,11 @@ import {
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
 import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
-import { blockDates, checksOtherDates } from '@socio/shared/dashboards/range';
+import { blockDates, checksOtherDates, filled } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
 import { missingAmounts } from '@socio/shared/dashboards/recorded-notes';
-import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import { todayIn } from '@socio/shared/dataset-query/dates';
+import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
 
 import { BlockCard, BlockState, type BlockStatus } from './Block';
@@ -64,7 +73,7 @@ export interface DashboardBlocksProps {
     blockErrorHint?: BlockErrorText;
     /** The page has the dashboard's date range: a block with other dates says which, and one that follows it for which dates it is checked. */
     dates?: boolean;
-    /** The blocks without dates of their own to say (`datelessBlocks`). */
+    /** The blocks that show how much there is now, whatever the dates (`datelessBlocks`): each says so. */
     dateless?: readonly string[];
     /** What the figures mean (`DashboardNotes.meanings`): without `explain`, each block that shows some has a small button that says it. */
     meanings?: DashboardNotes['meanings'];
@@ -276,14 +285,25 @@ function OneBlock({
     const note = props.failed ? undefined : keptNote(name, block, props.run);
     const params = props.run?.params ?? {};
     const dates =
-        props.dates && props.run && !props.failed
-            ? blockDatesLine(props.def, name, params, figures, props.dateless, answer?.status === 'error')
+        props.run && !props.failed && (props.dates || props.dateless?.length)
+            ? blockDatesLine(
+                  props.def,
+                  name,
+                  params,
+                  figures,
+                  props.dateless,
+                  answer?.status === 'error',
+                  todayIn(props.run.timeZone, props.run.at),
+              )
             : undefined;
+    /** A level's tiles say in themselves that they are as of now; its other blocks say it under them. */
+    const asOf =
+        dates && result && block.type === 'tiles' && props.dateless?.includes(name) ? saidRange(dates) : undefined;
     /** Under the block: whose dates, since when it is from, and whose days its levels are recorded by. */
     const kept = (
         <>
             {result && !props.failed && <RecordedZone result={result} />}
-            {dates && (
+            {dates && !asOf && (
                 <p className="block-note" data-slot="block-dates">
                     {saidRange(dates)}
                 </p>
@@ -364,6 +384,7 @@ function OneBlock({
                         ? { warning: { mark: t('dashboards:page.warning') } }
                         : {}),
                     ...(unverified ? { unverified: true } : {}),
+                    ...(asOf ? { asOf } : {}),
                     ...(state ? { state } : {}),
                     ...corner(tile.label, [{ column: tile.measure, label: tile.label }]),
                 };
@@ -440,6 +461,8 @@ function OneBlock({
                                   loadDetail: async (row: SpecRow) =>
                                       shape(await props.loadDetail(name, row, block.label.column)),
                                   ...(detail.label ? { detailLabel: detail.label } : {}),
+                                  detailBucket: (column: SpecColumn) =>
+                                      stepIn(filled(props.def, detail.query, params) as object, column),
                                   expanded: props.open[name] ?? [],
                                   onExpandedChange: (keys: string[]) => props.onOpen(name, keys),
                               }

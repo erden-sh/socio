@@ -120,6 +120,8 @@
     "dates.block-all": "The same note for a block that isn't limited to any dates.",
     "dates.block-own": "The same note for a block that limits its dates in a way that has no short name.",
     "dates.block-mixed": "The same note under a text that quotes figures which cover different dates.",
+    "dates.now": "Note under a figure that says how much there is at this moment, such as open orders. It never follows the dashboard's dates.",
+    "dates.now-not-range": "Like dates.now, when the dates chosen above the blocks, such as last month, don't include today: the figure is still today's.",
     "dates.checked": "Note under a block whose figures passed their checks for the dates shown.",
     "dates.checked-for": "Note under a block whose figures passed checks that cover other dates than the ones shown. {{dates}} is a list of dates.* texts: \"the last 30 days\".",
     "dates.all": "Within a sentence (dates.checked-for): every date there is.",
