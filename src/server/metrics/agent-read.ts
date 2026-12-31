@@ -264,11 +264,11 @@ function blockOf(
             ? splitBy !== undefined && fields.includes(splitBy)
                 ? { split: splitBy }
                 : undefined
-            : splitBy !== undefined || (block === 'time' && !overTime)
+            : splitBy !== undefined || ((block === 'time' || block === 'compared') && !overTime)
               ? undefined
               : block;
     if (!show) {
-        const can = ['"figure"', ...(overTime ? ['"time"'] : [])].join(' or ');
+        const can = ['"figure"', ...(overTime ? ['"compared"', '"time"'] : [])].join(' or ');
         const split = fields.length ? `, or "split" with splitBy one of: ${fields.join(', ')}` : '';
         return { blockRefused: `“${choices.metric}” can’t be shown that way. Use block ${can}${split}.` };
     }
