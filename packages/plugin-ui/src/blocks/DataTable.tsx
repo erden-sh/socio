@@ -11,6 +11,7 @@ import {
     formatRatio,
     rowLabel,
     rowPartial,
+    shortCut,
     tableRowKey,
     type Better,
     type Bucket,
@@ -38,6 +39,7 @@ import {
     type BlockStatus,
 } from './Block';
 import { explainable, ExplainCell, ExplainHead, type ExplainRow } from './ExplainButton';
+import { usePartialMark } from './partial-mark';
 import { DatedFigure, RecordedLines, useNoteWords } from './Recorded';
 
 export interface TableColumn {
@@ -98,6 +100,7 @@ type Detail = { status: 'loading' } | { status: 'ready'; result: TableResult } |
  */
 export function DataTable(props: DataTableProps) {
     const { t } = useTranslation(['blocks']);
+    const partialMark = usePartialMark();
     const [own, setOwn] = useState<string[]>([]);
     const [details, setDetails] = useState<Record<string, Detail>>({});
     const regionId = useId();
@@ -312,7 +315,7 @@ export function DataTable(props: DataTableProps) {
                                                         name
                                                     )}
                                                     {rowPartial(row) && (
-                                                        <Mark tone="partial">{t('blocks:mark.partial')}</Mark>
+                                                        <Mark tone="partial">{partialMark(shortCut(row))}</Mark>
                                                     )}
                                                     {row.unverified && (
                                                         <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>
@@ -435,6 +438,7 @@ function DetailRows({
     onRetry: () => void;
 }) {
     const { t } = useTranslation(['blocks']);
+    const partialMark = usePartialMark();
     const values = useValueWords(true);
     const said = useNoteWords('recorded');
     // Without a label of its own, the detail is labeled by its first column that isn't a figure.
@@ -482,7 +486,7 @@ function DetailRows({
                     <th scope="row">
                         <span className="row-label">
                             {rowLabel(detail.result, row, named, 'period', values)}
-                            {rowPartial(row) && <Mark tone="partial">{t('blocks:mark.partial')}</Mark>}
+                            {rowPartial(row) && <Mark tone="partial">{partialMark(shortCut(row))}</Mark>}
                             {row.unverified && <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>}
                         </span>
                     </th>

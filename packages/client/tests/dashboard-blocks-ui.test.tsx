@@ -236,7 +236,12 @@ describe.each(['light', 'dark'])('in %s', (scheme) => {
 
 describe('charts', () => {
     it('names the whole week a bar stands for, where it is named alone', () => {
-        const result = { ...payoutsByWeek, rows: payoutsByWeek.rows.slice(-2) };
+        const result = {
+            ...payoutsByWeek,
+            rows: payoutsByWeek.rows
+                .slice(-2)
+                .map((row) => (row.partial ? { ...row, cut: [{ days: 4, of: 7 }] } : row)),
+        };
         const view = render(
             <BarChart
                 title="Payouts by week"
@@ -249,9 +254,9 @@ describe('charts', () => {
         );
         key(view.querySelector<SVGElement>('svg[data-chart="bar"]')!, 'End');
         const said = (text: string | null | undefined) => text?.replaceAll(/\s/g, ' ');
-        expect(said(view.querySelector('.tip-title')!.textContent)).toBe('Nov 30 – Dec 6, 2026Partial');
+        expect(said(view.querySelector('.tip-title')!.textContent)).toBe('Nov 30 – Dec 6, 2026Partial, 4 of 7 days');
         expect(said(view.querySelector('[aria-live="polite"]')!.textContent)).toMatch(
-            /^Nov 30 – Dec 6, 2026, Partial\./,
+            /^Nov 30 – Dec 6, 2026, Partial, 4 of 7 days\./,
         );
         // The axis has room for its first day.
         expect(said(view.querySelector('svg[data-chart="bar"]')!.textContent)).toContain('Nov 30*');
@@ -289,7 +294,7 @@ describe('charts', () => {
             'Nov 2026. Wholesale $29,100. In store $49,700. Online $63,800. Last year $134,200. Total $142,600. +6.3% vs Last year',
         );
         key(svg, 'ArrowRight');
-        expect(view.querySelector('.tip-title')!.textContent).toBe('Dec 2026Partial');
+        expect(view.querySelector('.tip-title')!.textContent).toBe('Dec 2026Partial, 2 of 31 days');
         key(svg, 'Escape');
         expect(view.querySelector('.series-chart-tip')).toBeNull();
         key(svg, 'Home');
@@ -994,7 +999,7 @@ describe('charts', () => {
             [...row.children].map((cell) => cell.textContent),
         );
         expect(rows[0]).toEqual(['Jul 2026', '42', '18', '60']);
-        expect(rows[5]).toEqual(['Dec 2026Partial', '4', '2', '6']);
+        expect(rows[5]).toEqual(['Dec 2026Partial, 2 of 31 days', '4', '2', '6']);
         expect(rows.at(-1)).toEqual(['Total', '251', '122', '373']);
         const region = view.querySelector('.block-scroll[role="group"]')!;
         expect(region.getAttribute('aria-label')).toBe('New members');

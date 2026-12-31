@@ -3,7 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { useTranslation } from '@socio/i18n/react';
 import { axisLabels, type AxisLabel, chartCell, type ChartModel, figure, sumOf } from '@socio/shared/dashboards/blocks';
 import { BLOCK_STEPS, barPath, niceTicks, PAGE_STEPS } from '@socio/shared/dashboards/scale';
-import type { SpecCell } from '@socio/shared/dataset-query/result';
+import type { BucketCut, SpecCell } from '@socio/shared/dataset-query/result';
 import { numberFormat } from '@socio/shared/locale';
 import type { OpsBucket } from '@socio/shared/operations/operations';
 
@@ -71,10 +71,17 @@ interface ModelProps {
 export interface TooltipWords {
     total: string;
     partial: string;
+    /** Instead of `partial`, where it is known how many of a column's days count. */
+    partialDays?: (cut: BucketCut) => string;
     unverified: string;
     /** "+6.3% vs last year", for a column's total against its comparison. */
     versus: (current: SpecCell, previous: SpecCell) => string | null;
 }
+
+const partialWord = (model: ChartModel, index: number, words: TooltipWords) => {
+    const cut = model.cuts?.[index];
+    return (cut && words.partialDays?.(cut)) ?? words.partial;
+};
 
 export interface ExplainWords {
     /** The tooltip's last line, for a mouse and for the keyboard, and its button on touch. */
@@ -868,7 +875,10 @@ function tooltipText(
     format: (value: number) => string,
 ) {
     const { rows, versus } = tooltipRows(model, index, stacked, words, format);
-    const marks = [model.partial[index] ? words.partial : '', model.unverified[index] ? words.unverified : ''];
+    const marks = [
+        model.partial[index] ? partialWord(model, index, words) : '',
+        model.unverified[index] ? words.unverified : '',
+    ];
     return [
         [model.periods[index], ...marks].filter(Boolean).join(', '),
         ...rows.map((row) => `${row.label} ${row.value}`),
@@ -906,7 +916,7 @@ function BlockTooltip({
         <div className="series-chart-tip" data-held={!!ask || undefined} aria-hidden={!ask} style={style} ref={tipRef}>
             <div className="tip-title">
                 <span>{model.periods[index]}</span>
-                {model.partial[index] && <span className="tip-mark">{words.partial}</span>}
+                {model.partial[index] && <span className="tip-mark">{partialWord(model, index, words)}</span>}
                 {model.unverified[index] && <span className="tip-mark">{words.unverified}</span>}
             </div>
             {rows.map((row) => (

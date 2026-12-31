@@ -28,6 +28,7 @@ import { listFormat } from '@socio/shared/locale';
 
 import { BlockCard, Mark, useBlockWords, useRowsNote, useValueWords, type BlockStatus } from './Block';
 import { explainable, ExplainCell, ExplainHead, type ExplainRow } from './ExplainButton';
+import { usePartialMark } from './partial-mark';
 import { SeriesSwatch } from './patterns';
 import { DatedFigure, RecordedLines, useNoteWords } from './Recorded';
 import { SeriesChart, type TooltipWords } from './SeriesChart';
@@ -63,6 +64,7 @@ export const LineChart = (props: ChartBlockProps) => <ChartBlock kind="line" {..
  */
 function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line' }) {
     const { t, i18n } = useTranslation(['blocks', 'charts']);
+    const partialMark = usePartialMark();
     const ready = useBlockWords();
     const valueWords = useValueWords(ready);
     const [view, setView] = useState(props.view ?? 'chart');
@@ -129,7 +131,8 @@ function ChartBlock({ kind, ...props }: ChartBlockProps & { kind: 'bar' | 'line'
     const format = (value: number) => formatFigure(value, model?.column);
     const words: TooltipWords = {
         total: t('blocks:chart.total'),
-        partial: t('blocks:mark.partial'),
+        partial: partialMark(undefined),
+        partialDays: partialMark,
         unverified: t('blocks:mark.unverified'),
         versus: (current, previous) => {
             if (!props.comparison) {
@@ -307,6 +310,7 @@ function ChartTable({
     onExplainRow?: ExplainRow;
 }) {
     const { t } = useTranslation(['blocks']);
+    const partialMark = usePartialMark();
     const several = model.series.length > 1;
     const show = (value: number | null | undefined) => (value === null || value === undefined ? '—' : format(value));
     const rowTotal = (i: number) => figure(sumOf(model.series.map((s) => chartCell(s, i))));
@@ -354,7 +358,7 @@ function ChartTable({
                             <th scope="row">
                                 <span className="row-label">
                                     {label}
-                                    {model.partial[i] && <Mark tone="partial">{t('blocks:mark.partial')}</Mark>}
+                                    {model.partial[i] && <Mark tone="partial">{partialMark(model.cuts?.[i])}</Mark>}
                                     {model.unverified[i] && <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>}
                                 </span>
                             </th>

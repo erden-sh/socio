@@ -478,6 +478,8 @@ export interface ChartModel {
     comparison?: ChartSeries;
     /** Columns over a period that the range or today cuts short (drawn hatched, labeled with *). */
     partial: boolean[];
+    /** How many days count of each, where that is known. */
+    cuts?: (BucketCut | undefined)[];
     /** Columns that hold unverified rows. */
     unverified: boolean[];
     /** Columns of several values together (`SpecRow.other`), drawn in a neutral color; absent when none is. */
@@ -521,6 +523,11 @@ export const hasPoints = ({ series, comparison }: ChartModel) =>
 /** The days that count of a row's period: the display window's, or `window`'s. */
 const rowCut = (row: SpecRow, window: string | undefined) => row.cut?.find((cut) => cut.window === window);
 const isShort = (cut: BucketCut | undefined) => cut !== undefined && cut.days < cut.of;
+/** How many of its days count of a row's period, where not all do; undefined too from a server that doesn't say. */
+export const shortCut = (row: SpecRow, window?: string): BucketCut | undefined => {
+    const cut = rowCut(row, window);
+    return isShort(cut) ? cut : undefined;
+};
 
 /** Whether a row's period contains today, for the window `window` (or any). */
 const runsNow = ({ partial }: SpecRow, window: string | undefined) =>
@@ -579,6 +586,7 @@ export function chartModel(
         ...(input.comparison ? { comparison: seriesOf(input.comparison) } : {}),
         // A bar is its own window's: one whose comparison alone is cut is whole.
         partial: rows.map((row) => isShort(rowCut(row, column?.window)) || runsNow(row, column?.window)),
+        cuts: rows.map((row) => shortCut(row, column?.window)),
         unverified: rows.map((row) => row.unverified === true),
         ...(rows.some((row) => row.other) ? { others: rows.map((row) => row.other === true) } : {}),
         column,
