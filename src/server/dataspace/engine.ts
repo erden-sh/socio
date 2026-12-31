@@ -95,7 +95,6 @@ import {
     readChanges,
     readRowStamps,
     restampLive,
-    restartGeneration,
     stampBackfillPending,
     stampedTables,
     stampState,
@@ -689,7 +688,7 @@ export class DatasetEngine {
         options: WriteOptions = {},
     ): T {
         this.existing(path);
-        // A process holds it: waiting for that here would stop the server.
+        // A process holds it: the write would wait on this thread for a transaction that waits for the thread.
         if (this.held.has(path)) {
             throw datasetBusy();
         }
@@ -2769,55 +2768,6 @@ export class DatasetEngine {
             }
             return out;
         });
-    }
-    /**
-     * Drops tables: the platform's own step when a mini app's promotion
-     * moves them into a dataset of their own, never a Dot's or token's.
-     * Their history goes with them (and their triggers and indexes, with the
-     * table): the copy they moved into holds all of it.
-     */
-    dropTables(path: string, tables: readonly string[]) {
-        if (!tables.length) {
-            return;
-        }
-        this.write(path, 2 ** 40, (db) => {
-            const known = new Set(this.tableNames(db));
-            for (const table of tables) {
-                if (known.has(table)) {
-                    db.exec(`DROP TABLE ${identifier(table, 'table name')}`);
-                    db.exec(`DROP TABLE IF EXISTS ${quoted(`${HISTORY_PREFIX}${table}`)}`);
-                    dropStamps(db, table);
-                    raiseFloorToNow(db);
-                }
-            }
-        });
-    }
-    /**
-     * A consistent copy of the dataset file, history and all (moves, tests).
-     * The copy is written on its own from here, so it takes a generation of
-     * its own (CB-451): no stamp of it can name a write of the source.
-     */
-    copy(path: string, target: string) {
-        this.existing(path);
-        mkdirSync(dirname(target), { recursive: true });
-        rmSync(target, { force: true });
-        const db = new DatabaseSync(path, { readOnly: true });
-        try {
-            db.exec('PRAGMA busy_timeout=5000');
-            db.prepare('VACUUM INTO ?').run(target);
-        } finally {
-            db.close();
-        }
-        const copy = new DatabaseSync(target, { allowExtension: false });
-        try {
-            if (stampState(copy)) {
-                copy.exec('BEGIN IMMEDIATE');
-                restartGeneration(copy);
-                copy.exec('COMMIT');
-            }
-        } finally {
-            copy.close();
-        }
     }
     // ── Analytical tables (CB-369) ───────────────────────────────────────
     /** The analytical tables' names in a file (none before its first one). */

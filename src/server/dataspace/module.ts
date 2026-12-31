@@ -132,6 +132,9 @@ export const makeDataModule = (jobRoutes: (services: ModuleServicesAccess) => Ho
         // plugins' needs are wired by now). The hourly run repeats it.
         adoptPluginDatasets(data, log);
         data.reconcileDots();
+        // In the background; the hourly run tries again.
+        void data.finishMoves().catch(() => undefined);
+        void tellStrayFiles(data, log);
         // In the background: an unreachable S3 must not hold up startup.
         if (data.objects.driver === 's3') {
             void moveLocalFiles(data, log, true);
@@ -167,6 +170,8 @@ export const makeDataModule = (jobRoutes: (services: ModuleServicesAccess) => Ho
             if (swept) {
                 log(`Data space: removed ${swept} file(s) interrupted analytical appends left.`);
             }
+            // Moves of tables that a stop left halfway (analytics-90); it logs what it did.
+            await data.finishMoves();
             // Row history (CB-369 Phase H): once a night, off-hours.
             if (data.historyMaintenanceDue()) {
                 // Partition retention first (CB-387): what it retires leaves
@@ -199,6 +204,19 @@ function adoptPluginDatasets(data: DataSpace, log: (line: string) => void) {
         log(
             `Data space: adopting plugin datasets failed (${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}).`,
         );
+    }
+}
+
+/** Says how many dataset files belong to no dataset, if any (`strayDatasetFiles`); a count and a size, never a name. */
+async function tellStrayFiles(data: DataSpace, log: (line: string) => void) {
+    try {
+        const { files, bytes } = await data.strayFiles();
+        if (files) {
+            const size = `${(bytes / 1e6).toFixed(1)} MB`;
+            log(`Data space: ${files} dataset file(s) (${size}) belong to no dataset. They are left as they are.`);
+        }
+    } catch {
+        // Only told; the next start looks again.
     }
 }
 

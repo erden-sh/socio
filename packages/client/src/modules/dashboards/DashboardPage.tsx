@@ -897,7 +897,7 @@ function OpenDashboard({ id }: { id: string }) {
             )}
             {dashboard.metrics && (
                 <ExplainPanel
-                    dashboardId={id}
+                    on={{ dashboardId: id }}
                     asked={asked}
                     info={dashboard.metrics}
                     version={run?.version}

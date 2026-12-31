@@ -13,6 +13,7 @@ import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
 import { useDifference } from './difference';
+import { useMetricExplain } from './metric-explain';
 import { METRIC_RANGE } from './metric-range';
 import { Problems } from './publish-parts';
 import { VersionChanges } from './VersionChanges';
@@ -88,6 +89,16 @@ function WordedMetricDraft({ metric, busy, onChange, onStale, onRefused }: Metri
     const published = metric.unseenVersion ?? (metric.status === 'published' ? metric.version : undefined);
     const first = published === undefined;
     const archived = metric.archivedAt !== undefined;
+    const how = useMetricExplain({
+        draft: true,
+        ready: !!now && !newer,
+        at: comparison?.at,
+        metric: { ...metric, version, unit: undefined, ...comparison?.draft },
+        shown:
+            comparison?.draft.figure && 'value' in comparison.draft.figure ? comparison.draft.figure.value : undefined,
+        onStale,
+        onRefused,
+    });
     const asked = asking && comparison?.of === asking.of ? asking.what : undefined;
     const press = async (what: DraftChange) => {
         await onChange(what, comparison!);
@@ -121,7 +132,13 @@ function WordedMetricDraft({ metric, busy, onChange, onStale, onRefused }: Metri
                 </div>
             ) : (
                 <>
-                    <Figures comparison={comparison} level={metric.kind === 'balance'} />
+                    <div className="grid gap-1">
+                        <Figures comparison={comparison} level={metric.kind === 'balance'} />
+                        {comparison.draft.unit &&
+                            how.link(
+                                first ? t('dashboards:explain.how') : t('dashboards.metrics:draft.how', { version }),
+                            )}
+                    </div>
                     {!first && (
                         <div className="grid gap-1">
                             <h3 className="font-medium">{t('dashboards.newer:changes', { version })}</h3>
@@ -138,10 +155,12 @@ function WordedMetricDraft({ metric, busy, onChange, onStale, onRefused }: Metri
                         label={comparison.draft.label}
                     />
                     {archived && <p>{t('dashboards.metrics:draft.archived')}</p>}
-                    {/* Nobody publishes here what they haven't seen worked out, or at least what it changes. */}
-                    {!comparison.changes && !archived && <p>{t('dashboards.metrics:draft.with-dashboard')}</p>}
+                    {/* What it would change for those who use the published version can't be shown them. */}
+                    {!comparison.changes && !first && !archived && (
+                        <p>{t('dashboards.metrics:draft.with-dashboard')}</p>
+                    )}
                     <div className="flex flex-wrap gap-2">
-                        {!archived && comparison.changes && (
+                        {!archived && (first || comparison.changes) && (
                             <Button
                                 className="max-[700px]:min-h-11"
                                 disabled={busy || comparison.problems.length > 0}
@@ -161,18 +180,23 @@ function WordedMetricDraft({ metric, busy, onChange, onStale, onRefused }: Metri
                     </div>
                 </>
             )}
+            {how.panel}
             {asked === 'publish' && (
                 <ConfirmDelete
                     slot="metric-publish"
                     variant="default"
-                    title={t('dashboards.metrics:publish.title', { label, version })}
+                    title={
+                        first
+                            ? t('dashboards.metrics:publish.first', { label })
+                            : t('dashboards.metrics:publish.title', { label, version })
+                    }
                     action={t('dashboards.metrics:publish.action')}
                     onClose={() => setAsking(undefined)}
                     onConfirm={() => press('publish')}
                 >
                     {[
                         t('dashboards.metrics:publish.line'),
-                        t('dashboards.metrics:publish.dashboards'),
+                        ...(first ? [] : [t('dashboards.metrics:publish.dashboards')]),
                         t('dashboards.metrics:publish.stays'),
                     ].join(' ')}
                 </ConfirmDelete>

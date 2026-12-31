@@ -41,7 +41,7 @@ import { SPACE_PLACE_REFUSED } from '@socio/shared/spaces/space-items';
 
 import type { ApprovalOutcome, ApprovalsShape } from '../approvals/contract.js';
 import type { ComputersShape } from '../computers/contract.js';
-import type { DataSpaceShape } from '../dataspace/contract.js';
+import type { DataSpaceShape, PreparedMove } from '../dataspace/contract.js';
 
 import type { AppActors } from './actor.js';
 import type { AppRecord } from './contract.js';
@@ -146,6 +146,14 @@ const quote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
 const sha = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const message = (error: unknown) => (error instanceof Error ? error.message : 'It failed.');
 export const bundlePath = (appId: string, version: number) => `apps/${appId}/bundles/v${version}.cbapp`;
+
+/** Whether a dataset's tables move out of a socio's scratch dataset. */
+const leaves = ({ dataset, choice }: { dataset: PromotionDataset; choice: PromotionChoice }) =>
+    dataset.kind === 'scratch' && choice.choice !== 'keep';
+
+/** The data space's refusal as the app's. */
+const refusal = (error: unknown) =>
+    error instanceof DataError ? new AppError(error.message, 409, error.code, errorParamsOf(error)) : error;
 
 /**
  * Promotion and handoff of mini apps, next to `AppsService`:
@@ -578,7 +586,7 @@ export class AppPromotions {
                 name: shared?.name ?? (visible ? 'Shared scratch (empty)' : 'Shared scratch (not visible to you)'),
                 kind: 'scratch',
                 sizeBytes: shared?.sizeBytes ?? 0,
-                tableNames: shared ? data.detailFor(owner, shared.id).tables.map((t) => t.name) : [],
+                tableNames: shared ? data.detailFor(owner, shared.id, { counts: false }).tables.map((t) => t.name) : [],
                 sharedSpaceId: null,
                 sharedArea: true,
             };
@@ -612,7 +620,7 @@ export class AppPromotions {
             // A workspace dataset stays where it is: it is no one person's to share.
             kind: dataset.ownerUserId === owner ? dataset.kind : 'workspace',
             sizeBytes: dataset.sizeBytes,
-            tableNames: data.detailFor(owner, dataset.id).tables.map((t) => t.name),
+            tableNames: data.detailFor(owner, dataset.id, { counts: false }).tables.map((t) => t.name),
             sharedSpaceId: dataset.sharedSpaceId,
         };
     }
@@ -678,7 +686,7 @@ export class AppPromotions {
         const spaces = this.options.workspace.spaceAccess.readable({
             userId: app.ownerUserId,
         });
-        return plan.map((dataset) => {
+        const checked = plan.map((dataset) => {
             const choice = choices.find((item) => item.ref.toLowerCase() === dataset.ref.toLowerCase());
             if (dataset.kind === 'missing') {
                 throw new AppError(
@@ -741,6 +749,16 @@ export class AppPromotions {
             }
             return { dataset, choice: { ...choice, name } };
         });
+        // `scratch` and its id are one dataset, which one move at a time holds.
+        const moving = checked.filter(leaves);
+        if (new Set(moving.map(({ dataset }) => dataset.datasetId)).size < moving.length) {
+            throw new AppError(
+                'The app’s manifest names the same scratch dataset twice. Name it once, with all its tables, and package the app again.',
+                409,
+                'apps.scratch_named_twice',
+            );
+        }
+        return checked;
     }
     /** A share needs the Space's editor role (CB-451). */
     private requirePlacing(app: AppRecord, choice: PromotionChoice) {
@@ -770,11 +788,65 @@ export class AppPromotions {
         return out;
     }
     /**
+     * Runs `save`, a unit of work, with the tables that move out of a socio's
+     * scratch dataset ready to go: copied before it opens, given up by their old
+     * dataset once it is committed, and still there when it isn't (analytics-90).
+     */
+    private async withMoves<T>(
+        app: AppRecord,
+        checked: ReturnType<AppPromotions['checkChoices']>,
+        save: (moves: ReadonlyMap<string, PreparedMove>) => Promise<T>,
+    ): Promise<T> {
+        const moves = new Map<string, PreparedMove>();
+        let saved: T;
+        try {
+            for (const { choice } of checked) {
+                this.requirePlacing(app, choice);
+            }
+            for (const { dataset, choice } of checked.filter(leaves)) {
+                moves.set(dataset.ref, await this.prepareMove(app, dataset, choice));
+            }
+            saved = await save(moves);
+        } catch (error) {
+            await Promise.all([...moves.values()].map((move) => move.undo()));
+            throw refusal(error);
+        }
+        await Promise.all([...moves.values()].map((move) => move.done()));
+        return saved;
+    }
+    /** Moves (and maybe shares) out of the socio's scratch dataset: a company socio's is its shared one (CB-354). */
+    private prepareMove(app: AppRecord, dataset: PromotionDataset, choice: PromotionChoice): Promise<PreparedMove> {
+        const data = this.options.data;
+        const owner = app.ownerUserId;
+        const dot = this.options.workspace.dot(app.dotId);
+        const input = {
+            name: choice.name || `${app.name} data`,
+            description: `Moved from ${dot?.name ?? 'a socio'}’s ${dataset.sharedArea ? 'shared' : 'scratch'} dataset when “${app.name}” was promoted.`,
+            createdByDotId: app.dotId,
+            tables: dataset.tables,
+        };
+        if (!dataset.sharedArea) {
+            return data.moveToNewDataset(owner, dataset.datasetId ?? data.scratch(owner, app.dotId, true)!.id, input);
+        }
+        // Into a workspace dataset, no person's (CB-354), shared with the Space
+        // at once when asked. Nothing shared yet: an empty one, so the app
+        // starts on its own.
+        data.scratch(sharedOwnerId(app.dotId), app.dotId, true);
+        return data.moveSharedToWorkspaceDataset(owner, app.dotId, {
+            ...input,
+            sharedSpaceId: choice.choice === 'share' ? choice.spaceId : null,
+        });
+    }
+    /**
      * Moves, shares or keeps each dataset; returns the app's grants, and the
      * workspace datasets its socio asks to write to once the unit of work
      * is saved (CB-354).
      */
-    private handoff(app: AppRecord, checked: ReturnType<AppPromotions['checkChoices']>) {
+    private handoff(
+        app: AppRecord,
+        checked: ReturnType<AppPromotions['checkChoices']>,
+        moves: ReadonlyMap<string, PreparedMove>,
+    ) {
         const data = this.options.data;
         const owner = app.ownerUserId;
         const dot = this.options.workspace.dot(app.dotId);
@@ -790,36 +862,13 @@ export class AppPromotions {
             try {
                 let datasetId = dataset.datasetId;
                 let created = false;
-                if (dataset.kind === 'scratch' && choice.choice !== 'keep') {
-                    // Move (and maybe share) out of the Dot's scratch dataset:
-                    // a company socio's is its shared one (CB-354).
-                    const input = {
-                        name: choice.name || `${app.name} data`,
-                        description: `Moved from ${dot?.name ?? 'a socio'}’s ${dataset.sharedArea ? 'shared' : 'scratch'} dataset when “${app.name}” was promoted.`,
-                        createdByDotId: app.dotId,
-                        tables: dataset.tables,
-                    };
-                    let moved;
-                    if (dataset.sharedArea) {
-                        // Into a workspace dataset, no person's (CB-354), shared
-                        // with the Space at once when asked. Nothing shared yet:
-                        // an empty one, so the app starts on its own.
-                        data.scratch(sharedOwnerId(app.dotId), app.dotId, true);
-                        moved = data.moveSharedToWorkspaceDataset(owner, app.dotId, {
-                            ...input,
-                            sharedSpaceId: choice.choice === 'share' ? choice.spaceId : null,
-                        });
-                        // Its socio writes there only once a person approves.
-                        if (dot && choice.dotReads !== false) {
+                if (leaves({ dataset, choice })) {
+                    const moved = moves.get(dataset.ref)!.save();
+                    if (dot && choice.dotReads !== false) {
+                        if (dataset.sharedArea) {
+                            // Its socio writes there only once a person approves.
                             workspace.push({ id: moved.id, name: moved.name });
-                        }
-                    } else {
-                        moved = data.moveToNewDataset(
-                            owner,
-                            datasetId ?? data.scratch(owner, app.dotId, true)!.id,
-                            input,
-                        );
-                        if (dot && choice.dotReads !== false) {
+                        } else {
                             data.setGrant(
                                 owner,
                                 { dotId: app.dotId, datasetId: moved.id, access: 'read' },
@@ -864,10 +913,7 @@ export class AppPromotions {
                     createdByPromotion: created,
                 });
             } catch (error) {
-                if (error instanceof DataError) {
-                    throw new AppError(error.message, 409, error.code, errorParamsOf(error));
-                }
-                throw error;
+                throw refusal(error);
             }
         }
         return { grants, lines, workspace };
@@ -1248,14 +1294,16 @@ export class AppPromotions {
         await this.deployOnly(app, row);
         // One unit of work, queued behind one open on the shared connection
         // (CB-110).
-        const { lines, workspace } = await this.write('promote app', async () => {
-            const { grants, lines, workspace } = this.handoff(app, checked);
-            await this.writeGrants(app.id, grants);
-            // The computer's copy loses its data token and its connections.
-            this.apps.endComputerServing(app.id);
-            await this.repos.apps.promote(app.id, { version: row.version, config: env }, Date.now());
-            return { lines, workspace };
-        });
+        const { lines, workspace } = await this.withMoves(app, checked, (moves) =>
+            this.write('promote app', async () => {
+                const { grants, lines, workspace } = this.handoff(app, checked, moves);
+                await this.writeGrants(app.id, grants);
+                // The computer's copy loses its data token and its connections.
+                this.apps.endComputerServing(app.id);
+                await this.repos.apps.promote(app.id, { version: row.version, config: env }, Date.now());
+                return { lines, workspace };
+            }),
+        );
         lines.push(...(await this.askWorkspaceAccess(app, workspace)));
         const promoted = this.apps.get(app.id)!;
         this.options.data.audit({ kind: 'user', userId }, 'app_promote', 'ok', {
@@ -1336,24 +1384,26 @@ export class AppPromotions {
         const previous = app.liveVersion;
         // One unit of work, queued behind one open on the shared connection
         // (CB-110).
-        const { lines, before, workspace } = await this.write('update app', async () => {
-            const { grants: added, lines, workspace } = this.handoff(app, checked);
-            // Grants follow the new manifest: new access, new datasets, none for
-            // datasets it no longer names (their data stays).
-            const current = await this.repos.grants.forApp(app.id);
-            const grants = [
-                ...manifest.datasets.flatMap((dataset) => {
-                    const grant = current.find((item) => item.ref === dataset.id);
-                    return grant ? [{ ...grant, access: dataset.access }] : [];
-                }),
-                ...added,
-            ];
-            await this.writeGrants(app.id, grants);
-            if (app.status === 'unpublished') {
-                await this.repos.apps.setVersions(app.id, row.version, previous, Date.now());
-            }
-            return { lines, before: current, workspace };
-        });
+        const { lines, before, workspace } = await this.withMoves(app, checked, (moves) =>
+            this.write('update app', async () => {
+                const { grants: added, lines, workspace } = this.handoff(app, checked, moves);
+                // Grants follow the new manifest: new access, new datasets, none for
+                // datasets it no longer names (their data stays).
+                const current = await this.repos.grants.forApp(app.id);
+                const grants = [
+                    ...manifest.datasets.flatMap((dataset) => {
+                        const grant = current.find((item) => item.ref === dataset.id);
+                        return grant ? [{ ...grant, access: dataset.access }] : [];
+                    }),
+                    ...added,
+                ];
+                await this.writeGrants(app.id, grants);
+                if (app.status === 'unpublished') {
+                    await this.repos.apps.setVersions(app.id, row.version, previous, Date.now());
+                }
+                return { lines, before: current, workspace };
+            }),
+        );
         lines.push(...(await this.askWorkspaceAccess(app, workspace)));
         if (app.status === 'unpublished') {
             return `Version ${row.version} of “${manifest.name}” is ready; it starts when the app is published again.`;

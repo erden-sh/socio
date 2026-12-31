@@ -69,6 +69,7 @@ it('puts a draft beside what is published, for its owner alone', async () => {
         range: { from: expect.any(String), to: expect.any(String) },
         problems: [],
         losesDashboards: [],
+        at: expect.any(Number),
     });
     // Rows that come since leave the choice as it is.
     // A socio's write to shared data waits for approval.

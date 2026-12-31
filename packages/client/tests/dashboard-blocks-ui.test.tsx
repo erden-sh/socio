@@ -1102,7 +1102,7 @@ describe('tiles', () => {
             'PayoutsUnverified$188,950Left out of totals until checks pass',
         );
         render(<StatTile label="Ledger" measure="x" state={{ status: 'no-access', source: 'Ledger' }} />);
-        expect(host.textContent).toBe('LedgerYou don’t have access to Ledger');
+        expect(host.textContent).toBe('LedgerLedger is no longer available, or you don’t have access to it.');
     });
 });
 
@@ -1420,7 +1420,7 @@ describe('checks', () => {
         expect([...view.querySelectorAll('.block-checks li')].map((li) => li.textContent)).toEqual([
             'Failed:Payouts match charges$71,420 and $69,110. Difference $2,310, over the $100 allowed.',
             'Passed:Every booking has a space1,126 rows checked, 0 unmatched.',
-            'Can’t run:Invoices match the ledgerYou don’t have access to Ledger, so this check can’t run for you.',
+            'Can’t run:Invoices match the ledgerLedger is no longer available, or you don’t have access to it, so this check can’t run for you.',
         ]);
         expect(view.querySelector('.block-gaps')!.textContent).toBe('Known gaps14 bookings had no end time.');
     });
