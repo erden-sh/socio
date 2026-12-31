@@ -10,6 +10,7 @@ import { DatasetEngine } from '../src/server/dataspace/engine.js';
 import { finishHeldMove, holdMove } from '../src/server/dataspace/moves.js';
 import { QueryRunner } from '../src/server/dataspace/query-runner.js';
 import { finishMove, holdSource, SourceKeepsChanging } from '../src/server/dataspace/table-move.js';
+import { switchJournal } from '../src/server/dataspace/wal.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(() => {
@@ -45,14 +46,15 @@ const names = (path: string) => {
     }
 };
 
-describe.each(['DELETE', 'WAL'])('tables leaving a dataset in %s mode', (mode) => {
+describe.each(['delete', 'wal'] as const)('tables leaving a dataset in %s mode', (mode) => {
     /** `orders` with an index, history, stamps, a view, a trigger, a check rule and another table that refers to it. */
     function world() {
         const dir = mkdtempSync(join(tmpdir(), 'cb-move-'));
         cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
         const runner = new QueryRunner();
         cleanup.push(() => runner.close());
-        const engine = new DatasetEngine(runner);
+        const engine = new DatasetEngine(runner, undefined, () => mode);
+        cleanup.push(() => engine.stop());
         const source = join(dir, 'source.sqlite');
         engine.create(source);
         const id = { name: 'id', type: 'TEXT' as const, primaryKey: true };
@@ -64,7 +66,9 @@ describe.each(['DELETE', 'WAL'])('tables leaving a dataset in %s mode', (mode) =
         insert('a', 5);
         insert('a', 7);
         const db = new DatabaseSync(source);
-        db.exec(`PRAGMA journal_mode=${mode};
+        // As the engine switched it, at its first write.
+        expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: mode });
+        db.exec(`
             CREATE TABLE checked (n INTEGER CHECK (checked.n > 0));
             INSERT INTO checked VALUES (1);
             CREATE TABLE lines (id TEXT REFERENCES orders(id), n INTEGER);
@@ -148,6 +152,23 @@ describe.each(['DELETE', 'WAL'])('tables leaving a dataset in %s mode', (mode) =
         await expect(late).rejects.toThrow(SourceKeepsChanging);
     });
 
+    it('are copied again when a write switches the journal meanwhile', async () => {
+        const f = world();
+        let times = 0;
+        const move = await holdSource({ source: f.source, target: f.target, moving: ['orders'] }, async () => {
+            if (!times++) {
+                const db = new DatabaseSync(f.source);
+                // Out of WAL it can't while the move is in the file: then it stays as it is.
+                expect(switchJournal(db, f.source, mode === 'wal' ? 'delete' : 'wal')).toBe('wal');
+                db.exec('UPDATE orders SET amount=9');
+                db.close();
+            }
+        });
+        expect([times, move.commit()]).toEqual([2, 'done']);
+        expect(f.engine.rows(f.target, 'orders', 0, 5).rows).toEqual([['a', 9]]);
+        expect(names(f.source)).not.toContain('orders');
+    });
+
     it('leave alone, and those that refer to them too, with every row', async () => {
         for (const [moving, left] of [
             [['orders'], ['checked', 'lines', 'people']],
@@ -179,7 +200,7 @@ describe.each(['DELETE', 'WAL'])('tables leaving a dataset in %s mode', (mode) =
             expect(finishMove(f.source, ['orders'], move.mark!)).toBe('done');
             expect(move.commit()).toBe('done');
         }
-        expect(first).toBe(mode === 'WAL' ? 'done' : 'busy');
+        expect(first).toBe(mode === 'wal' ? 'done' : 'busy');
         expect(names(f.source)).not.toContain('orders');
     });
 
@@ -199,7 +220,7 @@ describe.each(['DELETE', 'WAL'])('tables leaving a dataset in %s mode', (mode) =
         await vi.waitFor(() => expect([silent.holds(), f.held.has(f.source)]).toEqual([false, false]), 5_000);
         expect(names(f.source)).toContain('orders');
         // While it waits for a reader to commit, which only a rollback journal makes it do.
-        if (mode === 'DELETE') {
+        if (mode === 'delete') {
             const move = await holdMove(files, f.held, { heldMs: 3_000 });
             const reader = new DatabaseSync(f.source, { readOnly: true });
             reader.exec('BEGIN; SELECT * FROM orders');
