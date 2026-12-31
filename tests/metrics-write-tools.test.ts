@@ -79,6 +79,8 @@ it('gives the format when there is no definition, with examples that pass', asyn
         expect(rules).toMatch(new RegExp(`\\b${basis} \\([a-z ,]+\\)`));
     }
     expect(rules).toContain('If the table has several and the person didn’t say which, ask');
+    expect(rules).toContain('which way is good. Ask if it isn’t plain');
+    expect(checkMetricDefinition({ schema: 1, ...flow, better: 'none' }).problems).toEqual([]);
 });
 
 it('shows a try’s figure, its parts, some rows, and what the exclusions change, and saves nothing', async () => {

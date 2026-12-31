@@ -502,6 +502,29 @@ describe('the expanded definition', () => {
         expect(Object.keys(definition.sources)).toEqual(['payments', 'ours', 'refunds']);
     });
 
+    it('says a change is neither good nor bad where nobody said which way is good', () => {
+        const def = dashboard({ metrics: ['sales', 'refund_rate'], ...november, compare: 'previous' });
+        const tile = (measure: string, more: Json = {}) => ({ measure, comparison: `${measure}:previous`, ...more });
+        def.blocks.sales.tiles = [
+            ...[tile('sales'), tile('sales', { better: 'up' }), tile('refund_rate')],
+            ...[tile('refund_rate', { better: 'none' }), { measure: 'sales' }],
+        ];
+        // A block of its own, without a metric, on the same dashboard: a rise stays good there.
+        def.sources.ours = { table: 'payments', dataset: 'ds_acme' };
+        const counted = { source: 'ours', measures: [{ name: 'n', op: 'count' }], time: { field: 'paid_on' } };
+        const own = { label: 'Rows', measure: 'n:this_month', comparison: 'n:previous_month' };
+        def.blocks.own = {
+            ...{ type: 'tiles', title: 'Rows', tiles: [own] },
+            query: { ...counted, windows: ['this_month', 'previous_month'] },
+        };
+        def.layout.rows[0].blocks.push('own');
+        const { blocks } = expand(def).definition as unknown as { blocks: Json };
+        const said = (name: string) => blocks[name].tiles.map(({ better }: Json) => better);
+        // The metric doesn't say, the block does, the metric does, the block says otherwise, nothing is compared.
+        expect(said('sales')).toEqual(['none', 'up', 'down', 'none', undefined]);
+        expect(said('own')).toEqual([undefined]);
+    });
+
     it('keeps the metric’s exclusions beside the block’s filter', () => {
         const filter = { all: [{ field: 'region', op: 'is', value: 'West' }] };
         const { plans } = expand(dashboard({ metric: 'sales', ...november, filter }));

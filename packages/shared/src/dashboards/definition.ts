@@ -580,7 +580,7 @@ const INNER_FIELD_HELP: Record<string, string> = {
     widths: 'Relative widths, one per block; equal without it.',
     query: 'The figures to read: a query on one of the sources, or { "block": … } to share another block’s.',
     unverifiedWhen: 'Checks that, when not passing, mark the block’s figures unverified.',
-    better: 'Which direction of change is good. Without it, what the metric says, or none if it doesn’t say; of a figure without a metric, up.',
+    better: 'Which direction of change is good. Without it, up.',
     x: 'The column along the x axis. Without it, the query’s time column.',
     warnWhen: 'When the tile shows a warning.',
     visibleWhen: 'When the callout shows; always, without it.',
