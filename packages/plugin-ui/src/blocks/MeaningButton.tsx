@@ -22,7 +22,12 @@ export function MeaningButton({ label, meanings }: { label: string; meanings: re
                     <Info aria-hidden="true" />
                 </button>
             </PopoverTrigger>
-            <PopoverContent align="end" aria-label={name} className="grid w-72 max-w-[calc(100vw-2rem)] gap-3 text-sm">
+            <PopoverContent
+                align="end"
+                collisionPadding={16}
+                aria-label={name}
+                className="grid w-72 max-w-[calc(100vw-2rem)] gap-3 text-sm"
+            >
                 {meanings.map((said) => (
                     <div
                         key={`${said.label} ${said.meaning}`}
