@@ -285,7 +285,6 @@
     "problems.compare_windows": "Problem line about a query with two ways of comparing. “compare” and “windows” are written in code.",
     "problems.compare_measures": "Problem line about a query that compares but counts or adds up nothing. A measure is a figure the query works out.",
     "problems.compare_detail": "Problem line about the table a row opens to, which can’t compare with earlier dates.",
-    "problems.compare_not_saved": "Problem line when a dashboard is saved with a comparison that only runs so far. “compare” is written in code.",
     "problems.limit_form": "Problem line about a query that shows only its first groups, written wrongly. “rows” and “others” are written in code.",
     "problems.limit_order": "Problem line about a query with a limit that has no groups, or no order to choose them by. “groupBy” and “sort” are written in code.",
     "problems.limit_two_dates": "Problem line about a query that compares two periods and has a limit: which groups are first is decided by one of the periods.",
