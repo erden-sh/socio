@@ -445,7 +445,7 @@ it('says what stays of one whose published version its owner can’t read', asyn
     server['GET /api/metrics/net'] = () => whole(hidden);
     server['POST /api/metrics/net/draft/compare'] = () => comparing(hidden, 9_000);
     await show('/metrics/net', 'Version 4 is a draft');
-    await until(() => text().includes('the data behind version 3'), 'why it doesn’t say what changed');
+    await until(() => text().includes('The data behind version 3 is no longer available'), 'why it doesn’t say what changed');
     // They haven't seen what publishing it would change.
     expect(button('Publish…')).toBeUndefined();
     expect(text()).toContain('It’s published together with a dashboard that uses it.');
