@@ -6,6 +6,7 @@ import type { FigureMeaning } from '@socio/shared/dashboards/api';
 import { formatDayOf } from '@socio/shared/dashboards/blocks';
 
 import { KindOfMoney } from './KindOfMoney';
+import { Named } from './Named';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
@@ -22,11 +23,13 @@ export function MeaningButton({ label, meanings }: { label: string; meanings: re
     const name = t('blocks:meaning.name', { label });
     return (
         <Popover>
-            <PopoverTrigger asChild>
-                <button type="button" className="block-explain" aria-label={name} title={t('blocks:meaning.title')}>
-                    <Info aria-hidden="true" />
-                </button>
-            </PopoverTrigger>
+            <Named name={t('blocks:meaning.title')}>
+                <PopoverTrigger asChild>
+                    <button type="button" className="block-explain" aria-label={name}>
+                        <Info aria-hidden="true" />
+                    </button>
+                </PopoverTrigger>
+            </Named>
             <PopoverContent
                 align="end"
                 collisionPadding={16}

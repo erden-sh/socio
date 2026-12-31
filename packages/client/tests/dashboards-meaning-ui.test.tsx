@@ -108,12 +108,28 @@ const box = () =>
 const focusIsBackOn = (button: HTMLButtonElement) =>
     act(() => vi.waitFor(() => expect(document.activeElement).toBe(button)));
 
+it('shows a button’s name when the keyboard reaches it, and not when a click on it is over', async () => {
+    render();
+    const tip = () => document.querySelector('[data-slot="tooltip-content"]')?.firstChild?.textContent;
+    const button = buttons()[0]!;
+    // jsdom doesn't know how the focus came.
+    let byKeyboard = false;
+    const matches = button.matches.bind(button);
+    button.matches = (selector) => (selector === ':focus-visible' ? byKeyboard : matches(selector));
+    await act(async () => button.focus());
+    expect(tip()).toBeUndefined();
+    await act(async () => button.blur());
+    byKeyboard = true;
+    await act(async () => button.focus());
+    expect(tip()).toBe('What it means');
+});
+
 it('has a button on each card whose figures it can say something of, and says it in a box', async () => {
     render();
     // Not on the refunds, of which nothing is known, nor on a count that has a metric's name.
     expect(names()).toEqual(['What it means: Net sales', 'What it means: Sales by region']);
     await act(async () => buttons()[0]!.click());
-    expect(box()).toEqual([['Net sales', 'Payments received minus refunds.', 'Defined by Ada']]);
+    expect(box()).toEqual([['Net sales', 'Payments received minus refunds.', 'Owned by Ada']]);
     expect(document.querySelector('[role="dialog"]')!.getAttribute('aria-label')).toBe('What it means: Net sales');
     await act(async () => buttons()[0]!.click());
     expect(box()).toEqual([]);
@@ -121,7 +137,7 @@ it('has a button on each card whose figures it can say something of, and says it
     // Each as the chart calls it, and nobody named where the workspace doesn't know them.
     await act(async () => buttons()[1]!.click());
     expect(box()).toEqual([
-        ['Net', 'Payments received minus refunds.', 'Defined by Ada'],
+        ['Net', 'Payments received minus refunds.', 'Owned by Ada'],
         ['Back', 'Money given back.'],
     ]);
 });
@@ -136,7 +152,7 @@ it('says what kind of money it is in plain words, under what it means', async ()
     ] as const) {
         render({ meanings: { tiles: { net: { ...NET, basis } } } });
         await act(async () => buttons()[0]!.click());
-        expect(box()).toEqual([['Net sales', 'Payments received minus refunds.', said, 'Defined by Ada']]);
+        expect(box()).toEqual([['Net sales', 'Payments received minus refunds.', said, 'Owned by Ada']]);
         await act(async () => buttons()[0]!.click());
         await focusIsBackOn(buttons()[0]!);
     }
@@ -156,7 +172,7 @@ it('says why the figure may be another elsewhere, by day and by name, and no mor
     expect(box()).toEqual([
         [
             ...['Net sales', 'Payments received minus refunds.'],
-            ...[`On December 31, Ada published a new way to count this. ${stays}`, 'Defined by Ada'],
+            ...[`On December 31, Ada published a new way to count this. ${stays}`, 'Owned by Ada'],
         ],
     ]);
     await act(async () => buttons()[0]!.click());
@@ -164,7 +180,7 @@ it('says why the figure may be another elsewhere, by day and by name, and no mor
     // Only the figure it is true of; the year when it isn't this one.
     await act(async () => buttons()[1]!.click());
     expect(box()).toEqual([
-        ['Net', 'Payments received minus refunds.', 'Defined by Ada'],
+        ['Net', 'Payments received minus refunds.', 'Owned by Ada'],
         ['Back', 'Money given back.', `On January 5, 2020, a new way to count this was published. ${stays}`],
     ]);
 });
@@ -183,7 +199,7 @@ it('is reached, opened, read and closed without a mouse', async () => {
     expect(dialog.contains(document.activeElement)).toBe(true);
     expect(dialog.getAttribute('aria-label')).toBe('What it means: Net sales');
     expect(document.getElementById(dialog.getAttribute('aria-describedby')!)!.textContent).toBe(
-        'Net salesPayments received minus refunds.Defined by Ada',
+        'Net salesPayments received minus refunds.Owned by Ada',
     );
     expect((await axe.run(document.body, { rules: { region: { enabled: false } } })).violations).toEqual([]);
     await act(async () => {

@@ -103,10 +103,12 @@ function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedR
     const without = !amounts ? 0 : truncated ? (total ? total.rows - total.counted : 0) : rows.length - counted;
     const more = t('dashboards:explain.rows.more-without', { count: without });
     const summed = !truncated && amounts && addsUp(read, answer);
+    /** How many are on the page: "Show more" brings the others. */
+    const listed = Math.min(shown, rows.length);
     const says = truncated
         ? total
-            ? t('dashboards:explain.rows.first-of', { count: rows.length, total: total.rows })
-            : t('dashboards:explain.rows.first', { count: rows.length })
+            ? t('dashboards:explain.rows.first-of', { count: listed, total: total.rows })
+            : t('dashboards:explain.rows.first', { count: listed })
         : !summed
           ? t('dashboards:explain.rows.all', { count: rows.length })
           : counted < rows.length

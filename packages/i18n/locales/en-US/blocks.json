@@ -24,7 +24,7 @@
     "meaning": {
         "title": "What it means",
         "name": "What it means: {{label}}",
-        "owner": "Defined by {{name}}",
+        "owner": "Owned by {{name}}",
         "kind": {
             "pipeline": "Pipeline: deals that may still be won.",
             "booked": "Booked: orders placed, paid or not.",

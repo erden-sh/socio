@@ -128,9 +128,21 @@
     font-size: 13px;
     font-weight: 400;
 }
+.explain-experts summary {
+    color: var(--muted-foreground);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+}
+.explain-experts[open] summary {
+    margin-bottom: 8px;
+}
+.explain-listed,
 .explain-tab {
     display: grid;
     gap: 16px;
+}
+.explain-tab {
     padding-top: 8px;
 }
 .explain-rows table {
@@ -168,6 +180,9 @@
     margin-bottom: 4px;
 }
 @media (pointer: coarse) {
+    .explain-experts summary {
+        padding: 12px 0;
+    }
     .explain [role='tablist'] {
         height: auto;
     }

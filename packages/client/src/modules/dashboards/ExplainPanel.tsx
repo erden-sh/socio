@@ -597,56 +597,62 @@ function Details({
                 </section>
             ))}
             {ratio && (figure.filter || owner) && <dl>{rest}</dl>}
-            <Tabs defaultValue="rows">
-                <TabsList aria-label={t('dashboards:explain.tabs')}>
-                    <TabsTrigger value="rows">{t('dashboards:explain.rows.tab')}</TabsTrigger>
-                    <TabsTrigger value="definition">{t('dashboards:explain.definition')}</TabsTrigger>
-                    <TabsTrigger value="query">{t('dashboards:explain.query.tab')}</TabsTrigger>
-                </TabsList>
-                <TabsContent value="rows" className="explain-tab">
-                    {reads.map((read, i) => (
-                        // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
-                        <section key={i}>
-                            {ratio && <h3>{t('dashboards:explain.rows.of', { label: read.label })}</h3>}
-                            {read.recorded ? (
-                                <p className="explain-quiet">
-                                    {t(
-                                        hasRecorded(read)
-                                            ? 'dashboards:explain.recorded.no-rows'
-                                            : 'dashboards:explain.recorded.no-figure',
-                                    )}
-                                </p>
-                            ) : (
-                                <ExplainRows asked={asked} read={read} at={i ? 1 : 0} ofTwo={ratio} />
-                            )}
-                        </section>
-                    ))}
-                </TabsContent>
-                <TabsContent value="definition" className="explain-tab">
-                    {definitions.map((one, i) => (
-                        // A ratio's parts come in their order, and may be the same metric.
-                        // oxlint-disable-next-line react/no-array-index-key -- a definition is its place
-                        <section key={i}>
-                            {definitions.length > 1 && (
-                                <h3>{t('dashboards:explain.definition-of', { label: one.label })}</h3>
-                            )}
-                            <JsonCode value={one.definition} label={one.label} />
-                        </section>
-                    ))}
-                </TabsContent>
-                <TabsContent value="query" className="explain-tab">
-                    {reads.some((read) => !read.recorded) && (
-                        <p className="explain-quiet">{t('dashboards:explain.query.by-socio')}</p>
-                    )}
-                    {reads.map((read, i) => (
-                        // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
-                        <section key={i}>
-                            {ratio && <h3>{t('dashboards:explain.query.of', { label: read.label })}</h3>}
-                            <ExplainQuery asked={asked} read={read} at={i ? 1 : 0} />
-                        </section>
-                    ))}
-                </TabsContent>
-            </Tabs>
+            <div className="explain-listed">
+                {reads.map((read, i) => (
+                    // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
+                    <section key={i}>
+                        <h3>
+                            {ratio
+                                ? t('dashboards:explain.rows.of', { label: read.label })
+                                : t('dashboards:explain.rows.tab')}
+                        </h3>
+                        {read.recorded ? (
+                            <p className="explain-quiet">
+                                {t(
+                                    hasRecorded(read)
+                                        ? 'dashboards:explain.recorded.no-rows'
+                                        : 'dashboards:explain.recorded.no-figure',
+                                )}
+                            </p>
+                        ) : (
+                            <ExplainRows asked={asked} read={read} at={i ? 1 : 0} ofTwo={ratio} />
+                        )}
+                    </section>
+                ))}
+            </div>
+            <details className="explain-experts">
+                <summary>{t('dashboards:explain.experts')}</summary>
+                <Tabs defaultValue="definition">
+                    <TabsList aria-label={t('dashboards:explain.tabs')}>
+                        <TabsTrigger value="definition">{t('dashboards:explain.definition')}</TabsTrigger>
+                        <TabsTrigger value="query">{t('dashboards:explain.query.tab')}</TabsTrigger>
+                    </TabsList>
+                    <TabsContent value="definition" className="explain-tab">
+                        {definitions.map((one, i) => (
+                            // A ratio's parts come in their order, and may be the same metric.
+                            // oxlint-disable-next-line react/no-array-index-key -- a definition is its place
+                            <section key={i}>
+                                {definitions.length > 1 && (
+                                    <h3>{t('dashboards:explain.definition-of', { label: one.label })}</h3>
+                                )}
+                                <JsonCode value={one.definition} label={one.label} />
+                            </section>
+                        ))}
+                    </TabsContent>
+                    <TabsContent value="query" className="explain-tab">
+                        {reads.some((read) => !read.recorded) && (
+                            <p className="explain-quiet">{t('dashboards:explain.query.by-socio')}</p>
+                        )}
+                        {reads.map((read, i) => (
+                            // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
+                            <section key={i}>
+                                {ratio && <h3>{t('dashboards:explain.query.of', { label: read.label })}</h3>}
+                                <ExplainQuery asked={asked} read={read} at={i ? 1 : 0} />
+                            </section>
+                        ))}
+                    </TabsContent>
+                </Tabs>
+            </details>
         </>
     );
 }

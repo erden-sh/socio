@@ -176,8 +176,10 @@ const sent = () => requests.filter((request) => request.method !== 'GET');
 it('opens the Ask panel beside the list with the request filled in and nothing sent', async () => {
     await render('/dashboards');
     await until(() => !!$('[data-part="dashboard-new"]'), 'the list');
-    // The JSON editor stays a link away.
+    // The JSON editor stays a link away, after the button most people want.
     expect($('[data-part="dashboard-advanced"]')!.getAttribute('href')).toBe('/dashboards/new?advanced');
+    const after = $('[data-part="dashboard-new"]')!.compareDocumentPosition($('[data-part="dashboard-advanced"]')!);
+    expect(after & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await act(async () => $('[data-part="dashboard-new"]')!.click());
     await until(() => !!box()?.value, 'the filled-in box');
     expect(box()!.value).toBe('Build me a dashboard: ');

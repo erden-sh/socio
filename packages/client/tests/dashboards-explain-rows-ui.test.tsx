@@ -172,6 +172,18 @@ it('claims no sum when the rows don’t give the figure, or aren’t all of them
     expect(says()).toBe('The first 2 rows.');
 });
 
+it('says how many of the rows are on the page, not how many were read', async () => {
+    const many = Array.from({ length: 120 }, (_, i) => row({ customer: `Customer ${i}` }, {}));
+    answer = () => listed(many, { truncated: true, total: { rows: 12_400, counted: 12_400 } });
+    await show();
+    expect([cells().length, says()]).toEqual([50, 'The first 50 of 12,400 rows.']);
+    const more = () => act(async () => host.querySelector<HTMLButtonElement>('.explain-more')!.click());
+    await more();
+    expect([cells().length, says()]).toEqual([100, 'The first 100 of 12,400 rows.']);
+    await more();
+    expect([cells().length, says()]).toEqual([120, 'The first 120 of 12,400 rows.']);
+});
+
 it('names a row by its person or its file, as the table does', async () => {
     const rows = [row({ customer: 'f1' }, { charges: '1' })];
     answer = () => listed(rows, { title: field('customer', 'file'), files: { f1: { name: 'invoice.pdf' } } });
