@@ -6,3 +6,10 @@ import type { FlagKey } from '@socio/shared/flags';
  * sees can't link to one. A line goes away when its feature is released.
  */
 export const FLAGGED_GUIDES: Readonly<Record<string, FlagKey>> = {};
+
+/** The guides that the app, its tools or an agent's instructions name themselves: hidden, one would still be told of. */
+export const NAMED_GUIDES: readonly string[] = [
+    ...['/docs', '/docs/admin', '/docs/operate'],
+    ...['/docs/getting-started', '/docs/dashboards', '/docs/admin/plugins'],
+    ...['/docs/data-for-agents', '/docs/data-for-agents-short', '/docs/dashboards-for-agents'],
+];
