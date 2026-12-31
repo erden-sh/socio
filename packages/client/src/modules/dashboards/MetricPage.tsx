@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -6,11 +7,12 @@ import { useRangeWords } from '@socio/plugin-ui/blocks';
 import { formatFigure } from '@socio/shared/dashboards/blocks';
 import { unitColumn } from '@socio/shared/dashboards/explain-lines';
 import { datesText } from '@socio/shared/dashboards/range-lines';
-import type { QueryWindow, SpecProblem } from '@socio/shared/dataset-query/spec';
+import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import { dateTimeFormat, daysText } from '@socio/shared/locale';
 import {
     METRIC_ROUTE_CODES,
     type MetricFigure,
+    type MetricDiscarded,
     type MetricGone,
     type MetricOutline,
     type MetricResponse,
@@ -26,6 +28,9 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { usePeopleNames } from '../dataspace/views/people';
 
+import { METRICS_PATH } from './DashboardsNav';
+import { METRIC_RANGE } from './metric-range';
+import { MetricDraft, type DraftChange } from './MetricDraft';
 import { MetricUsesList, MetricUsesNamed, useMetricUses, type MetricUses } from './MetricUses';
 import { send } from './send';
 import { Problems } from './ShowMetric';
@@ -34,9 +39,6 @@ import { ConfirmDelete } from '@/components/confirm-delete';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-
-/** The days a metric's figure is for where no dashboard says others. */
-export const METRIC_RANGE: QueryWindow = { last_n: { count: 90, unit: 'day' } };
 
 type Metric = MetricResponse['metric'];
 type Refusal = { error: unknown; problems?: readonly SpecProblem[] };
@@ -164,6 +166,7 @@ function Whole({
     const me = useShell().workspace.user.id;
     const ownerId = metric.ownerUserId;
     const owner = usePeopleNames(ownerId === me ? [] : [ownerId], {})[ownerId]?.name;
+    const navigate = useNavigate();
     const [asking, setAsking] = useState(false);
     const [busy, setBusy] = useState(false);
     const [refused, setRefused] = useState<Refusal>();
@@ -178,15 +181,21 @@ function Whole({
         };
     }, []);
 
-    const change = async (what: 'archive' | 'restore' | 'take-over') => {
+    /** `body`: what the person decided by. */
+    const change = async (
+        what: 'archive' | 'restore' | 'take-over' | DraftChange,
+        body: object | undefined = what === 'take-over' ? undefined : { baseRevision: metric.revision },
+    ) => {
         setBusy(true);
         setRefused(undefined);
-        const body = what === 'take-over' ? undefined : { baseRevision: metric.revision };
         const path = `/metrics/${encodeURIComponent(metric.metric)}/${what}`;
-        const answer = await send<MetricResponse | MetricGone>(path, 'POST', body);
+        const answer = await send<MetricResponse | MetricGone | MetricDiscarded>(path, 'POST', body);
         const { label } = metric;
         if (answer.ok) {
             toast.success(t(`dashboards.metrics:done.${what}`, { label }));
+            if ('discarded' in answer.data && answer.data.usedBy.length) {
+                toast.message(t('dashboards.metrics:discard.metrics', { names: answer.data.usedBy }));
+            }
         } else if (!here.current) {
             toast.error(t(`dashboards.metrics:failed.${what}`, { label }));
         }
@@ -196,7 +205,10 @@ function Whole({
         setBusy(false);
         setAsking(false);
         if (answer.ok) {
-            if ('dataGone' in answer.data) {
+            if ('discarded' in answer.data && answer.data.freed) {
+                // Nothing is left of it to show.
+                void navigate(METRICS_PATH);
+            } else if ('dataGone' in answer.data || 'discarded' in answer.data) {
                 onStale();
             } else {
                 onChanged(answer.data);
@@ -252,7 +264,8 @@ function Whole({
                     )}
                 </Notice>
             )}
-            <Figure metric={metric} mine={ownerId === me} onStale={onStale} />
+            {/* A draft's own figure is the one its owner decides by, below. */}
+            {metric.status === 'published' && <Figure metric={metric} mine={ownerId === me} onStale={onStale} />}
             <p>{metric.meaning}</p>
             <div className="grid gap-1 text-sm text-muted-foreground">
                 {shown?.publishedAt !== undefined && (
@@ -261,13 +274,24 @@ function Whole({
                         <LocalTime value={shown.publishedAt} format={dayOf} />
                     </p>
                 )}
-                {metric.status === 'published' && metric.draftVersion !== undefined && (
-                    <p>{t('dashboards.metrics:draft-waiting', { version: metric.draftVersion })}</p>
-                )}
                 {ownerId !== me && !metric.canTakeOver && owner && (
                     <p>{t('dashboards.metrics:owner.ask', { name: owner })}</p>
                 )}
             </div>
+            {metric.draftVersion !== undefined && ownerId === me && (
+                <MetricDraft
+                    metric={metric}
+                    uses={uses}
+                    busy={busy}
+                    onStale={onStale}
+                    onChange={(what, { of, revision, draft }) =>
+                        change(what, {
+                            ...{ version: draft.version, baseRevision: revision },
+                            ...(what === 'publish' ? { of } : {}),
+                        })
+                    }
+                />
+            )}
             <MetricUsesList uses={uses} version={metric.version} />
             {metric.canArchive && (
                 <div className="border-t pt-4">

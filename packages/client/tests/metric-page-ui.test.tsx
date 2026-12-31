@@ -99,6 +99,7 @@ const show = async (at: string, shows: string) => {
     const router = createMemoryRouter(
         [
             { path: '/dashboards', element: <p>The dashboards</p> },
+            { path: '/dashboards/metrics', element: <p>The list</p> },
             { path: '/metrics/:id', element: <MetricRoute /> },
         ],
         { initialEntries: [at] },
@@ -265,24 +266,38 @@ it('shows it as it is now when someone changed it, and why it can’t come back'
     await until(() => text().includes('Net sales, renamed counts the same as another published metric'), 'the reason');
 });
 
+/** The answer about a draft that was saved as `metric` says, with its figure. */
+const comparing = (metric: MetricSummary, value: number, more: object = {}) => ({
+    schema: 1,
+    comparison: {
+        ...{ of: `mark ${metric.revision}`, revision: metric.revision, problems: [] },
+        draft: {
+            ...{ version: metric.draftVersion, label: metric.label, meaning: metric.meaning, unit: metric.unit },
+            figure: { value },
+        },
+        range: { from: '2026-10-02', to: '2026-12-30' },
+        ...more,
+    },
+});
+
 it('never shows a draft’s figure beside another definition, or in another unit', async () => {
     const draft = (revision: number, meaning: string, minorUnits: boolean): MetricSummary => ({
-        ...{ ...mine, status: 'draft', version: 1, revision, meaning },
+        ...{ ...mine, status: 'draft', version: 1, draftVersion: 1, revision, meaning },
         unit: { unit: 'money', basis: 'collected', currency: 'USD', minorUnits },
     });
     let now = draft(1, 'Counted in cents.', true);
     const page = () => whole(now, { definition: { meaning: now.meaning } });
     server['GET /api/metrics/net'] = page;
     // An agent of theirs saves the draft again between the two answers.
-    server['POST /api/metrics/net/query'] = () => {
+    server['POST /api/metrics/net/draft/compare'] = () => {
         now = draft(2, 'Counted in dollars.', false);
-        return { metric: now, value: 100, range: null, at: 1 };
+        return comparing(now, 100);
     };
     await show('/metrics/net', 'Counted in dollars.');
     await until(() => text().includes('$100'), 'its figure');
     expect(text()).not.toContain('Counted in cents.');
     // And once more while the page is open: it is told when the person archives it.
-    server['POST /api/metrics/net/query'] = () => ({ metric: now, value: 250, range: null, at: 1 });
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(now, 250);
     server['POST /api/metrics/net/archive'] = () => {
         now = draft(3, 'Without test orders.', false);
         return refuse(409, 'metrics.conflict');
@@ -293,18 +308,19 @@ it('never shows a draft’s figure beside another definition, or in another unit
     await until(() => text().includes('$250'), 'the figure of that');
     expect(text()).not.toContain('$100');
     // Asked for once per definition, and the page read again only when it changed.
-    expect(posted('POST /api/metrics/net/query')).toHaveLength(3);
+    expect(posted('POST /api/metrics/net/draft/compare')).toHaveLength(3);
+    expect(posted('POST /api/metrics/net/query')).toEqual([]);
     expect(sent.filter((one) => one.at === 'GET /api/metrics/net')).toHaveLength(3);
 });
 
 it('asks for its figure again with every answer about it, though the definition reads the same', async () => {
     const saved = (revision: number, minorUnits: boolean): MetricSummary => ({
-        ...{ ...mine, status: 'draft', version: 1, revision },
+        ...{ ...mine, status: 'draft', version: 1, draftVersion: 1, revision },
         unit: { unit: 'money', basis: 'collected', currency: 'USD', minorUnits },
     });
     let now = saved(1, true);
     server['GET /api/metrics/net'] = () => whole(now);
-    server['POST /api/metrics/net/query'] = () => ({ metric: now, value: 100, range: null, at: 1 });
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(now, 100);
     await show('/metrics/net', '$1');
     // The column is in dollars since, and the same definition was saved again.
     server['POST /api/metrics/net/archive'] = () => {
@@ -323,6 +339,123 @@ it('reads the metric again when its figure is refused, as they may not read its 
     await click('Try again');
     await until(() => text().includes('You don’t have access to its data'), 'what they may still see');
     expect(button('Archive…')).toBeUndefined();
+});
+
+/** Net sales, version 3, with a draft of version 4. */
+const waiting: MetricSummary = { ...mine, draftVersion: 4 };
+const beside = {
+    published: { version: 3, unit: mine.unit, figure: { value: 10_000 } },
+    changes: [{ what: 'leaves_out', added: ['Test orders'], removed: [], changed: [] }],
+};
+
+it('puts a draft beside what is published, and publishes it by what was looked at', async () => {
+    server['GET /api/metrics/net'] = () => whole(waiting);
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(waiting, 9_000, beside);
+    server['POST /api/metrics/net/publish'] = () => whole({ ...mine, version: 4, revision: 6 });
+    await show('/metrics/net', 'Version 4 is a draft');
+    await until(() => text().includes('Test orders'), 'what it changes');
+    const panel = () => host.querySelector('[data-slot="metric-draft"]')!.textContent;
+    expect(panel()).toContain('Version 3$100Version 4$90Difference−$10');
+    expect(panel()).toMatch(/For the last 90 days, Oct 2\s–\sDec 30, 2026/);
+    const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
+    expect(violations.map(({ id }) => id)).toEqual([]);
+    await click('Publish…');
+    await until(() => text().includes('Publish version 4 of Net sales?'), 'the question');
+    expect(text()).toContain('Dashboards keep the version they use until someone updates them.');
+    expect(posted('POST /api/metrics/net/publish')).toEqual([]);
+    await click('Publish');
+    await until(() => !host.querySelector('[data-slot="metric-draft"]'), 'the page without a draft');
+    expect(posted('POST /api/metrics/net/publish')).toEqual([{ version: 4, baseRevision: 5, of: 'mark 5' }]);
+});
+
+it('shows what the draft is now when it isn’t what they looked at, and publishes nothing', async () => {
+    let now = waiting;
+    server['GET /api/metrics/net'] = () => whole(now);
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(now, now === waiting ? 9_000 : 8_000, beside);
+    server['POST /api/metrics/net/publish'] = () => {
+        now = { ...waiting, revision: 6 };
+        return refuse(409, 'metrics.conflict');
+    };
+    await show('/metrics/net', '$90');
+    await click('Publish…');
+    await click('Publish');
+    await until(() => text().includes('$80'), 'the draft now');
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(document.querySelector('[data-slot="metric-publish"]')).toBeNull();
+    // Refused for what it is, the reasons are said by its name.
+    const problems = [{ code: 'same_formula', path: '$', message: 'x', params: { name: 'other' }, metric: 'net' }];
+    server['POST /api/metrics/net/publish'] = () => refuse(400, 'metrics.invalid', { problems });
+    await click('Publish…');
+    await click('Publish');
+    await until(() => text().includes('Net sales counts the same as the metric “other”'), 'the reason');
+    // Known before, it can't be pressed.
+    now = { ...waiting, revision: 7 };
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(now, 9_000, { ...beside, problems });
+    server['POST /api/metrics/net/archive'] = () => refuse(409, 'metrics.conflict');
+    await click('Archive…');
+    await click('Archive');
+    await until(() => text().includes('It can’t be published:'), 'that it can’t');
+    expect(button('Publish…')!.disabled).toBe(true);
+    expect(button('Discard…')!.disabled).toBe(false);
+});
+
+it('names the dashboards that lose a draft before it is discarded, and the metrics after', async () => {
+    const told = vi.spyOn(toast, 'message').mockReturnValue('');
+    let now = waiting;
+    server['GET /api/metrics/net'] = () => whole(now);
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(waiting, 9_000, beside);
+    const use = { status: 'draft', version: 4 };
+    server['GET /api/metrics/net/dashboards'] = () => ({
+        schema: 1,
+        dashboards: [
+            { ...use, id: 'd1', title: 'Trying things out' },
+            { ...use, id: 'd2', title: 'Month end', version: 3 },
+        ],
+    });
+    server['POST /api/metrics/net/discard'] = () => {
+        now = { ...mine, revision: 6 };
+        return { schema: 1, freed: false, metric: now, usedBy: ['refund_rate'], dashboards: [], discarded: {} };
+    };
+    await show('/metrics/net', '$90');
+    await until(() => text().includes('Month end'), 'the dashboards');
+    await click('Discard…');
+    const asked = document.querySelector('[data-slot="metric-discard"]')!;
+    await until(() => asked.isConnected && asked.textContent!.includes('Version 3 stays as it is.'), 'the question');
+    expect([...asked.querySelectorAll('li')].map((one) => one.textContent)).toEqual(['Trying things out']);
+    await click('Discard draft');
+    await until(() => !host.querySelector('[data-slot="metric-draft"]'), 'the page without a draft');
+    expect(posted('POST /api/metrics/net/discard')).toEqual([{ version: 4, baseRevision: 5 }]);
+    expect(told.mock.calls).toEqual([['These drafts of yours used it and need another one now: refund_rate.']]);
+    told.mockRestore();
+});
+
+it('leaves the page of one never published once it is discarded', async () => {
+    const draft: MetricSummary = { ...mine, status: 'draft', version: 1, draftVersion: 1 };
+    server['GET /api/metrics/net'] = () => whole(draft);
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(draft, 9_000);
+    server['POST /api/metrics/net/discard'] = () => ({
+        ...{ schema: 1, freed: true, metric: null, usedBy: [], dashboards: [], discarded: {} },
+    });
+    const router = await show('/metrics/net', 'This metric is a draft');
+    await until(() => text().includes('$90'), 'its figure');
+    // One figure, the one they decide by.
+    expect(posted('POST /api/metrics/net/query')).toEqual([]);
+    expect(text()).not.toContain('What changed');
+    await click('Discard…');
+    await until(() => text().includes('all of it goes'), 'the question');
+    await click('Discard draft');
+    await until(() => router.state.location.pathname === '/dashboards/metrics', 'the list');
+});
+
+it('says when the draft couldn’t be read, and that an archived one waits for its metric', async () => {
+    server['GET /api/metrics/net'] = () => whole({ ...archived, draftVersion: 4 });
+    server['POST /api/metrics/net/draft/compare'] = () => refuse(500, 'x');
+    await show('/metrics/net', 'Couldn’t load the draft.');
+    server['POST /api/metrics/net/draft/compare'] = () => comparing({ ...archived, draftVersion: 4 }, 9_000, beside);
+    await click('Try again');
+    await until(() => text().includes('Restore the metric to publish this draft.'), 'what it waits for');
+    expect(button('Publish…')).toBeUndefined();
+    expect(button('Discard…')).toBeDefined();
 });
 
 it('tells who left the page meanwhile how it went, by the metric’s name', async () => {

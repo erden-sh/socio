@@ -1,0 +1,250 @@
+import { useEffect, useState } from 'react';
+
+import { useTranslation } from '@socio/i18n/react';
+import { useRangeWords } from '@socio/plugin-ui/blocks';
+import { formatFigure } from '@socio/shared/dashboards/blocks';
+import { unitColumn } from '@socio/shared/dashboards/explain-lines';
+import { datesText } from '@socio/shared/dashboards/range-lines';
+import { daysText } from '@socio/shared/locale';
+import type { MetricResponse } from '@socio/shared/metrics/api';
+import type { CompareDraftResponse, DraftComparison, DraftSide } from '@socio/shared/metrics/compare-draft';
+
+import { onDemand } from '../../i18n/on-demand';
+import { api } from '../../lib/api';
+
+import { useDifference } from './difference';
+import { METRIC_RANGE } from './metric-range';
+import type { MetricUses } from './MetricUses';
+import { Problems } from './publish-parts';
+import { VersionChanges } from './VersionChanges';
+
+import { ConfirmDelete } from '@/components/confirm-delete';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+
+type Metric = MetricResponse['metric'];
+export type DraftChange = 'publish' | 'discard';
+
+interface MetricDraftProps {
+    metric: Metric;
+    uses: MetricUses;
+    /** Something is being changed. */
+    busy: boolean;
+    /** Publishes or discards the draft of this comparison. */
+    onChange: (what: DraftChange, comparison: DraftComparison) => Promise<void>;
+    /** The metric isn't any more what the page shows, or its draft couldn't be read. */
+    onStale: () => void;
+}
+
+/**
+ * The draft of a metric, for its owner: its figure beside that of what is
+ * published, what it changes, and publishing or discarding it. All of it is of
+ * one comparison, which goes back with their choice (`DraftComparison.of`), and
+ * which belongs to one answer about the metric, as its figure does.
+ */
+function WordedMetricDraft({ metric, uses, busy, onChange, onStale }: MetricDraftProps) {
+    const { t } = useTranslation(['dashboards.metrics', 'dashboards.newer', 'dashboards']);
+    const [read, setRead] = useState<{ of: Metric; comparison?: DraftComparison | null }>();
+    const [asking, setAsking] = useState<{ what: DraftChange; of: string }>();
+    const now = read?.of === metric ? read : undefined;
+    useEffect(() => {
+        const ended = new AbortController();
+        const at = `/metrics/${encodeURIComponent(metric.metric)}/draft/compare`;
+        api<CompareDraftResponse>(at, 'POST', undefined, ended.signal).then(
+            ({ comparison }) => !ended.signal.aborted && setRead({ of: metric, comparison }),
+            () => !ended.signal.aborted && setRead({ of: metric }),
+        );
+        return () => ended.abort();
+    }, [metric]);
+    const comparison = now?.comparison;
+    // Saved, published or discarded since the page was read: that is read again before anything of it is shown.
+    const newer = comparison === null || (!!comparison && comparison.revision > (metric.revision ?? 0));
+    useEffect(() => {
+        if (newer) {
+            onStale();
+        }
+    }, [newer, onStale]);
+    const { label } = metric;
+    const version = metric.draftVersion!;
+    const first = metric.status === 'draft';
+    const archived = metric.archivedAt !== undefined;
+    const asked = asking && comparison?.of === asking.of ? asking.what : undefined;
+    const press = async (what: DraftChange) => {
+        await onChange(what, comparison!);
+        setAsking(undefined);
+    };
+    const losing = (uses.dashboards ?? []).filter((one) => one.version === version);
+    return (
+        <section
+            aria-labelledby="metric-draft"
+            data-slot="metric-draft"
+            className="grid gap-4 rounded-xl border bg-muted/50 px-4 py-4 text-sm"
+        >
+            <div className="grid gap-1">
+                <h2 id="metric-draft" className="font-semibold">
+                    {first ? t('dashboards.metrics:draft.first') : t('dashboards.metrics:draft.title', { version })}
+                </h2>
+                <p className="text-muted-foreground">{t('dashboards.metrics:draft.yours')}</p>
+            </div>
+            {!now || newer ? (
+                <div aria-busy="true" className="grid gap-2">
+                    <span className="sr-only">{t('dashboards.metrics:draft.loading')}</span>
+                    <Skeleton className="h-10 w-40" />
+                    <Skeleton className="h-5 w-72 max-w-full" />
+                </div>
+            ) : !comparison ? (
+                <div role="alert" className="flex flex-wrap items-center gap-3">
+                    <p>{t('dashboards.metrics:draft.error')}</p>
+                    <Button variant="outline" size="sm" className="max-[700px]:min-h-11" onClick={onStale}>
+                        {t('dashboards:page.retry')}
+                    </Button>
+                </div>
+            ) : (
+                <>
+                    <Figures comparison={comparison} level={metric.kind === 'balance'} />
+                    {!first && (
+                        <div className="grid gap-1">
+                            <h3 className="font-medium">{t('dashboards.newer:changes', { version })}</h3>
+                            {comparison.changes ? (
+                                <VersionChanges changes={comparison.changes} />
+                            ) : (
+                                <p>{t('dashboards.newer:changes-hidden', { version: metric.version })}</p>
+                            )}
+                        </div>
+                    )}
+                    <Problems
+                        heading={t('dashboards.metrics:draft.cant')}
+                        problems={comparison.problems}
+                        label={comparison.draft.label}
+                    />
+                    {archived && <p>{t('dashboards.metrics:draft.archived')}</p>}
+                    <div className="flex flex-wrap gap-2">
+                        {!archived && (
+                            <Button
+                                className="max-[700px]:min-h-11"
+                                disabled={busy || comparison.problems.length > 0}
+                                onClick={() => setAsking({ what: 'publish', of: comparison.of })}
+                            >
+                                {t('dashboards.metrics:draft.publish')}
+                            </Button>
+                        )}
+                        <Button
+                            variant="outline"
+                            className="max-[700px]:min-h-11"
+                            disabled={busy}
+                            onClick={() => setAsking({ what: 'discard', of: comparison.of })}
+                        >
+                            {t('dashboards.metrics:draft.discard')}
+                        </Button>
+                    </div>
+                </>
+            )}
+            {asked === 'publish' && (
+                <ConfirmDelete
+                    slot="metric-publish"
+                    variant="default"
+                    title={
+                        first
+                            ? t('dashboards.metrics:publish.first', { label })
+                            : t('dashboards.metrics:publish.title', { label, version })
+                    }
+                    action={t('dashboards.metrics:publish.action')}
+                    onClose={() => setAsking(undefined)}
+                    onConfirm={() => press('publish')}
+                >
+                    {t('dashboards.metrics:publish.line')}
+                    {!first && ` ${t('dashboards.metrics:publish.dashboards')}`}
+                    {` ${t('dashboards.metrics:publish.stays')}`}
+                </ConfirmDelete>
+            )}
+            {asked === 'discard' && (
+                <ConfirmDelete
+                    slot="metric-discard"
+                    title={
+                        first
+                            ? t('dashboards.metrics:discard.first', { label })
+                            : t('dashboards.metrics:discard.title', { label, version })
+                    }
+                    action={t('dashboards.metrics:discard.action')}
+                    onClose={() => setAsking(undefined)}
+                    onConfirm={() => press('discard')}
+                    disabled={!uses.dashboards && !uses.failed}
+                    field={
+                        (!!losing.length || uses.failed) && (
+                            <div className="grid gap-1 text-sm [overflow-wrap:anywhere]">
+                                <p>
+                                    {uses.failed
+                                        ? t('dashboards.metrics:discard.unknown')
+                                        : t('dashboards.metrics:discard.dashboards')}
+                                </p>
+                                <ul className="grid list-disc gap-1 pl-5 empty:hidden">
+                                    {losing.map(({ id, title }) => (
+                                        <li key={id}>{title}</li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )
+                    }
+                >
+                    {first
+                        ? t('dashboards.metrics:discard.all')
+                        : t('dashboards.metrics:discard.line', { version: metric.version })}
+                </ConfirmDelete>
+            )}
+        </section>
+    );
+}
+
+export const MetricDraft = onDemand(['dashboards.newer'], WordedMetricDraft);
+
+/** The draft's figure; and, where the owner can read what is published, that one before it and how far they are apart. */
+function Figures({ comparison, level }: { comparison: DraftComparison; level: boolean }) {
+    const { t } = useTranslation(['dashboards.metrics', 'dashboards.newer', 'dashboards']);
+    const said = useRangeWords();
+    const difference = useDifference();
+    const { draft, published, range, unsteady } = comparison;
+    const columnOf = ({ unit }: DraftSide) => unit && unitColumn(unit);
+    const valueOf = ({ figure }: DraftSide) => (figure && 'value' in figure ? figure.value : null);
+    const textOf = (side: DraftSide) => {
+        const { figure } = side;
+        if (!figure || 'failed' in figure) {
+            return t('dashboards.newer:failed');
+        }
+        return figure.value === null
+            ? t(`dashboards:explain.empty.${figure.empty ?? 'unknown'}`)
+            : formatFigure(figure.value, columnOf(side));
+    };
+    const sides = published ? [published, draft] : [draft];
+    return (
+        <div className="grid gap-1">
+            <dl className="flex flex-wrap gap-x-8 gap-y-3">
+                {sides.map((side) => (
+                    <div key={side.version}>
+                        <dt className="text-muted-foreground">
+                            {published ? t('dashboards.newer:version', { version: side.version }) : draft.label}
+                        </dt>
+                        <dd className="text-2xl font-semibold tabular-nums">{textOf(side)}</dd>
+                    </div>
+                ))}
+                {published && !unsteady && (
+                    <div>
+                        <dt className="text-muted-foreground">{t('dashboards.newer:difference')}</dt>
+                        <dd className="text-2xl font-semibold tabular-nums">
+                            {difference([valueOf(published), columnOf(published)], [valueOf(draft), columnOf(draft)])}
+                        </dd>
+                    </div>
+                )}
+            </dl>
+            <p className="text-muted-foreground">
+                {level && !range
+                    ? t('dashboards.metrics:now')
+                    : range &&
+                      t('dashboards.metrics:dates', {
+                          dates: said(datesText(METRIC_RANGE)),
+                          days: daysText(range.from, range.to),
+                      })}
+            </p>
+            {unsteady && <p>{t('dashboards.newer:unsteady')}</p>}
+        </div>
+    );
+}
