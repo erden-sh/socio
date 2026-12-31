@@ -161,7 +161,7 @@ export function ProjectEditor({
         if (now) {
             // What was refused is undone by now.
             setRefused(undefined);
-            await check.run(now.revision);
+            await check.run(now);
         }
     };
 

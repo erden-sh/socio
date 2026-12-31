@@ -36,9 +36,9 @@ let checked: number[];
 let finds: Partial<ErdenProjectCheck> | undefined;
 let canEdit: boolean;
 let archivedAt: number | null;
-/** Runs as each save arrives, before it is looked at. */
 /** The last check, as the server keeps it. */
 let kept: ErdenKeptCheck | undefined;
+/** Runs as each save arrives, before it is looked at. */
 let arrives: () => void;
 /** Answers wait for it. */
 let held: Promise<void> | undefined;
@@ -100,6 +100,9 @@ beforeEach(async () => {
         if (url.pathname.endsWith('/check')) {
             const { revision } = JSON.parse(String(init?.body)) as { revision: number };
             checked.push(revision);
+            if (refuse?.status === 429) {
+                return refuse;
+            }
             const answer = Response.json({ revision, problems: [], notes: [], ...finds });
             await held;
             return answer;
@@ -472,6 +475,31 @@ it('shows one answer once a check is done, and the last one in the editor until 
     expect(part('erden-earlier-check')).toBeDefined();
     await press('Check');
     expect(part('erden-check')).toBe('Erden found nothing wrong.');
+    expect(part('erden-earlier-check')).toBeUndefined();
+});
+
+it('goes by a check that was kept since over its own answer, and by its own until then', async () => {
+    finds = { status: 'unfinished' };
+    await show('/erden/p1');
+    await press('Check');
+    expect(part('erden-check')).toContain('That doesn’t mean that anything in it is wrong.');
+    // Somebody else's check of the same save came to an end.
+    kept = { revision: 1, status: 'failed', problems: [WRONG], notes: [], savedAt: 1, checkedAt: 2 };
+    await act(async () => refreshShown());
+    expect(part('erden-check')).toContain('Erden found 1 problem.Checked');
+    // Asked again: nothing was kept after that one, so the newer answer stays.
+    await press('Check');
+    await act(async () => refreshShown());
+    expect(part('erden-check')).toContain('That doesn’t mean that anything in it is wrong.');
+});
+
+it('says that a check couldn’t be asked for beside the one that was kept', async () => {
+    kept = { revision: 1, status: 'failed', problems: [WRONG], notes: [], savedAt: 1, checkedAt: 2 };
+    await show('/erden/p1');
+    refuse = Response.json({ error: 'Other checks are running.' }, { status: 429 });
+    await press('Check');
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('Other checks are running.');
+    expect(part('erden-check')).toContain('Erden found 1 problem.Checked');
     expect(part('erden-earlier-check')).toBeUndefined();
 });
 
