@@ -35,6 +35,9 @@ export const ServerNonce = createContext<string | undefined>(undefined);
  * after it loaded counts as failed too. And it remembers a lost file through a
  * reload, so the lost ones are fetched again first.
  *
+ * Both leave a `[start-check]` line in the console, for whoever looks into it
+ * (the smoke test does).
+ *
  * The sentence goes above the page and pushes it down. The page's `transform`
  * keeps its fixed parts (the sidebar) below it too, instead of on top of it.
  */

@@ -23,6 +23,7 @@
         if (over || notice) {
             return;
         }
+        console.warn('[start-check] the app has not started; the page says so');
         var words = element.dataset;
         var scheme = document.documentElement.style.colorScheme;
         var dark = scheme ? scheme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
@@ -77,6 +78,7 @@
                 if (typed) {
                     show();
                 } else if (!over && !notice) {
+                    console.warn('[start-check] a file of the page was lost; reloading once');
                     reload();
                 }
             })
