@@ -40,6 +40,8 @@ interface Door {
     inside: Set<Visit>;
     shut: boolean;
     holds: number;
+    /** Holds that wait for it to open. */
+    next: Array<() => void>;
     /** Told when somebody leaves. */
     left: () => void;
 }
@@ -52,7 +54,8 @@ interface Door {
  * itself (`alone`), jobs wait outside, within their own time limit.
  *
  * A process that moves tables holds a dataset (`hold`, analytics-90): nobody
- * else writes to it meanwhile, and reads go on.
+ * else writes to it meanwhile, and reads go on. A hold and `alone` never go
+ * together, whichever comes first.
  */
 export class DatasetDoors {
     private readonly doors = new Map<string, Door>();
@@ -62,7 +65,7 @@ export class DatasetDoors {
     private door(path: string): Door {
         let door = this.doors.get(path);
         if (!door) {
-            door = { inside: new Set(), shut: false, holds: 0, left: () => {} };
+            door = { inside: new Set(), shut: false, holds: 0, next: [], left: () => {} };
             this.doors.set(path, door);
         }
         return door;
@@ -103,10 +106,19 @@ export class DatasetDoors {
     has(path: string) {
         return !!this.doors.get(path)?.holds;
     }
-    /** Holds a dataset; what it returns lets go of it, once. */
-    hold(path: string): () => void {
+    /**
+     * Holds a dataset, at once unless the door is shut. Then it does as soon as
+     * that opens, before anybody else gets in: after `LONG_VISIT_MS` and
+     * `ALONE_MS` at most. What it returns lets go of it, once.
+     */
+    async hold(path: string): Promise<() => void> {
         const door = this.door(path);
-        door.holds++;
+        if (door.shut) {
+            // Whoever opens the door counts it, in that same step.
+            await new Promise<void>((resolve) => door.next.push(resolve));
+        } else {
+            door.holds++;
+        }
         let mine = true;
         return () => {
             if (mine) {
@@ -149,7 +161,7 @@ export class DatasetDoors {
                 if (await Promise.race([work(signal), over])) {
                     return 'done';
                 }
-                await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+                await Promise.race([new Promise((resolve) => setTimeout(resolve, RETRY_MS)), over]);
             }
             return 'inUse';
         } finally {
@@ -157,6 +169,8 @@ export class DatasetDoors {
             end.abort();
             door.left = () => {};
             door.shut = false;
+            door.holds += door.next.length;
+            door.next.splice(0).forEach((held) => held());
             this.tidy(path, door);
             this.opened();
         }

@@ -15,6 +15,7 @@ import { QueryRunner } from '../src/server/dataspace/query-runner.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     for (const fn of cleanup.splice(0).reverse()) {
         fn();
@@ -102,7 +103,7 @@ describe('the door', () => {
         expect(await doors.alone(path, work)).toBe('inUse');
         open();
         await vi.waitFor(() => expect(doors.shut(path)).toBe(false));
-        const letGo = doors.hold(path);
+        const letGo = await doors.hold(path);
         expect(await doors.alone(path, work)).toBe('inUse');
         letGo();
         expect(work).not.toHaveBeenCalled();
@@ -110,9 +111,10 @@ describe('the door', () => {
     });
 
     it.each(['work that never ends', 'a job that outstays its time', 'work that fails'])(
-        'opens again after %s',
+        'opens again after %s, and no later than it has to',
         async (what) => {
             const { doors, path } = setup();
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
             const leave = what.startsWith('a job')
                 ? doors.enter({ path, writes: false, until: performance.now() + 100 })
                 : () => {};
@@ -127,9 +129,14 @@ describe('the door', () => {
             });
             if (what.endsWith('fails')) {
                 await expect(alone).rejects.toThrow('disk');
+                expect(performance.now()).toBe(started);
             } else {
+                const last = what.startsWith('a job') ? 100 : 0;
+                await vi.advanceTimersByTimeAsync(last + ALONE_MS - 2);
+                expect(doors.shut(path)).toBe(true);
+                await vi.advanceTimersByTimeAsync(4);
+                expect(doors.shut(path)).toBe(false);
                 expect(await alone).toBe('inUse');
-                expect(performance.now() - started).toBeGreaterThan(ALONE_MS - 50);
             }
             expect(doors.shut(path)).toBe(false);
             expect(told?.aborted ?? true).toBe(true);
@@ -137,15 +144,38 @@ describe('the door', () => {
         },
     );
 
-    it('counts holds, and each lets go once', () => {
+    it('counts holds, and each lets go once', async () => {
         const { doors, path } = setup();
-        const first = doors.hold(path);
-        const second = doors.hold(path);
+        const first = await doors.hold(path);
+        const second = await doors.hold(path);
         first();
         first();
         expect(doors.has(path)).toBe(true);
         second();
         expect(doors.has(path)).toBe(false);
+    });
+
+    it('lets a hold in only once work alone is over, and then before any other', async () => {
+        const { doors, path } = setup();
+        const open = await shut(doors, path);
+        const held = vi.fn();
+        const holds = [doors.hold(path), doors.hold(path)];
+        void holds[0]!.then(held);
+        await pause(50);
+        expect([held.mock.calls.length, doors.has(path)]).toEqual([0, false]);
+        // Work that asks in the moment the door opens finds it held.
+        const later = new Promise((resolve) => {
+            const wait = () => (doors.shut(path) ? setImmediate(wait) : resolve(doors.alone(path, () => true)));
+            wait();
+        });
+        open();
+        expect(await later).toBe('inUse');
+        for (const letGo of await Promise.all(holds)) {
+            expect(doors.has(path)).toBe(true);
+            letGo();
+        }
+        expect(doors.has(path)).toBe(false);
+        expect(await doors.alone(path, () => true)).toBe('done');
     });
 });
 
@@ -207,22 +237,46 @@ describe('jobs at the door', () => {
     });
 
     it('are turned away when the file moves, but not when it gets a second name', async () => {
-        const { engine, doors, path, read } = setup();
+        const { runner, engine, doors, path, read } = setup();
         const open = await shut(doors, path);
         const waiting = code(read(path));
         engine.whileLocked(path, () => linkSync(path, `${path}.second`));
+        expect(runner.workers().waiting).toBe(1);
+        open();
+        expect(await waiting).toBe('ok');
+
+        const again = await shut(doors, path);
+        const late = code(read(path));
         rmSync(`${path}.second`);
         engine.whileLocked(path, () => renameSync(path, `${path}.moved`));
-        expect(await waiting).toBe('dataspace.dataset_file_missing');
-        open();
+        expect(await late).toBe('dataspace.dataset_file_missing');
+        again();
+    });
+
+    it('are out of the dataset when the server stops, whatever they were at', async () => {
+        const { runner, doors, path, engine, batch } = setup();
+        const running = code(engine.query(path, SLOW, [], { ...CAPS, timeoutMs: 60_000 }));
+        await vi.waitFor(() => expect(runner.workers().processes).toBe(1));
+        expect(await doors.alone(path, () => true)).toBe('long');
+        // Another has its place, and hears of the stop before it has a process.
+        const enter = doors.enter.bind(doors);
+        vi.spyOn(doors, 'enter').mockImplementationOnce((visit) => {
+            const leave = enter(visit);
+            runner.close();
+            return leave;
+        });
+        expect(await code(batch(path, 1_000))).toBe('dataspace.shutting_down');
+        expect(await running).not.toBe('ok');
+        expect(await doors.alone(path, () => true)).toBe('done');
     });
 
     it('refuse to write at once while a process holds the dataset, also those that waited; reads go on', async () => {
         const { runner, engine, doors, path, read, batch } = setup();
         const open = await shut(doors, path);
         const waited = code(batch(path, 1_000));
-        const letGo = doors.hold(path);
+        const holding = doors.hold(path);
         open();
+        const letGo = await holding;
         expect(await waited).toBe('dataspace.dataset_busy');
         const started = performance.now();
         expect(() => engine.insert(path, 't', [{ id: 1_001 }], ROOM)).toThrow(

@@ -428,12 +428,12 @@ export class QueryRunner {
     }
     /** Gives a slot back, and starts the jobs that waited for it: never more than `maxConcurrent` are taken. */
     private release(ticket: Ticket) {
-        if (this.closed) {
-            return;
-        }
-        this.used--;
+        // Out of the dataset in any case: others may still need it when this runner has closed.
         ticket.leave();
-        this.startWaiting();
+        if (!this.closed) {
+            this.used--;
+            this.startWaiting();
+        }
     }
     /** Starts waiting jobs, in order, passing over those whose dataset is shut. */
     private startWaiting() {
@@ -475,6 +475,7 @@ export class QueryRunner {
      */
     private dispatch(ticket: Ticket, signal?: AbortSignal, fresh = false): ChildProcess {
         if (this.closed) {
+            this.release(ticket);
             throw this.shuttingDown();
         }
         if (signal?.aborted) {
