@@ -16,6 +16,7 @@
  *   `POST /metrics/:name/archive` and `/restore` (`archiveMetricBody`).
  * - `POST /metrics/:name/discard` (`discardMetricBody`): a draft thrown away (`MetricDiscarded`).
  * - `PUT /metrics/:name/newer-parts` (`keepPartsBody`): a ratio's owner stays with its parts as they are (`MetricNewerParts`).
+ * - `POST /metrics/:name/newer-parts/compare`: its figures with those parts as they are and newer (`ComparePartsResponse`).
  * - `POST /metrics/:name/take-over`: an admin's, for a metric whose owner has left.
  *
  * Who: a definition is read by whoever reads its data (a ratio's, by whoever
