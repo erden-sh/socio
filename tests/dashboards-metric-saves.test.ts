@@ -469,7 +469,8 @@ describe('an unsaved dashboard, tried', () => {
             for (const more of [{ a: tiles(mixed, 'refunds') }, { a: split }]) {
                 const eleven = { ...page(more, ['refunds', 'gross_sales']), sources: Object.fromEntries(ten) };
                 const problems = await refused(f.dashboards.preview('bob', eleven, undefined, onPage));
-                expect(problems).toContainEqual(expect.objectContaining({ code: 'sources_max' }));
+                const message = 'Use at most 10 tables: this page reads 11, the tables of its metrics included.';
+                expect(problems).toContainEqual(expect.objectContaining({ code: 'sources_max', message }));
             }
         });
 

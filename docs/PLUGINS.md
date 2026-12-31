@@ -491,6 +491,12 @@ The read is the person's, narrowed to what the plugin reaches: a dataset the man
 
 An inline dashboard (`kind: "dashboard"` or `"detail"`) is checked for shape and for every field of the sources the person can read, but a source they can't read (never bound or shared, or a grant since revoked) is not a problem of the whole definition: each block over it answers `no_access` (as for a dataset that doesn't exist), and the other blocks run. A row's detail depends only on its own block's source. A saved dashboard is still checked strictly at save.
 
+A definition may use metrics: `metrics` lists each with its version, and a block's query names it. A metric's figures show to whoever may read its data, when the plugin may read that data too.
+
+- **A plugin can only know a metric by its name, so the name is the agreement.** If a metric is removed and another gets its name, the page shows the new one.
+- **A metric stops only the blocks over it**, never the page. One the person or the plugin can't read, one that is gone and one that never was all answer `no_access`. One that can't do what a block asks, or whose table lost a field it reads, answers an `error`, such as `dataspace.spec_problems`. An archived metric still shows its figures.
+- **A page reads at most ten tables, the tables of its metrics included.** One with more is refused whole (`sources_max`) for everyone who can read those metrics.
+
 The host keeps to the same rules as for every bridge message, and more:
 
 - It takes a `query` only from the plugin's own iframe window (`event.source`) at the plugin's origin (`event.origin`), when `parsePluginToHost` accepts it: exactly `v`, `source`, `type`, `id` and `body`; an `id` as above; a `body` that is an object, at most 256 KB of JSON in UTF-8 (`PLUGIN_QUERY_MAX_BYTES`). Anything else is dropped without an answer.

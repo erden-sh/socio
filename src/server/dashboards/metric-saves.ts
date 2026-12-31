@@ -245,7 +245,15 @@ function pageOver(def: MetricDashboard, known: ReadonlyMap<string, DashboardMetr
     // The stand-ins' table isn't one of the page's.
     const tables = Object.values(expanded.definition.sources).filter((source) => source !== UNKNOWN_TABLE);
     const tooMany = tables.length > DASHBOARD_LIMITS.sources;
-    const wrong = whole.ok ? [] : whole.problems.filter(({ code }) => tooMany || code !== 'sources_max');
+    const wrong = (whole.ok ? [] : whole.problems).flatMap((problem) => {
+        if (problem.code !== 'sources_max') {
+            return [problem];
+        }
+        // Its author sees only the sources they wrote.
+        const more = tables.length > Object.keys(def.sources).length;
+        const message = `Use at most ${DASHBOARD_LIMITS.sources} tables: this page reads ${tables.length}, the tables of its metrics included.`;
+        return tooMany ? [more ? { ...problem, message } : problem] : [];
+    });
     // What a block shows of a query is checked with the query where that is; here, for those left out of it.
     const columns = new Map<string, QueryAnswer[]>(
         [...expanded.plans].flatMap(([block, plans]) =>
