@@ -144,9 +144,9 @@ export function recordedTexts(figure: ExplainedFigure): ExplainText[] {
     ];
 }
 
-/** Whether its dates still go on. They did when an earlier answer was drawn (`partial`), and may be over by now. */
+/** Whether its dates still go on, as those of the last 90 days don't (`rolling`). They did when an earlier answer was drawn (`partial`), and may be over by now. */
 export const isSoFar = ({ range, timeZone }: ExplainedFigure, now: number): boolean =>
-    !!range?.partial && range.to.slice(0, 10) >= todayIn(timeZone, now);
+    !!range?.partial && !range.rolling && range.to.slice(0, 10) >= todayIn(timeZone, now);
 
 /**
  * Under a figure that isn't the one on the screen, why. `shownToo`: the screen has it by now. Nothing where

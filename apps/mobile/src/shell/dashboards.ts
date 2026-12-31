@@ -89,6 +89,7 @@ import {
     sampledOn,
     saysWhy,
     tileRecorded,
+    tilePartial,
     tileSoFar,
     usesDay,
     whenNotes,
@@ -927,7 +928,7 @@ function tilesView(
                 tile.showPrevious === true && previous !== null
                     ? dashboards('tile.previous', { value: formatFigure(previous, column) })
                     : null,
-            partial: !!(column?.partial ?? (result as Pick<SpecResult, 'window'> | undefined)?.window?.partial),
+            partial: !!result && tilePartial(result, tile.measure),
             warning: ran && tile.warnWhen !== undefined && conditionHolds(tile.warnWhen, figures),
             unverified,
             highlight: tile.highlight === true,

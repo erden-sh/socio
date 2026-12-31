@@ -30,6 +30,7 @@
     "mark.error": "Small pill beside a number tile's label when its figure failed to load.",
     "tile.empty": "Shown in place of a number tile's figure when there is none for the period.",
     "recorded.so-far": "Small line under a figure marked mark.partial: its period includes today, so it isn’t over. {{days}} are the days it covers up to today: \"December 1 – 30\", or one day.",
+    "recorded.dates": "Small line under a figure whose period always ends today, such as the last 90 days. {{days}} are the days it covers: \"October 3 – December 31\", or one day.",
     "recorded.on": "Line under a number tile or a table: the day its figures were recorded, when that isn't the last day of its period. Some figures, such as open orders, are written down once each night. {{day}} is a date like \"November 28\".",
     "recorded.early": "Note under a chart or table that splits a figure into groups, such as open orders by region. The groups were read some hours before the day ended; the total was usually read in its last hour, but it can be another day's. {{day}} is a date like \"November 30\", {{time}} a time like \"6:42 PM\".",
     "recorded.early-list": "Like recorded.early, for several days. {{parts}} is a list of recorded.early-part texts.",

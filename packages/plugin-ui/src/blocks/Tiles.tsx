@@ -12,7 +12,7 @@ import {
     tileFigure,
     type Better,
 } from '@socio/shared/dashboards/blocks';
-import { type FigureReasons, tileRecorded, tileSoFar } from '@socio/shared/dashboards/recorded-notes';
+import { type FigureReasons, tilePartial, tileRecorded, tileSoFar } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
 import { BlockState, Mark, useBlockWords, type BlockStatus } from './Block';
@@ -74,7 +74,7 @@ export function StatTile(props: TileProps) {
             ? change(tileCell(result, measure), tileCell(result, props.comparison), props.better)
             : null;
     const moved = column?.kind === 'percent' && against?.points === null ? null : against;
-    const partial = !!(column?.partial ?? result?.window?.partial);
+    const partial = !!result && tilePartial(result, measure);
     const unverified = !!props.unverified;
     const empty = !state && result && value === null;
     const recorded =
