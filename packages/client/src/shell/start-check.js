@@ -32,6 +32,7 @@
             });
         }
     }
+    window.__socioLeaving = leaving;
     window.__socioWhenStaying = whenStaying;
     addEventListener('beforeunload', function () {
         leftAt = performance.now();
@@ -42,15 +43,6 @@
             stay();
         }
     });
-    // For a reload that doesn't ask: React Router's own, when a route's file is lost.
-    if (window.navigation) {
-        window.navigation.addEventListener('navigate', function (event) {
-            if (event.navigationType === 'reload' && !event.userInitiated && event.cancelable && leaving()) {
-                event.preventDefault();
-                whenStaying(reload);
-            }
-        });
-    }
     function shift(transform) {
         var root = document.getElementById('root');
         if (root) {
@@ -229,7 +221,7 @@
             }
         }, 3000);
     });
-    setTimeout(show, 30000);
+    setTimeout(whenStaying, 30000, show);
     window.__socioStarted = function () {
         over = true;
         if (!notice) {

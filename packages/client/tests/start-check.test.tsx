@@ -33,14 +33,10 @@ function load({
     health = HEALTHY as (url?: string) => Promise<unknown>,
     storage = new Map<string, string>(),
     words = {} as Record<string, string>,
-    api = true,
 } = {}) {
     const listeners = new Map<string, (event: unknown) => void>();
     const reload = vi.fn();
-    const navigated = {
-        addEventListener: (_: string, heard: (event: unknown) => void) => listeners.set('navigate', heard),
-    };
-    const page = { navigation: api ? navigated : undefined } as unknown as { __socioStarted: () => void };
+    const page = {} as { __socioStarted: () => void };
     const run = new Function(
         'document',
         'window',
@@ -95,12 +91,6 @@ function load({
         hear: (type: string, event: unknown) => listeners.get(type)!(event),
         type: () => listeners.get('input')!({}),
         leave: () => listeners.get('beforeunload')!({}),
-        /** A reload or a navigation as the Navigation API tells it; returns whether it was stopped. */
-        navigate: (navigationType: string, userInitiated = false) => {
-            const preventDefault = vi.fn();
-            listeners.get('navigate')!({ navigationType, userInitiated, cancelable: true, preventDefault });
-            return preventDefault.mock.calls.length > 0;
-        },
         start: () => page.__socioStarted(),
         settle: () => vi.advanceTimersByTimeAsync(0),
     };
@@ -477,23 +467,6 @@ it.each(['/healthz', '/assets/a.js'])('lets the person go when they leave while 
     expect(page.reload).toHaveBeenCalledTimes(1);
 });
 
-it('stops a reload by code on the way out, and does it once the page stays', async () => {
-    const page = load();
-    expect([page.navigate('reload'), page.navigate('push', true)]).toEqual([false, false]);
-    page.leave();
-    // The person's own reload and any other address go through.
-    expect([page.navigate('reload', true), page.navigate('push', true), page.navigate('replace')]).toEqual([
-        false,
-        false,
-        false,
-    ]);
-    expect(page.navigate('reload')).toBe(true);
-    await vi.advanceTimersByTimeAsync(9_999);
-    expect(page.reload).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    expect([page.reload.mock.calls.length, page.navigate('reload')]).toEqual([1, false]);
-});
-
 it('counts a lost file at once on a page that comes back from the browser’s memory', async () => {
     // Lost on the way out: it counts when the page is shown again.
     const page = load();
@@ -514,7 +487,7 @@ it('counts a lost file at once on a page that comes back from the browser’s me
     later.hear('pageshow', { persisted: true });
     later.lose();
     await later.settle();
-    expect([later.reload.mock.calls.length, later.navigate('reload')]).toEqual([1, false]);
+    expect(later.reload).toHaveBeenCalledTimes(1);
 });
 
 // Never a dead page: a file really lost right after an attempt to leave ends in a reload or the sentence.
@@ -535,8 +508,8 @@ it.each([
     }
 });
 
-it('works without the Navigation API, and counts from the last time the page was being left', async () => {
-    const page = load({ api: false });
+it('counts from the last time the page was being left', async () => {
+    const page = load();
     page.leave();
     await vi.advanceTimersByTimeAsync(6_000);
     page.lose();
@@ -545,4 +518,24 @@ it('works without the Navigation API, and counts from the last time the page was
     expect(page.reload).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(page.reload).toHaveBeenCalledTimes(1);
+});
+
+it('doesn’t say so after 30 seconds either while the page is being left', async () => {
+    const page = load();
+    await vi.advanceTimersByTimeAsync(29_000);
+    page.leave();
+    page.lose();
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(notice()).toBeNull();
+    page.start();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect([notice(), page.reload.mock.calls.length]).toEqual([null, 0]);
+    // The same without a lost file, on a page that never starts.
+    const slow = load();
+    await vi.advanceTimersByTimeAsync(29_000);
+    slow.leave();
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(notice()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(notice()).not.toBeNull();
 });

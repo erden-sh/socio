@@ -8,6 +8,8 @@ declare global {
     interface Window {
         /** Set by start-check.js: the app's own code runs now. */
         __socioStarted?: () => void;
+        /** Set by start-check.js: how long the page still counts as being left, in ms; 0 when it stays. */
+        __socioLeaving?: () => number;
         /** Set by start-check.js: does `work` now, or once a page that was being left is still here. */
         __socioWhenStaying?: (work: () => void) => void;
     }
@@ -37,7 +39,8 @@ export const ServerNonce = createContext<string | undefined>(undefined);
  * on the old page again (socio-269). So for every reload here, the app's
  * (chunk-reload.ts) and React Router's own, a lost file doesn't count for 10 s
  * after `beforeunload`; if the page is still here then, it counts again.
- * React Router's is stopped through the Navigation API, where the browser has it.
+ * chunk-reload.ts stops React Router's through the Navigation API, where the
+ * browser has it.
  *
  * Safari needs two things more. It doesn't say when the app's first script is
  * lost, only that its preload was: with one lost, a page that hasn't started 3 s
