@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { DatasetDoors } from '../src/server/dataspace/doors.js';
+import { ALONE_MS, DatasetDoors } from '../src/server/dataspace/doors.js';
 import { DatasetEngine } from '../src/server/dataspace/engine.js';
 import { QueryRunner } from '../src/server/dataspace/query-runner.js';
 import { type JournalMode, WAL_LIMITS } from '../src/server/dataspace/wal.js';
@@ -306,8 +306,17 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
             } else if (dice < 92) {
                 start(there('compact', TIMEOUT_MS, () => engine.vacuum(path, TIMEOUT_MS)));
             } else if (dice < 94) {
-                const letGo = engine.held.hold(path);
-                start(pause(upTo(150)).then(letGo));
+                const [asked, ms] = [performance.now(), upTo(150)];
+                start(
+                    engine.held.hold(path).then(async (letGo) => {
+                        // No job here may take longer than its limit, and work alone has a second after them.
+                        if (performance.now() - asked > TIMEOUT_MS + ALONE_MS + 1_000) {
+                            wrong.push('a hold waited too long at a shut door');
+                        }
+                        await pause(ms);
+                        letGo();
+                    }),
+                );
             } else if (dice < 96) {
                 here('move', path, () => {
                     const to = join(dir, `d${made++}.sqlite`);
@@ -342,6 +351,7 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                 if (known.gone) {
                     continue;
                 }
+                expect(runner.doors.has(known.path), 'still held').toBe(false);
                 // Everybody is out in the end, whatever was held or shut.
                 const got = await vi.waitFor(
                     () =>

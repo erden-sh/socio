@@ -509,7 +509,7 @@ it('does one such job at a time on the server, and none while a process holds th
         await run.apply(this, args);
         under--;
     });
-    const letGo = runner.doors.hold(path);
+    const letGo = await runner.doors.hold(path);
     const other = new DatabaseSync(path);
     other.exec(`PRAGMA wal_autocheckpoint=0; INSERT INTO orders (id, note) VALUES (900, '${'x'.repeat(300_000)}')`);
     engine.wal.tend(path);
