@@ -66,6 +66,7 @@ import {
     type DiscardMetricBody,
     type KeepPartsBody,
     type ListMetricsQuery,
+    type MetricDashboardsResponse,
     type MetricDiscarded,
     type MetricChoicesResponse,
     type MetricFigure,
@@ -234,6 +235,8 @@ export interface MetricsPorts {
     onDashboard?: (reader: DataReader, use: MetricPin & { versionId: string }) => Promise<boolean>;
     /** The draft dashboards the reader sees that use one of these versions (`MetricDashboardsShape.drafts`). */
     draftDashboards?: MetricDashboardsShape['drafts'];
+    /** The dashboards the reader sees that use one of these versions (`MetricDashboardsShape.using`). */
+    dashboardsUsing?: MetricDashboardsShape['using'];
     /** What dashboards keep of a metric by its name, dropped with it (`MetricDashboardsShape.forget`). */
     forgetOnDashboards?: MetricDashboardsShape['forget'];
     /** Erden's check before drafts go live, for whom it is `on`. */
@@ -628,7 +631,7 @@ export class Metrics implements MetricUsesShape {
      */
     private async dataGone(access: Access, name: string): Promise<StoredMetricWithVersions | undefined> {
         const { reader } = access;
-        if (!this.isPerson(reader)) {
+        if (!isPerson(reader)) {
             return undefined;
         }
         const metric = await access.find(name);
@@ -644,11 +647,6 @@ export class Metrics implements MetricUsesShape {
             }
         }
         return metric;
-    }
-
-    /** Whether a reader is the person themselves, not who acts for them. */
-    private isPerson(reader: DataReader) {
-        return reader.kind === 'user' && !reader.agent && reader.plugin === undefined;
     }
 
     /** What its owner or an admin is told of one, and may do. */
@@ -697,7 +695,7 @@ export class Metrics implements MetricUsesShape {
     private async editable(reader: DataReader, name: string, baseRevision?: number) {
         const access = this.access(reader);
         let metric = (await this.dataGone(access, name)) ?? (await this.visible(access, name));
-        if (metric.ownerUserId === reader.userId && this.isPerson(reader)) {
+        if (metric.ownerUserId === reader.userId && isPerson(reader)) {
             const { versions } = (await access.find(name))!;
             const seen = new Set(metric.versions);
             const theirs = [];
@@ -897,6 +895,22 @@ export class Metrics implements MetricUsesShape {
         }
         // Not what a ratio divides: that is how it is worked out, and may be metrics the reader never sees.
         return { schema: METRICS_SCHEMA, outline: wordsOf(metric, shown) };
+    }
+
+    /** The dashboards the reader can open that use the metric, each with the version it shows. */
+    async dashboards(who: string | DataReader, name: string): Promise<MetricDashboardsResponse> {
+        const access = this.access(who);
+        // Who is told of one whose data was deleted, too: they decide whether it goes for good.
+        const seen = (await this.dataGone(access, name)) ?? (await this.visible(access, name));
+        // Over any version: one the reader doesn't see otherwise is no secret on a dashboard they open. By their ids:
+        // what used another metric of the name, since removed, isn't over this one.
+        const stored = (await access.find(seen.name))!.versions;
+        const versions = new Map(stored.flatMap(({ id, version }) => (id === null ? [] : [[id, version]])));
+        const using = (await this.ports.dashboardsUsing?.(access.reader, [...versions.keys()])) ?? [];
+        return {
+            schema: METRICS_SCHEMA,
+            dashboards: using.map(({ versionId, ...use }) => ({ ...use, version: versions.get(versionId)! })),
+        };
     }
 
     /** One whose data was deleted, as its owner or an admin sees it; nothing for any other metric or person. */
