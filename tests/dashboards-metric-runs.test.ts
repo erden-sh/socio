@@ -296,6 +296,7 @@ async function makeWorld() {
         metricsOff,
         definitions,
         data,
+        asSocio,
         refunds,
         db: workspace.db,
         payments,
@@ -1185,7 +1186,8 @@ it.each([
     const by = <T>(of: T | undefined) => of && { [metric]: of };
     const result = resultOf(await run(f.alice, id), 'whole');
     expect(result.totals).toEqual({ [metric]: value });
-    expect([result.totalsEmpty, result.totalsMissing]).toEqual([by(why), by(missing)]);
+    const told = result.totalsMissing?.[metric]?.map(({ question: _, part: _part, ...one }) => one);
+    expect([result.totalsEmpty, by(told)]).toEqual([by(why), by(missing)]);
     expect(result).not.toHaveProperty('amountsUnchecked');
     for (const call of [f.socio, f.agent]) {
         const [block] = (await call('preview_dashboard', { id })).blocks;
@@ -1270,6 +1272,52 @@ it('says of each row, and of the dates before, which amounts are missing', async
     expect(before).toMatchObject({ totalsMissing: missing, rows: [{ values: { region: 'West' }, missing }] });
     const { blocks } = await f.agent('preview_dashboard', { id });
     expect(blocks[1]).toMatchObject({ missingInRows: { 0: missing } });
+});
+
+it('says of which rows a figure lacks the amounts, the same for the same rows and never by their number', async () => {
+    const PART = { window: { between: ['2025-05-01', '2025-08-31'] } };
+    const west = { filter: { field: 'region', op: 'is', value: 'West' } };
+    const ask = (metric: string, more: Json = {}) => tiles({ metric, ...PART, ...more });
+    const id = await f.make({
+        sales: ask('sales'),
+        again: {
+            ...byRegion,
+            query: { metric: 'sales', ...PART, groupBy: ['region'] },
+            columns: [{ column: 'sales' }],
+        },
+        rate: ask('refund_rate'),
+        refunds: ask('refunds'),
+        // The one row each lacks is the same, but not the question.
+        longer: ask('sales', { window: { between: ['2025-04-01', '2025-08-31'] } }),
+        west: ask('sales', west),
+    });
+    const of = async () => {
+        const answer = await f.alice<DashboardRunResponse>(`/dashboards/${id}/run`, { fresh: true });
+        return (block: string, column = block, at = 0) => resultOf(answer, block).totalsMissing![column]![at]!;
+    };
+    const first = await of();
+    const { question } = first('sales');
+    expect(question).toMatch(/^[0-9a-f]{32}$/);
+    expect(first('again', 'sales').question).toBe(question);
+    // A ratio's parts have one each, of the figures they are: whichever table it reads first.
+    const [top, bottom] = [first('rate', 'refund_rate'), first('rate', 'refund_rate', 1)];
+    expect([top.part, bottom.part, bottom.question]).toEqual([0, 1, question]);
+    expect(top.question).toBe(first('refunds').question);
+    const all = [question, top.question, first('longer', 'sales').question, first('west', 'sales').question];
+    expect(new Set(all).size).toBe(4);
+    // Only of the total: a row's are others.
+    expect(JSON.stringify(resultOf(await run(f.alice, id), 'again').rows)).not.toContain('question');
+    // For the page alone, not for who asks through a tool.
+    expect(JSON.stringify(await f.agent('preview_dashboard', { id }))).not.toContain('question');
+    // Another state of the data is another question, though the rows are as many; not of a table nobody wrote to.
+    const same = await of();
+    expect([same('sales').question, same('refunds').question]).toEqual([question, top.question]);
+    const added = { id: 'z1', day: '2020-01-02T12:00:00Z', region: 'West', amount: 5, is_test: false };
+    await f.data.write(f.asSocio, f.refunds, { op: 'insert', table: 'refunds', rows: [added] });
+    const later = await of();
+    expect(later('refunds')).toMatchObject({ rows: 1, question: later('rate', 'refund_rate').question });
+    expect(later('refunds').question).not.toBe(top.question);
+    expect(later('sales').question).toBe(question);
 });
 
 it('says when the rows without an amount couldn’t be counted', async () => {

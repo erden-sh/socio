@@ -2718,7 +2718,9 @@ export class Dashboards {
             return answered(await settled({ status: 'recorded' as const }));
         }
         const exact = place?.exact[plan.reads.indexOf(read)];
-        const answer = await settled(await this.runs.rowsBehind(who, def, read, values, ctx, asOf, { exact }));
+        const answer = await settled(
+            await this.runs.rowsBehind(who, def, read, values, ctx, asOf, { exact, lacking: body.lacking }),
+        );
         if (answer.status !== 'ok') {
             return answered(answer);
         }

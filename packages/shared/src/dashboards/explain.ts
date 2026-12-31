@@ -143,6 +143,8 @@ export interface DashboardExplainResponse {
 export const dashboardExplainRowsBody = dashboardExplainBody.extend({
     /** Whose rows: a ratio's divisor is 1 (`ExplainedFigure.reads`). */
     read: z.number().int().min(0).max(1).default(0),
+    /** Only the rows without an amount, which a long list of them all may not reach. Says nothing of a query. */
+    lacking: z.literal(true).optional(),
 });
 export type DashboardExplainRowsBody = z.input<typeof dashboardExplainRowsBody>;
 
@@ -206,6 +208,7 @@ export const metricExplainBody = dashboardExplainBody
         /** The rows and the query of a figure whose amounts were in these (`DashboardExplainResponse.units`): in others they aren't of it. */
         units: z.string().max(2_000).optional(),
         read: dashboardExplainRowsBody.shape.read,
+        lacking: dashboardExplainRowsBody.shape.lacking,
     })
     .strict();
 export type MetricExplainBody = z.input<typeof metricExplainBody>;

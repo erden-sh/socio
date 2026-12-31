@@ -51,6 +51,8 @@ export interface EarlierAnswers {
 export interface ReadRow extends SpecRow {
     figure?: Figure;
     note?: SampleNote;
+    /** Of a total read from its table: by measure, which rows those without an amount are (`MissingAmounts.question`). */
+    questions?: Readonly<Record<string, string>>;
     /** The sample it is of. */
     sample?: SampleOf;
     /** Its block was drawn with the level then (`LevelAsked.drawn`), which this isn't: whether that had a figure isn't known. */
@@ -137,15 +139,31 @@ function figuresOf(
     const some = found.some(({ value }, i) => value !== null && !rows[i]?.drawn);
     /** Whether only a level that isn't known any more says if no rows were shown as 0 or as nothing. */
     const unknown = !some && rows.some((row) => row?.drawn);
+    /** A read's figure, its missing amounts with which rows they are. */
+    const asked = (i: number, part?: 0 | 1): Figure => {
+        const { missing, ...own } = found[i]!;
+        const questions = rows[i]?.questions;
+        return {
+            ...own,
+            ...(missing
+                ? {
+                      missing: missing.map((one) => {
+                          const question = questions?.[one.measure];
+                          return question ? { ...one, question, ...(part === undefined ? {} : { part }) } : one;
+                      }),
+                  }
+                : {}),
+        };
+    };
     const figure = (of: MetricFigure): Figure => {
         if ('read' in of) {
-            const own = found[of.read]!;
+            const own = asked(of.read);
             if (own.why !== 'no_rows' || rows[of.read]?.drawn) {
                 return own;
             }
             return some ? { value: 0 } : unknown ? { value: null, why: 'not_sampled' } : own;
         }
-        return dividedFigure(found[of.numerator]!, found[of.denominator]!, reads[of.numerator]!.kind);
+        return dividedFigure(asked(of.numerator, 0), asked(of.denominator, 1), reads[of.numerator]!.kind);
     };
     const note = (of: MetricFigure): SampleNote | undefined => {
         if ('read' in of) {

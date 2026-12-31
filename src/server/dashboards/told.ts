@@ -30,10 +30,11 @@ function figuresOf(result: SpecResult): SpecResult {
         Object.fromEntries(
             Object.entries(missing).map(([column, lacks]) => [
                 column,
-                lacks.map(({ metric, measure, rows }) => ({
+                lacks.map(({ metric, measure, rows, question }) => ({
                     metric: shown.has(metric) ? metric : other('part', metric),
                     measure: other('amount', JSON.stringify([metric, measure])),
                     rows,
+                    ...(question ? { question } : {}),
                 })),
             ]),
         );

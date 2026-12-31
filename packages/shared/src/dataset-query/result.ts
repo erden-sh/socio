@@ -73,6 +73,13 @@ export interface MissingAmounts {
     metric: string;
     measure: string;
     rows: number;
+    /**
+     * Only of a block's total: which rows these are. The same text is the same rows of the same state of the data,
+     * whatever their number; another says nothing. Without one they can't be listed: a past night's weren't kept.
+     */
+    question?: string;
+    /** Beside it, of a ratio's figure: whether the one it divides lacks them, or the one it divides by. */
+    part?: 0 | 1;
 }
 /** By column: the amounts each metric figure lacks. */
 export type MissingFigures = Record<string, MissingAmounts[]>;
