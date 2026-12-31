@@ -1856,8 +1856,8 @@ export class Metrics implements MetricUsesShape {
                     states.add(this.ports.specs.dataVersion(userId, dataset));
                 }
                 if (read?.definition.kind === 'balance' && read.versionId) {
-                    const { taken } = await this.ports.samples.span({ versionId: read.versionId, split: '' });
-                    states.add(`${read.versionId} ${taken ?? ''}`);
+                    const { taken, latest } = await this.ports.samples.span({ versionId: read.versionId, split: '' });
+                    states.add(`${read.versionId} ${taken ?? ''} ${latest?.day ?? ''}`);
                 }
             }
         } catch (error) {
