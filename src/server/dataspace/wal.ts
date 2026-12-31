@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { datasetBusy } from '@socio/foundation/dataspace/dataset-busy';
 
-import { ALONE_MS, type DatasetDoors } from './doors.js';
+import { ALONE_MS, type AloneResult, type DatasetDoors } from './doors.js';
 import { busy, openToWrite } from './one-file.js';
 
 /*
@@ -26,9 +26,9 @@ export interface WalLimits {
      */
     firmBytes: number;
     /**
-     * The most that last step may have left to bring in, since nobody writes
-     * meanwhile: about 50 ms. More than this is left while a read that began
-     * before it goes on, and then the door stays open.
+     * The most that is ever brought in while the door is shut: about 50 ms.
+     * More than this is left while a read that began before it goes on, and
+     * then the door stays open, or opens again.
      */
     restBytes: number;
     /**
@@ -109,6 +109,8 @@ export interface CheckpointJob {
     waitMs: number;
     /** That step is only tried once no more than this is left to bring in: nobody can write during it. */
     restBytes: number;
+    /** The door is shut: with more than `restBytes` left it does nothing at all, and says so. */
+    shut?: boolean;
     /** Takes the file out of WAL mode as its last step, instead of starting the `-wal` afresh. */
     leave?: boolean;
 }
@@ -256,24 +258,19 @@ export class WalKeeper {
                 if (this.doors.has(path)) {
                     return;
                 }
-                const full = this.full(path);
-                if (full && !told) {
-                    told = true;
-                    this.onFull?.(path);
+                if (this.full(path)) {
+                    if (!told) {
+                        told = true;
+                        this.onFull?.(path);
+                    }
+                    // Nobody writes to it anyway: then it may bring everything in as its last step.
+                    const all = { path, waitMs: lastWaitMs, restBytes: Number.MAX_SAFE_INTEGER };
+                    await this.elsewhere(all, signal);
                 }
-                // Nobody writes to a full one anyway: then it may bring everything in as its last step.
-                const job = full
-                    ? { path, waitMs: lastWaitMs, restBytes: Number.MAX_SAFE_INTEGER }
-                    : { path, waitMs: 0, restBytes };
-                const { left } = await this.elsewhere(job, signal);
-                // The door is shut only for the rest. While a read holds back more than that, it stays open.
-                if (!signal.aborted && left <= restBytes && walBytes(path) >= firmBytes) {
+                if (walBytes(path) < firmBytes) {
+                    await this.elsewhere({ path, waitMs: 0, restBytes }, signal);
+                } else if (await this.lastStep(path, false, signal)) {
                     rest *= 5;
-                    const last = async (over: AbortSignal) => {
-                        await this.elsewhere({ path, waitMs: 100, restBytes }, over);
-                        return !this.large(path);
-                    };
-                    await this.doors.alone(path, last, signal);
                 }
             }, signal).catch(() => undefined);
             if (!signal.aborted && this.large(path)) {
@@ -285,16 +282,45 @@ export class WalKeeper {
         }
     }
 
-    /** One try to take a dataset out of WAL, in another process: `alone` with it, or beside whoever is in it. */
-    private async takeOut(path: string, signal: AbortSignal, waitMs: number) {
-        // The connection that keeps the server from bringing a `-wal` in is in the file too.
-        this.release(path);
-        const job = { path, waitMs, restBytes: this.limits.restBytes, leave: true };
-        const { single } = await this.elsewhere(job, signal);
-        if (!single) {
-            this.tend(path);
+    /**
+     * The one way to a last step that needs the dataset for itself: starts
+     * the `-wal` afresh, or takes the file out of WAL (`leave`). Beside reads
+     * and writes first, which may be all it takes. The door is shut only when
+     * no more than `restBytes` is left then, and as writes go on until the
+     * last job inside has ended, the process looks again before it brings
+     * anything in: if it is more by now, the door opens at once. Undefined
+     * when it was never shut.
+     */
+    private async lastStep(path: string, leave: boolean, signal: AbortSignal): Promise<AloneResult | undefined> {
+        const { restBytes } = this.limits;
+        const go = async (how: { waitMs: number; shut?: boolean }, over: AbortSignal) => {
+            if (leave) {
+                // The connection that keeps the server from bringing a `-wal` in is in the file too.
+                this.release(path);
+            }
+            const { left, single } = await this.elsewhere({ path, restBytes, leave, ...how }, over);
+            if (leave && !single) {
+                this.tend(path);
+            }
+            return { left, done: leave ? single : !this.large(path) };
+        };
+        const beside = await go({ waitMs: 0 }, signal);
+        if (beside.done) {
+            return 'done';
         }
-        return single;
+        if (signal.aborted || beside.left > restBytes) {
+            return undefined;
+        }
+        const grown = new AbortController();
+        const work = async (over: AbortSignal) => {
+            const { left, done } = await go({ waitMs: leave ? ALONE_MS : 100, shut: true }, over);
+            // Infinity: it couldn't tell, as somebody was in the way for a moment.
+            if (left > restBytes && left !== Infinity) {
+                grown.abort();
+            }
+            return done;
+        };
+        return this.doors.alone(path, work, AbortSignal.any([signal, grown.signal]));
     }
     /**
      * Switches a dataset someone was in at its last write, when its turn comes.
@@ -308,7 +334,13 @@ export class WalKeeper {
             return undefined;
         }
         this.switching.add(path);
+        // Someone needs it in one file: they see to it themselves. Asked again when the reads before it have ended.
+        let kept = false;
         const enter = () => {
+            kept = this.out.has(path);
+            if (kept) {
+                return true;
+            }
             const db = openToWrite(path);
             try {
                 return enterWal(db, path) === 'wal';
@@ -316,14 +348,18 @@ export class WalKeeper {
                 this.close(db, path);
             }
         };
-        const work = to === 'wal' ? enter : (over: AbortSignal) => this.takeOut(path, over, ALONE_MS);
+        const { signal } = this.ended;
         try {
-            const result = await this.inTurn(
-                // Someone needs it in one file: they see to it themselves.
-                async () => (this.out.has(path) ? undefined : this.doors.alone(path, work, this.ended.signal)),
-                this.ended.signal,
-            );
-            if (!result) {
+            const result = await this.inTurn(async () => {
+                if (this.out.has(path)) {
+                    kept = true;
+                    return 'inUse';
+                }
+                return to === 'wal'
+                    ? this.doors.alone(path, enter, signal)
+                    : ((await this.lastStep(path, true, signal)) ?? 'inUse');
+            }, signal);
+            if (!result || kept) {
                 return undefined;
             }
             if (result === 'done') {
@@ -404,9 +440,9 @@ export class WalKeeper {
                 }
                 if (now) {
                     await this.inTurn(async () => {
-                        // Not while a process that moves tables has it. Beside reads first, which may be all it takes.
-                        if (!this.doors.has(path) && existsSync(path) && !(await this.takeOut(path, over, 0))) {
-                            await this.doors.alone(path, (end) => this.takeOut(path, end, ALONE_MS), over);
+                        // Not while a process that moves tables has it.
+                        if (!this.doors.has(path) && existsSync(path)) {
+                            await this.lastStep(path, true, over);
                         }
                     }, over);
                 }

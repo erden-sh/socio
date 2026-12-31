@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, renameSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -32,6 +32,7 @@ const LIMITS = {
     ...WAL_LIMITS,
     softBytes: 100_000,
     firmBytes: 300_000,
+    restBytes: 150_000,
     lastBytes: 800_000,
     lastWaitMs: 200,
     pauseMs: 20,
@@ -152,7 +153,15 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
             if (++bringing > 1) {
                 wrong.push('two checkpoints at once');
             }
-            return checkpoint.apply(this, args).finally(() => bringing--);
+            const [{ path, shut: behindDoor }] = args;
+            const size = () => statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+            const before = size();
+            const result = await checkpoint.apply(this, args).finally(() => bringing--);
+            // By no more than a write that comes just then.
+            if (behindDoor && size() - before > LIMITS.restBytes + 50_000) {
+                wrong.push('much was brought in while the door was shut');
+            }
+            return result;
         });
 
         const outsider = spawn(process.execPath, ['--no-warnings', '-e', OUTSIDER], {

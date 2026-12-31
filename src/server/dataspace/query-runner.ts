@@ -324,7 +324,8 @@ const vacuum = (job) => {
 // Brings a dataset's -wal in (wal.ts, CheckpointJob): first beside reads and writes. Then, once no more than
 // restBytes is left, its last step, during which nobody writes: it starts the -wal afresh, waiting up to
 // waitMs for the reads that still use it, or takes the file out of WAL, which needs everybody out. It says
-// how much is left. It never closes the file, which could bring in the rest at the wrong moment: it is ended.
+// how much is left. With the door shut it asks for that first, and brings nothing in if it is more than
+// restBytes. It never closes the file, which could bring in the rest at the wrong moment: it is ended.
 const checkpoint = (job) => {
   let left = null;
   let single = false;
@@ -340,19 +341,20 @@ const checkpoint = (job) => {
       left = log < 0 ? (someone ? null : 0) : (log - checkpointed) * frame;
       return left !== null && left <= job.restBytes;
     };
+    const beside = () => (!job.shut || bring('NOOP', 0)) && bring('PASSIVE', 0);
     if (!job.leave) {
-      if (bring('PASSIVE', 0)) bring('TRUNCATE', job.waitMs);
+      if (beside()) bring('TRUNCATE', job.waitMs);
     } else {
       for (;;) {
         try {
-          if (bring('PASSIVE', 0)) {
+          if (beside()) {
             db.exec('PRAGMA journal_mode=DELETE');
             single = db.prepare('PRAGMA journal_mode').get().journal_mode === 'delete';
           }
         } catch (error) {
           if (!busy(error)) throw error;
         }
-        if (single || performance.now() >= until) break;
+        if (single || performance.now() >= until || (job.shut && left > job.restBytes)) break;
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
       }
     }

@@ -677,3 +677,92 @@ it('shuts the door only once little is left: not while a read holds the pages ba
     late();
     await vi.waitFor(() => expect(walBytes(path)).toBe(0), 25_000);
 });
+
+it.each(['checkpoint', 'leave', 'switch'] as const)(
+    'brings nothing large in while the door is shut, though writes went on until the last read ended (%s)',
+    async (how) => {
+        const limits = { softBytes: 100_000, firmBytes: 200_000, restBytes: 50_000, pauseMs: 20 };
+        const { path, runner, engine, add, count } = setup({ rows: 1, limits });
+        // What the process had to bring in, and how it was told to.
+        const jobs: Array<{ shut: boolean; before: number }> = [];
+        const { checkpoint } = QueryRunner.prototype;
+        vi.spyOn(QueryRunner.prototype, 'checkpoint').mockImplementation(async function (this: QueryRunner, ...args) {
+            const [size, shut] = [statSync(path).size, runner.doors.shut(path)];
+            expect(!!args[0].shut).toBe(shut);
+            const result = await checkpoint.apply(this, args);
+            jobs.push({ shut, before: existsSync(path) ? statSync(path).size - size : 0 });
+            return result;
+        });
+        // A job the server knows of, which the door waits for.
+        const leave = runner.doors.enter({ path, writes: false, until: performance.now() + 5_000 });
+        const read = reading(path);
+        const { alone } = runner.doors;
+        let wrote = false;
+        vi.spyOn(runner.doors, 'alone').mockImplementation((...args) => {
+            const result = alone.apply(runner.doors, args);
+            if (!wrote) {
+                wrote = true;
+                expect(runner.doors.shut(path)).toBe(true);
+                // The server's own writes don't ask at the door.
+                add(3, 1, 'x'.repeat(1_000_000));
+                leave();
+                read();
+            }
+            return result;
+        });
+        if (how === 'checkpoint') {
+            // All of it can be brought in, but not started afresh.
+            const late = new DatabaseSync(path);
+            late.exec(
+                `PRAGMA wal_autocheckpoint=0; INSERT INTO orders (id, note) VALUES (2, '${'x'.repeat(300_000)}')`,
+            );
+            late.close();
+            read();
+            const after = reading(path);
+            engine.wal.tend(path);
+            await vi.waitFor(() => expect(wrote).toBe(true), 25_000);
+            after();
+            await vi.waitFor(() => expect(walBytes(path)).toBeLessThan(100_000), 25_000);
+        } else if (how === 'leave') {
+            expect(await engine.wal.leave(path)).toBe('switched');
+        } else {
+            expect(await engine.wal.switchSoon(path, 'delete')).toBe('inUse');
+        }
+        expect(wrote).toBe(true);
+        expect(jobs.some(({ shut }) => shut)).toBe(true);
+        for (const { shut, before } of jobs) {
+            expect(shut ? before : 0).toBeLessThan(100_000);
+        }
+        expect(await count()).toBe(how === 'checkpoint' ? 3 : 2);
+    },
+);
+
+it('leaves the door open while a read holds back what leaving WAL has to bring in', async () => {
+    const limits = { softBytes: 100_000, firmBytes: 200_000, restBytes: 50_000, pauseMs: 20 };
+    const { path, runner, engine, add } = setup({ rows: 1, limits });
+    const alone = vi.spyOn(runner.doors, 'alone');
+    const read = reading(path);
+    add(2, 1, 'x'.repeat(1_000_000));
+    const left = engine.wal.leave(path);
+    await pause(600);
+    expect(alone).not.toHaveBeenCalled();
+    read();
+    expect(await left).toBe('switched');
+});
+
+it('never puts a dataset back into WAL that someone took while the switch waited for a read', async () => {
+    const { path, runner, engine, want, add } = setup({ rows: 1, mode: 'delete' });
+    want.mode = 'wal';
+    const leave = runner.doors.enter({ path, writes: false, until: performance.now() + 10_000 });
+    const put = engine.wal.switchSoon(path, 'wal');
+    await vi.waitFor(() => expect(runner.doors.shut(path)).toBe(true));
+    const letGo = await engine.wal.single(path);
+    leave();
+    expect(await put).toBeUndefined();
+    expect(modeOf(path)).toBe('delete');
+    engine.whileLocked(path, () => undefined);
+    letGo();
+    // Not put off: the next write does it.
+    add(2);
+    expect(modeOf(path)).toBe('wal');
+});
