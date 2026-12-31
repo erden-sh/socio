@@ -4915,6 +4915,10 @@ export class DataSpace implements DataSpaceShape {
             return false;
         }
     }
+    /** `DataSpecsShape.requireManaged`. */
+    requireManaged(userId: string, datasetId: string) {
+        this.managedRow(userId, datasetId);
+    }
     /** Whether a dataset was deleted, or purged since (`DataSpecsShape.datasetGone`). */
     datasetGone(datasetId: string) {
         return this.row(datasetId) === undefined;

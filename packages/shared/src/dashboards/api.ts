@@ -267,6 +267,17 @@ export interface DashboardListResponse {
     dashboards: DashboardListItem[];
 }
 
+/**
+ * `GET /dashboards/over/:dataset`, for who can delete or move the dataset: what they
+ * see that takes figures from it, by title and by label. Never that there is more they can't see.
+ */
+export interface DatasetUsesResponse {
+    schema: typeof DASHBOARDS_SCHEMA;
+    dashboards: Array<Pick<DashboardListItem, 'id' | 'title' | 'status' | 'spaceId'>>;
+    /** Absent without the `metrics` flag. */
+    metrics?: Array<{ metric: string; label: string }>;
+}
+
 /** The person's remembered state: parameter values (`remember: "person"`) and each table's open rows. */
 export interface DashboardState {
     params: ParamValues;

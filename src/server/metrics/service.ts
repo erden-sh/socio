@@ -804,6 +804,20 @@ export class Metrics implements MetricUsesShape {
         return { schema: METRICS_SCHEMA, ...(byLabel ? pickPage(metrics, most, query.after) : { metrics }) };
     }
 
+    /** `MetricUsesShape.over`. */
+    async over(reader: DataReader, dataset: string) {
+        const found: Array<Pick<MetricListItem, 'metric' | 'label'>> = [];
+        for (const archived of ['false', 'true'] as const) {
+            let after: string | undefined;
+            do {
+                const page = await this.list(reader, { dataset, archived, ...(after ? { after } : {}) });
+                found.push(...page.metrics.map(({ metric, label }) => ({ metric, label })));
+                after = page.next;
+            } while (after);
+        }
+        return found.sort((a, b) => a.label.localeCompare(b.label) || a.metric.localeCompare(b.metric));
+    }
+
     /** The datasets a version the reader sees reads, a ratio's through its parts. */
     private async datasets(access: Access, version: StoredMetricVersion): Promise<string[]> {
         const data = dataOf(version);
