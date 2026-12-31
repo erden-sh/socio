@@ -48,11 +48,11 @@ A new metric is a **draft** that only you can use. An agent can write a draft fo
 
 ## Publish a metric
 
-You can publish a metric on its own page, or together with a dashboard that uses it. Both are done on the web.
+Publish a metric on the metric's own page, or together with a dashboard that uses it. Both are done on the web.
 
-**On its own page,** you see the draft's figure and **How it's worked out**. Choose **Publish…**. To find the page, see [See all metrics](#see-all-metrics).
+**On the metric's own page,** you see the draft's figure and **How it's worked out**. Choose **Publish…**. To find the page, see [See all metrics](#see-all-metrics).
 
-**With a dashboard,** open your draft dashboard and choose **Publish**. **Review and publish** then shows:
+**Together with a dashboard,** open your draft dashboard and choose **Publish**. **Review and publish** then shows:
 
 - **Metrics that go live with it,** each with what it means, its unit and its figure for the last 90 days, or how much there is now. If some rows have no amount, it says how many. **How it's worked out** explains the figure.
 - **Who will see it.** If the dashboard isn't in a Space yet, only you will. To change that, choose **Share to a Space…** right there. People in the Space see the dashboard only once you publish it. Workspace admins see every Space, also those they aren't in.
