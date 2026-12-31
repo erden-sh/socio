@@ -9,13 +9,20 @@
 //
 //   node scripts/eval-socio-dashboard.mjs <site-url> --socio <socio-id> --dataset <dataset-id>
 //
+// With --metrics it asks for metrics instead: eight cases over made-up data, each
+// scored by what the saved definition computes and by whether the socio asked when
+// it had to (scripts/eval-metrics). It saves drafts and approves cards, so only a
+// throwaway server on this machine that has the data (tests/helpers/metric-eval-seed.ts).
+//
+//   node scripts/eval-socio-dashboard.mjs <loopback-url> --socio <socio-id> --metrics [--case <name>]...
+//
 // The credential comes from a file, never the command line
 // (docs/OPERATIONS-SITE-CHECK.md): SOCIO_CHECK_SESSION_FILE holds a test
 // person's session cookie as a Cookie header value (name=value);
 // SOCIO_CHECK_SESSION holds the same in the environment. Nothing secret is
 // printed. The dataset must be one that socio may read.
 //
-// Exit 0 when a draft was made and every failed tool call was recovered from (a
+// Exit 0 when every case passed, or a draft was made and every failed tool call was recovered from (a
 // later call of the same tool worked; a validate or preview answer that found
 // problems in the draft is a finding, not a failure), 1 when not, 2 for a usage
 // error.
@@ -24,10 +31,9 @@ import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
 import { secretFrom } from './check-site-dataviews.mjs';
+import { chatClient } from './eval-chat.mjs';
+import { metricReport, runMetricEval } from './eval-metrics/run.mjs';
 
-const TIMEOUT_MS = 20_000;
-/** A turn with several tool calls takes a while. */
-const TURN_TIMEOUT_MS = 300_000;
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -141,30 +147,7 @@ export function summarize(events) {
 
 /** Runs the eval against one site; `fetchImpl` is injectable for tests. Returns the findings. */
 export async function runEval({ site, session, socio, dataset, fetchImpl = fetch }) {
-    const base = new URL(site);
-    const headers = (json) => ({
-        Accept: 'application/json',
-        'User-Agent': 'socio-site-eval/1',
-        Cookie: session,
-        Origin: base.origin,
-        ...(json ? { 'Content-Type': 'application/json' } : {}),
-    });
-    /** One JSON request; throws a message with a status, never a body. */
-    const api = async (method, path, body) => {
-        const response = await fetchImpl(new URL(`/api${path}`, base), {
-            method,
-            redirect: 'manual',
-            signal: AbortSignal.timeout(TIMEOUT_MS),
-            headers: headers(body !== undefined),
-            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        });
-        const json = await response.json().catch(() => undefined);
-        if (!response.ok) {
-            const code = isObject(json) && typeof json.code === 'string' ? ` ${json.code}` : '';
-            throw new Error(`${method} ${path}: HTTP ${response.status}${code}`);
-        }
-        return json;
-    };
+    const { api, turn } = chatClient({ site, session, fetchImpl });
     const drafts = async () =>
         new Map(
             ((await api('GET', '/dashboards'))?.dashboards ?? [])
@@ -174,44 +157,7 @@ export async function runEval({ site, session, socio, dataset, fetchImpl = fetch
 
     const before = await drafts();
     const chat = await api('POST', '/conversations', { dotId: socio, title: 'Dashboard eval' });
-    const events = [];
-    const response = await fetchImpl(new URL(`/api/copilotkit/agent/${socio}/run`, base), {
-        method: 'POST',
-        redirect: 'manual',
-        signal: AbortSignal.timeout(TURN_TIMEOUT_MS),
-        headers: { ...headers(true), Accept: 'text/event-stream' },
-        body: JSON.stringify({
-            threadId: chat.id,
-            runId: `eval-${Date.now()}`,
-            messages: [{ id: `eval-${Date.now()}-m`, role: 'user', content: requestFor(dataset) }],
-            tools: [],
-            context: [],
-            state: {},
-            forwardedProps: {},
-        }),
-    });
-    if (!response.ok) {
-        throw new Error(`the turn: HTTP ${response.status}`);
-    }
-    const decoder = new TextDecoder();
-    let buffer = '';
-    for await (const chunk of response.body) {
-        buffer += decoder.decode(chunk, { stream: true });
-        let index;
-        while ((index = buffer.indexOf('\n\n')) >= 0) {
-            const frame = buffer.slice(0, index);
-            buffer = buffer.slice(index + 2);
-            for (const line of frame.split('\n')) {
-                if (line.startsWith('data:')) {
-                    try {
-                        events.push(JSON.parse(line.slice(5).trim()));
-                    } catch {
-                        // A frame that isn't JSON is no event.
-                    }
-                }
-            }
-        }
-    }
+    const events = await turn(socio, chat.id, requestFor(dataset));
     const after = await drafts();
     const summary = summarize(events);
     // Only a draft this turn's own create_dashboard answered counts: another chat's is not proof.
@@ -245,13 +191,32 @@ export function report(site, found) {
     };
 }
 
+/** The metrics cases, against a throwaway server with their data. */
+export async function runMetrics({ site, session, socio, cases, today, fetchImpl = fetch, pause }) {
+    const { api, turn } = chatClient({ site, session, fetchImpl });
+    const say = async (chat, message) => {
+        const events = await turn(socio, chat, message);
+        const { finished, error } = summarize(events);
+        return { error: error ?? (finished ? undefined : 'the turn ended early') };
+    };
+    return runMetricEval({ api, say, socio, today, only: cases, pause });
+}
+
 /** Parses the arguments; throws a usage error. */
 export function parseArgs(argv) {
     const out = {};
     const rest = [];
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i];
-        if (arg === '--socio' || arg === '--dataset') {
+        if (arg === '--metrics') {
+            out.metrics = true;
+        } else if (arg === '--case') {
+            const value = argv[++i];
+            if (!value || value.startsWith('-')) {
+                throw new Error('--case needs a name');
+            }
+            (out.cases ??= []).push(value);
+        } else if (arg === '--socio' || arg === '--dataset') {
             const value = argv[++i];
             if (!value || value.startsWith('-')) {
                 throw new Error(`${arg} needs a value`);
@@ -266,10 +231,13 @@ export function parseArgs(argv) {
     if (rest.length !== 1) {
         throw new Error('give the site URL');
     }
-    if (!out.socio || !out.dataset) {
-        throw new Error('give --socio and --dataset');
+    if (!out.socio || (!out.dataset && !out.metrics)) {
+        throw new Error('give --socio, and --dataset or --metrics');
     }
-    if (!/^[A-Za-z0-9_-]{1,100}$/.test(out.socio) || !/^[A-Za-z0-9_-]{1,100}$/.test(out.dataset)) {
+    if ((out.dataset && out.metrics) || (out.cases && !out.metrics)) {
+        throw new Error('--metrics brings its own data, and --case is one of its cases');
+    }
+    if (![out.socio, out.dataset ?? 'none'].every((id) => /^[A-Za-z0-9_-]{1,100}$/.test(id))) {
         throw new Error('--socio and --dataset are ids');
     }
     let url;
@@ -282,6 +250,9 @@ export function parseArgs(argv) {
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && LOOPBACK.has(url.hostname))) {
         throw new Error('the site URL must be https (http only on loopback)');
     }
+    if (out.metrics && !LOOPBACK.has(url.hostname)) {
+        throw new Error('--metrics saves drafts and approves cards: only for a throwaway server on this machine');
+    }
     return { ...out, site: url.origin };
 }
 
@@ -291,7 +262,7 @@ async function main() {
         options = parseArgs(process.argv.slice(2));
     } catch (error) {
         console.error(
-            `usage: eval-socio-dashboard.mjs <site-url> --socio <socio-id> --dataset <dataset-id>\n${error instanceof Error ? error.message : 'bad arguments'}`,
+            `usage: eval-socio-dashboard.mjs <site-url> --socio <socio-id> (--dataset <dataset-id> | --metrics [--case <name>]...)\n${error instanceof Error ? error.message : 'bad arguments'}`,
         );
         return 2;
     }
@@ -307,7 +278,10 @@ async function main() {
         return 2;
     }
     try {
-        const outcome = report(options.site, await runEval({ ...options, session }));
+        const today = process.env.SOCIO_EVAL_TODAY || new Date().toISOString().slice(0, 10);
+        const outcome = options.metrics
+            ? metricReport(await runMetrics({ ...options, session, today }))
+            : report(options.site, await runEval({ ...options, session }));
         console.log(outcome.text);
         return outcome.ok ? 0 : 1;
     } catch (error) {

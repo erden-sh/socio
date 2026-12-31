@@ -15,6 +15,7 @@ import { DatasetEngine, STAMP_BACKFILL_CHUNK } from '../src/server/dataspace/eng
 import { QueryRunner } from '../src/server/dataspace/query-runner.js';
 
 import { exported } from './support/exported.js';
+import { copyOf, dropTables } from './support/move-tables.js';
 
 // CB-451 step 3b: row stamps, a per-file sequence that never goes back, a
 // generation a restore replaces, tombstones, and `changes?since=`.
@@ -616,7 +617,7 @@ describe('generations', () => {
         const path = file();
         upsert(path, [{ id: 'c1', name: 'Acme', city: 'Lisbon' }]);
         const target = join(dir, `copy${++n}.sqlite`);
-        engine.copy(path, target);
+        copyOf(path, target);
         expect(generation(engine.stampToken(target))).not.toBe(generation(engine.stampToken(path)));
         expect(value(engine.stampToken(target))).toBe(value(engine.stampToken(path)));
     });
@@ -918,7 +919,7 @@ describe('generations', () => {
         expect(token).toBeTruthy();
         expect(engine.rowStamps(deleted, 'b', [['1'], ['2'], ['3']]).stamps.size).toBe(3);
         const moved = twoTablesBeforeStamps();
-        engine.dropTables(moved, ['a']);
+        dropTables(moved, ['a']);
         await engine.stampsReady(moved);
         expect(engine.rowStamps(moved, 'b', [['1'], ['2'], ['3']]).stamps.size).toBe(3);
     });

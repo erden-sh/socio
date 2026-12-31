@@ -6,6 +6,7 @@
     "failed": "Apps page: an action on a mini app failed for a reason the server didn't name with a more precise code. Generic fallback; the server's English says what happened.",
     "obo_required": "Seen by integrations/developers rather than people: a mini app called the socio access endpoints without its data token or without the x-cb-obo header. Keep \"x-cb-obo\" as it is, it names a header.",
     "request_invalid": "Apps page › Open: the request to open a mini app was malformed (for example, the page to open after sign-in was too long).",
+    "scratch_named_twice": "Promoting a mini app whose manifest lists its socio’s scratch dataset both as “scratch” and by its id. “Manifest” is the app’s own description file; “package” makes a new version of the app.",
     "share_space_invalid": "Apps page › Share: the person shared a mini app with something that isn't a valid Space choice. Keep \"Space\" as a product noun.",
     "promotion_choices_invalid": "Apps page › Promote wizard: the request didn't name a version, or didn't say for each dataset (a table collection the app uses) what happens to it.",
     "delete_data_invalid": "Apps page › Delete: the request didn't say whether the app's data is deleted with it. Seen mostly by developers; keep \"data\", \"keep\" and \"delete\" as they are, they name a request field and its values.",

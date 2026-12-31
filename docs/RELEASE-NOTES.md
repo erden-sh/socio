@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Fixed
+
+- **Promoting a mini app never loses its tables.** Its data was taken out of the socio's scratch dataset before the promotion was saved, so a promotion that failed at its last step could leave the tables in a file that no dataset showed. Now they leave only once the new dataset is saved: a promotion that fails changes nothing, and one that a restart interrupts is finished at the next start. Moving large tables no longer holds up everyone else on the server either; for a moment, a change to the dataset they leave is told that it's in use.
+
 ## v0.81.2 (2026-12-31)
 
 Exporting a large dataset and changing one that's in use no longer hold up everyone else, and both say what is happening. Signing in through a provider brings you back to the page you opened, and dashboards explain in plain words why a block can't be shown.
