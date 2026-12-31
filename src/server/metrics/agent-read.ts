@@ -212,14 +212,22 @@ export function figure(
     };
 }
 
-/** Each step by its first day; beside them, the ones that lack amounts, and why one is empty unless it only has no rows. */
+/** Each step by its first day; beside them, those the dates cut, the ones that lack amounts, and why one is empty unless it only has no rows. */
 function stepsOf(series: NonNullable<MetricFigure['series']>, unit: MetricUnit) {
     const day = (from: string) => from.slice(0, 10);
     const why = series.flatMap(({ from, empty }) => (empty && empty !== 'no_rows' ? [[day(from), empty]] : []));
     const without = series.flatMap(({ from, missing }) => (missing ? [[day(from), missing]] : []));
+    const days = series.flatMap(({ from, cut }) => (cut ? [[day(from), { days: cut.days, of: cut.of }]] : []));
     const recorded = series.flatMap(({ from, sample }) => (sample ? [[day(from), recordedWords(sample)]] : []));
     return {
         steps: series.map((step) => [day(step.from), amount(step.value, unit)]),
+        ...(days.length
+            ? {
+                  partialDays: Object.fromEntries(days) as Record<string, { days: number; of: number }>,
+                  partialNote:
+                      'These steps count only some of their days, so a lower figure there is no drop. Say so if you give one, and don’t compare it with a whole step.',
+              }
+            : {}),
         ...(why.length ? { noValueInSteps: Object.fromEntries(why) as Record<string, EmptyReason> } : {}),
         // By step: a level's value is one day's, which isn't always the step's last.
         ...(recorded.length ? { recordedInSteps: Object.fromEntries(recorded) as Record<string, object> } : {}),

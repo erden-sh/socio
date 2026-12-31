@@ -116,7 +116,7 @@ export const METRIC_TOOLS = {
     },
     query_metric: {
         description:
-            'A metric’s figure over a range, whole or by steps. When you answer, name the metric, its version, the unit and the dates it returns, above all when you gave no range (defaultRange). Say so if it is a draft or the range isn’t over (partial). A level, such as open orders, was recorded once a night: give its day (recordedOn) when that isn’t the range’s last. If it refuses, say why: don’t work the figure out another way and call it this metric.',
+            'A metric’s figure over a range, whole or by steps. When you answer, name the metric, its version, the unit and the dates it returns, above all when you gave no range (defaultRange). Say so if it is a draft, the range isn’t over (partial) or a step counts only some of its days (partialDays). A level, such as open orders, was recorded once a night: give its day (recordedOn) when that isn’t the range’s last. If it refuses, say why: don’t work the figure out another way and call it this metric.',
         input: {
             metric: metricName.describe('Its name, from list_metrics.'),
             version: z.number().int().min(1).optional().describe('The published one when absent.'),
