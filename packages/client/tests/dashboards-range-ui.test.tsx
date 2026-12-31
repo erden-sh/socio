@@ -336,6 +336,24 @@ it('says which blocks and checks have dates of their own', () => {
     expect(document.querySelector('[data-block="checks"]')!.textContent).toContain('Covers all dates');
 });
 
+it('proposes a shorter range where a block took too long, and only where it follows the range', async () => {
+    const refused = { status: 'error' as const, code: 'dataspace.analytics_query_timeout' as const, message: 'Slow.' };
+    answer = (params) => {
+        const run = ran(params);
+        const blocks = Object.fromEntries(Object.keys(run.blocks).map((name) => [name, refused]));
+        return Response.json({ ...run, blocks });
+    };
+    const said = (name: string) => document.querySelector(`[data-block="${name}"] [data-state="error"]`)?.textContent;
+    await choose('Last 90 days');
+    await until(() => !!said('by_region'), 'the refusals');
+    expect(said('by_region')).toContain('It took too long to read. Choose a shorter date range.');
+    expect(said('kpis')).toContain('It took too long to read.');
+    expect(said('kpis')).not.toContain('shorter');
+    // Which dates it is that weren't read; nothing of what they are checked for.
+    expect(note('kpis')).toBe('Its own dates: this month');
+    expect([note('by_region'), note('by_month')]).toEqual([null, null]);
+});
+
 it('says nothing of the dates of a check over data the person can’t read', async () => {
     const list = () => document.querySelector('[data-block="checks"]')!.textContent!;
     answer = (params) =>

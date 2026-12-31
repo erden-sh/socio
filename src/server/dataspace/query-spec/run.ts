@@ -266,6 +266,14 @@ export class QueryBudget {
         }
         return () => spent.forEach((giveBack) => giveBack());
     }
+    /** How long until a scheduled query of either kind has room again (ms); 0 when it has some. */
+    scheduledRoomIn(now: number = Date.now()) {
+        const wait = (who: string, max: number) => {
+            const recent = (this.scheduledRate.get(who) ?? []).filter((at) => at > now - 60_000);
+            return recent.length < max ? 0 : recent[recent.length - max]! + 60_000 - now;
+        };
+        return Math.max(wait('all', this.scheduledPerMinute), wait('analytical', this.scheduledAnalyticalPerMinute));
+    }
     chargeDashboard(userId: string, now: number = Date.now()) {
         return this.limit(this.dashboardRate, this.dashboardPerMinute, userId, now);
     }

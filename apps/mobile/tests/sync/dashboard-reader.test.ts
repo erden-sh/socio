@@ -777,6 +777,19 @@ describe('catching up after no answer', () => {
         reader.close();
     });
 
+    it('leaves a row kept open alone while it isn’t among those shown', async () => {
+        const { fake, reader } = await offlineReader({
+            dashboard: dashboard(3, { params: {}, open: { by_region: ['West', 'Nowhere'] } }),
+        });
+        fake.offline(false);
+        await reader.catchUp();
+        await vi.waitFor(() => expect(reader.state().details[detailKey('by_region', 'West')]?.status).toBe('ready'));
+        expect(fake.calls.detail.map(({ row }) => row)).not.toContain('Nowhere');
+        expect(reader.state().details[detailKey('by_region', 'Nowhere')]).toBeUndefined();
+        expect(reader.state()).toMatchObject({ error: null, open: { by_region: ['West', 'Nowhere'] } });
+        reader.close();
+    });
+
     it('reads an open row that failed offline again, with no new run', async () => {
         const fake = fakeSource();
         const { copies, rows, key } = memoryCopies();
