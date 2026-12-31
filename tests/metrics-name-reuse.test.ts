@@ -2,7 +2,7 @@
  * A metric removed for good after its dataset was deleted, and another that takes its name: nothing
  * kept of the first, its dashboards, ratios, nightly values and "Keep" choices, comes to mean the second.
  */
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
 
@@ -146,6 +146,24 @@ it('leaves a dashboard without its metric, until someone chooses the one that ha
     expect(metric).not.toHaveProperty('since');
 });
 
+it('writes no "Keep" that was on its way as the metric was removed and another chosen', async () => {
+    const f = await world();
+    const { version } = (await f.dashboards.read('alice', f.id)).answer.dashboard;
+    await f.dashboards.update('alice', f.id, { baseVersion: version, definition: board(), repick: ['gross_sales'] });
+    // Between what it checked first and the write, the dashboard gets this metric's next version.
+    const { together } = SqliteDashboards.prototype;
+    const waits = vi.spyOn(SqliteDashboards.prototype, 'together').mockImplementationOnce(async function (
+        this: SqliteDashboards,
+        work,
+    ) {
+        await f.dashboards.update('alice', f.id, { baseVersion: version + 1, definition: { ...board(), title: 'B' } });
+        return together.call(this, work) as never;
+    });
+    await f.dashboards.keepVersions('alice', f.id, { keep: { gross_sales: 3 }, version: version + 1 });
+    expect(waits).toHaveBeenCalled();
+    expect((await f.asShown('alice')).metrics!.names.gross_sales).not.toHaveProperty('newer.kept');
+});
+
 it('leaves a ratio without its part: not its wording, nor what counts the same, nor what its owner kept takes the new one', async () => {
     const f = await world();
     // Someone else's ratio over the new one isn't the old ratio, which they aren't told of either.
@@ -193,4 +211,38 @@ it('gives the one before nothing of the new one but what anyone gets, nor a way 
     await f.share(f.ledger, false);
     // Bob made it over data he no longer reads; for her it is there, for him it isn't.
     await expect(f.service.read('bob', 'gross_sales')).rejects.toMatchObject(NOT_FOUND);
+});
+
+it('keeps nothing of a ratio by a comparison of one that had its name, its parts’ names and their numbers', async () => {
+    const f = await metricsWorld(cleanup);
+    f.onBobsDashboard.length = 0;
+    await f.share(f.ledger);
+    /** Alice's ratio, whose part has a second version. */
+    const make = async (dataset: string) => {
+        for (const definition of [flow(dataset), refunds(dataset), rate()]) {
+            await published(f, definition);
+        }
+        const exclude = [{ label: 'North', when: { field: 'region', op: 'is', value: 'north' } }];
+        const definition = flow(dataset, 'gross_sales', { exclude });
+        const baseRevision = (await f.repo.get('gross_sales'))!.revision;
+        await f.service.save('alice', 'gross_sales', { version: 1, baseRevision, definition });
+        await f.service.publish('alice', 'gross_sales', { version: 2, baseRevision: baseRevision + 1 });
+        return (await f.service.compareParts('alice', 'refund_rate')).comparison!;
+    };
+    const { of } = await make(f.sales);
+    f.data.deleteDataset('alice', f.sales);
+    for (const metric of ['refund_rate', 'gross_sales', 'refunds']) {
+        const { revision } = (await f.service.openGone('alice', metric))!.dataGone;
+        await f.service.archive('alice', metric, { baseRevision: revision });
+        await f.service.remove('alice', metric, { baseRevision: revision + 1 });
+    }
+    const now = await make(f.ledger);
+    expect(now.parts).toMatchObject([{ metric: 'gross_sales', version: 1, newer: 2 }]);
+    const keep = { gross_sales: 2 };
+    await expect(f.service.keepParts('alice', 'refund_rate', { keep, of })).rejects.toMatchObject({
+        code: 'metrics.conflict',
+    });
+    expect(await f.repo.keptParts('alice')).toEqual([]);
+    await f.service.keepParts('alice', 'refund_rate', { keep, of: now.of });
+    expect(await f.repo.keptParts('alice')).toHaveLength(1);
 });

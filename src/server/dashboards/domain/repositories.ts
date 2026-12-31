@@ -126,6 +126,8 @@ export interface DashboardRepository {
     ): Promise<DashboardState>;
     /** By metric, the newest version the person chose not to move the dashboard to. */
     keptFrom(id: string, userId: string): Promise<Record<string, number>>;
+    /** One transaction, for a write that relies on what it reads first. */
+    together<T>(work: () => Promise<T>): Promise<T>;
     /** Drops a metric from everyone's. */
     forgetKept(metric: string): Promise<void>;
     /** Adds `versions` to those, and takes out the ones that are null. */

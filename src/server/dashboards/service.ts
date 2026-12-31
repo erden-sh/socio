@@ -777,20 +777,24 @@ export class Dashboards {
      * those newer ones. What names no such version of its metrics changes nothing.
      */
     async keepVersions(userId: string, id: string, { keep, version }: KeepVersionsBody): Promise<DashboardResponse> {
-        const d = await this.editable(userId, id);
-        if (version !== undefined && version !== d.version) {
-            return (await this.read(userId, id)).answer;
-        }
-        const used = await this.usedNow(userId, savedMetrics(d));
-        const told = used.flatMap(({ standing: { metric }, newer }) => {
-            const version = Object.hasOwn(keep, metric) ? keep[metric]! : undefined;
-            return version === null || (version !== undefined && newer !== undefined && version <= newer)
-                ? [[metric, version] as const]
-                : [];
+        await this.editable(userId, id);
+        // With the write: in between, the metric could be removed and the dashboard get another of its name.
+        await this.ports.repo.together(async () => {
+            const d = await this.editable(userId, id);
+            if (version !== undefined && version !== d.version) {
+                return;
+            }
+            const used = await this.usedNow(userId, savedMetrics(d));
+            const told = used.flatMap(({ standing: { metric }, newer }) => {
+                const version = Object.hasOwn(keep, metric) ? keep[metric]! : undefined;
+                return version === null || (version !== undefined && newer !== undefined && version <= newer)
+                    ? [[metric, version] as const]
+                    : [];
+            });
+            if (told.length) {
+                await this.ports.repo.keepFrom(id, userId, Object.fromEntries(told), this.now());
+            }
         });
-        if (told.length) {
-            await this.ports.repo.keepFrom(id, userId, Object.fromEntries(told), this.now());
-        }
         return (await this.read(userId, id)).answer;
     }
 

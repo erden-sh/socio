@@ -21,6 +21,7 @@ import {
     publishMetricBody,
     queryMetricBody,
     saveMetricBody,
+    takeOverMetricBody,
     tryMetricBody,
     validateMetricBody,
 } from '@socio/shared/metrics/api';
@@ -149,7 +150,12 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
     );
     app.post(
         '/metrics/:name/take-over',
-        answer((c, userId) => service.takeOver(userId, c.req.param('name')!)),
+        limit,
+        answer(async (c, userId) => {
+            // An app from before it could say which one sends none.
+            const asked = parsed(takeOverMetricBody, await c.req.json().catch(() => ({})));
+            return service.takeOver(userId, c.req.param('name')!, asked);
+        }),
     );
     app.post(
         '/metrics/:name/discard',

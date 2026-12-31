@@ -35,7 +35,7 @@ import {
     metricFreedNames,
     metricKeptParts,
     metricLostAccess,
-    metricRemovedVersions,
+    metricLostVersions,
     metricRevisions,
     metrics,
     metricSamples,
@@ -329,6 +329,21 @@ export class SqliteMetrics implements MetricRepository {
             if (Number(moved.changes) === 0) {
                 return false as const;
             }
+            // A ratio over it may ask later whether the data it counted is still there.
+            const datasetId = sql<string | null>`json_extract(${r.definition}, '$.source.dataset')`;
+            const lost = await this.db
+                .select({ id: v.id, datasetId })
+                .from(v)
+                .innerJoin(r, and(eq(r.metric, v.metric), eq(r.version, v.version), newest))
+                .where(at)
+                .get();
+            if (lost?.id && lost.datasetId) {
+                await this.db
+                    .insert(metricLostVersions)
+                    .values({ id: lost.id, datasetId: lost.datasetId })
+                    .onConflictDoNothing()
+                    .run();
+            }
             await this.db
                 .delete(r)
                 .where(and(eq(r.metric, name), eq(r.version, version)))
@@ -372,7 +387,7 @@ export class SqliteMetrics implements MetricRepository {
             const ids = this.db.select({ id: v.id }).from(v).where(eq(v.metric, name));
             const known = (await ids.all()).flatMap(({ id }) => (id === null ? [] : [{ id }]));
             if (known.length) {
-                await this.db.insert(metricRemovedVersions).values(known).onConflictDoNothing().run();
+                await this.db.insert(metricLostVersions).values(known).onConflictDoNothing().run();
             }
             await this.db.delete(metricSamples).where(inArray(metricSamples.versionId, ids)).run();
             await this.db.delete(metricLostAccess).where(inArray(metricLostAccess.versionId, ids)).run();
@@ -394,9 +409,9 @@ export class SqliteMetrics implements MetricRepository {
         });
     }
 
-    async wasRemoved(versionId: string) {
-        const row = this.db.select().from(metricRemovedVersions).where(eq(metricRemovedVersions.id, versionId));
-        return !!(await row.get());
+    async lostVersion(versionId: string) {
+        const { id, datasetId } = metricLostVersions;
+        return this.db.select({ datasetId }).from(metricLostVersions).where(eq(id, versionId)).get();
     }
 
     handOver(name: string, from: string, to: string, at: number, { unseen = false }: { unseen?: boolean } = {}) {

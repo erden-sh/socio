@@ -691,7 +691,7 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         // Who was told of a metric they can't read any more (metrics 5).
         ['metric_lost_access', 0],
         // The versions of metrics removed for good (metrics 7).
-        ['metric_removed_versions', 0],
+        ['metric_lost_versions', 0],
         ['metric_revisions', 0],
         // Nothing is sampled from before sampling starts (metrics 4).
         ['metric_samples', 0],

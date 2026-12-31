@@ -344,6 +344,10 @@ export class SqliteDashboards implements DashboardRepository {
         return row?.keptFrom ?? {};
     }
 
+    together<T>(work: () => Promise<T>) {
+        return this.write('check and save a dashboard', work);
+    }
+
     forgetKept(metric: string) {
         return this.write('forget a removed metric', async () => {
             const path = `$."${metric}"`;

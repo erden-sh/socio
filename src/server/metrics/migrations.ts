@@ -22,6 +22,9 @@ import { MODULE_IDS } from '@socio/shared/modules';
  *   whole. Their next one of that name goes on from it, so a request meant for
  *   the old one can't change the new. Nobody else's does: that would tell them
  *   the name was used before.
+ * - `metric_lost_versions`: the ids that name no version any more: of a metric removed for good, as its
+ *   data was deleted (no `datasetId`), and of a draft that was discarded or changed hands, with the dataset it
+ *   read. A ratio over one is told apart by them: whether its part's data is gone too.
  * - `metric_samples`: what a level was on a day, by its version's `id`, whole
  *   (`split` empty) or by one field; or why that day has no value (`state`).
  *   A value never changes. Its days count in `timeZone`, the workspace's then.
@@ -185,8 +188,19 @@ export const metricsSchema: SchemaSet = {
             // versions a ratio lost that way, and the saves its new owner never sees. Expand only.
             version: 7,
             name: 'metrics whose dataset was deleted',
-            up: `CREATE TABLE metric_removed_versions(id TEXT PRIMARY KEY NOT NULL);
-      ALTER TABLE metrics ADD COLUMN unseenTo INTEGER;`,
+            up: `CREATE TABLE metric_lost_versions(id TEXT PRIMARY KEY NOT NULL, datasetId TEXT);
+      ALTER TABLE metrics ADD COLUMN unseenTo INTEGER;
+      -- Before metric_versions_new_owner gives its draft another id.
+      CREATE TRIGGER metric_versions_old_ids BEFORE UPDATE OF ownerUserId ON metrics
+      WHEN NEW.ownerUserId <> OLD.ownerUserId
+      BEGIN
+        INSERT OR IGNORE INTO metric_lost_versions(id, datasetId)
+          SELECT v.id, json_extract(r.definition, '$.source.dataset') FROM metric_versions AS v
+          JOIN metric_revisions AS r ON r.metric = v.metric AND r.revision = (SELECT max(last.revision)
+            FROM metric_revisions AS last WHERE last.metric = v.metric AND last.version = v.version)
+          WHERE v.metric = OLD.name AND v.publishedAt IS NULL AND v.id IS NOT NULL
+            AND json_extract(r.definition, '$.source.dataset') IS NOT NULL;
+      END;`,
         },
     ],
 };

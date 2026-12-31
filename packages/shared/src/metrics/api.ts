@@ -285,6 +285,11 @@ export interface MetricDataGone {
     ownerUserId: string;
     /** What a change names as `baseRevision`. */
     revision: number;
+    /**
+     * Which metric of that name it is, once published: an admin's change of someone else's says it
+     * (`ArchiveMetricBody.id`), as the name, and the revision, may be another's by then.
+     */
+    id?: string;
     /** Its newest version, which a save over other data starts from. */
     version: number;
     status: MetricVersion['status'];
@@ -385,7 +390,16 @@ export interface MetricDiscarded {
     dashboards: MetricDashboard[];
 }
 
-export const archiveMetricBody = z.object({ baseRevision }).strict();
+export const archiveMetricBody = z
+    .object({
+        baseRevision,
+        /** `MetricDataGone.id`: whoever isn't its owner has to say it. */
+        id: z.string().min(1).max(64).optional(),
+    })
+    .strict();
+/** With `id` where its data was deleted, as in `archiveMetricBody`. */
+export const takeOverMetricBody = archiveMetricBody.pick({ id: true }).strict();
+export type TakeOverMetricBody = z.infer<typeof takeOverMetricBody>;
 export type ArchiveMetricBody = z.infer<typeof archiveMetricBody>;
 
 /** The unit of a definition that saves, or its problems. A refused save answers `metrics.invalid` with the same `problems`. */

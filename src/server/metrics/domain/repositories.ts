@@ -146,7 +146,7 @@ export interface MetricRepository {
      */
     remove(name: string, baseRevision: number, by: string): Promise<boolean>;
     /** Whether a version of this id was removed so. */
-    wasRemoved(versionId: string): Promise<boolean>;
+    lostVersion(versionId: string): Promise<{ datasetId: string | null } | undefined>;
     /**
      * A metric given from one owner to another; false when it is no longer
      * `from`'s. Its draft gets a new id: it may come to mean something else, and
