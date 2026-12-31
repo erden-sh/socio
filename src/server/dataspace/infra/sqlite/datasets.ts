@@ -1,10 +1,16 @@
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 
 import type { DeletedStamp } from '../../contract.js';
-import type { DatasetRepository, DatasetSettings, DatasetSizes, NewDataset } from '../../domain/repositories.js';
+import type {
+    DatasetRepository,
+    DatasetSettings,
+    DatasetSizes,
+    NewDataset,
+    TableMove,
+} from '../../domain/repositories.js';
 
 import { SqliteRepository } from './base.js';
-import { dataDatasets } from './schema.js';
+import { dataDatasets, dataTableMoves } from './schema.js';
 
 /** Hard deletes name the table (tests/hard-deletes.test.ts). */
 const d = dataDatasets;
@@ -78,8 +84,24 @@ export class SqliteDatasets extends SqliteRepository implements DatasetRepositor
             .run();
     }
 
-    removeNow(id: string) {
-        this.db.delete(dataDatasets).where(eq(d.id, id)).run();
+    recordMoveNow({ tables, ...move }: TableMove) {
+        this.db
+            .insert(dataTableMoves)
+            .values({ ...move, tables: JSON.stringify(tables) })
+            .run();
+    }
+
+    openMoves(): TableMove[] {
+        return this.db
+            .select()
+            .from(dataTableMoves)
+            .orderBy(dataTableMoves.createdAt)
+            .all()
+            .map(({ tables, ...move }) => ({ ...move, tables: JSON.parse(tables) as string[] }));
+    }
+
+    forgetMoveNow(datasetId: string) {
+        this.db.delete(dataTableMoves).where(eq(dataTableMoves.datasetId, datasetId)).run();
     }
 
     moveOwnerNow(id: string, from: string, to: string) {

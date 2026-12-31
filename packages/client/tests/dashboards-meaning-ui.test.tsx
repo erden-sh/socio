@@ -1,0 +1,160 @@
+// @vitest-environment jsdom
+/** What a figure means and who defined it, for people who aren't shown how it is worked out. */
+import axe from 'axe-core';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+
+import { DashboardBlocks, type DashboardBlocksProps } from '@socio/plugin-ui/blocks';
+import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
+
+globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+const def = readDashboardDefinition({
+    schema: 1,
+    title: 'Acme',
+    sources: { pay: { dataset: 'ds', table: 'payments' } },
+    layout: { rows: [{ blocks: ['tiles', 'chart'] }, { blocks: ['plain'] }] },
+    blocks: {
+        tiles: {
+            type: 'tiles',
+            title: 'Sales',
+            query: {
+                source: 'pay',
+                measures: ['net', 'refunds'].map((name) => ({ name, op: 'sum', field: 'amount' })),
+            },
+            tiles: [
+                { label: 'Net sales', measure: 'net' },
+                { label: 'Refunds', measure: 'refunds' },
+            ],
+        },
+        chart: {
+            type: 'bar',
+            title: 'Sales by region',
+            query: {
+                source: 'pay',
+                measures: ['net', 'refunds'].map((name) => ({ name, op: 'sum', field: 'amount' })),
+                groupBy: ['region'],
+            },
+            xLabel: 'Region',
+            series: [
+                { column: 'net', label: 'Net' },
+                { column: 'refunds', label: 'Back' },
+            ],
+        },
+        plain: {
+            type: 'tiles',
+            title: 'Rows',
+            query: { source: 'pay', measures: [{ name: 'net', op: 'count' }] },
+            tiles: [{ label: 'Rows', measure: 'net' }],
+        },
+    },
+})!;
+const NET = { meaning: 'Payments received minus refunds.', owner: 'Ada' };
+const BACK = { meaning: 'Money given back.' };
+const meanings = { tiles: { net: NET }, chart: { net: NET, refunds: BACK } };
+
+let root: Root;
+beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    document.body.replaceChildren();
+});
+
+const result = {
+    columns: ['net', 'refunds'].map((name) => ({ name, kind: 'number', role: 'measure' })),
+    rows: [],
+    totals: { net: 12, refunds: 3 },
+    warnings: [],
+};
+const render = (more: Partial<DashboardBlocksProps> = {}) =>
+    act(() =>
+        root.render(
+            <DashboardBlocks
+                def={def}
+                run={
+                    {
+                        ...{ schema: 1, params: {}, timeZone: 'UTC', at: 1, checks: [] },
+                        blocks: Object.fromEntries(
+                            ['tiles', 'chart', 'plain'].map((name) => [name, { status: 'ok', result }]),
+                        ),
+                    } as never
+                }
+                meanings={meanings}
+                open={{}}
+                onOpen={() => undefined}
+                loadDetail={() => Promise.reject(new Error('No rows open here.'))}
+                {...more}
+            />,
+        ),
+    );
+const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('.block-explain')];
+const names = () => buttons().map((one) => one.getAttribute('aria-label'));
+const box = () =>
+    [...document.querySelectorAll('[data-slot="figure-meaning"]')].map((one) =>
+        [...one.querySelectorAll('p')].map((line) => line.textContent),
+    );
+
+it('has a button on each card whose figures it can say something of, and says it in a box', async () => {
+    render();
+    // Not on the refunds, of which nothing is known, nor on a count that has a metric's name.
+    expect(names()).toEqual(['What it means: Net sales', 'What it means: Sales by region']);
+    await act(async () => buttons()[0]!.click());
+    expect(box()).toEqual([['Net sales', 'Payments received minus refunds.', 'Defined by Ada']]);
+    expect(document.querySelector('[role="dialog"]')!.getAttribute('aria-label')).toBe('What it means: Net sales');
+    await act(async () => buttons()[0]!.click());
+    expect(box()).toEqual([]);
+    // Each as the chart calls it, and nobody named where the workspace doesn't know them.
+    await act(async () => buttons()[1]!.click());
+    expect(box()).toEqual([
+        ['Net', 'Payments received minus refunds.', 'Defined by Ada'],
+        ['Back', 'Money given back.'],
+    ]);
+});
+
+it('is reached, opened, read and closed without a mouse', async () => {
+    render();
+    const [button] = buttons();
+    // A button in the tab order, not one that only the mouse brings out.
+    expect(button!.matches('button:not([tabindex="-1"]):not([disabled]):not([hidden]):not([aria-hidden])')).toBe(true);
+    act(() => button!.focus());
+    expect(document.activeElement).toBe(button);
+    expect(button!.getAttribute('aria-expanded')).toBe('false');
+    // What Enter and Space do on a button.
+    await act(async () => button!.click());
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(dialog.getAttribute('aria-label')).toBe('What it means: Net sales');
+    expect(document.getElementById(dialog.getAttribute('aria-describedby')!)!.textContent).toBe(
+        'Net salesPayments received minus refunds.Defined by Ada',
+    );
+    expect((await axe.run(document.body, { rules: { region: { enabled: false } } })).violations).toEqual([]);
+    await act(async () => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(box()).toEqual([]);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.activeElement).toBe(button);
+});
+
+it('leaves it to the panel for who is shown how a figure is worked out', () => {
+    const info = { version: 1, label: 'Net sales', meaning: NET.meaning, ownerUserId: 'u-ada', reads: true };
+    render({ explain: { metrics: { names: { net: info }, blocks: { tiles: ['net'] } }, open: () => undefined } });
+    expect(names()).toEqual(['How it’s worked out: Net sales']);
+});
+
+it('has none without anything to say', () => {
+    act(() => root.unmount());
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    render({ meanings: {} });
+    expect(names()).toEqual([]);
+});

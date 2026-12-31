@@ -132,6 +132,8 @@ export const makeDataModule = (jobRoutes: (services: ModuleServicesAccess) => Ho
         // plugins' needs are wired by now). The hourly run repeats it.
         adoptPluginDatasets(data, log);
         data.reconcileDots();
+        // In the background; the hourly run tries again.
+        void data.finishMoves().catch(() => undefined);
         void tellStrayFiles(data, log);
         // In the background: an unreachable S3 must not hold up startup.
         if (data.objects.driver === 's3') {
@@ -168,6 +170,8 @@ export const makeDataModule = (jobRoutes: (services: ModuleServicesAccess) => Ho
             if (swept) {
                 log(`Data space: removed ${swept} file(s) interrupted analytical appends left.`);
             }
+            // Moves of tables that a stop left halfway (analytics-90); it logs what it did.
+            await data.finishMoves();
             // Row history (CB-369 Phase H): once a night, off-hours.
             if (data.historyMaintenanceDue()) {
                 // Partition retention first (CB-387): what it retires leaves

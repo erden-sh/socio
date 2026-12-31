@@ -80,6 +80,7 @@ async function fixture(rows: Json[] = []) {
             },
             publishProblems: (...asked) => f.service.publishProblems(...asked),
         },
+        personName: (userId) => (userId === 'alice' ? 'Alice' : undefined),
         workspaceTimeZone: () => 'UTC',
     });
     f.draftDashboards.of = (...asked) => service.draftsOver(...asked);
@@ -2021,8 +2022,64 @@ it('reads as the plain dashboard every client draws, and to edit as it was saved
     // Without the flag nothing beside it, and no word of it inside.
     f.flag.on = false;
     const without = await shown(f, saved);
-    expect(without).toEqual({ ...saved.dashboard, definition: read.definition, notes: { dateless: [] } });
+    expect(without).toEqual({ ...saved.dashboard, definition: read.definition, notes: read.notes });
     expect(JSON.stringify(without)).not.toMatch(/metric/i);
+});
+
+it('says what its figures mean and who defined them, to whoever reads them and to nobody else', async () => {
+    const f = await fixture();
+    // Gross sales over data Bob reads, refunds and so the rate over data only Alice does.
+    await published(f, flow(f.sales));
+    await published(f, refunds(f.ledger));
+    await published(f, rate());
+    const table = (name: string, detail: string) => ({
+        type: 'table',
+        title: 'Regions',
+        query: { metric: name, window: 'this_month', groupBy: ['region'] },
+        label: { column: 'region', label: 'Region' },
+        columns: [{ column: name }],
+        detail: { query: { metric: detail, window: 'this_month', bucket: 'day' } },
+    });
+    const saved = await create(
+        f,
+        dashboard(
+            {
+                sales: tiles(month, 'gross_sales'),
+                same: tiles({ block: 'sales' }, 'gross_sales'),
+                rate: tiles({ metric: 'refund_rate', window: 'this_month' }, 'refund_rate'),
+                both: {
+                    ...{ type: 'bar', title: 'Both', xLabel: 'Month', series: [{ column: 'gross_sales' }] },
+                    query: { metrics: ['gross_sales', 'refunds'], window: 'this_month', bucket: 'month' },
+                },
+                opens: table('gross_sales', 'refunds'),
+                rows: tiles({ source: 'pay', measures: [{ name: 'gross_sales', op: 'count' }] }, 'gross_sales', {
+                    label: 'Rows',
+                }),
+            },
+            {
+                sources: { pay: { dataset: f.sales, table: 'payments' } },
+                metrics: { gross_sales: { version: 1 }, refunds: { version: 1 }, refund_rate: { version: 1 } },
+            },
+        ),
+    );
+    goLive(f, saved);
+    f.editors.delete('bob');
+    const told = async (who: string) =>
+        (await shown(f, (await f.dashboards.read(who, saved.dashboard.id)).answer, who)).notes!.meanings;
+    const sale = { gross_sales: { meaning: 'Payments received.', owner: 'Alice' } };
+    const bobs = { sales: sale, same: sale, opens: sale };
+    f.flag.without.push('bob');
+    // Neither of the others, nor that they are there, nor of a plain count that has a metric's name.
+    expect(await told('bob')).toEqual(bobs);
+    f.flag.without.pop();
+    expect(await told('bob')).toEqual(bobs);
+    expect(Object.keys((await told('alice'))!).sort()).toEqual(['both', 'opens', 'rate', 'sales', 'same']);
+    // Once he may read none of it, nothing is said of it; and someone the workspace doesn't know isn't named.
+    await f.share(f.sales, false);
+    expect(await told('bob')).toBeUndefined();
+    await f.share(f.sales);
+    f.db.prepare("UPDATE metrics SET ownerUserId = 'carol' WHERE name = 'gross_sales'").run();
+    expect((await told('bob'))!.sales).toEqual({ gross_sales: { meaning: 'Payments received.' } });
 });
 
 it('says which blocks have no dates of their own, whoever reads it', async () => {
@@ -2039,7 +2096,7 @@ it('says which blocks have no dates of their own, whoever reads it', async () =>
     );
     for (const on of [true, false]) {
         f.flag.on = on;
-        expect((await shown(f, saved)).notes).toEqual({ dateless: ['now'] });
+        expect((await shown(f, saved)).notes).toMatchObject({ dateless: ['now'] });
     }
 });
 
@@ -2214,7 +2271,7 @@ it('tells the owner and admins which of its metrics aren’t recorded any more, 
     expect((await shown(f, saved)).metrics!.unrecorded).toEqual(told);
     // Beside the figures it is said the same without the flag, by the blocks and not the metric's name.
     const { notes } = await shown(f, saved);
-    expect(notes).toEqual({
+    expect(notes).toMatchObject({
         dateless: [],
         unrecorded: [{ label: 'Open orders', since: '2026-01-02', blocks: ['open'] }],
     });

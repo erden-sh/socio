@@ -220,8 +220,16 @@ it('hides a deleted dataset once, keeps its stamp, and removes only a discarded 
         deletedBy: 'system',
         deletedWith: 'job:j1',
     });
-    repos.datasets.removeNow('d2');
-    expect(one(db, 'SELECT id FROM data_datasets WHERE id=?', 'd2')).toBe(undefined);
+});
+
+it('keeps a move of tables until it is over', () => {
+    const { repos } = context();
+    const move = { datasetId: 'd2', sourceId: 'd1', tables: ['orders', 'Zeilen'], mark: null, createdAt: 5 };
+    repos.datasets.recordMoveNow(move);
+    repos.datasets.recordMoveNow({ ...move, datasetId: 'd3', mark: 'g:7', createdAt: 4 });
+    expect(repos.datasets.openMoves()).toEqual([{ ...move, datasetId: 'd3', mark: 'g:7', createdAt: 4 }, move]);
+    repos.datasets.forgetMoveNow('d3');
+    expect(repos.datasets.openMoves()).toEqual([move]);
 });
 
 it('marks a deleted Dot’s scratch datasets once', () => {

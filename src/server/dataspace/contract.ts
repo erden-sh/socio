@@ -638,6 +638,20 @@ export type WriteResult =
     | Extract<ApprovalOutcome, { status: 'pending_approval' | 'denied' }>;
 
 /**
+ * Tables on their way out of a dataset (analytics-90). Their copy is made, and
+ * the dataset they leave is held: it is read as before, and nobody writes to
+ * it. So `save` comes at once, and then one of the two others, always.
+ */
+export interface PreparedMove {
+    /** Saves the new dataset, in the caller's unit of work. Waits for nothing. */
+    save(): DatasetView;
+    /** That unit was committed: the source gives the tables up. Never fails: what is left is finished later. */
+    done(): Promise<void>;
+    /** It wasn't: the source has all it had, and the copy goes. */
+    undo(): Promise<void>;
+}
+
+/**
  * The slice of `DataSpace` (`LegacyData`) that other features, the
  * composition and the server entry call. `DataSpace` implements it.
  */
@@ -723,7 +737,7 @@ export interface DataSpaceShape {
             createdByDotId?: string | null;
             tables?: readonly string[];
         },
-    ): DatasetView;
+    ): Promise<PreparedMove>;
     /** Whether a person may see and clean up a company socio's shared area (CB-229). */
     canSeeShared(userId: string, dotId: string): boolean;
     /** A company socio's shared dataset, for a person who may see its shared area (CB-354). */
@@ -741,7 +755,7 @@ export interface DataSpaceShape {
             tables?: readonly string[];
             sharedSpaceId?: string | null;
         },
-    ): DatasetView;
+    ): Promise<PreparedMove>;
     /**
      * Asks the person to let a company socio write to a workspace dataset in
      * its area (CB-354): a `grant.change` approval, always their own card.
