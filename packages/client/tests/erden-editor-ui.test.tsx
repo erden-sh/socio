@@ -556,7 +556,7 @@ it('shows the value that breaks a rule, with the property where there is one', a
     await press('Check');
     const rows = [...host.querySelectorAll('[data-slot="erden-check"] li')];
     // What was found is on a line of its own.
-    expect(rows.map((row) => row.querySelector('p')?.textContent)).toEqual([
+    expect(rows.map((row) => row.querySelector('div')?.textContent)).toEqual([
         'Its “price” is “120”. b.ttl, line 1',
         'Found: “corner”. b.ttl, line 1',
         undefined,

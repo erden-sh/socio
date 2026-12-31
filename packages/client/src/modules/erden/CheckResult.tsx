@@ -181,12 +181,12 @@ function Problems({ all, toLine }: { all: readonly SpecProblem[]; toLine: (file:
                                 place
                             ) : (
                                 // Apart from the rule, whose own words may end without a period.
-                                <p>
+                                <div>
                                     {property === undefined
                                         ? t('erden:check.found', { value })
                                         : t('erden:check.value', { property, value })}{' '}
                                     {place}
-                                </p>
+                                </div>
                             )}
                         </li>
                     );
