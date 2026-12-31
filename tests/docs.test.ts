@@ -9,10 +9,13 @@ import type { AppEnv } from '@socio/foundation/http/app-env';
 import type { Role, User } from '@socio/shared/types';
 
 import { buildDocsCatalog, readDocs } from '../src/server/docs/catalog.js';
-import type { DocsFile } from '../src/server/docs/contract.js';
+import { Docs, type DocsFile } from '../src/server/docs/contract.js';
 import { mountDocsExports } from '../src/server/docs/http.js';
+import { helpDocsModule } from '../src/server/docs/module.js';
+import { Flags } from '../src/server/flags/contract.js';
 import type { WebOptions } from '../src/server/web/contract.js';
 import { userServices, type WebServiceSources } from '../src/server/web/services.js';
+import { People } from '../src/server/workspace/contract.js';
 
 const page = (audience: DocsFile['audience'], name: string, body: string): DocsFile => ({
     audience,
@@ -81,6 +84,115 @@ describe('server-only documentation catalog', () => {
         expect(await request().docsLlms?.(true)).not.toContain('OPERATOR_SENTINEL');
         expect(await request().docsPage?.('/docs/unknown')).toBeNull();
         expect(calls).toBe(8);
+    });
+    it('shows a guide that needs a flag to who has the flag, and to no one else on any surface', async () => {
+        const some = [
+            ...files,
+            page('user', 'numbers.md', 'NUMBERS_SENTINEL told here. [More](/docs/words)'),
+            page('user', 'words.md', 'NUMBERS_SENTINEL again'),
+            page('admin', 'files.md', 'FILES_SENTINEL for admins'),
+        ];
+        const guides = {
+            '/docs/numbers': 'metrics',
+            '/docs/words': 'metrics',
+            '/docs/admin/files': 'erden-projects',
+        } as const;
+        const docs = await buildDocsCatalog(some, guides);
+        let [viewer, on]: [User | null, string[]] = [{ id: 'ada', role: 'member' } as User, []];
+        const app = new Hono<AppEnv>();
+        const services = () =>
+            userServices(
+                { docs, flags: { enabled: (flag, id) => id === 'ada' && on.includes(flag) } } as WebServiceSources,
+                async () => viewer,
+            );
+        mountDocsExports(app, {
+            origin: 'https://socio.example',
+            services: () => ({ headers: [], services: services() }),
+        } as unknown as WebOptions);
+        const asked = async (path: string) => {
+            const answer = await app.request(`https://socio.example${path}`);
+            return `${answer.status} ${await answer.text()}`;
+        };
+        /** All a reader gets of a guide: its address, the navigation, and what is exported and found. */
+        const surfaces = async (url: string, word: string) => ({
+            page: !!(await services().docsPage!(url)),
+            menu: JSON.stringify(await services().docsTree!()).includes(`${url}"`),
+            besides: JSON.stringify(await services().docsPage!('/docs')).includes(`${url}"`),
+            markdown: (await asked(`${url}.md`)).startsWith('200'),
+            short: (await asked('/llms.txt')).includes(`${url}.md`),
+            full: (await asked('/llms-full.txt')).includes(word),
+            found: (await asked(`/docs/search?query=${word}`)).includes(url),
+        });
+        const all = (is: boolean) =>
+            Object.fromEntries(
+                ['page', 'menu', 'besides', 'markdown', 'short', 'full', 'found'].map((name) => [name, is]),
+            );
+        const numbers = () => surfaces('/docs/numbers', 'NUMBERS_SENTINEL');
+        const adminFiles = () => surfaces('/docs/admin/files', 'FILES_SENTINEL');
+        expect(await numbers()).toEqual(all(false));
+        on = ['metrics', 'erden-projects'];
+        expect(await numbers()).toEqual(all(true));
+        // The role still counts, and each guide goes by its own flag.
+        expect(await adminFiles()).toEqual(all(false));
+        viewer = { id: 'ada', role: 'admin' } as User;
+        expect(await adminFiles()).toEqual(all(true));
+        on = ['erden-projects'];
+        expect([await numbers(), await adminFiles()]).toEqual([all(false), all(true)]);
+        // Someone without it, and no one at all.
+        on = ['metrics'];
+        viewer = { id: 'bob', role: 'admin' } as User;
+        expect(await numbers()).toEqual(all(false));
+        viewer = null;
+        expect(await numbers()).toEqual(all(false));
+        // A caller that says nothing of flags gets none, and a guide left out is as one that isn't there.
+        expect(docs.list('admin').map(({ url }) => url)).toEqual(['/docs', '/docs/admin', '/docs/operate']);
+        expect(docs.screen('/docs/numbers', 'admin')).toEqual(docs.screen('/docs/no-such-page', 'admin'));
+    });
+    it('tells a socio of a guide that needs a flag only while the flag is on for the person it acts for', async () => {
+        const docs = await buildDocsCatalog([...files, page('user', 'numbers.md', 'NUMBERS_SENTINEL')], {
+            '/docs/numbers': 'metrics',
+        });
+        const services = new Map<unknown, unknown>([
+            [Docs, docs],
+            [People, { users: () => [] }],
+        ]);
+        const get = (tag: unknown) => {
+            if (!services.has(tag)) {
+                throw new Error('not there');
+            }
+            return services.get(tag);
+        };
+        const told = async (userId: string) => {
+            const turn = { userId, contextWindow: 131_072, check: () => {} };
+            const tools = helpDocsModule.dotTools!({ services: { get } } as never, turn as never);
+            const said = async (name: string, input: object) =>
+                JSON.stringify(await tools.find((tool) => tool.name === name)!.execute!(input as never));
+            return [
+                (await said('list_docs', {})).includes('/docs/numbers'),
+                (await said('read_docs', { path: '/docs/numbers' })).includes('NUMBERS_SENTINEL'),
+                (await said('search_docs', { query: 'NUMBERS_SENTINEL' })).includes('/docs/numbers'),
+            ];
+        };
+        // Without flags to ask, none is on.
+        expect(await told('ada')).toEqual([false, false, false]);
+        services.set(Flags, { enabled: (flag: string, id: string) => flag === 'metrics' && id === 'ada' });
+        expect(await told('ada')).toEqual([true, true, true]);
+        expect(await told('bob')).toEqual([false, false, false]);
+    });
+    it('refuses a link to a guide that needs a flag from one that doesn’t need it, and a flag for no guide', async () => {
+        const linked = [...files, page('user', 'numbers.md', 'n'), page('user', 'words.md', '[n](/docs/numbers#top)')];
+        await expect(buildDocsCatalog(linked, { '/docs/numbers': 'metrics' })).rejects.toThrow('needs a flag');
+        const other = { '/docs/numbers': 'metrics', '/docs/words': 'erden-projects' } as const;
+        await expect(buildDocsCatalog(linked, other)).rejects.toThrow('needs a flag');
+        await expect(buildDocsCatalog(files, { '/docs/numbers': 'metrics' })).rejects.toThrow('missing page');
+        // By this site's own address too, which nothing here knows: any site's link to that path is refused.
+        for (const link of ['https://socio.example/docs/numbers?a=1', 'https://socio.example/docs/numbers.md']) {
+            const away = [...files, page('user', 'numbers.md', 'n'), page('user', 'chats.md', `[n](${link})`)];
+            await expect(buildDocsCatalog(away, { '/docs/numbers': 'metrics' })).rejects.toThrow('needs a flag');
+            await expect(buildDocsCatalog(away)).resolves.toBeDefined();
+        }
+        // One that the app or its tools name themselves can't be hidden.
+        await expect(buildDocsCatalog(files, { '/docs/admin': 'metrics' })).rejects.toThrow('names itself');
     });
     it('rejects executable markup, unsafe URLs, audience overrides, collisions and restricted public links', async () => {
         for (const body of [
