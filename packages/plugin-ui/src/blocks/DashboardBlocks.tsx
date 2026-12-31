@@ -259,7 +259,14 @@ function OneBlock({
     const params = props.run?.params ?? {};
     const dates =
         props.dates && props.run && !props.failed
-            ? blockDatesLine(props.def, name, params, figures, props.explain?.metrics.blocks)
+            ? blockDatesLine(
+                  props.def,
+                  name,
+                  params,
+                  figures,
+                  props.explain?.metrics.blocks,
+                  answer?.status === 'error',
+              )
             : undefined;
     /** Under the block: whose dates, since when it is from, and whose days its levels are recorded by. */
     const kept = (

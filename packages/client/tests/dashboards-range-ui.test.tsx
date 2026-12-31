@@ -349,6 +349,9 @@ it('proposes a shorter range where a block took too long, and only where it foll
     expect(said('by_region')).toContain('It took too long to read. Choose a shorter date range.');
     expect(said('kpis')).toContain('It took too long to read.');
     expect(said('kpis')).not.toContain('shorter');
+    // Which dates it is that weren't read; nothing of what they are checked for.
+    expect(note('kpis')).toBe('Its own dates: this month');
+    expect([note('by_region'), note('by_month')]).toEqual([null, null]);
 });
 
 it('says nothing of the dates of a check over data the person can’t read', async () => {

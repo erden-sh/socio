@@ -100,7 +100,8 @@ const ownLine = (dates: Exclude<Dates, 'range'>): RangeLine =>
  * covers, or the figures its text quotes, when they don't follow the range;
  * else for which dates its figures are checked, so a check over other dates
  * never reads as one of these. `metrics`: the metrics each block shows; one
- * without a window is a level, which has no dates to say.
+ * without a window is a level, which has no dates to say. `refused`: the block
+ * was to be read and couldn't be, so only dates of its own are to say.
  */
 export function blockDatesLine(
     def: ReadDefinition,
@@ -108,6 +109,7 @@ export function blockDatesLine(
     params: ParamValues,
     figures: DashboardFigures,
     metrics: Readonly<Record<string, readonly string[]>> = {},
+    refused = false,
 ): RangeLine | undefined {
     const block = Object.hasOwn(def.blocks, name) ? def.blocks[name] : undefined;
     const dateless = (of: string) => Object.hasOwn(metrics, of) && !blockHasWindow(def, of);
@@ -119,12 +121,15 @@ export function blockDatesLine(
         const dates = quotedDates(def, refs, params, dateless);
         return dates === 'mixed' ? line('dates.block-mixed') : dates && ownLine(dates);
     }
-    if (!figures.results[name] || dateless(name)) {
+    if ((!figures.results[name] && !refused) || dateless(name)) {
         return undefined;
     }
     const dates = blockDates(def, name, params);
     if (dates !== undefined && dates !== 'range') {
         return ownLine(dates);
+    }
+    if (refused) {
+        return undefined;
     }
     const guards = guardDates(def, name, params);
     // A check that isn't passing already marks the block.
