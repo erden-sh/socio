@@ -63,6 +63,7 @@ import {
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     specSegments,
+    type BehindAsked,
     type DateBucket,
     type ExactGroup,
     type EveryGroup,
@@ -1671,8 +1672,8 @@ export class DashboardRuns {
      * The rows one of a metric's reads makes its figure of (`RowsBehind`):
      * read as the block's figure is, by the same query's dates, filter and
      * settings, as the person asking, in one read. `exact`: only those of one
-     * place in the block. `lacking`: only those without an amount. A figure's
-     * total is never these rows added up.
+     * place in the block. `lacking`: only those without an amount; what else is
+     * asked is decided over all of them. A figure's total is never these rows added up.
      */
     async rowsBehind(
         who: string | DataReader,
@@ -1681,7 +1682,7 @@ export class DashboardRuns {
         values: ParamValues,
         ctx: ResolveContext,
         how: RunHow,
-        { exact, lacking }: { exact?: RowGroup[] | undefined; lacking?: boolean | undefined } = {},
+        { exact, ...of }: BehindAsked & { exact?: RowGroup[] | undefined; lacking?: boolean | undefined } = {},
     ): Promise<{ status: 'ok'; result: RowsBehind } | NotRun> {
         const {
             groupBy: _,
@@ -1692,7 +1693,7 @@ export class DashboardRuns {
         const answer = await this.within(how, (within) =>
             this.query(who, def, { ...query, ...(time ? { time: { field: time.field } } : {}) }, values, ctx, within, {
                 ...(exact ? { exact } : {}),
-                figure: behindFigure(read.value, ROWS_BEHIND_LIMIT, lacking),
+                figure: behindFigure(read.value, ROWS_BEHIND_LIMIT, of),
             }),
         );
         return answer.status === 'ok' ? { status: 'ok', result: rowsBehind(answer.result) } : answer;

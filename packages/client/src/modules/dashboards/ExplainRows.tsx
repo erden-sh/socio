@@ -11,7 +11,7 @@ import type {
     ExplainedRow,
     ExplainedRows,
 } from '@socio/shared/dashboards/explain';
-import { unitColumn } from '@socio/shared/dashboards/explain-lines';
+import { measureLabel, unitColumn } from '@socio/shared/dashboards/explain-lines';
 import { addsUp, rowAmounts, rowDay } from '@socio/shared/dashboards/explain-rows';
 import type { FieldDisplay, ViewFile, ViewUser } from '@socio/shared/dataset-views/contract';
 
@@ -80,6 +80,9 @@ export function ExplainRows({
     );
 }
 
+/** A column's own name, or what it is called in the table, written as words. */
+const headingOf = ({ field, label }: ExplainedField) => (label === field ? measureLabel(field) : label);
+
 function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedRows; first: number }) {
     const { t } = useTranslation(['dashboards']);
     const [shown, setShown] = useState(first);
@@ -100,28 +103,47 @@ function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedR
     const counted = rows.filter((row) => row.counted).length;
     const value = formatExact(read.value, unitColumn(read.unit));
     // Of all there are: the rows without an amount come last, so a list that is cut may show none.
+    const headings = [
+        answer.title ? [answer.title] : answer.key,
+        [answer.also, answer.about, answer.dates.length === 1 ? answer.dates[0] : undefined],
+    ].map((some) => some.flatMap((one) => (one ? headingOf(one) : [])));
+    if (answer.dates.length > 1) {
+        headings[1]!.push(t('dashboards:explain.rows.date'));
+    }
     const without = !amounts ? 0 : truncated ? (total ? total.rows - total.counted : 0) : rows.length - counted;
     const more = t('dashboards:explain.rows.more-without', { count: without });
     const summed = !truncated && amounts && addsUp(read, answer);
+    /** What a level's rows are sorted by, the oldest first; said of more than one. */
+    const by = answer.oldestFirst && rows.length > 1 && answer.dates[0] ? headingOf(answer.dates[0]) : undefined;
     const says = truncated
         ? total
-            ? t('dashboards:explain.rows.first-of', { count: rows.length, total: total.rows })
+            ? by
+                ? t('dashboards:explain.rows.oldest-of', { count: rows.length, total: total.rows, by })
+                : t('dashboards:explain.rows.first-of', { count: rows.length, total: total.rows })
             : t('dashboards:explain.rows.first', { count: rows.length })
         : !summed
-          ? t('dashboards:explain.rows.all', { count: rows.length })
+          ? by
+              ? t('dashboards:explain.rows.all-oldest', { count: rows.length, by })
+              : t('dashboards:explain.rows.all', { count: rows.length })
           : counted < rows.length
             ? t('dashboards:explain.rows.with-amount-add-up', { count: counted, value, more })
             : t('dashboards:explain.rows.add-up', { count: rows.length, value });
+    // Where the sentence itself doesn't say it.
+    const sorted = by && summed && t('dashboards:explain.rows.oldest-first', { by });
     return (
         <div className="explain-rows">
             <p className="explain-quiet">
-                {says}
-                {without > 0 && !summed && ` ${t('dashboards:explain.rows.without', { count: without })}`}
+                {[says, without > 0 && !summed && t('dashboards:explain.rows.without', { count: without }), sorted]
+                    .filter(Boolean)
+                    .join(' ')}
             </p>
             <table>
-                <thead className="sr-only">
+                <thead>
                     <tr>
-                        <th scope="col">{t('dashboards:explain.rows.row')}</th>
+                        <th scope="col">
+                            {headings[0]!.join(', ') || t('dashboards:explain.rows.row')}
+                            {headings[1]!.length > 0 && <span className="explain-day">{headings[1]!.join(' · ')}</span>}
+                        </th>
                         {amounts && <th scope="col">{t('dashboards:explain.rows.amount')}</th>}
                     </tr>
                 </thead>
@@ -171,12 +193,14 @@ function Name({ row, answer }: { row: ExplainedRow; answer: ExplainedRows }) {
         .map((field) => text(row.values[field.field], field as FieldDisplay))
         .join(', ');
     const beside = also && has(also) ? text(row.values[also.field], also as FieldDisplay) : '';
+    const { about } = answer;
+    const who = about && has(about) ? text(row.values[about.field], about as FieldDisplay) : '';
     const day = rowDay(row, answer);
+    const under = [beside, who, day].filter(Boolean).join(' · ');
     return (
         <th scope="row">
             {titled || <span className="explain-key">{key || t('dashboards:explain.rows.unnamed')}</span>}
-            {beside && <span className="explain-day">{beside}</span>}
-            {day && <span className="explain-day">{day}</span>}
+            {under && <span className="explain-day">{under}</span>}
         </th>
     );
 }

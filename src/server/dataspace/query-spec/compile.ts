@@ -257,7 +257,7 @@ export interface Plan {
     /** The most rows listed (`FirstRows.listed`). */
     listed?: number;
     /** The rows behind these base measures, `limit` of them (`FigureMeasures.behind`); one more may be read. */
-    behind?: { measures: string[]; limit: number };
+    behind?: { measures: string[]; limit: number; oldest?: readonly string[] };
 }
 
 /** What `head`'s parts do, in their order. */
@@ -930,7 +930,7 @@ class Compiler {
 
     compile(): CompiledSpec {
         if (this.input.figure?.behind) {
-            return this.compileBehind(this.input.figure.behind.limit, this.input.figure.behind.lacking);
+            return this.compileBehind(this.input.figure.behind);
         }
         return this.aggregate ? this.compileAggregate() : this.compileRows();
     }
@@ -1208,9 +1208,10 @@ class Compiler {
      * The rows behind a figure (`FigureMeasures.behind`): its query's own
      * dates, filter and narrowing, and of those the rows one of its measures
      * takes, verified as it needs them. Those that bring it something first;
-     * `lacking`: only those that one of them takes but that hold no amount for it.
+     * `lacking`: only those that one of them takes but that hold no amount for it. What else is asked
+     * (`BehindAsked`) is decided over all of them, beside how many there are.
      */
-    private compileBehind(limit: number, lacking = false): CompiledSpec {
+    private compileBehind({ limit, lacking, oldest = [], same }: NonNullable<FigureMeasures['behind']>): CompiledSpec {
         const { spec, d } = this;
         const where = and([...(spec.filter ? [this.filter(spec.filter)] : []), ...this.exactConditions()]);
         const shown = this.shownFields();
@@ -1241,8 +1242,12 @@ class Compiler {
         // An analytical table's rows have no key, and numbering them all would only cost time.
         const key = keys.length ? keys.map((_, i) => `k${i}`) : d.engine === 'sqlite' ? ['k0'] : [];
         const times = this.timeFields();
+        const dates = oldest.map((name) => (this.kindOf(name) === 'date' ? this.refs.day(name) : this.refs.ms(name)));
+        const one = same === undefined ? undefined : this.refs.raw(same);
         const order = [
             '(CASE WHEN c_has THEN 0 ELSE 1 END)',
+            // By the first that all of them have; the others' terms are the same for every row then.
+            ...dates.map((date, i) => `CASE WHEN c_by = ${i} THEN ${date} END`),
             ...(extreme ? [`${amount}${extreme === 'max' ? ' DESC' : ''}`] : []),
             ...(times.length ? [`${this.countedOn} DESC`] : []),
             // One date is its own day already: sorting by it again would read it from its text twice more for each row.
@@ -1253,8 +1258,10 @@ class Compiler {
         ];
         // How many there are: DuckDB counts them by themselves, since beside the rows it would hold every column
         // of each of them. SQLite either reads the table twice or holds them, which near a million rows takes
-        // it past a query's time: it reads one row more instead, which says whether these are all.
-        const apart = d.engine === 'duckdb';
+        // it past a query's time: it reads one row more instead, which says whether these are all. Asked to decide
+        // something over all of them, it does so where they are few enough (`mostDecided`).
+        const decides = dates.length > 0 || one !== undefined;
+        const apart = d.engine === 'duckdb' || decides;
         const select = [
             ...key,
             ...this.shownColumns(shown),
@@ -1263,11 +1270,25 @@ class Compiler {
                 `CASE WHEN ${taken[i]} AND ${this.columns[i]!.value} IS NOT NULL THEN ${exact[i]} END AS c_a${i}`,
             ]),
             ...(apart ? ['c_n', 'c_c'] : []),
+            ...(dates.length ? ['c_by'] : []),
+            ...(one ? ['c_same'] : []),
         ];
         const head = this.head(where, { keyed: !!key.length });
-        const from = apart
-            ? 'q4, (SELECT count(*) AS c_n, count(CASE WHEN c_has THEN 1 END) AS c_c FROM q4) AS n'
-            : 'q4';
+        const over = [
+            'count(*) AS c_n',
+            'count(CASE WHEN c_has THEN 1 END) AS c_c',
+            ...dates.map((date, i) => `count(${date}) AS c_d${i}`),
+            ...(one
+                ? [`CASE WHEN count(${one}) = count(*) AND min(${one}) = max(${one}) THEN 1 ELSE 0 END AS c_same`]
+                : []),
+        ];
+        const most = decides ? d.mostDecided : undefined;
+        // One more than it decides over says that there are more: then it says nothing of them, not even how many.
+        const all = `SELECT ${over.join(', ')} FROM ${most === undefined ? 'q4' : `(SELECT * FROM q4 LIMIT ${most + 1}) AS f HAVING count(*) <= ${most}`}`;
+        const by = dates.map((_, i) => `WHEN c_d${i} = c_n THEN ${i}`).join(' ');
+        const from = !apart
+            ? 'q4'
+            : `q4 LEFT JOIN (${by ? `SELECT *, CASE ${by} END AS c_by FROM (${all}) AS m` : all}) AS n ON 1 = 1`;
         const sql = `WITH ${head.join(',\n')},\nq4 AS ${apart ? 'NOT MATERIALIZED ' : ''}(SELECT *, ${brings} AS c_has FROM q3 WHERE ${and([this.inRange(range), lacking && !lacks.length ? '1 = 0' : or(lacking ? lacks : taken)])})\nSELECT ${select.join(', ')} FROM ${from} ORDER BY ${order.map(d.orderTerm).join(', ')} LIMIT ${this.b.bind(apart ? limit : limit + 1)}`;
         return {
             sql,
@@ -1288,7 +1309,7 @@ class Compiler {
                 subtotals: false,
                 verified,
                 baseMeasures: [],
-                behind: { measures: measures.map((m) => m.name), limit },
+                behind: { measures: measures.map((m) => m.name), limit, ...(dates.length ? { oldest } : {}) },
             },
         };
     }

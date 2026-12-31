@@ -223,3 +223,39 @@ it('says there are too many rows, which asking again won’t change, and lets an
     await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
     await until(() => says() === 'All 2 rows add up to $1,250.50.', 'the rows');
 });
+
+it('names the date a level’s rows go by, how many there are, and who each is about, under headings', async () => {
+    const open = {
+        ...net,
+        arithmetic: 'open',
+        measures: [{ name: 'open', op: 'count', value: 2, unit: { unit: 'count' }, rows: 2 }],
+    };
+    const level = { ...open, unit: { unit: 'count' }, value: 2 } as unknown as ExplainedRead;
+    const one = (id: string, client: string | null, ordered_on: string) =>
+        row({ id, client, ordered_on }, { open: '1' });
+    const rows = [one('o1', 'Ada', '2025-11-05'), one('o2', null, '2025-11-12')];
+    const dates = [{ ...field('ordered_on', 'date'), label: 'Ordered' }];
+    const of = (more: object = {}) =>
+        listed(rows, { title: undefined, about: field('client', 'text'), dates, oldestFirst: true, ...more });
+    const said = async (more?: object) => {
+        answer = () => of(more);
+        start(level);
+        await until(() => !!host.querySelector('tbody tr'), 'the rows');
+        return host.querySelector('.explain-rows > p')!.textContent;
+    };
+    expect(await said()).toBe('All 2 rows, oldest first by Ordered.');
+    // A column without a name of its own is written as words.
+    expect(host.querySelector('thead')!.textContent).toBe('IdClient · Ordered');
+    expect([...host.querySelectorAll('tbody th')].map((cell) => cell.textContent)).toEqual([
+        'o1Ada · Nov 5, 2025',
+        'o2Nov 12, 2025',
+    ]);
+    const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
+    expect(violations.map(({ id }) => id)).toEqual([]);
+    expect(await said({ truncated: true, total: { rows: 1_240, counted: 1_240 } })).toBe(
+        'The 2 oldest of 1,240 rows, by Ordered.',
+    );
+    // Without who or when, neither is said, nor a heading for them.
+    expect(await said({ about: undefined, dates: [], oldestFirst: undefined })).toBe('All 2 rows.');
+    expect(host.querySelector('thead')!.textContent).toBe('Id');
+});

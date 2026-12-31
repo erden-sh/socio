@@ -956,14 +956,22 @@ export function shapeResult(
         }
         const brought = rows.filter(({ brings }) => Object.values(brings!).some((amount) => amount !== null)).length;
         const [first] = raw.rows;
+        const told = (name: string) => (first && index.has(name) ? scalar(first[index.get(name)!]) : null);
         const all =
-            first && index.has('c_n')
+            first && told('c_n') !== null
                 ? { rows: Number(first[index.get('c_n')!]), counted: Number(first[index.get('c_c')!]) }
                 : undefined;
-        const truncated = raw.truncated || (all?.rows ?? raw.rows.length) > rows.length;
+        // Too many to decide over (`mostDecided`) are more than it gives.
+        const many = !!first && index.has('c_n') && !all;
+        const truncated = raw.truncated || many || (all?.rows ?? raw.rows.length) > rows.length;
         // Without a count of their own, all there are is known only when these are.
         const totals = all ?? (truncated ? null : { rows: rows.length, counted: brought });
-        return { ...base, truncated, columns, rows, totals, ...users() };
+        const by = told('c_by') === null ? undefined : behind.oldest?.[Number(told('c_by'))];
+        const decided = {
+            ...(by === undefined ? {} : { by }),
+            ...(Number(told('c_same')) ? { same: true as const } : {}),
+        };
+        return { ...base, truncated, columns, rows, totals, behind: decided, ...users() };
     }
     if (plan.mode === 'rows') {
         const keyCount = Math.max(plan.keys.length, 1);

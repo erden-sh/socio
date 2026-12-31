@@ -120,6 +120,7 @@ import {
 import { undatedProblems } from '@socio/shared/dashboards/undated-guards';
 import { todayIn } from '@socio/shared/dataset-query/dates';
 import {
+    type BehindAsked,
     NAMED_WINDOWS,
     specPath,
     type QuerySpec,
@@ -158,7 +159,7 @@ import {
     type StoredDashboardOutline,
     type StoredDashboardSummary,
 } from './domain/repositories.js';
-import { explainedQuery, explainedRows, explainedWords, explainFigure, readsBehind } from './explain.js';
+import { explainedQuery, explainedRows, explainedWords, explainFigure, readsBehind, rowsShown } from './explain.js';
 import { lockedControls, lockedForm, withoutControls, withoutValues, type LockedForm } from './locked.js';
 import {
     outOfReach,
@@ -250,6 +251,10 @@ const notFound = () =>
         404,
         DASHBOARD_ROUTE_CODES.notFound,
     );
+/** Whether a read stopped at the time a query may take. */
+const tookTooLong = (answer: { status: string; code?: string }) =>
+    answer.status === 'error' &&
+    (answer.code === DASHBOARD_RUN_CODES.queryTimeout || answer.code === DASHBOARD_RUN_CODES.analyticsTimeout);
 const noSuchMetric = () => new DashboardError('There is no such metric.', 404, METRIC_ROUTE_CODES.notFound);
 const forbidden = (message: string) => new DashboardError(message, 403, DASHBOARD_ROUTE_CODES.forbidden);
 const invalid = (problems: SpecProblem[]) =>
@@ -2729,14 +2734,20 @@ export class Dashboards {
             return answered(await settled({ status: 'recorded' as const }));
         }
         const exact = place?.exact[plan.reads.indexOf(read)];
-        const answer = await settled(
-            await this.runs.rowsBehind(who, def, read, values, ctx, asOf, { exact, lacking: body.lacking }),
-        );
+        const part = parts ? (body.read ? parts.denominator : parts.numerator) : asked.metric.metric;
+        const shown = rowsShown(this.ports.views, readerOf(who), part);
+        const behind = (more: BehindAsked) =>
+            this.runs.rowsBehind(who, def, read, values, ctx, asOf, { exact, lacking: body.lacking, ...more });
+        let found = await behind(shown.decide);
+        if (tookTooLong(found) && Object.keys(shown.decide).length) {
+            // Deciding over all of a very long list reads it twice: rather the first rows in no order it names.
+            found = await behind({});
+        }
+        const answer = await settled(found);
         if (answer.status !== 'ok') {
             return answered(answer);
         }
-        const part = parts ? (body.read ? parts.denominator : parts.numerator) : asked.metric.metric;
-        return answered(explainedRows(this.ports.views, readerOf(who), part, answer.result));
+        return answered(explainedRows(this.ports.views, readerOf(who), part, answer.result, shown));
     }
 
     /**

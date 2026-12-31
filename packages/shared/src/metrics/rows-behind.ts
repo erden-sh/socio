@@ -5,7 +5,7 @@
  * amount is, marked as not counted, since people ask which those are.
  */
 import type { SpecCell, SpecColumn, SpecResult } from '../dataset-query/result.js';
-import type { FigureMeasures, MeasureExpr } from '../dataset-query/spec.js';
+import type { BehindAsked, FigureMeasures, MeasureExpr } from '../dataset-query/spec.js';
 
 import { exprMeasures } from './definition.js';
 
@@ -41,6 +41,10 @@ export interface RowsBehind {
      * query may (a table that isn't analytical): these are the first ones then.
      */
     total?: { rows: number; counted: number };
+    /** The date they go by, the oldest first, where that was asked for and all of them have it (`BehindAsked`). */
+    by?: string;
+    /** All of them have one value in the column that was asked about. */
+    same?: true;
     /** `rows` isn't all of them: there are more than the limit, or they hold more than one answer may. */
     truncated: boolean;
     /** The people that `person` and `people` values name, by id. */
@@ -50,16 +54,21 @@ export interface RowsBehind {
 }
 
 /** What the runner is asked for: the rows behind a figure worked out as `value`; `lacking`: only those without an amount. */
-export const behindFigure = (value: MeasureExpr, limit: number, lacking = false): FigureMeasures => ({
+export const behindFigure = (
+    value: MeasureExpr,
+    limit: number,
+    { lacking, ...of }: BehindAsked & { lacking?: boolean | undefined } = {},
+): FigureMeasures => ({
     behind: {
         measures: [...new Set(exprMeasures(value).map(({ name }) => name))],
         limit,
         ...(lacking ? { lacking } : {}),
+        ...of,
     },
 });
 
 /** The runner's answer to it. */
-export function rowsBehind({ columns, rows, totals, truncated, users, timeZone, at }: SpecResult): RowsBehind {
+export function rowsBehind({ columns, rows, totals, truncated, behind, users, timeZone, at }: SpecResult): RowsBehind {
     return {
         columns,
         rows: rows.map(({ key, values, brings = {} }) => ({
@@ -70,6 +79,7 @@ export function rowsBehind({ columns, rows, totals, truncated, users, timeZone, 
         })),
         ...(totals ? { total: { rows: Number(totals.rows), counted: Number(totals.counted) } } : {}),
         truncated,
+        ...behind,
         ...(users ? { users } : {}),
         timeZone,
         at,

@@ -24,7 +24,7 @@ import { anyFilter, bothFilters, type MetricQueryForm } from '@socio/shared/dash
 import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio/shared/dashboards/resolve';
 import { isRolling, type ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult } from '@socio/shared/dataset-query/result';
-import type { BaseMeasure, FilterNode } from '@socio/shared/dataset-query/spec';
+import type { BaseMeasure, BehindAsked, FilterNode } from '@socio/shared/dataset-query/spec';
 import type { FieldDisplay, ViewFile, ViewUser } from '@socio/shared/dataset-views/contract';
 import { cellItems, formatCell } from '@socio/shared/dataset-views/format';
 import { resolveTitleField, visibleFields } from '@socio/shared/dataset-views/presentation';
@@ -177,12 +177,10 @@ const NUMBERED = /(^|[_\s])(number|num|no|nr|code|ref|reference)$/i;
  * else. A text, or a number that is called one; undefined when only their key does, or nothing.
  */
 function tellsApart(
-    view: Parameters<typeof visibleFields>[0],
-    fields: readonly FieldDisplay[],
+    visible: readonly FieldDisplay[],
     texts: (field: FieldDisplay) => string[],
 ): FieldDisplay | undefined {
-    return visibleFields(view, fields)
-        .map((name) => fields.find(({ field }) => field === name)!)
+    return visible
         .filter(({ isKey, kind, field }) => !isKey && (kind === 'text' || (kind === 'number' && NUMBERED.test(field))))
         .find((one) => {
             const all = texts(one);
@@ -190,34 +188,73 @@ function tellsApart(
         });
 }
 
+/** A column of text that says who a row is about: "customer", "client_name". */
+const NAMES_WHO =
+    /(^|[_\s])(customer|client|buyer|company|contact|supplier|vendor|cliente|proveedor|empresa)([_\s](name|nombre))?$/i;
+
+/** Who a row is about, by the first column the view shows that says it for any of `rows`. */
+const whoOf = (shown: readonly FieldDisplay[], has: (field: FieldDisplay) => boolean) =>
+    shown.find(
+        (one) =>
+            !one.isKey &&
+            (one.kind === 'person' || one.kind === 'people' || (one.kind === 'text' && NAMES_WHO.test(one.field))) &&
+            has(one),
+    );
+
+/** Kinds whose stored value is what people read, so that two alike are one. */
+const ALIKE: readonly string[] = ['text', 'select', 'person', 'email', 'phone', 'url'];
+/** The most dates of a table looked at for one that all its rows have. */
+const MOST_DATES = 5;
+
+/**
+ * The view of the table this person used last, and what the query is to decide over all the rows by it
+ * (`BehindAsked`): a level's go by the first of its dates that all of them have, the oldest first.
+ */
+export function rowsShown(
+    views: Pick<DataTableViewsShape, 'list' | 'get'> | undefined,
+    who: DataReader,
+    { definition }: ResolvedPart,
+) {
+    const { dataset, table } = definition.source as { dataset: string; table: string };
+    if (!views) {
+        return { fields: [], visible: [], decide: {} };
+    }
+    const { lastUsedViewId } = views.list(who, dataset, table, DATASET_VIEWS_SCHEMA);
+    const used = views.get(who, dataset, table, lastUsedViewId, DATASET_VIEWS_SCHEMA);
+    const fields = used.fields.filter((one) => !one.missing);
+    const { view } = used;
+    const visible = visibleFields(view, fields).map((name) => fields.find(({ field }) => field === name)!);
+    const titled = resolveTitleField(view, fields);
+    const called = fields.find((one) => one.field === titled && !one.isKey);
+    const oldest = visible.filter(({ kind }) => kind === 'date' || kind === 'datetime').slice(0, MOST_DATES);
+    const decide: BehindAsked =
+        definition.kind !== 'balance' || definition.time
+            ? {}
+            : {
+                  ...(oldest.length ? { oldest: oldest.map(({ field }) => field) } : {}),
+                  ...(called && ALIKE.includes(called.kind) ? { same: called.field } : {}),
+              };
+    return { fields, visible, called, decide };
+}
+
 /**
  * The rows as they are shown: each by its title in the view of the table this person used last, else by its key.
  * Where several have one title, by what tells them apart, with that title beside it.
  */
 export function explainedRows(
-    views: Pick<DataTableViewsShape, 'list' | 'get' | 'fileNames'> | undefined,
+    views: Pick<DataTableViewsShape, 'fileNames'> | undefined,
     who: DataReader,
     { definition }: ResolvedPart,
-    { rows, total, truncated, users, timeZone, at }: RowsBehind,
+    { rows, total, truncated, by, same, users, timeZone, at }: RowsBehind,
+    { fields, visible, called }: ReturnType<typeof rowsShown>,
 ): ExplainedRows {
     const { dataset, table } = definition.source as { dataset: string; table: string };
     const field = definition.time?.field;
     const dateFields = field === undefined ? [] : typeof field === 'string' ? [field] : field.coalesce;
-    let fields: FieldDisplay[] = [];
-    let view: Parameters<typeof visibleFields>[0] | undefined;
-    let titled: string | null = null;
-    if (views) {
-        const { lastUsedViewId } = views.list(who, dataset, table, DATASET_VIEWS_SCHEMA);
-        const used = views.get(who, dataset, table, lastUsedViewId, DATASET_VIEWS_SCHEMA);
-        fields = used.fields.filter((one) => !one.missing);
-        view = used.view;
-        titled = resolveTitleField(view, fields);
-    }
     const shown = ({ field, label, kind, fallback, settings }: FieldDisplay): ExplainedField => ({
         ...{ field, label, kind, fallback, settings },
     });
     const key = fields.filter((one) => one.isKey);
-    const called = fields.find((one) => one.field === titled && !one.isKey);
     const fileIds = called?.kind === 'file' ? rows.flatMap(({ values }) => cellItems(values[called.field])) : [];
     const words = {
         timeZone,
@@ -234,16 +271,28 @@ export function explainedRows(
     /** A number that names a row is shown as it is, not as an amount. */
     const nameOf = (values: Record<string, SpecCell>, one: FieldDisplay) =>
         one.kind === 'number' ? String(values[one.field] ?? '') : textOf(values, one);
-    const apart =
-        repeats && view ? tellsApart(view, fields, (one) => rows.map(({ values }) => nameOf(values, one))) : undefined;
+    const apart = repeats ? tellsApart(visible, (one) => rows.map(({ values }) => nameOf(values, one))) : undefined;
     // Without a column or a key that tells them apart, a title that repeats is all there is.
-    const also = repeats && (apart || key.length) ? called : undefined;
-    const title = also ? apart : called;
-    const dates = dateFields.flatMap((name) => fields.find((one) => one.field === name) ?? []);
+    const named = repeats && (apart || key.length) ? called : undefined;
+    const title = named ? apart : called;
+    // One that all of them have says nothing of any: all there are, not only those given.
+    const alike = same || (!truncated && names.length === rows.length && new Set(names).size === 1);
+    const also = named && !alike ? named : undefined;
+    const about = whoOf(
+        visible.filter((one) => one !== title && one !== also),
+        (one) => rows.some(({ values }) => textOf(values, one) !== ''),
+    );
+    const own = dateFields.flatMap((name) => fields.find((one) => one.field === name) ?? []);
+    const since = by === undefined ? undefined : fields.find(({ field }) => field === by);
+    const dates = since ? [since] : own;
     const people = new Set<string>();
     const files = new Set<string>();
     const listed = rows.map(({ values, brings, counted }) => {
-        const names = [...(title && textOf(values, title) ? [title] : key), ...(also ? [also] : [])];
+        const names = [
+            ...(title && textOf(values, title) ? [title] : key),
+            ...(also ? [also] : []),
+            ...(about ? [about] : []),
+        ];
         const date = datedBy(dates, values);
         for (const { field, kind } of names) {
             const named = kind === 'person' || kind === 'people' ? people : kind === 'file' ? files : undefined;
@@ -258,7 +307,9 @@ export function explainedRows(
         ...(title ? { title: shown(title) } : {}),
         ...(also ? { also: shown(also) } : {}),
         key: key.map(shown),
+        ...(about ? { about: shown(about) } : {}),
         dates: dates.map(shown),
+        ...(since ? { oldestFirst: true as const } : {}),
         rows: listed,
         ...(total ? { total } : {}),
         truncated,
