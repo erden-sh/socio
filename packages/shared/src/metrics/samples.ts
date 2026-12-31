@@ -82,7 +82,16 @@ export interface NotSampled {
     since?: string;
     /** What was asked is never in a sample, on any day. */
     never?: NeverSampled;
+    /** No night of it was ever tried: whether the next one will be. Absent where that isn't known. */
+    untried?: UntriedLevel;
 }
+/**
+ * What is known of a level no night of which was ever tried:
+ * - `starts`: tonight it is, as every night from then on.
+ * - `draft`: it isn't published. Only published versions are sampled.
+ * - `old_version`: a newer version is out, and no published dashboard uses this one.
+ */
+export type UntriedLevel = 'starts' | 'draft' | 'old_version';
 /** What no sample can say: a split that isn't sampled, more than one at once, or a figure over some of its rows (`filtered`). */
 export type NeverSampled = UnsampledSplit | 'several_splits' | 'filtered';
 /** A split's group and its figure. `other`: all the values that aren't among its field's choices, together; which and how many isn't kept. */
@@ -101,12 +110,13 @@ export const noteOfBoth = (a: SampleNote | undefined, b: SampleNote | undefined)
 /**
  * What stands for a level at the end of a period: its last sampled day, unless
  * that is more than `METRIC_SAMPLE_LIMITS.endDays` before the end. `samples`:
- * by day. `first`: the first day the level was ever sampled.
+ * by day. `first`: the first day the level was ever sampled. `untried`: where none was, whether one will be.
  */
 export function sampleAtEnd<S extends { day: string; state: MetricSampleState }>(
     samples: readonly S[],
     { from, to }: ClosedRange,
     first: string | undefined,
+    untried?: UntriedLevel,
 ): { sample?: S; note: SampleNote } {
     const inside = samples.filter(({ day }) => day >= from && day <= to);
     const near = addDays(to, 1 - METRIC_SAMPLE_LIMITS.endDays);
@@ -121,6 +131,7 @@ export function sampleAtEnd<S extends { day: string; state: MetricSampleState }>
                 ...(tried && tried !== 'taken' ? { why: tried } : {}),
                 ...(sample ? { last: sample.day } : {}),
                 ...(first !== undefined && first > to ? { since: first } : {}),
+                ...(untried ? { untried } : {}),
             },
         },
     };
