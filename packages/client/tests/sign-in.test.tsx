@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import enSignIn from '@socio/i18n/locales/en-US/shell.sign-in.json';
 import type { AuthSession } from '@socio/shared/auth';
 
-import { PASSKEY_CHECK_KEY } from '../src/shell/auth-client';
+import { PASSKEY_CHECK_KEY, pageToReturnTo } from '../src/shell/auth-client';
 import { pickSignInPanelItem, SIGN_IN_PANEL_ITEMS } from '../src/shell/sign-in-panel-items';
 import { SignIn } from '../src/shell/SignIn';
 
@@ -138,6 +138,7 @@ it('sends the browser to the provider, and explains a refused sign-in', async ()
     vi.stubGlobal('location', {
         pathname: window.location.pathname,
         search: window.location.search,
+        hash: '',
         assign,
     });
     act(() => show());
@@ -151,6 +152,45 @@ it('sends the browser to the provider, and explains a refused sign-in', async ()
         body: { provider: 'logto', callbackURL: '/', errorCallbackURL: '/' },
     });
     expect(assign).toHaveBeenCalledWith('https://auth.example.com/oidc/auth?state=s');
+});
+
+it.each([
+    ['/', '/'],
+    ['/dashboards/d1?tab=a%2Fb#block-2', '/dashboards/d1?tab=a%2Fb#block-2'],
+    // What an earlier attempt left goes; the rest stays.
+    ['/activity?error=access_denied&error_description=No&kept=1#top', '/activity?kept=1#top'],
+    ['/activity?social_code=abc', '/activity'],
+    // A signed request, to the letter.
+    ['/connect?scope=a+b&sig=x%2By', '/connect?scope=a+b&sig=x%2By'],
+    // One-time links.
+    ['/reset-password?token=t', '/'],
+    ['/sign-in-link?token=t', '/'],
+    // Addresses the server might refuse, and the sign-in with them.
+    ['/files/a%2Fb', '/'],
+    ['/files/a%5cb', '/'],
+    ['/files?q=a\\b', '/'],
+    ['//evil.example/x', '/'],
+    [`/files?q=${'a'.repeat(2000)}`, '/'],
+])('comes back from a provider’s sign-in at %s to %s', (address, back) => {
+    const { pathname, search, hash } = new URL(`http://app.test${address}`);
+    expect(pageToReturnTo({ pathname, search, hash })).toBe(back);
+});
+
+it('keeps the page’s address when it drops the error', async () => {
+    session = betterAuth;
+    const Address = () => {
+        const { pathname, search, hash } = useLocation();
+        return <output>{`${pathname}${search}${hash}`}</output>;
+    };
+    act(() =>
+        root.render(
+            <MemoryRouter initialEntries={['/activity?kept=1&error=access_denied#top']}>
+                <SignIn onSignedIn={() => {}} />
+                <Address />
+            </MemoryRouter>,
+        ),
+    );
+    await until(() => host.querySelector('output')!.textContent === '/activity?kept=1#top');
 });
 
 it('shows the brand panel on wide screens only, with the workspace’s name and one item', async () => {

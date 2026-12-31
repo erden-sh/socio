@@ -8,6 +8,7 @@ import {
 } from '@socio/shared/leave-workspace';
 import {
     WEB_SOCIAL_START_PATH,
+    WEB_SOCIAL_CODE_PARAM,
     WEB_SOCIAL_CODE_PATH,
     WEB_SOCIAL_CODE_RESEND_PATH,
     webSocialSignInError,
@@ -94,13 +95,28 @@ export const signUp = (name: string, email: string, password: string) =>
     api('/auth/sign-up/email', 'POST', { name, email, password }).then(signedInWithoutPasskey);
 
 /**
- * Off to the provider; it comes back to `/` (or `/?error=…`), or to an
- * agent's request being connected (CB-90).
+ * The page a provider's sign-in comes back to: the one that asked, without
+ * what an earlier attempt left in its address. `/` for a one-time link's
+ * page, and for any address the server might refuse to come back to: it
+ * would refuse the whole sign-in with it.
  */
+export function pageToReturnTo({ pathname, search, hash }: Pick<Location, 'pathname' | 'search' | 'hash'>): string {
+    const query = new URLSearchParams(search);
+    const left = ['error', 'error_description', WEB_SOCIAL_CODE_PARAM].filter((name) => query.has(name));
+    for (const name of left) {
+        query.delete(name);
+    }
+    // Untouched when nothing goes: an agent's request is signed (CB-90).
+    const page = `${pathname}${left.length ? (query.size ? `?${query}` : '') : search}${hash}`;
+    const oneTimeLink = /^\/(reset-password|sign-in-link)(\/|$)/.test(pathname);
+    const refusable =
+        !/^\/(?!\/)/.test(page) || /%2f|%5c/i.test(pathname) || /[\\\p{Cc}]/u.test(page) || page.length > 2000;
+    return oneTimeLink || refusable ? '/' : page;
+}
+
+/** Off to the provider; it comes back to the page that asked, with `?error=…` when it failed. */
 export async function signInWithProvider(provider: string) {
-    const here = globalThis.location;
-    // Back to the page that asked: an agent's consent, or the app's sheet.
-    const back = /^\/(connect|device\/continue)(\/|$)/.test(here.pathname) ? `${here.pathname}${here.search}` : '/';
+    const back = pageToReturnTo(globalThis.location);
     const { url } = await api<{ url: string }>('/auth/sign-in/social', 'POST', {
         provider,
         callbackURL: back,
