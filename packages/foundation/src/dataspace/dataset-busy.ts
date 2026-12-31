@@ -1,7 +1,7 @@
-import { VIEW_WRITE_CODES } from '@socio/shared/dataset-views/contract';
-
 import { DataError } from './data-error.js';
 
+/** `VIEW_WRITE_CODES.datasetBusy`, which the web and the phone word. */
+const BUSY = 'dataspace.dataset_busy';
 /**
  * Seconds a caller waits before it sends again what met a busy dataset. The
  * Factory plugin stops trying once its waits pass 5 s in all.
@@ -18,9 +18,9 @@ export const datasetBusy = () =>
     new DataError(
         'This data is in use right now, so that didn’t go through. Try again in a moment.',
         503,
-        VIEW_WRITE_CODES.datasetBusy,
+        BUSY,
     );
 
 /** The headers a data error's answer has beside its body: how soon to send again what met a busy dataset. */
 export const dataErrorHeaders = (error: { readonly code?: unknown }): Record<string, string> =>
-    error.code === VIEW_WRITE_CODES.datasetBusy ? { 'Retry-After': String(RETRY_SECONDS) } : {};
+    error.code === BUSY ? { 'Retry-After': String(RETRY_SECONDS) } : {};
