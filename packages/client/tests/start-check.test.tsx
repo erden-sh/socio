@@ -8,7 +8,8 @@ import code from '../src/shell/start-check.js?raw';
 // the script, with the few things it touches in this test's hands. How real
 // browsers report a lost script is the smoke test's and the PR's matter.
 
-const HEALTHY = (_?: string) => Promise.resolve({ ok: true, blob: () => Promise.resolve() });
+const HEALTHY = (_?: string) => Promise.resolve({ ok: true, status: 200, blob: () => Promise.resolve() });
+const HANGS = () => new Promise<never>(() => {});
 let undo: Array<() => void> = [];
 let said: string[] = [];
 beforeEach(() => {
@@ -57,7 +58,17 @@ function load({
         getItem: (key: string) => storage.get(key) ?? null,
         setItem: (k: string, v: string) => storage.set(k, v),
     };
-    const fetched = vi.fn(health);
+    // As fetch does it: an aborted request fails, also while its body still comes.
+    const fetched = vi.fn((url: string, { signal }: { cache: string; signal: AbortSignal }) => {
+        const aborted = new Promise<never>((_, reject) =>
+            signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))),
+        );
+        const answer = health(url).then((given) => {
+            const { blob, ...rest } = given as { blob?: () => Promise<unknown> };
+            return { ...rest, blob: () => Promise.race([blob?.(), aborted]) };
+        });
+        return Promise.race([answer, aborted]);
+    });
     run(
         shown,
         page,
@@ -141,7 +152,7 @@ it.each<[string, Parameters<typeof load>[0], ((page: ReturnType<typeof load>) =>
     ['something was typed', {}, (page) => page.type()],
     ['the server is away', { health: () => Promise.reject(new TypeError('Failed to fetch')) }],
     ['the server refuses', { health: () => Promise.resolve({ ok: false }) }],
-    ['the server doesn’t answer in 5 seconds', { health: () => new Promise(() => {}) }],
+    ['the server doesn’t answer in 5 seconds', { health: HANGS }],
     ['the browser keeps no storage', { storage: null as never }],
 ])('says so and reloads nothing by itself when %s', async (_, options, before) => {
     const page = load(options);
@@ -238,7 +249,9 @@ it('fetches the lost files again before it reloads, and says so when that fails 
     const asked = bad.fetched.mock.calls.length;
     document.querySelector('button')!.click();
     await bad.settle();
-    expect(bad.fetched.mock.calls.slice(asked)).toEqual([['/assets/a.js', { cache: 'reload' }]]);
+    expect(bad.fetched.mock.calls.slice(asked)).toEqual([
+        ['/assets/a.js', { cache: 'reload', signal: expect.any(AbortSignal) }],
+    ]);
     expect(bad.reload).toHaveBeenCalledTimes(1);
 });
 
@@ -298,6 +311,87 @@ it('reloads an old page whose file is gone, after 5 seconds and only once', asyn
     status = 503;
     await vi.advanceTimersByTimeAsync(10_000);
     expect([away.reload.mock.calls.length, !!notice()]).toEqual([0, true]);
+});
+
+// Every combination of what a check can find. The rule: a reload only right after a check in which the
+// server answered and the file was there or gone, and nothing was typed; else the sentence.
+const ANSWERS = {
+    answers: HEALTHY,
+    there: HEALTHY,
+    404: () => Promise.resolve({ ok: false, status: 404 }),
+    error: () => Promise.resolve({ ok: false, status: 503 }),
+    hangs: HANGS,
+};
+const EVERY = (['answers', 'error', 'hangs'] as const).flatMap((server) =>
+    (['there', '404', 'error', 'hangs'] as const).flatMap((file) =>
+        [false, true].map((typed) => ({
+            server,
+            file,
+            typed,
+            reloads: Number(server === 'answers' && (file === 'there' || file === '404') && !typed),
+        })),
+    ),
+);
+it.each(EVERY)(
+    'server $server, file $file, typed $typed: $reloads reloads',
+    async ({ server, file, typed, reloads }) => {
+        expect(EVERY).toHaveLength(24);
+        // From the start, and as a change after checks that found the file gone: those must not matter.
+        for (const changesAfter of [0, 2_500, 4_500]) {
+            let changed = !changesAfter;
+            const page = load({
+                health: (url) =>
+                    url === '/healthz' ? ANSWERS[changed ? server : 'answers']() : ANSWERS[changed ? file : '404'](),
+            });
+            page.loseFile('/assets/a.js');
+            page.lose();
+            if (changesAfter) {
+                await vi.advanceTimersByTimeAsync(changesAfter);
+            }
+            expect(page.reload).not.toHaveBeenCalled();
+            changed = true;
+            if (typed) {
+                page.type();
+            }
+            // The last check starts within 5 seconds and has 2 for the server and 2 for the files.
+            await vi.advanceTimersByTimeAsync(9_000 - changesAfter);
+            expect([changesAfter, page.reload.mock.calls.length, !!notice()]).toEqual([
+                changesAfter,
+                reloads,
+                !reloads,
+            ]);
+            await vi.advanceTimersByTimeAsync(20_000);
+            expect(page.reload).toHaveBeenCalledTimes(reloads);
+            page.start();
+        }
+    },
+);
+
+it('takes no file as there whose text never ends, or that was lost during the check', async () => {
+    const page = load({
+        health: (url) => (url === '/healthz' ? HEALTHY() : Promise.resolve({ ok: true, status: 200, blob: HANGS })),
+    });
+    page.loseFile('/assets/a.js');
+    page.lose();
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect([page.reload.mock.calls.length, !!notice()]).toEqual([0, true]);
+    page.start();
+    let answer = () => {};
+    const later = load({
+        health: (url) =>
+            url === '/assets/a.js' ? new Promise((resolve) => (answer = () => resolve(HEALTHY()))) : HEALTHY(),
+    });
+    later.loseFile('/assets/a.js');
+    later.lose();
+    await later.settle();
+    later.loseFile('/assets/b.js');
+    answer();
+    await later.settle();
+    expect(later.reload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    answer();
+    await later.settle();
+    expect([later.reload.mock.calls.length, later.fetched.mock.calls.at(-1)![0]]).toEqual([1, '/assets/b.js']);
 });
 
 it('counts a page as failed that lost a file and hasn’t started 3 seconds after it loaded', async () => {

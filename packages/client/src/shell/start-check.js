@@ -3,8 +3,6 @@
     var over = false;
     var typed = false;
     var tried = false;
-    var reloading = false;
-    var gone = false;
     var lost = [];
     var notice;
     var warning;
@@ -46,8 +44,7 @@
             'min-width:44px;min-height:44px;padding:8px 16px;font:inherit;border:1px solid;border-radius:8px;cursor:pointer;' +
             colors(!dark);
         button.onclick = function () {
-            fetchLost().then(reload, reload);
-            setTimeout(reload, 5000);
+            fetchLost(5000).then(reload, reload);
         };
         notice.append(button);
         var body = document.body;
@@ -59,56 +56,66 @@
             document.documentElement.append(notice);
         }
     }
-    // Fetches the lost files again: whether one of them is gone (404); fails while one is still lost.
-    function fetchLost() {
+    // 200 or 404, once the whole answer is here. Fails on any other one, and when it takes longer than `limit`.
+    function get(url, cache, limit) {
+        var stop = new AbortController();
+        var timer = setTimeout(function () {
+            stop.abort();
+        }, limit);
+        return fetch(url, { cache: cache, signal: stop.signal })
+            .then(function (answer) {
+                if (answer.status === 404) {
+                    return 404;
+                }
+                return answer.ok
+                    ? answer.blob().then(function () {
+                          return 200;
+                      })
+                    : Promise.reject();
+            })
+            .finally(function () {
+                clearTimeout(timer);
+            });
+    }
+    // Fetches the lost files again: "gone" when one is a 404, else "there". Fails unless each answer is one of the two.
+    function fetchLost(limit) {
+        var count = lost.length;
         return Promise.all(
             lost.map(function (url) {
-                return fetch(url, { cache: 'reload' }).then(function (answer) {
-                    if (answer.status === 404) {
-                        return true;
-                    }
-                    return answer.ok
-                        ? answer.blob().then(function () {
-                              return false;
-                          })
-                        : Promise.reject();
-                });
+                return get(url, 'reload', limit);
             }),
         ).then(function (answers) {
-            return answers.indexOf(true) >= 0;
+            // A file lost meanwhile has no answer yet.
+            return count < lost.length ? Promise.reject() : answers.indexOf(404) < 0 ? 'there' : 'gone';
         });
     }
     function reload() {
         location.reload();
     }
-    function again() {
-        if (typed) {
-            show();
-        } else if (!over && !notice && !reloading) {
-            reloading = true;
-            console.warn('[start-check] a file of the page was lost; reloading once');
-            reload();
-        }
-    }
-    function ask() {
-        fetch('/healthz', { cache: 'no-store' })
-            .then(function (answer) {
-                return answer.ok ? fetchLost() : Promise.reject();
+    // The only way to a reload by itself: right after a check that finished, in which the server
+    // answered and each lost file was there again or gone. No earlier check counts.
+    function ask(until) {
+        get('/healthz', 'no-store', 2000)
+            .then(function (status) {
+                return status === 200 ? fetchLost(2000) : Promise.reject();
             })
-            .then(
-                function (missing) {
-                    gone = missing;
-                    return !missing;
-                },
-                function () {
-                    return (gone = false);
-                },
-            )
-            .then(function (there) {
-                if (there) {
-                    again();
-                } else if (!over && !notice && !reloading) {
-                    setTimeout(ask, 1000);
+            .catch(function () {
+                return 'unclear';
+            })
+            .then(function (found) {
+                if (over || notice) {
+                    return;
+                }
+                var left = until - performance.now();
+                // Gone: the page is older than the server, and a new page helps. Only from the
+                // last check, because it can also come from the older of two servers.
+                if (!typed && (found === 'there' || (found === 'gone' && left <= 0))) {
+                    console.warn('[start-check] a file of the page was lost; reloading once');
+                    reload();
+                } else if (typed || left <= 0) {
+                    show();
+                } else {
+                    setTimeout(ask, Math.min(1000, left), until);
                 }
             });
     }
@@ -129,16 +136,7 @@
         } catch {
             return show();
         }
-        setTimeout(function () {
-            // A file that is gone: the page is older than the server, and a new page helps.
-            // Not sooner, because the answer can come from the older of two servers.
-            if (gone) {
-                again();
-            } else {
-                show();
-            }
-        }, 5000);
-        ask();
+        ask(performance.now() + 5000);
     }
     addEventListener(
         'input',
