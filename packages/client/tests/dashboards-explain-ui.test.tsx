@@ -1380,7 +1380,11 @@ it('names a row by the number that tells it apart, with the title several have b
     const rows = [1042, 1043].map((no) => ({
         ...{ values: { order_no: no, status: 'placed' }, brings: { net: '5' }, counted: true },
     }));
-    const named = { title: field('order_no', 'Order', 'number'), also: field('status', 'Status', 'text') };
+    const named = {
+        numbered: true,
+        title: field('order_no', 'Order', 'number'),
+        also: field('status', 'Status', 'text'),
+    };
     server.rows = () => rowsOf({ ...noRows, ...named, rows, total: { rows: 2, counted: 2 } }, explainedAt);
     await page();
     await openRow(0);
