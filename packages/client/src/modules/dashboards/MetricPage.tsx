@@ -11,6 +11,7 @@ import { dateTimeFormat, daysText } from '@socio/shared/locale';
 import {
     METRIC_ROUTE_CODES,
     type MetricFigure,
+    type MetricGone,
     type MetricOutline,
     type MetricResponse,
     type MetricWords,
@@ -25,6 +26,7 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { usePeopleNames } from '../dataspace/views/people';
 
+import { MetricUsesList, MetricUsesNamed, useMetricUses, type MetricUses } from './MetricUses';
 import { send } from './send';
 import { Problems } from './ShowMetric';
 
@@ -57,9 +59,16 @@ export function MetricPage({ name }: { name: string }) {
     const load = useCallback(() => {
         reading.current?.abort();
         const ended = (reading.current = new AbortController());
-        api<MetricResponse | MetricOutline>(at, 'GET', undefined, ended.signal).then(
+        api<MetricResponse | MetricOutline | MetricGone>(at, 'GET', undefined, ended.signal).then(
             (answer) => {
-                if (!ended.signal.aborted) {
+                if (ended.signal.aborted) {
+                    return;
+                }
+                if ('dataGone' in answer) {
+                    // Its data was deleted. What its owner and admins may do then isn't on this page yet.
+                    setFound(undefined);
+                    setFailure(new ApiError('', 404, METRIC_ROUTE_CODES.notFound));
+                } else {
                     setFailure(undefined);
                     setFound(answer);
                 }
@@ -79,6 +88,7 @@ export function MetricPage({ name }: { name: string }) {
 
     const words = found && ('outline' in found ? found.outline : found.metric);
     useCrumbTitle(name, words?.label ?? '');
+    const uses = useMetricUses(name, found);
     return (
         <WorkspacePage
             slot="metric-page"
@@ -104,11 +114,13 @@ export function MetricPage({ name }: { name: string }) {
                 <div className="grid gap-4 [overflow-wrap:anywhere]">
                     <p className="rounded-xl border bg-muted/50 px-4 py-3 text-sm">{t('dashboards.metrics:no-data')}</p>
                     <p>{found.outline.meaning}</p>
+                    <MetricUsesList uses={uses} version={found.outline.version} />
                 </div>
             ) : (
                 <Whole
                     metric={found.metric}
                     versions={found.versions}
+                    uses={uses}
                     onChanged={(answer) => {
                         // What a read before it still brings is older.
                         reading.current?.abort();
@@ -136,11 +148,13 @@ function Owner({ metric }: { metric: Pick<MetricWords, 'ownerUserId'> }) {
 function Whole({
     metric,
     versions,
+    uses,
     onChanged,
     onStale,
 }: {
     metric: Metric;
     versions: MetricResponse['versions'];
+    uses: MetricUses;
     onChanged: (answer: MetricResponse) => void;
     /** It isn't any more what the page shows. */
     onStale: () => void;
@@ -169,7 +183,7 @@ function Whole({
         setRefused(undefined);
         const body = what === 'take-over' ? undefined : { baseRevision: metric.revision };
         const path = `/metrics/${encodeURIComponent(metric.metric)}/${what}`;
-        const answer = await send<MetricResponse>(path, 'POST', body);
+        const answer = await send<MetricResponse | MetricGone>(path, 'POST', body);
         const { label } = metric;
         if (answer.ok) {
             toast.success(t(`dashboards.metrics:done.${what}`, { label }));
@@ -182,11 +196,17 @@ function Whole({
         setBusy(false);
         setAsking(false);
         if (answer.ok) {
-            onChanged(answer.data);
+            if ('dataGone' in answer.data) {
+                onStale();
+            } else {
+                onChanged(answer.data);
+            }
             return;
         }
         const { error, problems } = answer;
-        setRefused({ error, ...(problems ? { problems } : {}) });
+        // The server names the other metric a problem is with; this one is the page's to name.
+        const named = problems?.map((problem) => ({ ...problem, params: { label, ...problem.params } }));
+        setRefused({ error, ...(named ? { problems: named } : {}) });
         if (error instanceof ApiError && [409, 404, 403].includes(error.status)) {
             onStale();
         }
@@ -248,6 +268,7 @@ function Whole({
                     <p>{t('dashboards.metrics:owner.ask', { name: owner })}</p>
                 )}
             </div>
+            <MetricUsesList uses={uses} version={metric.version} />
             {metric.canArchive && (
                 <div className="border-t pt-4">
                     <Button variant="outline" className="max-[700px]:min-h-11" onClick={() => setAsking(true)}>
@@ -263,6 +284,8 @@ function Whole({
                     variant="default"
                     onClose={() => setAsking(false)}
                     onConfirm={() => change('archive')}
+                    disabled={!uses.dashboards && !uses.failed}
+                    field={<MetricUsesNamed uses={uses} />}
                 >
                     {t('dashboards.metrics:archive.line')}
                     {metric.kind === 'balance' && ` ${t('dashboards.metrics:archive.balance')}`}

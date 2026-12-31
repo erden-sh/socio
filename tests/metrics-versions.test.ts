@@ -4,6 +4,8 @@
  */
 import { afterEach, expect, it } from 'vitest';
 
+import type { MetricResponse } from '@socio/shared/metrics/api';
+
 import {
     flowMetric as flow,
     make,
@@ -218,7 +220,7 @@ it('lets an admin take over a metric once its owner has left, with the draft wai
     await expect(f.service.takeOver('bob', 'gross_sales')).rejects.toMatchObject(refused);
     f.admins.add('bob');
     expect((await f.service.read('bob', 'gross_sales')).metric).toMatchObject({ canEdit: false, canTakeOver: true });
-    const { metric, versions } = await f.service.takeOver('bob', 'gross_sales');
+    const { metric, versions } = (await f.service.takeOver('bob', 'gross_sales')) as MetricResponse;
     expect(metric).toMatchObject({ ownerUserId: 'bob', canEdit: true, canArchive: true, revision: 4, draftVersion: 2 });
     expect(versions).toHaveLength(2);
     expect(f.audited).toMatchObject([{ actor: 'bob', targetKind: 'metric', targetId: 'gross_sales' }]);
@@ -227,6 +229,23 @@ it('lets an admin take over a metric once its owner has left, with the draft wai
     await expect(f.service.takeOver('bob', 'refunds')).rejects.toMatchObject(NOT_FOUND);
     await f.service.takeOver('bob', 'gross_sales');
     expect(f.audited).toHaveLength(1);
+});
+
+it('tells who takes a metric over nothing of a draft over data they can’t read', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    const secret = flow(f.ledger, 'gross_sales', { label: 'Severance pay', meaning: 'Paid to who leaves.' });
+    await f.service.save('alice', 'gross_sales', { version: 1, baseRevision: 2, definition: secret });
+    f.admins.add('bob');
+    f.left.add('alice');
+    const taken = (await f.service.takeOver('bob', 'gross_sales')) as MetricResponse;
+    expect(taken.metric).toMatchObject({ ownerUserId: 'bob', version: 1 });
+    expect(taken.metric).not.toHaveProperty('draftVersion');
+    expect(taken.versions.map(({ version }) => version)).toEqual([1]);
+    const all = [taken, await f.service.open('bob', 'gross_sales'), await f.service.list('bob')];
+    expect(JSON.stringify(all)).not.toMatch(/Severance|Paid to who/);
+    await expect(f.service.open('bob', 'gross_sales', 2)).rejects.toMatchObject(NOT_FOUND);
+    await expect(f.service.query('bob', 'gross_sales', { version: 2 })).rejects.toMatchObject(NOT_FOUND);
 });
 
 it('lets an admin take over a metric whose owner can no longer read its data, if the admin can', async () => {
@@ -250,7 +269,9 @@ it('lets an admin take over a metric whose owner can no longer read its data, if
     f.admins.clear();
     await expect(f.service.takeOver('alice', 'refund_rate')).rejects.toMatchObject(refused);
     f.admins.add('alice');
-    expect((await f.service.takeOver('alice', 'refund_rate')).metric).toMatchObject({ ownerUserId: 'alice' });
+    expect(((await f.service.takeOver('alice', 'refund_rate')) as MetricResponse).metric).toMatchObject({
+        ownerUserId: 'alice',
+    });
     expect(f.audited).toMatchObject([
         {
             actor: 'alice',
@@ -271,7 +292,7 @@ it('moves a metric taken over past the revisions of one the admin discarded', as
     await f.service.discard('bob', 'gross_sales', { version: 1, baseRevision: 4 });
     await published(f, flow(f.sales));
     f.left.add('alice');
-    expect((await f.service.takeOver('bob', 'gross_sales')).metric.revision).toBe(6);
+    expect(((await f.service.takeOver('bob', 'gross_sales')) as MetricResponse).metric.revision).toBe(6);
     await expect(f.service.archive('bob', 'gross_sales', { baseRevision: 3 })).rejects.toMatchObject({
         code: 'metrics.conflict',
     });

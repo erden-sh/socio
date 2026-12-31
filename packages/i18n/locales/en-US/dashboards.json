@@ -1,5 +1,9 @@
 {
     "title": "Dashboards",
+    "nav": {
+        "label": "Dashboards and metrics",
+        "metrics": "Metrics"
+    },
     "list": {
         "subtitle": "Tiles, charts, tables and checks over your datasets.",
         "new": "New dashboard",
@@ -48,6 +52,7 @@
         "publish": "Publish",
         "published": "Published.",
         "draft": "Draft: only you can see it until you publish it.",
+        "draft-metrics": "Draft: only you can see it. It uses metrics, so you can’t publish it until an admin turns on metrics for you.",
         "updated": "Updated <time></time>",
         "updated-kept_one": "Updated {{time}}, {{count, number}} block from {{since}}. Too much was asked for at once.",
         "updated-kept_other": "Updated {{time}}, {{count, number}} blocks from {{since}}. Too much was asked for at once.",
@@ -256,7 +261,9 @@
         "lose-nobody": "Nobody loses access. Only you can see it now.",
         "draft-after": "It stays in {{space}}, and you can publish it again.",
         "draft-after-personal": "You can publish it again.",
+        "draft-after-metrics": "It uses metrics, so you can’t publish it again until an admin turns on metrics for you.",
         "unshare-after": "It moves to your own list with its versions. You can share it to a Space again from the same menu.",
+        "unshare-after-metrics": "It moves to your own list with its versions. It uses metrics, so you can’t share it to a Space again until an admin turns on metrics for you.",
         "drafted": "Returned to draft.",
         "unshared": "Unshared. It’s in your own list now.",
         "conflict": "Someone changed this dashboard since you opened it. Look at it again, then try again.",

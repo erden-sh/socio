@@ -1248,7 +1248,7 @@ it('tells a socio which metrics are still drafts, when it tries a dashboard and 
     // Who has no metrics isn't told of any.
     await f.socio('update_dashboard', { ...changed, baseVersion: version + 2 });
     f.metricsOff();
-    expect(JSON.stringify(await f.alice(`/dashboards/${id}/run`, {}, 404))).not.toContain('draftMetrics');
+    expect(JSON.stringify(await f.alice(`/dashboards/${id}/run`, {}))).not.toContain('draftMetrics');
 });
 
 it('says of each row, and of the dates before, which amounts are missing', async () => {

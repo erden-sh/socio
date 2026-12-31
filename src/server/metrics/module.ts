@@ -63,9 +63,11 @@ export function metricsService({
             samples: new SqliteMetricSamples(sqliteData(db)),
             specs: services.get(DataSpecs),
             pinnedVersions: () => services.get(MetricPins).pinnedVersions(),
-            enabled: (userId) => services.get(Flags).enabled('metrics', userId),
+            records: () => services.get(Flags).anyone('metrics'),
             onDashboard: (reader, { versionId }) => services.get(MetricDashboards).shows(reader, versionId),
             draftDashboards: (...asked) => services.get(MetricDashboards).drafts(...asked),
+            dashboardsUsing: (...asked) => services.get(MetricDashboards).using(...asked),
+            forgetOnDashboards: (metric) => services.get(MetricDashboards).forget(metric),
             isAdmin: (userId) =>
                 !people.isDeactivated(userId) &&
                 people.users().some((user) => user.id === userId && user.role === 'admin'),
@@ -119,7 +121,6 @@ function metricSampler({ db, services, log }: Pick<ModuleContext, 'db' | 'servic
     let sampler = samplers.get(db);
     if (!sampler) {
         const data = sqliteData(db);
-        const flags = services.get(Flags);
         const pins = services.get(MetricPins);
         const settings = services.get(WorkspaceSettings);
         const { operations } = services.get(OperationsConfig);
@@ -129,7 +130,6 @@ function metricSampler({ db, services, log }: Pick<ModuleContext, 'db' | 'servic
             samples: new SqliteMetricSamples(data),
             specs: services.get(DataSpecs),
             pinnedVersions: () => pins.pinnedVersions(),
-            enabled: (userId) => flags.enabled('metrics', userId),
             workspaceTimeZone: () => operationsSettingsView(settings.settings(), operations).timeZone,
             log,
         });

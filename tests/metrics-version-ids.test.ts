@@ -325,7 +325,7 @@ it('gives the versions of a database at migrations 1 and 2 their ids, and a rati
             db
                 .prepare(`SELECT * FROM ${table} ORDER BY 1, 2`)
                 .all()
-                .map(({ id: _id, parts: _parts, ...row }) => row),
+                .map(({ id: _id, parts: _parts, unseenTo: _unseenTo, ...row }) => row),
         );
     const was = rows(before);
     before.close();
