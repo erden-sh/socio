@@ -31,6 +31,32 @@ export function RecordedLines({ notes }: { notes: readonly RecordedText[] }) {
     });
 }
 
+/** That rows without an amount aren't counted, with a button that opens them for who may see them. */
+export function MissingRows({
+    lines,
+}: {
+    lines: ReadonlyArray<{ text: RecordedText; open?: ((from: HTMLElement) => void) | undefined }>;
+}) {
+    const { t } = useTranslation(['blocks']);
+    const said = useNoteWords('recorded');
+    return lines.map(({ text, open }) => {
+        const words = said(text);
+        return (
+            <p key={words} className="block-note" data-slot="block-recorded">
+                {words}
+                {open && (
+                    <>
+                        {' '}
+                        <button type="button" onClick={(event) => open(event.currentTarget)}>
+                            {t('blocks:recorded.open-rows')}
+                        </button>
+                    </>
+                )}
+            </p>
+        );
+    });
+}
+
 /** Under a block whose levels are recorded by another zone's days than its own, or were before. */
 export function RecordedZone({ result }: { result: Parameters<typeof whenNotes>[0] }) {
     const said = useNoteWords('recorded');

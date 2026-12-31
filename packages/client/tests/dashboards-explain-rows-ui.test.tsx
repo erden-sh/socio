@@ -67,7 +67,7 @@ async function until(check: () => boolean, what: string) {
     throw new Error(`Timed out waiting for ${what}: ${host.textContent}`);
 }
 /** The list anew, as when its tab is opened. */
-const start = (read = net, ofTwo = false, open = true) => {
+const start = (read = net, ofTwo = false, open = true, lacking?: string[]) => {
     const body = { block: 'total', metric: 'net', params: { region: 'north' } };
     if (open) {
         act(() => root.render(null));
@@ -87,6 +87,7 @@ const start = (read = net, ofTwo = false, open = true) => {
                 read={read}
                 at={0}
                 ofTwo={ofTwo}
+                lacking={lacking}
             />,
         ),
     );
@@ -158,6 +159,27 @@ it('shows which rows have no amount, and claims a sum only of the others', async
     answer = () => listed(TWO, { truncated: true, total: { rows: 1_240, counted: 1_237 } });
     await show();
     expect(says()).toBe('The first 2 of 1,240 rows. 3 rows have no amount.');
+});
+
+it('asks for only the rows without an amount, and says how many there are', async () => {
+    const without = [row({ customer: 'Bob' }, { charges: null }), row({ customer: 'Cy' }, { refunds: null })];
+    answer = () => listed(without, { total: { rows: 2, counted: 0 } });
+    start(net, false, true, ['charges', 'refunds']);
+    await until(() => !host.querySelector('[aria-busy]'), 'the rows');
+    expect(asked[0]!.body).toMatchObject({ block: 'total', lacking: ['charges', 'refunds'], read: 0 });
+    expect(says()).toBe('2 rows have no amount.');
+    expect(cells().map(([, amount]) => amount)).toEqual(['Charges: no amount', 'Refunds: no amount']);
+    // One that holds one of its amounts and not the other is one of them: it says which.
+    answer = () =>
+        listed([row({ customer: 'Dee' }, { charges: '500', refunds: null })], { total: { rows: 1, counted: 1 } });
+    start(net, false, true, ['charges', 'refunds']);
+    await until(() => asked.length === 2 && !host.querySelector('[aria-busy]'), 'the row with one of two');
+    expect(says()).toBe('1 row has no amount.');
+    expect(cells()[0]![1]).toMatch(/^Charges .*Refunds: no amount$/);
+    answer = () => listed(without, { truncated: true, total: { rows: 1_240, counted: 0 } });
+    start(net, false, true, ['charges', 'refunds']);
+    await until(() => asked.length === 3 && !host.querySelector('[aria-busy]'), 'the first of many');
+    expect(says()).toBe('The first 2 of 1,240 rows.');
 });
 
 it('claims no sum when the rows don’t give the figure, or aren’t all of them', async () => {
@@ -307,4 +329,19 @@ it('never calls rows the oldest where one without an amount, however old, comes 
     expect(await said([rows[0]!, rows[1]!, more, rows[2]!], { total: { rows: 4, counted: 3 } })).toBe(
         'The 3 rows with an amount add up to $1,250.50, oldest first by Ordered. The one without an amount is at the end.',
     );
+});
+
+it('says of a list of only the rows without an amount what they go by, and nothing of any others', async () => {
+    const dates = [{ ...field('ordered_on', 'date'), label: 'Ordered' }];
+    const one = (day: string) => row({ customer: 'Ada', ordered_on: `2025-11-0${day}` }, { charges: null });
+    const level = { dates, oldestFirst: true };
+    const said = async (more: object) => {
+        answer = () => listed([one('1'), one('2')], { ...level, ...more });
+        start(net, false, true, ['charges']);
+        await until(() => !!host.querySelector('tbody tr'), 'the rows');
+        return host.querySelector('.explain-rows > p')!.textContent;
+    };
+    expect(await said({ total: { rows: 2, counted: 0 } })).toBe('2 rows have no amount. Oldest first by Ordered.');
+    expect(await said({ truncated: true, total: { rows: 9, counted: 0 } })).toBe('The 2 oldest of 9 rows, by Ordered.');
+    expect(await said({ total: { rows: 2, counted: 0 }, oldestFirst: undefined })).toBe('2 rows have no amount.');
 });
