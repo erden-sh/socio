@@ -155,6 +155,14 @@ function Whole({
     const [refused, setRefused] = useState<Refusal>();
     const basis = metric.unit.unit === 'money' ? metric.unit.basis : undefined;
     const shown = versions.find(({ version }) => version === metric.version);
+    /** Whether the page is still open: who left it meanwhile is told in a message instead. */
+    const here = useRef(true);
+    useEffect(() => {
+        here.current = true;
+        return () => {
+            here.current = false;
+        };
+    }, []);
 
     const change = async (what: 'archive' | 'restore' | 'take-over') => {
         setBusy(true);
@@ -162,11 +170,19 @@ function Whole({
         const body = what === 'take-over' ? undefined : { baseRevision: metric.revision };
         const path = `/metrics/${encodeURIComponent(metric.metric)}/${what}`;
         const answer = await send<MetricResponse>(path, 'POST', body);
+        const { label } = metric;
+        if (answer.ok) {
+            toast.success(t(`dashboards.metrics:done.${what}`, { label }));
+        } else if (!here.current) {
+            toast.error(t(`dashboards.metrics:failed.${what}`, { label }));
+        }
+        if (!here.current) {
+            return;
+        }
         setBusy(false);
         setAsking(false);
         if (answer.ok) {
             onChanged(answer.data);
-            toast.success(t(`dashboards.metrics:done.${what}`));
             return;
         }
         const { error, problems } = answer;

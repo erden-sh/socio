@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getI18n } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { MetricSummary } from '@socio/shared/metrics/api';
@@ -181,6 +182,23 @@ it('shows it as it is now when someone changed it, and why it can’t come back'
     await until(() => text().includes('Nothing was changed:'), 'the reason');
     expect(text()).toContain('counts the same as the metric “other”');
     expect(button('Restore')!.disabled).toBe(false);
+});
+
+it('tells who left the page meanwhile how it went, by the metric’s name', async () => {
+    const told = vi.spyOn(toast, 'error').mockReturnValue('');
+    let answer!: (response: Response) => void;
+    server['POST /api/metrics/net/archive'] = () => new Promise((resolve) => (answer = resolve));
+    const router = await show('/metrics/net', '$105,829');
+    await click('Archive…');
+    await click('Archive');
+    await act(() => router.navigate('/dashboards'));
+    sent = [];
+    await act(async () => answer(refuse(409, 'metrics.conflict')));
+    await until(() => told.mock.calls.length, 'the message');
+    expect(told.mock.calls).toEqual([['Couldn’t archive Net sales.']]);
+    // Nothing is read again for a page that is gone.
+    expect(sent).toEqual([]);
+    told.mockRestore();
 });
 
 it('lets an admin take over one nobody can change', async () => {

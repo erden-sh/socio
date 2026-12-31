@@ -34,8 +34,13 @@
         "action": "Take over"
     },
     "done": {
-        "archive": "Archived.",
-        "restore": "Restored. It can be added to dashboards again.",
-        "take-over": "It’s yours now."
+        "archive": "{{label}} is archived.",
+        "restore": "{{label}} is restored. It can be added to dashboards again.",
+        "take-over": "{{label}} is yours now."
+    },
+    "failed": {
+        "archive": "Couldn’t archive {{label}}.",
+        "restore": "Couldn’t restore {{label}}.",
+        "take-over": "Couldn’t take over {{label}}."
     }
 }

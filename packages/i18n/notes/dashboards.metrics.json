@@ -25,7 +25,10 @@
     "take-over.line": "In that box, when the owner's name isn't known.",
     "take-over.line-name": "In that box. {{name}} is the owner.",
     "take-over.action": "Button in that box: the admin becomes the metric's owner.",
-    "done.archive": "Short message once a metric is archived.",
-    "done.restore": "Short message once a metric is restored.",
-    "done.take-over": "Short message once the person is a metric's owner."
+    "done.archive": "Short message once a metric is archived. {{label}} is its name.",
+    "done.restore": "Short message once a metric is restored. {{label}} is its name.",
+    "done.take-over": "Short message once the person is a metric's owner. {{label}} is its name.",
+    "failed.archive": "Short message when archiving failed and the person has left the metric's page by then. {{label}} is its name.",
+    "failed.restore": "As failed.archive, for restoring.",
+    "failed.take-over": "As failed.archive, for taking it over."
 }
