@@ -29,6 +29,34 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Switching accounts now starts every open tab afresh for the new account, and signing out of Socio also signs you out of the apps and plugins you opened from it. Dashboards name quarters by their months, show very large whole numbers, and work with tables named like "q0" on SQLite.
+
+- Switch accounts in one tab and your other open tabs start afresh
+- Signing out of Socio also signs you out of the apps and plugins you opened from it
+- Charts and tables name a quarter by its months, and say the year on charts over more than one
+- Dashboards show whole numbers above 9 quadrillion
+
+### Fixed
+
+- **Switch accounts in one tab and your other open tabs start afresh** for the new account. (#798)
+
+- **Signing out of Socio also signs you out of the apps and plugins** you opened from it. (#800)
+
+- **"Review and publish" starts afresh when you switch accounts,** and no longer brings you back to the dashboard after you've left the page. (#794)
+
+- **Charts and tables name a quarter by its months,** such as "Apr – Jun 2026", and a chart that spans more than one year says the year on the first label of each. (#793)
+
+- **Dashboards show whole numbers above 9 quadrillion.** Tiles stayed empty and charts left the point out. Where the exact digits aren't known, a short form such as "$90.1T" shows instead of rounded digits. (#787)
+
+- **A table named like "q0", "q3" or "m0" can be used in dashboards and views.** On SQLite, the name could clash with a step of Socio's own query, and the figures failed to load. (#786)
+
+### Upgrading
+
+- Four migrations, each only adding: Apps 9 adds the table `app_session_links`; Erden 2 adds `erden_project_checks` and Erden 3 one empty column, `did`, to `erden_project_saves`; Metrics 6 adds `metric_kept_parts`. They apply by themselves at start, and v0.81.0 never reads or writes them, so v0.81.0 can run alongside during the upgrade and a rollback is safe. No settings to add or change.
+- Metrics and Erden projects are still in development: leave `metrics` and `erden-projects` off.
+
 ## v0.81.0 (2026-12-30)
 
 Dashboards and views that count by a date and time load several times faster. Publishing a dashboard now asks first and says who will see it, the date range offers this and last quarter, and a plugin's good backup is no longer turned down on a busy server.
