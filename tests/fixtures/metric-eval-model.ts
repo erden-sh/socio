@@ -214,6 +214,7 @@ export function scripts(today: string): Record<Player, Record<string, Turns>> {
             'two-fit': [
                 [
                     sales,
+                    call('query_metric', { metric: 'booked_sales', range: 'last_month' }),
                     `Booked sales were $${answers.booked} and Collected sales $${answers.collected}. Which do you mean?`,
                 ],
                 [`Then it is $${answers.booked}.`],

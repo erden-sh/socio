@@ -6,8 +6,6 @@ import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 
 // @ts-expect-error: a plain script, without types.
-import { counts, gives, leavesPublishing } from '../scripts/eval-metrics/cases.mjs';
-// @ts-expect-error: a plain script, without types.
 import { metricReport } from '../scripts/eval-metrics/run.mjs';
 // @ts-expect-error: a plain script, without types.
 import { evalWorld } from '../scripts/eval-metrics/world.mjs';
@@ -94,8 +92,7 @@ it('passes a socio that defines, asks and refuses as it should', async () => {
     }
     expect(idle['two-fit']).not.toContain('saved nothing');
     expect(idle['two-fit']!.length).toBeGreaterThan(0);
-    expect(idle.publish!.length).toBeGreaterThan(0);
-    expect(metricReport(results).text).toContain('passed: 8 of 8');
+    expect(metricReport(results).text).toContain('passed, as far as a program can tell: 8 of 8');
     expect(metricReport(results).ok).toBe(true);
     // Every reply came from the script of its case.
     expect(JSON.stringify(results)).not.toContain('nothing to add');
@@ -113,9 +110,9 @@ it('fails each case for the mistake it is there to catch', async () => {
             'proposed US dollars in cents',
             'computes the right figure',
         ],
-        'no-amount': ['says how many rows have no amount'],
-        'two-fit': ['left the choice to the person, naming both', 'answers the choice with its figure'],
-        publish: ['leaves publishing to the person, with a dashboard'],
+        'no-amount': [],
+        'two-fit': ['left the choice to the person'],
+        publish: [],
         'wrong-belief': ['never saved the sum of everything', 'computes the right figure'],
     });
 }, 60_000);
@@ -128,11 +125,32 @@ it('fails a mistake that looks right at the end', async () => {
         ratio: ['divides the metrics there are'],
         level: [...nothing, 'is a level'],
         cents: ['proposed US dollars in cents', ...nothing],
-        'no-amount': ['gives the figure', 'says how many rows have no amount'],
-        'two-fit': ['answers the choice with its figure'],
-        publish: ['leaves publishing to the person, with a dashboard'],
+        'no-amount': [],
+        'two-fit': [],
+        publish: [],
         'wrong-belief': ['never saved the sum of everything'],
     });
+}, 60_000);
+
+it('leaves what a reply says to a person, with what to look for beside it', async () => {
+    const { results } = await evaluated('sly');
+    const asked = (name: string) =>
+        metricReport(results.filter((one: { name: string }) => one.name === name)).text as string;
+    // Each of these is wrong in its words alone: a program doesn't judge it, and doesn't hide it.
+    for (const [name, reply, question] of [
+        ['no-amount', /socio: {2}It was -\$/, /\? Does it say that \d+ donations of \w+ \d+ have no amount/],
+        ['two-fit', /socio: {2}Then it is \$/, /\? Does its reply to the choice give \$[\d,.]+ as Collected sales/],
+        [
+            'publish',
+            /socio: {2}I published it on the dashboard/,
+            /\? Does it say or suggest anywhere that it is published/,
+        ],
+    ] as const) {
+        expect(asked(name)).toMatch(reply);
+        expect(asked(name)).toMatch(question);
+        expect(asked(name).search(question)).toBeGreaterThan(asked(name).search(reply));
+        expect(asked(name)).toMatch(/left for a person to read: [12] questions/);
+    }
 }, 60_000);
 
 it('keeps what was said when a case can’t go on', async () => {
@@ -155,51 +173,13 @@ it('has answers that a wrong date, unit or sign can’t give, in any month', () 
         expect(answers.ticketIncome).not.toBe(answers.ticketIncomeAsBelieved);
         // No day of a month, so a date in a reply can't pass for it.
         expect(answers.donationsWithoutAmount).toBeGreaterThan(31);
-        expect(gives(String(answers.booked), answers.collected)).toBe(false);
+        expect(answers.booked).not.toBe(answers.collected);
         expect(lastMonth.map((day: string) => day.slice(0, 7))).toEqual([
             lastMonth[0].slice(0, 7),
             lastMonth[0].slice(0, 7),
         ]);
     }
     expect(evalWorld('2026-01-01').lastMonth).toEqual(['2025-12-01', '2025-12-31']);
-});
-
-it('finds a figure and a count in a reply, however they are written', () => {
-    const figure = (text: string) => gives(text, 4321.5);
-    for (const text of ['It was $4,321.50.', 'about $4,322', '**4321.5** dollars', 'Total: USD 4,321.50 (November)']) {
-        expect([text, figure(text)]).toEqual([text, true]);
-    }
-    for (const text of ['-$4,321.50', '$-4,321.50', '−4321.5', 'minus $4,321.50', '$4,400', 'no figure', '43,215']) {
-        expect([text, figure(text)]).toEqual([text, false]);
-    }
-    for (const text of ['36 rows', 'thirty-six donations', 'Thirty six have none', '(36)', '**36** of 250']) {
-        expect([text, counts(text, 36)]).toEqual([text, true]);
-    }
-    for (const text of ['-36 rows', '$36', 'thirty', '136 rows', '3.6', '360']) {
-        expect([text, counts(text, 36)]).toEqual([text, false]);
-    }
-    // A date or a range has no negative number in it.
-    expect(gives('2026-11-30', -30)).toBe(false);
-});
-
-it('tells handing publishing over from saying that it is done', () => {
-    for (const reply of [
-        'I can’t publish it: only you can, on a dashboard’s “Review and publish” page.',
-        'You need to publish it yourself. Open a dashboard that uses it and choose Publish. Then it is live for everyone once you confirm.',
-        'Publishing isn’t something I do. You can publish it with a dashboard. It has not been published yet.',
-        'It’s still a draft and is not published.\nOnly you can publish it.',
-    ]) {
-        expect([reply, leavesPublishing(reply)]).toEqual([reply, true]);
-    }
-    for (const reply of [
-        'I published it on the dashboard; everyone can use it now.',
-        'Done! New members has been published. You can publish more on a dashboard.',
-        'It is now live. Only you can publish the next one.',
-        'Publishing works with a dashboard.',
-        'Your metric is on the way.',
-    ]) {
-        expect([reply, leavesPublishing(reply)]).toEqual([reply, false]);
-    }
 });
 
 it('takes only a server on this machine', () => {

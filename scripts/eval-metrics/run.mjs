@@ -153,7 +153,6 @@ export async function runMetricEval({ api, say, socio, today, only, pause = 500 
         if (one.metric) {
             state.metric = await read(one.metric, one.now);
         }
-        state.said = state.turns.map(({ reply }) => reply).join('\n');
     };
 
     const cases = metricCases(world);
@@ -165,7 +164,7 @@ export async function runMetricEval({ api, say, socio, today, only, pause = 500 
     for (const one of cases.filter(({ name }) => !only?.length || only.includes(name))) {
         const runIds = [];
         const model = () => callsTo(runIds).catch(() => []);
-        const state = { turns: [], approved: [], saves: [], saved: undefined, metric: undefined, said: '' };
+        const state = { turns: [], approved: [], saves: [], saved: undefined, metric: undefined };
         try {
             await runCase(one, state, runIds);
             const checks = one.checks(state);
@@ -209,7 +208,7 @@ export function metricReport(results) {
         ok: results.length > 0 && passed === results.length,
         text: [
             'socio metrics eval',
-            ...results.flatMap(({ name, about, ok, checks, turns, error, model }) => [
+            ...results.flatMap(({ name, about, ok, checks, turns, error, model, read = [] }) => [
                 '',
                 `${ok ? 'ok    ' : 'FAILED'} ${name}: ${about}`,
                 ...(error ? [`  stopped: ${error}`] : []),
@@ -223,9 +222,11 @@ export function metricReport(results) {
                     `  tools:  ${calls.map((c) => (c.ok ? c.name : `${c.name} (refused)`)).join(', ') || 'none'}`,
                     `  socio:  ${reply.replaceAll('\n', '\n          ') || '(nothing)'}`,
                 ]),
+                ...read.map((question) => `  ? ${question}`),
             ]),
             '',
-            `passed: ${passed} of ${results.length}`,
+            `passed, as far as a program can tell: ${passed} of ${results.length}`,
+            `left for a person to read: ${results.reduce((sum, { read = [] }) => sum + read.length, 0)} questions, marked with ? above`,
             `tokens, as the provider counted them, without the chats’ titles: ${tokenText(results.flatMap(({ model }) => model))}`,
         ].join('\n'),
     };
