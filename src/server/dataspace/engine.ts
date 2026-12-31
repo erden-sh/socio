@@ -104,6 +104,16 @@ import {
     type BackfillCursor,
     type ChangesPage,
 } from './stamps.js';
+import {
+    type JournalMode,
+    journalModeOf,
+    LOCK_MS,
+    type SwitchResult,
+    switchJournal,
+    walBytes,
+    WalKeeper,
+    type WalLimits,
+} from './wal.js';
 
 const PAGE_SIZE = 4096;
 /** A cell as a view answer carries it: a blob never leaves the server. */
@@ -555,14 +565,18 @@ export function batchRuns(
     });
 }
 
+/** How long another process may take to bring a dataset's `-wal` in. */
+const CHECKPOINT_TIMEOUT_MS = 60_000;
+
 /**
  * One dataset file. Writes go through a short-lived connection in this
  * process: defensive mode, the write authorizer (`guardWrites`) and
  * `max_page_count` as the size cap, so SQLite itself refuses to grow the
  * file past its quota. Every statement is generated here from validated
  * names, with values bound. Queries (`query`) run in the QueryRunner's
- * processes on read-only connections. Files use the rollback journal, so a
- * dataset is always a single file (exports and backups copy one file).
+ * processes on read-only connections. A dataset's newest rows may be in a
+ * `-wal` beside its file (`wal.ts`): copy it with SQLite, or move it with
+ * `whileLocked`, never the file by itself.
  */
 export class DatasetEngine {
     /**
@@ -572,9 +586,20 @@ export class DatasetEngine {
     constructor(
         private runner: QueryRunner,
         private readonly stampCountCap = STAMP_COUNT_CAP,
+        /** The journal datasets are to use, asked at each write. */
+        private readonly journal: () => JournalMode = () => 'delete',
+        walLimits?: WalLimits,
     ) {
         this.held = runner.doors;
+        this.wal = new WalKeeper(
+            runner.doors,
+            (path, waitMs, signal) => runner.checkpoint({ path, waitMs }, CHECKPOINT_TIMEOUT_MS, signal),
+            walLimits,
+        );
     }
+    readonly wal: WalKeeper;
+    /** Told how a try to switch a dataset's journal ended (`DataSpace` logs it). */
+    onSwitch?: (path: string, to: JournalMode, result: SwitchResult) => void;
     /** The datasets a process that moves tables holds (`DatasetDoors.hold`). */
     readonly held: Pick<DatasetDoors, 'has' | 'hold'>;
     /** The disk space free where a file lives, in bytes (replaced by a test). */
@@ -595,13 +620,23 @@ export class DatasetEngine {
             db.close();
         }
     }
-    /** Runs `work` while the dataset is one file that nobody else writes (`whileOneFile`): to move it (CB-451). */
+    /**
+     * Runs `work` while the dataset is one file that nobody else writes
+     * (`whileOneFile`): to move it (CB-451). Busy while its `-wal` is large:
+     * this thread doesn't bring it in, another process does (`WalKeeper.shrink`).
+     */
     whileLocked<T>(path: string, work: () => T, busyMs = 5000): T {
         this.existing(path);
+        if (this.wal.large(path)) {
+            this.wal.tend(path);
+            throw datasetBusy();
+        }
+        this.wal.release(path);
         try {
             return whileOneFile(path, work, busyMs);
         } finally {
             if (!existsSync(path)) {
+                this.wal.forget(path);
                 this.runner.turnAway(path);
             }
         }
@@ -618,7 +653,7 @@ export class DatasetEngine {
     }
     size(path: string) {
         try {
-            return statSync(path).size;
+            return statSync(path).size + walBytes(path);
         } catch {
             return 0;
         }
@@ -631,6 +666,7 @@ export class DatasetEngine {
         return this.read(path, (db) => this.measure(db, hint));
     }
     remove(path: string) {
+        this.wal.forget(path);
         for (const suffix of ['', '-journal', '-wal', '-shm']) {
             rmSync(`${path}${suffix}`, { force: true });
         }
@@ -659,9 +695,14 @@ export class DatasetEngine {
         try {
             db.enableDefensive(true);
             const as = guardWrites(db);
+            // Closing `db` has a full `-wal` brought in.
+            this.roomInWal(path);
             db.exec('PRAGMA busy_timeout=2000; PRAGMA trusted_schema=OFF;');
             db.exec('BEGIN IMMEDIATE');
             try {
+                this.inJournal(db, path);
+                // Again under the lock: another process may have written since.
+                this.roomInWal(path);
                 const installed = this.ensureHistory(db);
                 // Row stamps (CB-451), lazily, as history: once per file, or a
                 // restored file's new generation.
@@ -746,7 +787,42 @@ export class DatasetEngine {
         } catch (error) {
             friendly(error);
         } finally {
-            db.close();
+            this.wal.close(db, path);
+        }
+    }
+    private roomInWal(path: string) {
+        if (this.wal.full(path)) {
+            throw datasetBusy();
+        }
+    }
+    /**
+     * Has the dataset use the journal it is to have, in a write transaction
+     * that has done nothing yet: asked there, the file's mode needs no lock of
+     * its own to wait for. When someone else is in the file the write goes on
+     * as it is, and the switch follows (`WalKeeper.switchSoon`).
+     */
+    private inJournal(db: DatabaseSync, path: string) {
+        const want = this.journal();
+        let mode = journalModeOf(db);
+        if (mode !== want) {
+            if (!this.wal.large(path)) {
+                db.exec('ROLLBACK');
+                mode = switchJournal(db, path, want);
+                db.exec('PRAGMA busy_timeout=2000');
+                db.exec('BEGIN IMMEDIATE');
+            }
+            if (mode === want) {
+                this.onSwitch?.(path, want, 'switched');
+            } else {
+                void this.wal
+                    .switchSoon(path, want)
+                    .then((result) => result && this.onSwitch?.(path, want, result))
+                    .catch(() => undefined);
+            }
+        }
+        if (mode === 'wal') {
+            // Its commit never brings the `-wal` in: closing does (`WalKeeper`).
+            db.exec('PRAGMA wal_autocheckpoint=0');
         }
     }
     /** Gives a file from before row history its history (once: `user_version`). */
@@ -907,6 +983,11 @@ export class DatasetEngine {
         });
         try {
             db.enableDefensive(true);
+            // In WAL mode a read waits only while the last one out of the file closes it. With a
+            // rollback journal it is refused at once, as ever: that wait is for a whole write.
+            if (existsSync(`${path}-wal`)) {
+                db.exec(`PRAGMA busy_timeout=${LOCK_MS}`);
+            }
             return work(db);
         } catch (error) {
             friendly(error);
@@ -1841,10 +1922,14 @@ export class DatasetEngine {
      */
     async vacuum(path: string, timeoutMs: number): Promise<DatasetSizes> {
         this.write(path, 2 ** 40, () => undefined, unmeasured());
-        return this.runner.vacuum({ path }, timeoutMs, () => {
-            this.recover(path);
-            return false;
-        });
+        try {
+            return await this.runner.vacuum({ path }, timeoutMs, () => {
+                this.recover(path);
+                return false;
+            });
+        } finally {
+            this.wal.tend(path);
+        }
     }
     /**
      * Declares a secondary index on a table (CB-355): its columns must be
@@ -2311,23 +2396,33 @@ export class DatasetEngine {
         // History and stamps first; the batch takes its own stamp.
         this.write(path, 2 ** 40, () => undefined, unmeasured());
         const marker = randomUUID();
-        return this.runner.batch(
-            {
-                path,
-                statements: statements.map((runs, index) => {
-                    const expectChanges = options.expectChanges?.[index];
-                    return expectChanges === undefined ? { runs } : { runs, expectChanges };
-                }),
-                writer: options.writer,
-                maxBytes,
-                allowDelete: options.allowDelete,
-                marker,
-                returningMaxRows: options.returning?.maxRows ?? DEFAULT_DATA_LIMITS.queryMaxRows,
-                returningMaxBytes: options.returning?.maxBytes ?? DEFAULT_DATA_LIMITS.queryMaxBytes,
-            },
-            options.timeoutMs,
-            () => this.recover(path, marker),
-        );
+        try {
+            return await this.runner.batch(
+                {
+                    path,
+                    statements: statements.map((runs, index) => {
+                        const expectChanges = options.expectChanges?.[index];
+                        return expectChanges === undefined ? { runs } : { runs, expectChanges };
+                    }),
+                    writer: options.writer,
+                    maxBytes,
+                    maxWalBytes: this.wal.limits.lastBytes,
+                    allowDelete: options.allowDelete,
+                    marker,
+                    returningMaxRows: options.returning?.maxRows ?? DEFAULT_DATA_LIMITS.queryMaxRows,
+                    returningMaxBytes: options.returning?.maxBytes ?? DEFAULT_DATA_LIMITS.queryMaxBytes,
+                },
+                options.timeoutMs,
+                () => this.recover(path, marker),
+            );
+        } finally {
+            // Its own process wrote: no connection of the server's closed after it.
+            this.wal.tend(path);
+        }
+    }
+    /** Ends the engine's own background work (`WalKeeper`). */
+    stop() {
+        this.wal.stop();
     }
     /**
      * Opens a file whose writer was killed mid-transaction: SQLite rolls the
@@ -2345,7 +2440,7 @@ export class DatasetEngine {
                 !!marker && !!db.prepare(`SELECT 1 FROM ${WRITES_TABLE} WHERE actor=? LIMIT 1`).get(`batch:${marker}`)
             );
         } finally {
-            db.close();
+            this.wal.close(db, path);
         }
     }
     async query(

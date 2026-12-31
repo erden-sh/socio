@@ -52,6 +52,8 @@ export interface BatchJob {
     writer: string;
     /** Bytes the dataset's tables may grow to (its room). */
     maxBytes: number;
+    /** From this size of the `-wal` on the batch is refused as busy (`WalLimits.lastBytes`). */
+    maxWalBytes: number;
     /** DELETE on the dataset's tables: a plugin's own datasets only. */
     allowDelete: boolean;
     /**
@@ -108,6 +110,7 @@ export interface ReadBatchJob {
  * byte caps. It has an empty environment and no access to the app's state.
  */
 const CHILD = `
+import { statSync } from 'node:fs';
 import { DatabaseSync, constants as C } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 // Opens a dataset to write, and never makes a file: it may have been deleted meanwhile.
@@ -211,6 +214,10 @@ const batch = (job) => {
     // Recursive triggers: a REPLACE's implicit delete fires the history trigger too.
     db.exec('PRAGMA busy_timeout=2000; PRAGMA trusted_schema=OFF; PRAGMA recursive_triggers=ON;');
     db.exec('BEGIN IMMEDIATE');
+    // Under the lock, so no other write comes between this look and its own.
+    if ((statSync(job.path + '-wal', { throwIfNoEntry: false })?.size ?? 0) >= job.maxWalBytes) {
+      throw Object.assign(new Error('the -wal is full'), { errcode: 5 });
+    }
     tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite%'").all().map((r) => String(r.name)).filter((name) => !hidden(name)));
     lowerTables = new Set([...tables].map((name) => name.toLowerCase()));
     real = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')").all().map((r) => String(r.name).toLowerCase()));
@@ -302,12 +309,30 @@ const vacuum = (job) => {
     db.exec('PRAGMA busy_timeout=5000; PRAGMA trusted_schema=OFF;');
     db.exec('VACUUM');
     const after = measure(db);
+    // In WAL mode the new file is in the -wal so far: brought in here, unless someone reads.
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     process.send({ ok: true, sizes: { sizeBytes: after.sizeBytes, historyBytes: after.historyBytes } });
   } catch (error) {
     process.send({ ok: false, error: String(error && error.message ? error.message : error).slice(0, 300) });
   } finally {
     try { db && db.close(); } catch {}
   }
+};
+// Brings a dataset's -wal in (wal.ts): first beside reads and writes, then, to start it afresh, for a
+// moment with no write, waiting up to waitMs for the reads that still use it.
+const checkpoint = (job) => {
+  let db;
+  try {
+    db = writable(job.path);
+    db.enableDefensive(true);
+    db.exec('PRAGMA busy_timeout=0; PRAGMA wal_checkpoint(PASSIVE)');
+    db.exec('PRAGMA busy_timeout=' + job.waitMs + '; PRAGMA wal_checkpoint(TRUNCATE)');
+  } catch {
+    // Someone was in the way: the caller looks at the size and tries again.
+  } finally {
+    try { db && db.close(); } catch {}
+  }
+  process.send({ ok: true });
 };
 // A read batch (CB-474): its SELECTs in one read transaction, so every one
 // reads the same snapshot (the file's shared lock, held to the end: a
@@ -347,6 +372,7 @@ const readBatch = (job) => {
 process.on('message', (job) => {
   if (job.kind === 'batch') return batch(job);
   if (job.kind === 'vacuum') return vacuum(job);
+  if (job.kind === 'checkpoint') return checkpoint(job);
   if (job.kind === 'readBatch') return readBatch(job);
   const started = performance.now();
   let db;
@@ -980,6 +1006,34 @@ export class QueryRunner {
                 ),
             );
             child.send({ kind: 'vacuum', ...job });
+        });
+    }
+    /**
+     * Brings a dataset's `-wal` in (`WalKeeper`, which runs one at a time and
+     * decides when), in a new process beside the slots: queries never hold it
+     * up. Killed at any point, it leaves the dataset whole.
+     */
+    async checkpoint(job: { path: string; waitMs: number }, timeoutMs: number, signal: AbortSignal): Promise<void> {
+        if (this.closed || signal.aborted) {
+            return;
+        }
+        const child = this.spawn();
+        this.busy.add(child);
+        await new Promise<void>((resolve) => {
+            const kill = () => void child.kill('SIGKILL');
+            const timer = setTimeout(kill, timeoutMs);
+            signal.addEventListener('abort', kill, { once: true });
+            const end = () => {
+                clearTimeout(timer);
+                signal.removeEventListener('abort', kill);
+                this.busy.delete(child);
+                resolve();
+            };
+            child.once('exit', end);
+            // One that never started has no exit.
+            child.once('error', () => child.pid === undefined && end());
+            child.once('message', kill);
+            child.send({ kind: 'checkpoint', ...job }, () => undefined);
         });
     }
     close() {

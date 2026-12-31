@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { datasetBusy } from '@socio/foundation/dataspace/dataset-busy';
 
 /** SQLite's "busy", whichever of its forms. */
-const busy = (error: unknown) => ((error as { errcode?: number } | undefined)?.errcode ?? 0) % 256 === 5;
+export const busy = (error: unknown) => ((error as { errcode?: number } | undefined)?.errcode ?? 0) % 256 === 5;
 
 /** Between two tries to bring a file in WAL mode into one. */
 const RETRY_MS = 20;
