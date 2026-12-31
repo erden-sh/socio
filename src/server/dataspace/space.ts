@@ -186,6 +186,7 @@ import { isJsonArray } from './query-spec/duckdb.js';
 import { sharedQueryBudget, SpecRunner } from './query-spec/run.js';
 import type { CellEditOutcome, RowCreateOutcome } from './row-edits.js';
 import { identifier } from './sql.js';
+import { strayDatasetFiles } from './stray-files.js';
 import {
     DEFAULT_VIEW_ID,
     newViewId,
@@ -5877,6 +5878,11 @@ export class DataSpace implements DataSpaceShape {
                 ...(turn ? { turn } : {}),
             },
         );
+    }
+    /** Dataset files no dataset names, deleted ones included: counted, never removed (`strayDatasetFiles`). */
+    strayFiles(now = Date.now()) {
+        const known = this.db.prepare('SELECT 1 FROM data_datasets WHERE id=?');
+        return strayDatasetFiles(this.options.dir, (id) => known.get(id) !== undefined, now);
     }
     /**
      * Clears what an interrupted append left: staged files and
