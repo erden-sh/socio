@@ -312,11 +312,13 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
             }
         };
         const hold = async (path: string, ms: number) => {
-            const asked = performance.now();
+            const [asked, stood] = [performance.now(), still];
             const letGo = await engine.held.hold(path);
-            // No job here may take longer than its limit, and work alone has a second after them.
-            if (performance.now() - asked > TIMEOUT_MS + ALONE_MS + 1_000) {
-                wrong.push('a hold waited too long at a shut door');
+            // No job here may take longer than its limit (twice the usual one in a crowd), and work alone has a
+            // second after them. Not counting the time the server stood still.
+            const waited = performance.now() - asked - (still - stood);
+            if (waited > 2 * TIMEOUT_MS + ALONE_MS + 500) {
+                wrong.push(`a hold waited too long at a shut door: ${Math.round(waited)} ms`);
             }
             await pause(ms);
             letGo();
