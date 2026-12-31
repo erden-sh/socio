@@ -30,7 +30,7 @@ import {
 
 import type { ErdenChecksShape, ErdenProblem } from './contract.js';
 import type { ErdenProjectChange, ErdenProjectRepository, StoredErdenProject } from './domain/repositories.js';
-import { lastName } from './names.js';
+import { lastName, statedAs } from './names.js';
 import { filesPlaces, filesProblems, filesWithNew, filesWithWord, filesWords, ReaderBusy } from './reader.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`; the numbers its words name are in `extra.params`. */
@@ -71,14 +71,24 @@ const summary = (project: StoredErdenProject, lastCheck?: ErdenLastCheck): Erden
     return { ...shown, ...(lastCheck && { lastCheck }) };
 };
 
+/** In Erden's words for a path of several steps, or one that is followed backward, and in no address. */
+const NO_ADDRESS = /[<>^|*?\s]/;
 /** Erden's problem in the shape every other one has: at its file, where Erden says which. */
-const problemOf = ({ kind, message, about, path, rule, file, line, ...said }: ErdenProblem): SpecProblem => {
+const problemOf = ({ kind, message, about, path, rule, value, file, line, ...said }: ErdenProblem): SpecProblem => {
     const name = (about ?? rule) && lastName((about ?? rule)!);
     // A broken rule's message is the rule's own.
     const why = said.why ?? (kind === 'rule_broken' ? message : undefined);
-    const named = Object.entries({ about, name, property: path, rule, why, file, line }).flatMap(([key, value]) =>
-        value === undefined ? [] : [[key, value] as const],
-    );
+    const named = Object.entries({
+        about,
+        name,
+        property: path,
+        propertyName: path && value && !NO_ADDRESS.test(path) ? lastName(path) || undefined : undefined,
+        value: value?.text,
+        rule,
+        why,
+        file,
+        line,
+    }).flatMap(([key, value]) => (value === undefined ? [] : [[key, value] as const]));
     return coded(
         specPath(file ? ['files', file] : ['files']),
         kind ?? 'check_failed',
@@ -90,14 +100,25 @@ const problemOf = ({ kind, message, about, path, rule, file, line, ...said }: Er
 /** The same, each where its word stands in the files when Erden doesn't say. */
 async function placed(problems: readonly ErdenProblem[], files: Readonly<Record<string, string>>) {
     const wanted = problems.flatMap(({ file, about, rule }) => (file ? [] : [about, rule]));
-    const places = await filesPlaces(files, [...new Set(wanted.filter((address) => address !== undefined))]);
-    return problems.map((problem) =>
-        problemOf(
-            problem.file
-                ? problem
-                : { ...problem, ...(places.get(problem.about ?? '') ?? places.get(problem.rule ?? '')) },
-        ),
+    /** What the files would say, for a value that breaks a rule. */
+    const statedBy = ({ about, path, value }: ErdenProblem) =>
+        about && path && value?.term ? { about, path, term: value.term } : undefined;
+    const places = await filesPlaces(
+        files,
+        [...new Set(wanted.filter((address) => address !== undefined))],
+        {},
+        problems.flatMap((problem) => statedBy(problem) ?? []),
     );
+    const placeOf = (problem: ErdenProblem) => {
+        const stated = statedBy(problem);
+        // The value's own line when that is sure, else where its word stands.
+        return (
+            (stated && places.get(statedAs(stated))) ??
+            places.get(problem.about ?? '') ??
+            places.get(problem.rule ?? '')
+        );
+    };
+    return problems.map((problem) => problemOf(problem.file ? problem : { ...problem, ...placeOf(problem) }));
 }
 
 /** Socio can't tell for sure what to write: a person has to, in this file. */

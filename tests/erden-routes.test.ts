@@ -2,7 +2,12 @@
 import { afterEach, expect, it } from 'vitest';
 
 import { readApiErrorBody } from '@socio/shared/api-error';
-import { ERDEN_PROJECT_LIMITS, type ErdenProject, type ErdenProjectWords } from '@socio/shared/erden/api';
+import {
+    ERDEN_PROJECT_LIMITS,
+    type ErdenProject,
+    type ErdenProjectCheck,
+    type ErdenProjectWords,
+} from '@socio/shared/erden/api';
 import { SERVICE_SCOPES } from '@socio/shared/service-accounts';
 
 import { json, makeWorld } from './helpers/dv-e2e.js';
@@ -290,3 +295,58 @@ it('changes a word in the language of whoever reads it, and answers the new save
         await json(w.alice(`${AT}/${id}/words`, 'PUT', wrong), 400);
     }
 });
+
+it.runIf(process.platform === 'linux')(
+    'says which value breaks a rule, and leads to its line when that is sure',
+    async () => {
+        const w = await world();
+        const head = `@prefix : <https://example.com/words#> . @prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix sh: <http://www.w3.org/ns/shacl#> .\n`;
+        const property = 'a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range rdfs:Literal .';
+        const words = `${head}:Product a owl:Class . :Shop a owl:Class .
+:price ${property}
+:netPrice rdfs:subPropertyOf :price ; ${property}
+:soldAt a owl:ObjectProperty ; rdfs:domain :Product ; rdfs:range :Shop .
+:corner a :Shop .
+:pen a :Product ;
+    :price 120 .
+:ink a :Product ;
+    :netPrice 130 .
+:cup a :Product ;
+    :price 1 ;
+    :soldAt
+        :corner .
+:cap a :Product .
+`;
+        const rules = `${head}:Priced a sh:NodeShape ; sh:targetClass :Product ;
+    sh:property [ sh:path :price ; sh:maxInclusive 100 ; sh:message "At most 100." ] ;
+    sh:property [ sh:path :price ; sh:minCount 1 ; sh:message "Has a price." ] ;
+    sh:property [ sh:path :soldAt ; sh:in ( :market ) ; sh:message "Sold at the market." ] ;
+    sh:property [ sh:path [ sh:inversePath :soldAt ] ; sh:maxCount 0 ; sh:message "Sells nothing." ] .
+:Selling a sh:NodeShape ; sh:targetNode :corner ;
+    sh:property [ sh:path [ sh:inversePath :soldAt ] ; sh:in ( :pen ) ; sh:message "Sells pens." ] .
+`;
+        const files = { 'words.ttl': words, 'words.shapes.ttl': rules };
+        const { id } = await json<ErdenProject>(w.alice(AT, 'POST', { ...NEW, files }), 201);
+        const { problems } = await json<ErdenProjectCheck>(w.alice(`${AT}/${id}/check`, 'POST', {}));
+        const said = problems
+            .filter(({ code }) => code === 'rule_broken')
+            .map(({ params = {} }) => [
+                params.name,
+                params.why,
+                params.propertyName,
+                params.value,
+                params.file,
+                params.line,
+            ]);
+        expect(said.sort()).toEqual([
+            // Nothing is there to show.
+            ['cap', 'Has a price.', undefined, undefined, 'words.ttl', 16],
+            ['corner', 'Sells pens.', undefined, 'cup', 'words.ttl', 7],
+            ['cup', 'Sold at the market.', 'soldAt', 'corner', 'words.ttl', 15],
+            // The file says it of a narrower property: Erden's line isn't there, so it leads to the thing.
+            ['ink', 'At most 100.', 'price', '130', 'words.ttl', 10],
+            ['pen', 'At most 100.', 'price', '120', 'words.ttl', 9],
+        ]);
+    },
+);

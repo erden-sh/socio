@@ -13,6 +13,7 @@ import type { AddErdenWordBody, ErdenWords, WriteErdenWordBody } from '@socio/sh
 
 import type { WordAdded } from './add-word.js';
 import type { Asked } from './files-main.js';
+import type { Stated } from './names.js';
 import type { Place } from './places.js';
 import type { WordsWritten } from './write-words.js';
 
@@ -114,13 +115,14 @@ export async function filesPlaces(
     files: Record<string, string>,
     addresses: readonly string[],
     options: ReadOptions = {},
+    stated: Stated[] = [],
 ): Promise<ReadonlyMap<string, Place>> {
-    if (!addresses.length) {
+    if (!addresses.length && !stated.length) {
         return new Map();
     }
-    const read = await readings(() => ask<[string, Place][]>({ files, addresses: [...addresses] }, options)).catch(
-        () => undefined,
-    );
+    const read = await readings(() =>
+        ask<[string, Place][]>({ files, addresses: [...addresses], stated }, options),
+    ).catch(() => undefined);
     return new Map(read && 'answer' in read ? read.answer : []);
 }
 

@@ -366,7 +366,7 @@ export class ErdenRunner {
     }
 }
 
-type Finding = Partial<Record<'focus' | 'path' | 'shape' | 'message', unknown>>;
+type Finding = Partial<Record<'focus' | 'path' | 'shape' | 'message' | 'value', unknown>>;
 /** One rule, what it is about, and how much of that there is. */
 type Target = Partial<Record<'shape' | 'targetKind' | 'targetTerm' | 'targetCount', unknown>>;
 interface Stage {
@@ -396,6 +396,27 @@ interface Report {
 
 const text = (key: 'about' | 'path' | 'rule', value: unknown) =>
     typeof value === 'string' ? { [key]: value.slice(0, 500) } : {};
+/** The most of a value that is shown, and that is looked for in the files. */
+const [SHOWN, SOUGHT] = [200, 4000];
+const ESCAPES: Record<string, string> = { t: '\t', b: '\b', n: '\n', r: '\r', f: '\f' };
+/** The value Erden found, unless that is the very thing the problem is about. */
+function valueOf(value: unknown, focus: unknown): Pick<ErdenProblem, 'value'> {
+    if (typeof value !== 'string' || value === `<${String(focus)}>`) {
+        return {};
+    }
+    const [, iri, quoted] = /^(?:<([^>]*)>|"((?:[^"\\]|\\.)*)")/s.exec(value) ?? [];
+    const whole =
+        iri === undefined
+            ? quoted?.replace(/\\(?:u([\dA-F]{4})|U([\dA-F]{8})|(.))/gis, (_, short, long, one: string) =>
+                  one ? (ESCAPES[one] ?? one) : String.fromCodePoint(Number.parseInt(short ?? long, 16)),
+              )
+            : lastName(iri) || iri;
+    if (whole === undefined) {
+        return {};
+    }
+    const text = whole.length > SHOWN ? `${whole.slice(0, SHOWN).replace(/[\uD800-\uDBFF]$/, '')}…` : whole;
+    return { value: { text, ...(value.length > SOUGHT ? {} : { term: value }) } };
+}
 /** What Erden says of a broken rule that has no words of its own. */
 const NO_MESSAGE = 'the shape reported a result without a message';
 
@@ -416,11 +437,12 @@ function problemsOf(stages: NonNullable<Report['stages']>): ErdenProblem[] {
     const { shacl, core, reasoning } = stages;
     const of: Record<string, ErdenProblem[]> = {
         shacl: [
-            ...(shacl?.details?.findings ?? []).map(({ focus, path, shape, message }) => ({
+            ...(shacl?.details?.findings ?? []).map(({ focus, path, shape, message, value }) => ({
                 kind: 'rule_broken' as const,
                 ...text('about', focus),
                 ...text('path', path),
                 ...text('rule', shape),
+                ...valueOf(value, focus),
                 message: message === NO_MESSAGE ? 'This breaks a rule.' : String(message).slice(0, 500),
             })),
             ...(shacl?.details?.selfTest ?? [])

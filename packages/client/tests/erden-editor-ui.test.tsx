@@ -545,6 +545,22 @@ it('leaves someone where they went while a save was brought back', async () => {
     expect(router.state.location.search).toBe('?file=b.ttl');
 });
 
+it('shows the value that breaks a rule, with the property where there is one', async () => {
+    const broken = (params: object) => ({
+        ...{ path: '$', message: 'x', code: 'rule_broken' },
+        params: { name: 'pen', why: 'At most 100.', file: 'b.ttl', line: 1, ...params },
+    });
+    const problems = [broken({ value: '120', propertyName: 'price' }), broken({ value: 'corner' }), broken({})];
+    finds = { status: 'failed', problems };
+    await show('/erden/p1');
+    await press('Check');
+    expect([...host.querySelectorAll('[data-slot="erden-check"] li')].map((line) => line.textContent)).toEqual([
+        '“pen” breaks a rule: At most 100. Its “price” is “120”. b.ttl, line 1',
+        '“pen” breaks a rule: At most 100. Found: “corner”. b.ttl, line 1',
+        '“pen” breaks a rule: At most 100. b.ttl, line 1',
+    ]);
+});
+
 it('offers no check of a project without a file', async () => {
     store('Ada', { 'a.ttl': null, 'b.ttl': null, 'c.ttl': null });
     await show('/erden/p1');

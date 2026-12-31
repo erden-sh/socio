@@ -163,11 +163,13 @@ function Problems({ all, toLine }: { all: readonly SpecProblem[]; toLine: (file:
         all.length > 0 && (
             <ul className="grid gap-1.5">
                 {all.map((problem, i) => {
-                    const { file, line } = problem.params ?? {};
+                    const { file, line, value, propertyName: property } = problem.params ?? {};
                     return (
                         // oxlint-disable-next-line react/no-array-index-key -- an answer never changes
                         <li key={i} className="wrap-anywhere">
                             {say(problem)}
+                            {value !== undefined &&
+                                ` ${property === undefined ? t('erden:check.found', { value }) : t('erden:check.value', { property, value })}`}
                             {typeof file === 'string' && typeof line === 'number' && (
                                 <>
                                     {' '}
