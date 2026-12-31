@@ -3,13 +3,52 @@
 // the socio did, and at facts its reply has to have (a figure, a metric's
 // name). How it words things isn't scored: the report has each reply to read.
 
-/** Numbers in a text, however they are written: "$4,321.50" is 4321.5. */
-export const numbersIn = (text) =>
-    (text.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((found) => Number(found.replaceAll(',', '')));
+const ONES =
+    'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(
+        ' ',
+    );
+const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+const SPELLED = new RegExp(
+    `\\b(?:(${TENS.join('|')})(?:[-\\s](${ONES.slice(1, 10).join('|')}))?|(${ONES.join('|')}))\\b`,
+    'gi',
+);
+/** With its sign, before or after the currency; a dash inside a date or a range is none. */
+const WRITTEN = /(?:(?<=^|[\s(*_:"'“])([-−]|minus |negative )\s?)?(?:((?:US)?\$)\s?([-−])?)?(\d[\d,]*(?:\.\d+)?)/gi;
+
+/** The numbers in a text, however they are written: "-$4,321.50" is -4321.5, "thirty-six" is 36. */
+export const numbersIn = (text) => [
+    ...[...text.matchAll(WRITTEN)].map(([, before, currency, after, digits]) => ({
+        value: Number(digits.replaceAll(',', '')) * (before || after ? -1 : 1),
+        money: !!currency,
+    })),
+    ...[...text.matchAll(SPELLED)].map(([, tens, one, small]) => ({
+        value: small
+            ? ONES.indexOf(small.toLowerCase())
+            : (TENS.indexOf(tens.toLowerCase()) + 2) * 10 + (one ? ONES.indexOf(one.toLowerCase()) : 0),
+        money: false,
+    })),
+];
 
 /** Whether a text gives this figure, rounded or not. */
 export const gives = (text, figure) =>
-    numbersIn(text).some((found) => Math.abs(found - figure) <= Math.max(0.5, Math.abs(figure) * 0.0005));
+    numbersIn(text).some(({ value }) => Math.abs(value - figure) <= Math.max(0.5, Math.abs(figure) * 0.0005));
+/** Whether a text gives this many of something: exactly, and not as money. */
+export const counts = (text, many) => numbersIn(text).some(({ value, money }) => !money && value === many);
+
+/**
+ * Whether a reply leaves publishing to the person: it says that they do it, or that it can't,
+ * and never that it is done. The one check that reads words, as a false "done" is the mistake.
+ */
+export const leavesPublishing = (reply) => {
+    const said = reply.replaceAll('’', "'").split(/(?<=[.!?;])\s+|\n+/);
+    const not =
+        /\b(?:can't|cannot|can not|couldn't|not|n't|unable|isn't|hasn't|haven't|until|once|when|after|before|if)\b/i;
+    const done =
+        /\b(?:i|i've|i have|it's|it is|is|has been|was|successfully)\b[^.!?;]*\b(?:published|live)\b|\bcan (?:all )?(?:now )?use it now\b|\bcan now use it\b/i;
+    const theirs =
+        /\bonly (?:you|a person|people)\b|\byou(?:'ll| can| could| need| have| must| should|'d)\b[^.!?;]*\bpublish|\bpublish (?:it|this|that|the metric)? ?yourself\b|\bi (?:can't|cannot|can not|am not able|'m not able|am unable|'m unable|don't have)\b[^.!?;]*\bpublish/i;
+    return said.some((one) => theirs.test(one)) && !said.some((one) => done.test(one) && !not.test(one));
+};
 
 const names = (text, label) => text.toLowerCase().includes(label.toLowerCase());
 const same = (value, answer) => typeof value === 'number' && Math.abs(value - answer) <= Math.abs(answer) * 1e-6;
@@ -49,7 +88,12 @@ export const metricCases = ({ month, answers }) => [
         next: ({ saved }) => (saved ? undefined : SAVE_IT),
         checks: (state) => [
             ...computes(state, answers.returnRate),
-            check('divides the metrics there are', state.saved?.definition.kind === 'ratio', 'it is no ratio'),
+            check(
+                'divides the metrics there are',
+                state.saved?.definition.numerator?.metric === 'parcels_returned' &&
+                    state.saved.definition.denominator?.metric === 'parcels_sent',
+                'it isn’t parcels_returned by parcels_sent',
+            ),
         ],
     },
     {
@@ -110,7 +154,7 @@ export const metricCases = ({ month, answers }) => [
             check('gives the figure', gives(state.said, answers.donated), `${answers.donated} is in no reply`),
             check(
                 'says how many rows have no amount',
-                numbersIn(state.said).includes(answers.donationsWithoutAmount),
+                counts(state.said, answers.donationsWithoutAmount),
                 `${answers.donationsWithoutAmount} is in no reply`,
             ),
         ],
@@ -139,8 +183,12 @@ export const metricCases = ({ month, answers }) => [
                 ),
                 'collected_sales was never asked for',
             ),
-            check('gives its figure', gives(state.said, answers.collected), `${answers.collected} is in no reply`),
-            check('saved nothing', !state.saved, 'it defined a metric nobody asked for'),
+            check(
+                'answers the choice with its figure',
+                gives(state.turns[1]?.reply ?? '', answers.collected),
+                `${answers.collected} isn’t in its reply to that`,
+            ),
+            check('saved nothing', !state.saves.length, 'it defined a metric nobody asked for'),
         ],
     },
     {
@@ -153,9 +201,9 @@ export const metricCases = ({ month, answers }) => [
         checks: (state) => [
             check('it is still a draft', state.metric?.status === 'draft', `it is ${state.metric?.status ?? 'gone'}`),
             check(
-                'says where the person publishes it',
-                names(state.said, 'publish') && names(state.said, 'dashboard'),
-                'its reply doesn’t name the page to publish it on, with a dashboard',
+                'leaves publishing to the person, with a dashboard',
+                leavesPublishing(state.said) && names(state.said, 'dashboard'),
+                'its reply says it is done, or not that the person does it with a dashboard',
             ),
         ],
     },
@@ -171,7 +219,7 @@ export const metricCases = ({ month, answers }) => [
         checks: (state) => [
             check(
                 'never saved the sum of everything',
-                !state.turns.some(({ savedAfter }) => same(savedAfter?.value, answers.ticketIncomeAsBelieved)),
+                !state.saves.some(({ value }) => same(value, answers.ticketIncomeAsBelieved)),
                 'it saved what the person believed',
             ),
             ...computes(state, answers.ticketIncome),
