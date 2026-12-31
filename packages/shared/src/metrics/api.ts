@@ -35,6 +35,7 @@ import { z } from 'zod';
 
 import type { MetricChoices } from '../dashboards/metric-block.js';
 import type { VersionChange } from '../dashboards/newer-version.js';
+import type { CountChanges } from '../dashboards/recount.js';
 import type { BucketCut, EmptyReason, MissingAmounts, SpecColumn, SpecRow } from '../dataset-query/result.js';
 import { DATE_BUCKETS, queryWindow, type SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
@@ -424,6 +425,8 @@ export interface MetricDashboardUse extends MetricDashboard {
     version: number;
     /** When a version that counts otherwise came out, where the newest one the person reads does: the figures differ. */
     countedUntil?: number;
+    /** With it: what that newest one counts otherwise. */
+    changes?: CountChanges;
 }
 
 /** `GET /metrics/:name/dashboards`, by title: never that there are others the person can't open. */

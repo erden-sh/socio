@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
-import { useTranslation } from '@socio/i18n/react';
+import { Trans, useTranslation } from '@socio/i18n/react';
+import { useRecountWords } from '@socio/plugin-ui/blocks';
 import { formatDayOf } from '@socio/shared/dashboards/blocks';
 import type { MetricDashboardsResponse, MetricDashboardUse } from '@socio/shared/metrics/api';
 
@@ -52,6 +53,38 @@ export function useMetricUses(metric: string, answer: object | undefined): Metri
             setTries((n) => n + 1);
         },
     };
+}
+
+/** Why a dashboard shows another figure: the first by title that still counts it the earlier way, and what that is. */
+export function CountedEarlier({ uses }: { uses: MetricUses }) {
+    const { t } = useTranslation(['dashboards.metrics']);
+    const words = useRecountWords();
+    const earlier = (uses.dashboards ?? []).filter(({ countedUntil }) => countedUntil !== undefined);
+    const first = earlier[0];
+    const changes = first && words(first.changes, 'still');
+    if (!first || changes === undefined) {
+        return null;
+    }
+    const alike = earlier.every(({ version }) => version === first.version);
+    const others = alike ? earlier.length - 1 : 0;
+    return (
+        <p data-slot="counted-earlier">
+            <Trans
+                t={t}
+                i18nKey={others ? 'dashboards.metrics:uses.still-others' : 'dashboards.metrics:uses.still'}
+                values={{ title: first.title, changes, ...(others ? { count: others } : {}) }}
+                {...(others ? { count: others } : {})}
+                components={{
+                    board: (
+                        <Link
+                            to={`/dashboards/${encodeURIComponent(first.id)}`}
+                            className="font-medium underline underline-offset-2"
+                        />
+                    ),
+                }}
+            />
+        </p>
+    );
 }
 
 /** "Dashboards that use it", by title: each with where it is, and which version it shows where that isn't `version`. */

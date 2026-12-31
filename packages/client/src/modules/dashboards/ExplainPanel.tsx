@@ -2,7 +2,7 @@ import { LockKeyhole } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import { BlockState, KindOfMoney, type ExplainAsked } from '@socio/plugin-ui/blocks';
+import { BlockState, KindOfMoney, type ExplainAsked, useRecountWords } from '@socio/plugin-ui/blocks';
 import {
     DASHBOARD_DATED_LEVELS,
     type DashboardMetricInfo,
@@ -267,6 +267,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
         }
     };
     const recounted = response?.metric?.recounted;
+    const what = useRecountWords()(recounted?.changes, 'now');
     const newer = known && 'newer' in known ? known.newer : undefined;
     const unit = words?.unit ?? { unit: 'number' as const };
     const basis = unit.unit === 'money' ? unit.basis : undefined;
@@ -381,11 +382,16 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
             {(recounted || newer) && 'dashboardId' in on && (
                 <p className={recounted ? undefined : 'explain-quiet'}>
                     {recounted
-                        ? t('dashboards:newer.stays', {
-                              version: response!.metric!.version,
-                              newer: recounted.version,
-                              day: formatDayOf(recounted.publishedAt),
-                          })
+                        ? [
+                              t(what === undefined ? 'dashboards:newer.stays' : 'dashboards:newer.stays-until', {
+                                  version: response!.metric!.version,
+                                  newer: recounted.version,
+                                  day: formatDayOf(recounted.publishedAt),
+                              }),
+                              ...(what === undefined
+                                  ? []
+                                  : [t('dashboards:newer.what', { newer: recounted.version, changes: what })]),
+                          ].join(' ')
                         : t('dashboards:newer.since', { version: newer!.version })}
                     {/* Only who may change the dashboard is told of one to change to. */}
                     {newer && (

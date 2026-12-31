@@ -100,5 +100,7 @@
     "failed.take-over": "As failed.archive, for taking it over.",
     "failed.publish": "As failed.archive, for publishing its draft.",
     "failed.discard": "As failed.archive, for discarding its draft.",
-    "failed.remove": "As failed.archive, for removing it for good."
+    "failed.remove": "As failed.archive, for removing it for good.",
+    "uses.still": "Under a metric's figure on its own page, when a dashboard shows an earlier version of it, so another number: <board> is a link to the dashboard, {{title}} its title, and {{changes}} one or more of recount.still in blocks.json, as a list (\"still counts “Gift cards”\").",
+    "uses.still-others": "uses.still, when {{count}} more dashboards show the same earlier version."
 }

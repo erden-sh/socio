@@ -32,7 +32,7 @@ import { useMetricExplain } from './metric-explain';
 import { METRIC_RANGE } from './metric-range';
 import { goneLabel, MetricDataGone } from './MetricDataGone';
 import { MetricDraft, useDraftComparison, type DraftChange, type OnRefused } from './MetricDraft';
-import { MetricUsesList, MetricUsesNamed, useMetricUses, type MetricUses } from './MetricUses';
+import { CountedEarlier, MetricUsesList, MetricUsesNamed, useMetricUses, type MetricUses } from './MetricUses';
 import { MetricVersions } from './MetricVersions';
 import { NewerPartsLine } from './NewerPartsLine';
 import { isNoMetric, PageUnavailable } from './PageUnavailable';
@@ -263,7 +263,9 @@ function Whole({
             )}
             {/* A draft's own figure is the one its owner decides by, below. */}
             {metric.status === 'published' && (
-                <Figure {...{ metric, beside, onStale, onRefused }} mine={ownerId === me} />
+                <Figure {...{ metric, beside, onStale, onRefused }} mine={ownerId === me}>
+                    <CountedEarlier uses={uses} />
+                </Figure>
             )}
             <div className="grid gap-1 text-sm text-muted-foreground empty:hidden">
                 {!listed && shown?.publishedAt !== undefined && (
@@ -358,6 +360,7 @@ function Figure({
     mine,
     onStale,
     onRefused,
+    children,
 }: {
     metric: Metric;
     /** Its figure as the draft's box has it, or that this is on its way: then it isn't asked for by itself. */
@@ -365,6 +368,8 @@ function Figure({
     mine: boolean;
     onStale: () => void;
     onRefused: OnRefused;
+    /** Under its dates. */
+    children: React.ReactNode;
 }) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards.add', 'dashboards']);
     const said = useRangeWords();
@@ -459,6 +464,7 @@ function Figure({
                             })
                           : said(datesText(METRIC_RANGE))}
                 </p>
+                {children}
                 {how.link(t('dashboards:explain.how'))}
             </div>
             {how.panel}
