@@ -545,6 +545,40 @@ it.each([
     await until(() => cellAt('0:0').textContent === 'Again', 'saved');
 });
 
+it('meets the conflict check when someone changed the cell before a busy dataset’s edit is tried again', async () => {
+    await openView();
+    replies[`PATCH ${rowPath(1)}`] = [
+        BUSY,
+        {
+            status: 409,
+            body: {
+                error: 'Someone else changed this cell since you opened it.',
+                code: 'cell_conflict',
+                field: 'title',
+                current: 'Theirs',
+                row: row(1, { title: 'Theirs' }),
+                users: {},
+                files: {},
+            } satisfies CellConflict,
+        },
+    ];
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    type(editor()!, 'Mine');
+    key(editor()!, 'Enter');
+    await until(() => vi.mocked(toast.error).mock.calls.length === 1, 'the refusal');
+    const [, options] = vi.mocked(toast.error).mock.calls[0]! as [string, { action: { onClick: () => void } }];
+    act(() => options.action.onClick());
+    await until(() => !!document.querySelector('[data-slot="cell-conflict"]'), 'the conflict');
+    // It went with the value they had started from, and nothing is overwritten until they choose.
+    expect(patches()[1]!.body).toMatchObject({ from: 'Deal 1', to: 'Mine' });
+    const dialog = document.querySelector('[data-slot="cell-conflict"]')!;
+    expect(dialog.querySelector('[data-part="mine"]')!.textContent).toBe('Mine');
+    expect(dialog.querySelector('[data-part="theirs"]')!.textContent).toBe('Theirs');
+    expect(cellAt('0:0').textContent).toBe('Theirs');
+    expect(patches()).toHaveLength(2);
+});
+
 it('adds a row with its required fields and one create id, sent again unchanged when the answer was lost', async () => {
     await openView();
     const form = await openForm();
