@@ -79,6 +79,7 @@
         "list": "Data deleted",
         "line": "The data this metric counts was deleted, so there’s no figure any more.",
         "used": "Published dashboards use this metric.",
+        "unused": "No published dashboard uses it.",
         "in-use": "Archive it first. Then you can remove it for good.",
         "archived": "It’s archived. If nobody needs it any more, remove it for good.",
         "draft": "It was never published. If you don’t need it any more, remove it for good.",

@@ -239,7 +239,7 @@ function Whole({
                     }
                 />
             )}
-            <MetricUsesList uses={uses} version={metric.version} own={unpublished} />
+            <MetricUsesList uses={uses} version={metric.version} noHidden={unpublished} />
             {/* One never published is discarded instead. */}
             {metric.canArchive && !unpublished && (
                 <div className="border-t pt-4">

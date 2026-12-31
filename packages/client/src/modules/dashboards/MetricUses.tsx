@@ -57,12 +57,12 @@ export function useMetricUses(metric: string, answer: object | undefined): Metri
 export function MetricUsesList({
     uses,
     version,
-    own = false,
+    noHidden = false,
 }: {
     uses: MetricUses;
     version: number;
-    /** Nobody else can use the metric: it was never published. */
-    own?: boolean;
+    /** Leaves out that others may use it: nobody can, or the page says what is known of that. */
+    noHidden?: boolean;
 }) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards']);
     const { spaces } = useShell().workspace;
@@ -111,7 +111,7 @@ export function MetricUsesList({
                 </Button>
             )}
             {/* Whether or not there are any, so it doesn't tell. */}
-            {!own && <p className="text-sm text-muted-foreground">{t('dashboards.metrics:uses.hidden')}</p>}
+            {!noHidden && <p className="text-sm text-muted-foreground">{t('dashboards.metrics:uses.hidden')}</p>}
         </section>
     );
 }

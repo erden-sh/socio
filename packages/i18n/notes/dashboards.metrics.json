@@ -62,6 +62,7 @@
     "gone.list": "Heading in the list of metrics, over the names of those whose dataset was deleted.",
     "gone.line": "Under gone.title.",
     "gone.used": "Added after gone.line. Which dashboards isn't said, as the person may not see them.",
+    "gone.unused": "In place of gone.used, when none does. An admin looks for this before removing the metric.",
     "gone.in-use": "After gone.line, for a metric that isn't archived. The button archive.open follows.",
     "gone.archived": "After gone.line, for an archived metric. The button remove.open follows.",
     "gone.draft": "After gone.line, for a metric that was never published. The button remove.open follows.",

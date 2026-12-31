@@ -67,7 +67,9 @@ export function MetricDataGone({
             >
                 <h2 className="font-semibold">{t('dashboards.metrics:gone.title')}</h2>
                 <p>{t('dashboards.metrics:gone.line')}</p>
-                {gone.onDashboards && <p>{t('dashboards.metrics:gone.used')}</p>}
+                {!unpublished && (
+                    <p>{gone.onDashboards ? t('dashboards.metrics:gone.used') : t('dashboards.metrics:gone.unused')}</p>
+                )}
                 <p>
                     {gone.archivedAt !== undefined
                         ? t('dashboards.metrics:gone.archived')
@@ -84,7 +86,7 @@ export function MetricDataGone({
                     {what === 'remove' ? t('dashboards.metrics:remove.open') : t('dashboards.metrics:archive.open')}
                 </Button>
             </section>
-            <MetricUsesList uses={uses} version={gone.version} own={unpublished} />
+            <MetricUsesList uses={uses} version={gone.version} noHidden />
             {asked && what === 'archive' && (
                 <ConfirmDelete
                     slot="metric-archive"

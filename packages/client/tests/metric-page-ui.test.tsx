@@ -598,6 +598,8 @@ describe('once its data was deleted', () => {
         const router = await show('/metrics/net', 'This metric has no data any more');
         expect(text()).toContain('Net sales');
         expect(text()).toContain('Published dashboards use this metric.');
+        // What is known for sure isn't said again as a guess.
+        expect(text()).not.toContain('Dashboards you can’t see');
         // Nobody asks for a figure there can't be.
         expect(posted('POST /api/metrics/net/query')).toEqual([]);
         const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
@@ -619,7 +621,7 @@ describe('once its data was deleted', () => {
         server['GET /api/metrics/net'] = () => answers({ ...old, ownerUserId: 'u-bob', canTakeOver: true });
         server['POST /api/metrics/net/remove'] = () => {
             // Removed by someone else meanwhile, and the name is another metric's.
-            server['GET /api/metrics/net'] = () => answers({ ...old, id: 'm-2', revision: 9 });
+            server['GET /api/metrics/net'] = () => answers({ ...old, id: 'm-2', revision: 9, onDashboards: undefined });
             return refuse(409, 'metrics.conflict');
         };
         await show('/metrics/net', 'This metric has no data any more');
@@ -630,7 +632,9 @@ describe('once its data was deleted', () => {
         await click('Remove for good');
         await until(() => !!host.querySelector('[role="alert"]'), 'that it wasn’t');
         expect(document.querySelector('[data-slot="metric-remove"]')).toBeNull();
+        expect(text()).toContain('No published dashboard uses it.');
         await click('Remove…');
+        expect(text()).not.toContain('They’ll say that the metric is gone.');
         await click('Remove for good');
         expect(posted('POST /api/metrics/net/remove')).toEqual([
             { baseRevision: 7, id: 'm-1' },
@@ -642,6 +646,7 @@ describe('once its data was deleted', () => {
         server['GET /api/metrics/net'] = () =>
             answers({ status: 'draft', id: undefined, version: 1, canArchive: true, canRemove: true });
         await show('/metrics/net', 'It was never published.');
+        expect(text()).not.toContain('No published dashboard');
         expect(button('Archive…')).toBeUndefined();
         expect(button('Remove…')).toBeDefined();
         expect(text()).not.toContain('Dashboards you can’t see');
