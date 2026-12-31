@@ -60,6 +60,8 @@ export function DatasetExport({
             }
         };
         signal.addEventListener('abort', cancel, { once: true });
+        // A closed tab unmounts nothing.
+        window.addEventListener('pagehide', cancel);
         setState('making');
         try {
             one = await api<DatasetExportState>(
@@ -100,6 +102,7 @@ export function DatasetExport({
             }
         } finally {
             signal.removeEventListener('abort', cancel);
+            window.removeEventListener('pagehide', cancel);
             if (!signal.aborted) {
                 setState(undefined);
             }

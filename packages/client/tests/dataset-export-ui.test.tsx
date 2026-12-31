@@ -113,6 +113,9 @@ it('goes on after a connection that drops for a moment, and gives up when it sta
 it('ends the export when its page is left', async () => {
     answers = ['making'];
     await press();
+    window.dispatchEvent(new Event('pagehide'));
+    expect(calls.at(-1)).toBe('DELETE /api/data/exports/e1');
+    await later();
     await act(async () => root.render(null));
     await later();
     expect(calls.at(-1)).toBe('DELETE /api/data/exports/e1');
