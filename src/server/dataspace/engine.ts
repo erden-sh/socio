@@ -53,6 +53,7 @@ import {
     type AnalyticalTable,
     type StagedPart,
 } from './analytics/declare.js';
+import { type DatasetDoors, DatasetFileMissingError } from './doors.js';
 import { whileOneFile } from './one-file.js';
 import type { BatchOutcome, BatchRun, QueryRunner } from './query-runner.js';
 import {
@@ -555,22 +556,6 @@ export function batchRuns(
 }
 
 /**
- * A registered dataset whose file isn't on disk (CB-340: a volume move left
- * the files behind, and writes made empty ones in their place). Nothing is
- * read or written; the message doesn't show the server's path.
- */
-export class DatasetFileMissingError extends DataError {
-    readonly code = 'dataspace.dataset_file_missing';
-    constructor(readonly path: string) {
-        super(
-            "This dataset's file is missing on the server, so it can't be read or written. Ask an admin to restore it.",
-            503,
-        );
-        this.name = 'DatasetFileMissingError';
-    }
-}
-
-/**
  * One dataset file. Writes go through a short-lived connection in this
  * process: defensive mode, the write authorizer (`guardWrites`) and
  * `max_page_count` as the size cap, so SQLite itself refuses to grow the
@@ -587,7 +572,11 @@ export class DatasetEngine {
     constructor(
         private runner: QueryRunner,
         private readonly stampCountCap = STAMP_COUNT_CAP,
-    ) {}
+    ) {
+        this.held = runner.doors;
+    }
+    /** The datasets a process that moves tables holds (`DatasetDoors.hold`). */
+    readonly held: Pick<DatasetDoors, 'has' | 'hold'>;
     /** The disk space free where a file lives, in bytes (replaced by a test). */
     /** Called after each stamp backfill batch with the free space it was admitted on (a test's probe). */
     onStampBatch?: (margin: number) => void;
@@ -609,7 +598,13 @@ export class DatasetEngine {
     /** Runs `work` while the dataset is one file that nobody else writes (`whileOneFile`): to move it (CB-451). */
     whileLocked<T>(path: string, work: () => T, busyMs = 5000): T {
         this.existing(path);
-        return whileOneFile(path, work, busyMs);
+        try {
+            return whileOneFile(path, work, busyMs);
+        } finally {
+            if (!existsSync(path)) {
+                this.runner.turnAway(path);
+            }
+        }
     }
     /**
      * Throws `DatasetFileMissingError` when a dataset's file isn't there
@@ -639,6 +634,7 @@ export class DatasetEngine {
         for (const suffix of ['', '-journal', '-wal', '-shm']) {
             rmSync(`${path}${suffix}`, { force: true });
         }
+        this.runner.turnAway(path);
         // Its analytical parts (CB-369) go with it.
         rmSync(partsDir(path), { recursive: true, force: true });
     }
@@ -655,6 +651,10 @@ export class DatasetEngine {
         options: WriteOptions = {},
     ): T {
         this.existing(path);
+        // A process holds it: waiting for that here would stop the server.
+        if (this.held.has(path)) {
+            throw datasetBusy();
+        }
         const db = new DatabaseSync(path, { allowExtension: false });
         try {
             db.enableDefensive(true);
@@ -2334,6 +2334,8 @@ export class DatasetEngine {
      * hot journal back on the first read, before anyone reads half a batch.
      */
     recover(path: string, marker?: string) {
+        // Deleted meanwhile: opening it would make an empty one.
+        this.existing(path);
         const db = new DatabaseSync(path, { allowExtension: false });
         try {
             db.exec('PRAGMA busy_timeout=5000');
