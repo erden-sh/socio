@@ -36,6 +36,7 @@ beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     [sent, onScreen, flags] = [[], [], ['dashboards', 'metrics']];
     server = {
+        'GET /api/metrics/data-gone': () => ({ schema: 1, metrics: [] }),
         'POST /api/people/lookup': () => ({
             schema: 1,
             users: { 'u-bob': { name: 'Bob', avatar: null, active: true } },
@@ -224,4 +225,29 @@ it('isn’t there without metrics, and says where it is', async () => {
         { label: 'Dashboards', to: '/dashboards' },
         { label: 'Metrics' },
     ]);
+});
+
+it('has those whose data was deleted too, for who may clear them up', async () => {
+    const gone = { ownerUserId: 'u-ada', revision: 3, version: 1, status: 'published' };
+    server['GET /api/metrics'] = (query) => ({ schema: 1, metrics: query.has('archived') ? [] : [mine] });
+    server['GET /api/metrics/data-gone'] = () => {
+        throw new Error('down');
+    };
+    await show('/dashboards/metrics', 'Couldn’t load the metrics whose data was deleted.');
+    server['GET /api/metrics/data-gone'] = () => ({
+        schema: 1,
+        metrics: [
+            { ...gone, metric: 'open_orders' },
+            { ...gone, metric: 'old_sales', archivedAt: 1 },
+        ],
+    });
+    await click('Try again');
+    await until(() => text().includes('open_orders'), 'the one in use');
+    expect(text()).not.toContain('old_sales');
+    expect(host.querySelector('a[href="/metrics/open_orders"]')).not.toBeNull();
+    await click('Archived');
+    await until(() => text().includes('old_sales'), 'the archived one');
+    // It is one, so there isn't none.
+    expect(text()).not.toContain('No archived metrics.');
+    expect(text()).not.toContain('open_orders');
 });
