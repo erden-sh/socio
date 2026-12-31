@@ -143,6 +143,8 @@ export interface CompileInput {
     first?: FirstGroups;
     /** Only so many rows, for a spec that lists them (`FirstRows`); one with groups and figures doesn't use it. */
     listed?: number;
+    /** The most rows a DuckDB read keeps, and how many the table has: a list of them may ask for no more (`sortsShort`). */
+    kept?: { rows: number; of: number };
     /** The key columns in key order (`PRAGMA table_info`'s `pk`); default: in column order. */
     keys?: readonly string[];
     /** The engine the statement is for: SQLite (the default) or DuckDB. */
@@ -410,6 +412,15 @@ class FieldRefs {
         return { q0, q1, q2, each };
     }
 }
+
+/**
+ * Whether DuckDB sorts only for the first rows. It does up to 5,000 of them, or 0.7% of the rows it expects (its own
+ * rule, `TopN::CanOptimize`); past that it sorts them all, and slower than with the count beside them, since numbering
+ * an analytical table's rows then keeps the sort on one thread. It expects fewer rows than a filter leaves, so a
+ * filtered list isn't asked this way. For 10,001 rows, before and after: 1 million 1.0 and 1.5 s (so it stays as
+ * before), 2 million 3.1 and 0.6 s, 6 million 10.4 and 1.2 s.
+ */
+const sortsShort = (first: number, of: number) => first <= 5_000 || first <= of * 0.007;
 
 /** Compiles a checked spec to one statement (SQLite unless the input names a dialect) and the plan to shape its rows. */
 export function compileSpec(input: CompileInput): CompiledSpec {
@@ -1123,9 +1134,14 @@ class Compiler {
         const keys = this.keyColumns();
         order.push(...(keys.length ? keys.map((_, i) => `k${i}`) : ['k0']));
         const page = this.input.page;
-        const { listed } = this.input;
-        // DuckDB counts them by themselves: beside the rows it would hold every column of each of them.
-        const apart = listed !== undefined && this.d.engine === 'duckdb';
+        const { listed, kept } = this.input;
+        const narrowed = where !== and([]) || !!this.near || range !== null;
+        const first = listed ?? (kept && !narrowed && sortsShort(kept.rows + 1, kept.of) ? kept.rows + 1 : undefined);
+        // DuckDB counts them by themselves, and sorts only for the first: beside the rows it would hold every
+        // column of each of them.
+        const apart = first !== undefined && this.d.engine === 'duckdb';
+        // The answer says how many only of a list asked to be short, and beside a total.
+        const counted = apart && (listed !== undefined || !!spec.totals);
         if (keys.length && page?.rowid) {
             order.push('k_r');
         }
@@ -1135,7 +1151,7 @@ class Compiler {
             ...groups.map((_, i) => `c_g${i}`),
             ...segmentCols.map((_, i) => `c_s${this.segments.findIndex((s) => s.name === segmentCols[i]!.name)}`),
             ...(page || apart ? [] : ['count(*) OVER () AS c_n']),
-            ...(apart ? ['c_n'] : []),
+            ...(counted ? ['c_n'] : []),
         ];
         let after = '';
         let limit = '';
@@ -1153,14 +1169,14 @@ class Compiler {
             after = page.after ? ` AND ${this.keyset(terms, page.after)}` : '';
             limit = ` LIMIT ${this.b.bind(page.limit + 1)}`;
         }
-        if (listed !== undefined) {
-            limit = ` LIMIT ${this.b.bind(listed)}`;
+        if (first !== undefined) {
+            limit = ` LIMIT ${this.b.bind(first)}`;
         }
         const head = this.head(where);
         const by = order.map(this.d.orderTerm).join(', ');
         const joined = this.joins.map((join) => ` ${join}`).join('');
         const sql = apart
-            ? `WITH ${head.join(',\n')},\nq4 AS NOT MATERIALIZED (SELECT * FROM q3 WHERE ${this.inRange(range)})\nSELECT ${select.join(', ')} FROM q4${joined}, (SELECT count(*) AS c_n FROM q4) AS n ORDER BY ${by}${limit}`
+            ? `WITH ${head.join(',\n')},\nq4 AS NOT MATERIALIZED (SELECT * FROM q3 WHERE ${this.inRange(range)})\nSELECT ${select.join(', ')} FROM q4${joined}${counted ? ', (SELECT count(*) AS c_n FROM q4) AS n' : ''} ORDER BY ${by}${limit}`
             : `WITH ${head.join(',\n')}\nSELECT ${select.join(', ')} FROM q3${joined} WHERE ${this.inRange(range)}${after} ORDER BY ${by}${limit}`;
         return {
             sql,

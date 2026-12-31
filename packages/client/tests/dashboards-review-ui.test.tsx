@@ -366,6 +366,41 @@ it('shows a check that failed only when it was published', async () => {
     expect(document.querySelector('[role="alert"]')).toBeNull();
 });
 
+it('shows no figure of a dashboard taken back, neither while it is read nor when it is read again', async () => {
+    const words = 'This dashboard isn’t available. It may have been deleted, or it isn’t shared with you.';
+    const gone = () => Response.json({ error: words, code: 'dashboards.not_found' }, { status: 404 });
+    const saysGone = async () => {
+        await until(() => document.querySelector('[role="alert"]')?.textContent === words, 'the words');
+        expect(document.querySelectorAll('[data-metric], [data-slot="review-figure"]')).toHaveLength(0);
+        expect(document.body.textContent).not.toMatch(/Net sales|\$5/);
+        expect(document.querySelector('a[href="/dashboards"]')!.textContent).toBe('Back to Dashboards');
+        expect(button('Try again')).toBeUndefined();
+    };
+    // Between the review, which has the figures, and the dashboard it is of.
+    server.review = () => reviewed({ metrics: [{ ...net, ...figure(500) }] });
+    server.dashboard = gone;
+    await open();
+    await saysGone();
+    // While the page shows them.
+    act(() => root.unmount());
+    root = createRoot(host);
+    server.review = () =>
+        reviewed({
+            metrics: [
+                { ...net, ...figure(500) },
+                { ...rate, figure: { failed: true } },
+            ],
+        });
+    server.dashboard = () => dashboard();
+    await open();
+    await until(() => !!part('review-figure'), 'the figure');
+    server.review = gone;
+    await act(async () =>
+        document.querySelector<HTMLButtonElement>('[aria-label="Load the figure of Refund rate again"]')!.click(),
+    );
+    await saysGone();
+});
+
 it('never shows what was there as how it is now, when that can’t be read', async () => {
     await open();
     server.publish = () => refusal('dashboards.review_changed');

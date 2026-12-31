@@ -24,6 +24,7 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { usePeopleNames } from '../dataspace/views/people';
 
+import { LoadFailed } from './LoadFailed';
 import { useMetricExplain } from './metric-explain';
 import { CompareLink } from './NewerVersions';
 import { useProblemLine } from './problem-line';
@@ -157,14 +158,7 @@ function Review({ id }: { id: string }) {
         return (
             <WorkspacePage slot="dashboard-review" module={MODULE_IDS.dashboards} title={t('dashboards:review.title')}>
                 {error ? (
-                    <>
-                        <p role="alert" className="text-sm text-destructive">
-                            {errorText(error, t('dashboards:review.error'))}
-                        </p>
-                        <Button variant="outline" className="mt-3" onClick={() => void load()}>
-                            {t('dashboards:page.retry')}
-                        </Button>
-                    </>
+                    <LoadFailed error={error} fallback={t('dashboards:review.error')} onRetry={() => void load()} />
                 ) : (
                     <Skeleton className="h-96 max-w-2xl" />
                 )}
