@@ -163,7 +163,7 @@ it('says what archiving means for a level, whose figure is of now', async () => 
     expect(text()).toContain('Now');
     expect(posted('POST /api/metrics/open/query')).toEqual([{ version: 3 }]);
     await click('Archive…');
-    expect(text()).toContain('recorded each night only while a published dashboard uses it');
+    expect(text()).toContain('recorded each night only while a published dashboard or ratio uses it');
 });
 
 it('shows it as it is now when someone changed it, and why it can’t come back', async () => {
@@ -182,6 +182,38 @@ it('shows it as it is now when someone changed it, and why it can’t come back'
     await until(() => text().includes('Nothing was changed:'), 'the reason');
     expect(text()).toContain('counts the same as the metric “other”');
     expect(button('Restore')!.disabled).toBe(false);
+});
+
+it('never shows a draft’s figure beside another definition, or in another unit', async () => {
+    const draft = (revision: number, meaning: string, minorUnits: boolean): MetricSummary => ({
+        ...{ ...mine, status: 'draft', version: 1, revision, meaning },
+        unit: { unit: 'money', basis: 'collected', currency: 'USD', minorUnits },
+    });
+    let now = draft(1, 'Counted in cents.', true);
+    const page = () => whole(now, { definition: { meaning: now.meaning } });
+    server['GET /api/metrics/net'] = page;
+    // An agent of theirs saves the draft again between the two answers.
+    server['POST /api/metrics/net/query'] = () => {
+        now = draft(2, 'Counted in dollars.', false);
+        return { metric: now, value: 100, range: null, at: 1 };
+    };
+    await show('/metrics/net', 'Counted in dollars.');
+    await until(() => text().includes('$100'), 'its figure');
+    expect(text()).not.toContain('Counted in cents.');
+    // And once more while the page is open: it is told when the person archives it.
+    server['POST /api/metrics/net/query'] = () => ({ metric: now, value: 250, range: null, at: 1 });
+    server['POST /api/metrics/net/archive'] = () => {
+        now = draft(3, 'Without test orders.', false);
+        return refuse(409, 'metrics.conflict');
+    };
+    await click('Archive…');
+    await click('Archive');
+    await until(() => text().includes('Without test orders.'), 'what it is now');
+    await until(() => text().includes('$250'), 'the figure of that');
+    expect(text()).not.toContain('$100');
+    // Asked for once per definition, and the page read again only when it changed.
+    expect(posted('POST /api/metrics/net/query')).toHaveLength(3);
+    expect(sent.filter((one) => one.at === 'GET /api/metrics/net')).toHaveLength(3);
 });
 
 it('tells who left the page meanwhile how it went, by the metric’s name', async () => {
@@ -217,6 +249,8 @@ it('lets an admin take over one nobody can change', async () => {
 
 it('says whom to ask about someone else’s, with nothing to press', async () => {
     server['GET /api/metrics/net'] = () => whole(net);
+    // Its revision is its owner's alone.
+    server['POST /api/metrics/net/query'] = () => ({ metric: net, value: 10_582_900, range: null, at: 1 });
     await show('/metrics/net', 'Ask Bob if something should change.');
     await until(() => text().includes('$105,829'), 'its figure');
     expect(host.querySelectorAll('button')).toHaveLength(0);
