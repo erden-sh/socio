@@ -23,6 +23,7 @@ import {
     type NeverSampled,
     type SampleGroup,
     type SampleNote,
+    type UntriedLevel,
 } from '../metrics/samples.js';
 
 import type { ReadResult, ReadRow, SampleOf } from './metric-merge.js';
@@ -41,6 +42,8 @@ export interface LevelSample {
 export interface LevelSamples {
     samples: readonly LevelSample[];
     first?: string;
+    /** Where no night was ever tried, whether one will be. */
+    untried?: UntriedLevel;
 }
 
 export interface LevelAsked {
@@ -97,10 +100,10 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
      * The sample a period stands on. Its day is said unless it is the last of the
      * whole step (`end`): "November" of a range that ends on the 15th is of the 15th.
      */
-    const sampled = ({ samples, first }: LevelSamples, { end, ...period }: Period) => {
+    const sampled = ({ samples, first, untried }: LevelSamples, { end, ...period }: Period) => {
         // Of a period that wasn't over then, what a later night says is of days its figure doesn't count.
         const until = lastNight !== undefined && period.to > lastNight ? { ...period, to: lastNight } : period;
-        const { sample, note } = sampleAtEnd(samples, until, first);
+        const { sample, note } = sampleAtEnd(samples, until, first, untried);
         some ||= !!sample;
         return { sample, ...('sampledOn' in note && note.sampledOn === end ? {} : { note }) };
     };

@@ -138,10 +138,12 @@ export interface RecordedOf {
     /** Named where the note isn't of all that is shown: months or years; and columns, groups or other dates. */
     periods?: (string | RecordedText)[];
     others?: (string | RecordedText)[];
+    /** The columns alone, where it isn't of all of them. */
+    columns?: string[];
 }
 
 /** Why there is no figure. */
-export function notSampledText({ never, why, since, last }: NotSampled, of: RecordedOf): RecordedText {
+export function notSampledText({ never, why, since, last, untried }: NotSampled, of: RecordedOf): RecordedText {
     const { today, range, earlier, split, others = [] } = of;
     const by = !!of.groupsOnly && split !== undefined;
     const period = range && periodName(range, today);
@@ -166,6 +168,11 @@ export function notSampledText({ never, why, since, last }: NotSampled, of: Reco
         if (why && why !== 'failed') {
             const cause = text(`because-${why.replaceAll('_', '-')}`, { count: METRIC_SAMPLE_LIMITS.groups });
             return text('because', { head: naming('head'), why: cause });
+        }
+        if (untried) {
+            // Of all its dates alike: only which column it is of may need to be said.
+            const key = `untried-${untried.replaceAll('_', '-')}`;
+            return of.columns?.length ? text(`${key}-for`, { others: of.columns }) : text(key);
         }
         if (since) {
             return text('since', { day: recordedDay(since, today) });
@@ -563,6 +570,7 @@ export function recordedNotes(
             ...(split === undefined ? {} : { split }),
             ...(before === undefined ? {} : { earlier: true }),
             ...(groupsOnly ? { groupsOnly } : {}),
+            ...(of.size < labels.size ? { columns: [...of] } : {}),
             periods: named((before === undefined ? partly : cells).flatMap(({ period }) => period ?? [])),
             others: named([
                 ...(of.size < labels.size ? of : []),
@@ -608,6 +616,8 @@ export function recordedNotes(
     const apartFrom = new Set(apart.map(({ label }) => label));
     const dated = [...days.values()].flatMap((said) => said ?? []);
     const oneDay = days.size === 1 && dated.length === 1;
+    // A day's name says that already.
+    const current = time !== undefined && bucket !== 'day' ? rows.findIndex(({ now }) => now) : -1;
     const listed = (key: 'on-list' | 'uses-list') => {
         const some = early.filter((one) => one.uses === (key === 'uses-list') && !(oneDay && one.shown));
         const parts = new Map(some.map(({ part }) => [JSON.stringify(part), part]));
@@ -617,6 +627,7 @@ export function recordedNotes(
         oneDay,
         reasons,
         notes: [
+            ...(current < 0 ? [] : [text('now', { period: lineNames[current]! })]),
             ...(oneDay ? dated : [...small].map((key) => text(key))),
             ...listed('on-list'),
             ...listed('uses-list'),

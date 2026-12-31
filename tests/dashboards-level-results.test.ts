@@ -92,7 +92,7 @@ it('draws each month at its end, says a day that isn’t its last, and today’s
         },
         { values: { time: '2026-10-01', open: 80 } },
         { values: { time: '2026-11-01', open: 100 }, recorded: { open: { sampledOn: '2026-11-28' } } },
-        { values: { time: '2026-12-01', open: 700 }, partial: true },
+        { values: { time: '2026-12-01', open: 700 }, now: true },
     ]);
     // Never added up: the whole is the level at the end.
     expect(result.totals).toEqual({ open: 700 });
@@ -150,14 +150,15 @@ it('never counts the days of a step for a level, and does for what stands beside
     const live = answer('open', [{ values: { open: 700 } }], 700);
     const level = levelResult(ask, { whole: NIGHTS, live });
     const only = alone(level, { bucket: 'month' });
-    // December isn't over, which is said, but no days of it are missing from what is open today.
-    expect(only.rows.map(({ partial, cut }) => [partial, cut])).toEqual([
-        [undefined, undefined],
-        [undefined, undefined],
-        [true, undefined],
+    // December isn't over, but no days of it are missing from what is open today.
+    expect(only.rows.map(({ partial, cut, now }) => [partial, cut, now])).toEqual([
+        [undefined, undefined, undefined],
+        [undefined, undefined, undefined],
+        [undefined, undefined, true],
     ]);
     const chart = { x: 'time', bucket: 'month' as const, series: [{ column: 'open', label: 'Open' }] };
-    expect(chartNote(only, chart, chartModel(only, chart))).toMatchObject({ key: 'partial' });
+    expect(chartNote(only, chart, chartModel(only, chart))).toBeNull();
+    expect(chartModel(only, chart).partial).toEqual([false, false, false]);
     const steps = ['2026-10-01', '2026-11-01', '2026-12-01'];
     const paid = answer(
         'paid',

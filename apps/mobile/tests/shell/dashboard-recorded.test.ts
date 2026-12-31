@@ -414,3 +414,19 @@ it('says why any metric has no figure, and once per block that rows without an a
     expect(read('line', answer([MONTH, OPEN], rows, { totals, ...lacks }))).toEqual([why, three]);
     expect(read('months', answer([MONTH, OPEN], rows, { totals, ...lacks })).slice(-2)).toEqual([why, three]);
 });
+
+it('says of a new level that it is recorded from now on, and that its last figure is today’s, not a part of the month', () => {
+    const untried = { recorded: { open: { notSampled: { untried: 'starts' as const } } } };
+    const rows = [
+        { values: { month: '2026-10-01', open: null }, ...untried },
+        { values: { month: '2026-11-01', open: null }, ...untried },
+        { values: { month: '2026-12-01', open: 5 }, now: true as const },
+    ];
+    const window = { ...NOVEMBER, from: '2026-10-01', to: '2026-12-31' };
+    for (const name of ['line', 'months'] as const) {
+        const said = read(name, answer([MONTH, OPEN], rows, { window }));
+        expect(said).toContain('Dec 2026 shows today’s figure.');
+        expect(said).toContain('Recorded each night from now on, so earlier dates stay empty.');
+        expect(JSON.stringify(said)).not.toMatch(/partial|in progress|\*/);
+    }
+});

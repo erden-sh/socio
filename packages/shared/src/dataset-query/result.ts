@@ -110,6 +110,8 @@ export interface SpecRow {
      * cuts one of them. Beside `partial`, which clients from before it read as "still in progress".
      */
     cut?: BucketCut[];
+    /** The row's bucket contains today, and its figures are today's, not of the days so far: levels'. */
+    now?: true;
     /** The group holds rows that aren't verified. */
     unverified?: true;
     /** A metric query's: what is to be said of its levels' past figures. */
