@@ -699,15 +699,21 @@ export class Metrics implements MetricUsesShape {
     }
 
     private async conflict(reader: DataReader, name: string) {
+        const current = await this.read(reader, name).then(
+            ({ metric }) => metric,
+            async (error: unknown) => {
+                // Nothing beside it for who is still told of one whose data was deleted; a 404 for anyone else.
+                if (await this.dataGone(this.access(reader), name)) {
+                    return undefined;
+                }
+                throw error;
+            },
+        );
         return new MetricError(
             'Someone changed this metric since you opened it. Read it again, then make your change.',
             409,
             METRIC_ROUTE_CODES.conflict,
-            // Nothing beside it where its data is gone meanwhile.
-            await this.read(reader, name).then(
-                ({ metric }) => ({ current: metric }),
-                () => ({}),
-            ),
+            current ? { current } : {},
         );
     }
 
@@ -1970,11 +1976,13 @@ export class Metrics implements MetricUsesShape {
         }
         const names = new Map(this.ports.specs.sources(reader).map((source) => [source.id, source.name]));
         const parts: ComparedNewerPart[] = [];
+        const ids = [current.id];
         for (const part of newer) {
             const its = (await access.find(part.metric))!;
             const [from, to] = [part.version, part.newer].map((n) =>
                 its.versions.find(({ version }) => version === n)!,
             );
+            ids.push(from!.id, to!.id);
             const [was, is] = [definitionOf(from), definitionOf(to)];
             const told = was && is && (await this.sees(access, its, from!));
             parts.push({
@@ -2013,7 +2021,8 @@ export class Metrics implements MetricUsesShape {
         const draft = metric!.versions.find((v) => !isPublished(v));
         const periods = COMPARED_PERIODS.map((period) => ({ period, ...windowRange(period, today) }));
         const compared = { metric: name, label: def.label, version: current.version, ways, periods };
-        const of = canonicalJson({ ...compared, parts: parts.map(({ kept: _, ...part }) => part) });
+        // With the versions' own ids: another metric may have these names and numbers since.
+        const of = canonicalJson({ ...compared, ids, parts: parts.map(({ kept: _, ...part }) => part) });
         return {
             told: {
                 ...{ ...compared, parts, at, of: createHash('sha256').update(of).digest('base64url') },

@@ -133,6 +133,8 @@ it('leaves a dashboard without its metric, until someone chooses the one that ha
         extra: { problems: [{ code: 'metric_gone' }] },
     });
     await f.dashboards.update('alice', f.id, { ...save, repick: ['gross_sales'] });
+    // A press on "Keep" from before that says nothing of the new one.
+    await f.dashboards.keepVersions('alice', f.id, { keep: { gross_sales: 3 }, version });
     // The newer versions she kept to the first of were of the one before; and it is no move from a version of that.
     expect((await f.asShown('alice')).metrics!.names.gross_sales).toMatchObject({
         ownerUserId: 'bob',

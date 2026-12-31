@@ -776,8 +776,11 @@ export class Dashboards {
      * `PUT /dashboards/:id/newer`: the person stays on the versions the dashboard uses, and isn't told again of
      * those newer ones. What names no such version of its metrics changes nothing.
      */
-    async keepVersions(userId: string, id: string, { keep }: KeepVersionsBody): Promise<DashboardResponse> {
+    async keepVersions(userId: string, id: string, { keep, version }: KeepVersionsBody): Promise<DashboardResponse> {
         const d = await this.editable(userId, id);
+        if (version !== undefined && version !== d.version) {
+            return (await this.read(userId, id)).answer;
+        }
         const used = await this.usedNow(userId, savedMetrics(d));
         const told = used.flatMap(({ standing: { metric }, newer }) => {
             const version = Object.hasOwn(keep, metric) ? keep[metric]! : undefined;

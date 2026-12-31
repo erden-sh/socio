@@ -569,6 +569,8 @@ export const keepVersionsBody = z
         keep: z
             .record(dashboardName, z.number().int().min(1).nullable())
             .refine((o) => Object.keys(o).length <= 20, 'Too many metrics.'),
+        /** The dashboard's version they looked at. Once it was saved since, the names may mean other metrics: nothing is kept. */
+        version: z.number().int().min(1).optional(),
     })
     .strict();
 export type KeepVersionsBody = z.infer<typeof keepVersionsBody>;
