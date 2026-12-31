@@ -53,6 +53,7 @@ export async function expectMetricCaller(
         'newerParts',
         'keepParts',
         'compareParts',
+        'publishParts',
         'kept',
     ] as const;
     // The type has them all, so a method added to the service is put on one side or the other;

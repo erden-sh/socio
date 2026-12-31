@@ -110,6 +110,19 @@
         "note": "{{side}}: {{note}}",
         "as-of": "Uses how much there is now.",
         "cant": "It can’t be published this way:",
-        "no-figures": "As it is, there are no figures:"
+        "no-figures": "As it is, there are no figures:",
+        "use": "Use version {{version, number}}",
+        "use-of": "Use version {{version, number}} of {{label}}",
+        "draft": "{{label}} already has a draft, version {{version, number}}. Publish or discard it first.",
+        "choose": "Choose what to use first.",
+        "chosen": "With {{parts, list}}.",
+        "stays": "{{label}} stays at version {{version, number}}.",
+        "last-month": "Last month, {{from}} becomes {{to}}.",
+        "dashboards": "Dashboards keep the version they use until someone updates them.",
+        "publish": "Publish version {{version, number}} of {{label}}",
+        "published": "Version {{version, number}} of {{label}} is published",
+        "publish-error": "Couldn’t publish version {{version, number}} of {{label}}.",
+        "refused": "Nothing was published:",
+        "not-published": "Nothing was published."
     }
 }

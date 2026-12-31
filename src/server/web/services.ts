@@ -12,14 +12,15 @@ import type { MediaKind } from '@socio/shared/media-types';
 import { LIBRARY_FIRST_SCREEN } from '@socio/shared/pages/page-library';
 import { isAdmin, isOperator } from '@socio/shared/roles';
 import { resolveAppearance } from '@socio/shared/settings/appearance';
-import type { User } from '@socio/shared/types';
+import type { Role, User } from '@socio/shared/types';
 import type { UserPreferences } from '@socio/shared/voice/dictation';
 import type { WebServices } from '@socio/shared/web/web';
 
 import type { ApprovalsViewsShape } from '../approvals/contract.js';
 import type { AuthSetup, AuthViewsShape, RequestUserResolver } from '../auth/contract.js';
 import type { DataspaceViewsShape } from '../dataspace/contract.js';
-import type { DocsCatalogShape } from '../docs/contract.js';
+import type { DocsCatalogShape, ReaderHas } from '../docs/contract.js';
+import type { FlagsShape } from '../flags/contract.js';
 import type { I18nCatalogShape } from '../i18n/contract.js';
 import type { InferenceViewsShape } from '../inference/contract.js';
 import type { BoardIssues, IssuesViewsShape } from '../issues/contract.js';
@@ -102,6 +103,8 @@ export type PagesPlatform = {
 
 export interface WebServiceSources {
     docs?: DocsCatalogShape;
+    /** The flags the help pages ask about; without it, none is on. */
+    flags?: Pick<FlagsShape, 'enabled'>;
     store: PagesStore;
     /** The same research config the API's `/api/state` reports. */
     config: Config;
@@ -153,6 +156,11 @@ export function userServices(
         }
         return found;
     };
+    /** Who the help pages are for. Signed out, no flag is on. */
+    const reader = async (): Promise<[Role | undefined, ReaderHas]> => {
+        const viewer = await user();
+        return [viewer?.role, (flag) => !!viewer && !!sources.flags?.enabled(flag, viewer.id)];
+    };
     return {
         user,
         appearance: once(async () => {
@@ -169,11 +177,11 @@ export function userServices(
                 signedIn: !!viewer,
             };
         }),
-        docsPage: async (url) => sources.docs?.screen(url, (await user())?.role) ?? null,
-        docsTree: async () => sources.docs?.tree((await user())?.role) ?? null,
-        docsMarkdown: async (url) => sources.docs?.markdown(url, (await user())?.role) ?? null,
-        docsSearch: async (query) => (sources.docs ? sources.docs.search(query, (await user())?.role) : []),
-        docsLlms: async (full) => sources.docs?.llms(full, (await user())?.role) ?? '# Socio documentation\n',
+        docsPage: async (url) => sources.docs?.screen(url, ...(await reader())) ?? null,
+        docsTree: async () => sources.docs?.tree(...(await reader())) ?? null,
+        docsMarkdown: async (url) => sources.docs?.markdown(url, ...(await reader())) ?? null,
+        docsSearch: async (query) => (sources.docs ? sources.docs.search(query, ...(await reader())) : []),
+        docsLlms: async (full) => sources.docs?.llms(full, ...(await reader())) ?? '# Socio documentation\n',
         signIn: once(async () => views.auth.signInView(auth.provider, brandingInForce(store.settings().branding))),
         state: once(async () =>
             views.state.stateView(

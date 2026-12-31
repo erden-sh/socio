@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi, onTestFinished } from 'vitest';
 import { z } from 'zod';
 
 import { schemaDrift } from '@socio/data/drift';
@@ -1534,6 +1534,9 @@ it('sends a check’s own form again once someone may read its data, whatever co
 });
 
 it('runs a window with its comparison windows as two specs, merged into one result', async () => {
+    // Its rows are of January: in the first days of a year they'd be ahead of today, and not in the year to date.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(YEAR, 5, 15, 12) });
+    onTestFinished(() => void vi.useRealTimers());
     const f = await fixture();
     await f.seed(PAYMENTS);
     const d = runnable(f.dataset.id);
@@ -1591,6 +1594,8 @@ it('answers a table row’s detail: its detail query narrowed to the row', async
 });
 
 it('matches a bucketed window’s rows to its comparisons by their place in the window', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(YEAR, 5, 15, 12) });
+    onTestFinished(() => void vi.useRealTimers());
     const f = await fixture();
     await f.seed(PAYMENTS);
     const d = runnable(f.dataset.id);

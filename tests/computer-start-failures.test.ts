@@ -650,7 +650,7 @@ it('makes the platform’s service tell the admins through the boot step’s not
     });
     await expect(service.start(dot.id)).rejects.toThrow(COMPUTER_IMAGE_MISSING);
     await vi.waitFor(() => expect(notices).toHaveLength(1));
-    expect(notices[0].message).toMatch(/computer failed to start at 2026-/);
+    expect(notices[0].message).toMatch(/computer failed to start at \d{4}-\d{2}-\d{2} /);
 });
 
 it('is a limit an admin tunes: 3 by default, COMPUTER_START_FAILURES_ALERT in 1 to 100', () => {
