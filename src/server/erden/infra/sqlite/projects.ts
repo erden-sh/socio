@@ -113,19 +113,24 @@ export class SqliteErdenProjects implements ErdenProjectRepository {
             problems: JSON.stringify(problems),
             notes: JSON.stringify(notes),
         };
-        await this.db
-            .insert(c)
-            .values({ project, ...kept })
-            .onConflictDoUpdate({
-                target: c.project,
-                set: kept,
-                // In the one statement: two checks may end at the same time.
-                setWhere: or(
-                    lt(c.revision, revision),
-                    and(eq(c.revision, revision), status === 'unfinished' ? eq(c.status, status) : undefined),
-                ),
-            })
-            .run();
+        // A unit of its own: without one it would join whichever is open, and go when that fails.
+        await this.data.uow.run(
+            async () =>
+                this.db
+                    .insert(c)
+                    .values({ project, ...kept })
+                    .onConflictDoUpdate({
+                        target: c.project,
+                        set: kept,
+                        // In the one statement: two checks may end at the same time.
+                        setWhere: or(
+                            lt(c.revision, revision),
+                            and(eq(c.revision, revision), status === 'unfinished' ? eq(c.status, status) : undefined),
+                        ),
+                    })
+                    .run(),
+            { label: 'keep Erden check' },
+        );
     }
 
     insert(

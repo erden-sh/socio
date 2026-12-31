@@ -199,7 +199,7 @@ export function ProjectPage({ id }: { id: string }) {
                         <Button
                             variant="outline"
                             disabled={check.busy}
-                            onClick={() => void check.run(project.revision).then(again)}
+                            onClick={() => void check.run(project).then(again)}
                         >
                             {t('erden:check.check')}
                         </Button>
@@ -268,12 +268,14 @@ export function ProjectPage({ id }: { id: string }) {
                         )}
                         <NoCheck project={project} />
                         <CheckResult asked={result} toLine={(name, at) => to({ file: name, line: String(at) })} />
-                        {!result && project?.lastCheck && project.revision === project.latestRevision && (
-                            <EarlierCheck
-                                check={project.lastCheck}
-                                toSave={to({ save: String(project.lastCheck.revision) })}
-                            />
-                        )}
+                        {(!result || (!!result.error && !result.answer)) &&
+                            project?.lastCheck &&
+                            project.revision === project.latestRevision && (
+                                <EarlierCheck
+                                    check={project.lastCheck}
+                                    toSave={to({ save: String(project.lastCheck.revision) })}
+                                />
+                            )}
                         {!project ? (
                             <Skeleton className="h-72" />
                         ) : !file && editable ? (
