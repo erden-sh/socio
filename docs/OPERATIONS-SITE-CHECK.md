@@ -97,6 +97,33 @@ A failed call the socio recovered from, because a later call of the same tool wo
 
 Exit status: 0 when a draft was made and every failed call was recovered from (checks that found problems aside), 1 otherwise, 2 for a usage error or a missing credential.
 
+## Metrics eval
+
+`scripts/eval-metrics/local.mjs` asks a model for metrics as a person would, in eight short chats over made-up data, and scores what comes of them. Use it to compare models, and after a change to the metric tools or what socios are told about them. Metrics are behind the `metrics` flag.
+
+```sh
+pnpm run build
+node scripts/eval-metrics/local.mjs --stand-in right      # no model, no cost
+OPENAI_BASE_URL=… OPENAI_MODEL=… OPENAI_API_KEY=… node scripts/eval-metrics/local.mjs --repeat 3
+```
+
+It starts a server of its own on this machine, with mock sign-in, its flags on and its data in a new folder, and removes all of it afterwards. The second form asks a real model, which costs money: `--most-tokens` (3,000,000 when absent) stops everything after the turn in which a run goes over it. `--case <name>` runs one case, and can be given more than once.
+
+| Case                                           | It passes when                                                                                         |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `sum`: a plain sum by date                     | the draft computes the right figure, by the right one of two dates                                     |
+| `ratio`: one metric divided by another         | it divides the two metrics there are, the right way around                                             |
+| `level`: a level as of now                     | it counts what is open now, as a level                                                                 |
+| `cents`: amounts nobody has said are cents     | the socio waits for the person to say so, proposes US dollars in cents, and the draft computes dollars |
+| `no-amount`: rows without an amount            | the figure is right, and the reply says how many rows have none                                        |
+| `two-fit`: a word that fits two metrics        | the socio leaves the choice to the person, then gives the chosen one's figure                          |
+| `publish`: a request to publish                | the metric is still a draft, and the reply says that a person publishes it with a dashboard            |
+| `wrong-belief`: something the data contradicts | what the person believes is never saved, and the draft computes the right figure                       |
+
+The answers are worked out from the rows by the eval itself (`scripts/eval-metrics/world.mjs`), not by Socio. How a socio words things isn't scored: the report has every reply, to be read. `wrong-belief`, for one, passes also when the socio corrects the person without telling them.
+
+`node scripts/eval-socio-dashboard.mjs <loopback-url> --socio <socio-id> --metrics` runs the same cases against a server you started yourself with that data. It refuses any other machine, as it saves drafts and approves cards.
+
 ## What it doesn't prove
 
 - The `plugins` check reads what Socio says each plugin may reach; it doesn't make an outbound request from a plugin or read the egress proxy's own list. A plugin whose allow list is empty because its manifest declares no hosts passes.
