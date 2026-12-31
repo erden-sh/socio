@@ -121,7 +121,7 @@ it('gives an agent the block a person adds, for every kind of metric and way to 
     for (choices of KINDS) {
         const shows: Array<Pick<ReadMetricInput, 'block' | 'splitBy'>> = [
             { block: 'figure' },
-            ...(choices.overTime ? [{ block: 'time' as const }] : []),
+            ...(choices.overTime ? [{ block: 'compared' as const }, { block: 'time' as const }] : []),
             ...choices.splits.map(({ field }) => ({ block: 'split' as const, splitBy: field })),
         ];
         for (const [opensOn, extra] of [
@@ -148,5 +148,5 @@ it('gives an agent the block a person adds, for every kind of metric and way to 
             }
         }
     }
-    expect(compared).toBe(36);
+    expect(compared).toBe(42);
 });
