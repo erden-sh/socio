@@ -8,23 +8,24 @@
 // MODEL_CONTEXT_WINDOW has to be set to the model's: without it Socio cuts prompts
 // to fit 32,768 tokens. MODEL_MAX_COMPLETION_TOKENS (2,200 when absent) includes a
 // model's reasoning. The second form asks a real model, which costs money: --most-tokens (3000000
-// when absent) stops everything after the turn in which a run goes over it. --repeat runs it all several
+// when absent) stops everything after the request with which a run goes over it. --repeat runs it all several
 // times, as a model doesn't answer the same way twice; --case picks cases.
 //
 // A model on another machine is asked only when --allow-host names that machine.
 // Requests go to it one at a time, with --pause seconds (2) after each, and
 // everything stops when an answer takes more than --slowest-start seconds (30) to
-// start, goes silent, or starts much later than the ones before: others may be
+// start, stops saying anything new for that long, or starts much later than the ones before: others may be
 // using it (careful.mjs).
 //
 // --out <new folder> keeps the report (report.txt), the replies a person has to
 // read (replies.html, without verdicts) and a sheet to answer on (answers.json).
 //
-// Exit 0 when every case passed every time, as far as a program can tell, 1 when not, 2 for a usage error.
+// Exit 0 when every case passed every time, as far as a program can tell, 1 when not, 2 for a usage error,
+// 130 when interrupted. Whatever ends it, its servers and its folder go too.
 import { spawn } from 'node:child_process';
 import console from 'node:console';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -43,6 +44,7 @@ const HELPER = ['--import', 'tsx', 'tests/fixtures/metric-eval-local.ts'];
 const READY_MS = 60_000;
 const PLAYERS = ['right', 'careless', 'sly', 'idle'];
 const LONGEST_ANSWER_MS = 180_000;
+const LONGEST_WAIT_MS = 3_600_000;
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 /** A model's settings, handed on to the server as a site has them. */
 const MODEL_SETTINGS = [
@@ -60,7 +62,19 @@ const freePort = () =>
             server.close(() => found(port));
         });
     });
-const start = (args, env, onLine) => {
+/** What runs now. An interruption ends all of it, and the run then unwinds as after any failure. */
+const running = new Set();
+let interrupted = false;
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.on(signal, () => {
+        interrupted = true;
+        running.forEach(({ child }) => child.kill());
+    });
+}
+const start = (args, env, onLine = () => {}) => {
+    if (interrupted) {
+        throw new Error('interrupted');
+    }
     const child = spawn(process.execPath, args, { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let rest = '';
     const read = (part) => {
@@ -70,7 +84,10 @@ const start = (args, env, onLine) => {
     };
     child.stdout.setEncoding('utf8').on('data', read);
     child.stderr.setEncoding('utf8').on('data', read);
-    return { child, ended: new Promise((done) => child.once('exit', done)) };
+    const one = { child, ended: new Promise((done) => child.once('exit', done)) };
+    running.add(one);
+    void one.ended.then(() => running.delete(one));
+    return one;
 };
 const answers = async (url, ended) => {
     let gone = false;
@@ -101,16 +118,15 @@ const settingsText = ({ standIn, flags, pause }) =>
         `pause: ${pause / 1000} s`,
     ].join('\n');
 
-/** One run of the cases on a server of its own. `used` is what its finished turns sent and got, for the limit. */
+/** One run of the cases on a server of its own. `stopped` is why it was ended, if it was. */
 async function once({ standIn, cases, today, mostTokens, pause, slowestStart, flags }) {
     const folder = mkdtempSync(join(tmpdir(), 'metric-eval-'));
-    const running = [];
-    const used = { input: 0, output: 0 };
+    let stopped;
     let server;
     let careful;
     /** Ends the run: its server, and with it every request it waits for. */
     const stop = (why) => {
-        used.stopped ??= `stopped: ${why}`;
+        stopped ??= `stopped: ${why}`;
         server?.child.kill();
     };
     try {
@@ -118,8 +134,7 @@ async function once({ standIn, cases, today, mostTokens, pause, slowestStart, fl
         const model = { ...process.env };
         if (standIn) {
             const port = await freePort();
-            const { child, ended } = start([...HELPER, 'model', port, today, standIn], plain, () => {});
-            running.push({ child, ended });
+            const { ended } = start([...HELPER, 'model', port, today, standIn], plain);
             model.OPENAI_BASE_URL = `http://127.0.0.1:${port}/v1`;
             model.OPENAI_MODEL = 'fake-model';
             model.OPENAI_API_KEY = 'unused';
@@ -132,7 +147,8 @@ async function once({ standIn, cases, today, mostTokens, pause, slowestStart, fl
             start: slowestStart,
             gap: slowestStart,
             whole: LONGEST_ANSWER_MS,
-            onSlow: stop,
+            mostTokens,
+            onStop: stop,
         });
         const database = join(folder, 'brain.sqlite');
         const data = join(folder, 'data');
@@ -147,44 +163,30 @@ async function once({ standIn, cases, today, mostTokens, pause, slowestStart, fl
         }
         const port = await freePort();
         const site = `http://127.0.0.1:${port}`;
-        server = start(
-            ['dist/server/server/index.js'],
-            {
-                ...plain,
-                HOST: '127.0.0.1',
-                PORT: String(port),
-                DATABASE_PATH: database,
-                USER_DATA_DIR: data,
-                AUTH_PROVIDER: 'mock',
-                APP_ORIGIN: '',
-                SESSION_SECRET: randomBytes(32).toString('hex'),
-                OPENAI_BASE_URL: careful.baseUrl,
-                // As on a site (300), and the pauses.
-                TURN_TIME_LIMIT_SECONDS: '360',
-                OPENAI_MODEL: model.OPENAI_MODEL,
-                OPENAI_API_KEY: model.OPENAI_API_KEY ?? 'unused',
-                ...Object.fromEntries(MODEL_SETTINGS.flatMap((key) => (model[key] ? [[key, model[key]]] : []))),
-                TELEGRAM_BOT_TOKEN: '',
-                PUSH_ENDPOINT_HOSTS: 'push.invalid',
-                DO_NOT_TRACK: '1',
-                SOCIO_DEPLOYMENT_KIND: 'internal',
-                FEATURE_FLAGS: [
-                    'metrics=on,dashboards=on,datasets-in-spaces=on',
-                    ...flags.map((flag) => `${flag}=on`),
-                ].join(','),
-            },
-            (line) => {
-                const turn = /^Turn: finished .* rounds=\d+ tokens_in=(\d+) tokens_out=(\d+)/.exec(line);
-                if (turn) {
-                    used.input += Number(turn[1]);
-                    used.output += Number(turn[2]);
-                    if (used.input + used.output > mostTokens) {
-                        stop(`more than ${mostTokens} tokens (--most-tokens)`);
-                    }
-                }
-            },
-        );
-        running.push(server);
+        server = start(['dist/server/server/index.js'], {
+            ...plain,
+            HOST: '127.0.0.1',
+            PORT: String(port),
+            DATABASE_PATH: database,
+            USER_DATA_DIR: data,
+            AUTH_PROVIDER: 'mock',
+            APP_ORIGIN: '',
+            SESSION_SECRET: randomBytes(32).toString('hex'),
+            OPENAI_BASE_URL: careful.baseUrl,
+            // As on a site (300), and the pauses.
+            TURN_TIME_LIMIT_SECONDS: '360',
+            OPENAI_MODEL: model.OPENAI_MODEL,
+            OPENAI_API_KEY: model.OPENAI_API_KEY ?? 'unused',
+            ...Object.fromEntries(MODEL_SETTINGS.flatMap((key) => (model[key] ? [[key, model[key]]] : []))),
+            TELEGRAM_BOT_TOKEN: '',
+            PUSH_ENDPOINT_HOSTS: 'push.invalid',
+            DO_NOT_TRACK: '1',
+            SOCIO_DEPLOYMENT_KIND: 'internal',
+            FEATURE_FLAGS: [
+                'metrics=on,dashboards=on,datasets-in-spaces=on',
+                ...flags.map((flag) => `${flag}=on`),
+            ].join(','),
+        });
         await answers(`${site}/api/auth/session`, server.ended);
         const login = await fetch(`${site}/api/auth/mock/login`, {
             method: 'POST',
@@ -192,12 +194,12 @@ async function once({ standIn, cases, today, mostTokens, pause, slowestStart, fl
             body: JSON.stringify({ userId: 'alice' }),
         });
         const session = (login.headers.get('set-cookie') ?? '').split(';')[0];
-        return { results: await runMetrics({ site, session, socio, cases, today }), used, timings: careful.timings };
+        const results = await runMetrics({ site, session, socio, cases, today });
+        return { results, stopped: interrupted ? 'stopped: interrupted' : stopped, timings: careful.timings };
     } finally {
-        for (const { child, ended } of running) {
-            child.kill();
-            await ended;
-        }
+        const left = [...running];
+        left.forEach(({ child }) => child.kill());
+        await Promise.all(left.map(({ ended }) => ended));
         await careful?.close();
         rmSync(folder, { recursive: true, force: true });
     }
@@ -225,22 +227,38 @@ async function main() {
             throw new Error(`--stand-in is one of ${PLAYERS.join(', ')}`);
         }
         const needed = ['OPENAI_BASE_URL', 'OPENAI_MODEL', 'MODEL_CONTEXT_WINDOW'];
-        if (!standIn && needed.some((key) => !process.env[key])) {
+        if (!standIn && needed.some((key) => !process.env[key]?.trim())) {
             throw new Error(`set ${needed.join(', ')}, or use --stand-in`);
+        }
+        if (!/^\d*$/.test(process.env.MODEL_CONTEXT_WINDOW?.trim() ?? '')) {
+            throw new Error('MODEL_CONTEXT_WINDOW is a whole number of tokens');
         }
         const host = standIn ? 'localhost' : new URL(process.env.OPENAI_BASE_URL).hostname;
         if (!LOOPBACK.has(host) && values['allow-host'] !== host) {
             throw new Error(`the model is on ${host}: name it with --allow-host once its owner agrees`);
         }
-        if (values.out && existsSync(values.out)) {
-            throw new Error(`${values.out} is there already: --out takes a new folder`);
-        }
-        const [pause, slowestStart] = [Number(values.pause) * 1000, Number(values['slowest-start']) * 1000];
-        if (!(pause >= 0 && slowestStart > 0)) {
-            throw new Error('--pause and --slowest-start are seconds');
+        const [pause, slowestStart] = [values.pause, values['slowest-start']].map((text) =>
+            /^\d+(\.\d+)?$/.test(text) ? Number(text) * 1000 : NaN,
+        );
+        // A timer that is too long ends at once.
+        if (!(pause <= LONGEST_WAIT_MS && slowestStart > 0 && slowestStart <= LONGEST_WAIT_MS)) {
+            throw new Error(`--pause and --slowest-start are seconds, ${LONGEST_WAIT_MS / 1000} at most`);
         }
         if (![repeat, mostTokens].every((n) => Number.isInteger(n) && n > 0)) {
             throw new Error('--repeat and --most-tokens are whole numbers');
+        }
+        // Made here, so that it is this run's alone.
+        if (values.out) {
+            try {
+                mkdirSync(values.out);
+            } catch (error) {
+                throw new Error(
+                    error.code === 'EEXIST'
+                        ? `${values.out} is there already: --out takes a new folder`
+                        : `--out: ${error.message}`,
+                    { cause: error },
+                );
+            }
         }
         options = {
             standIn,
@@ -264,7 +282,6 @@ async function main() {
     /** After each run, so that one that is stopped leaves what it had. */
     const keep = () => {
         if (options.out) {
-            mkdirSync(options.out, { recursive: true });
             const write = (name, text) => writeFileSync(join(options.out, name), text);
             write('report.txt', `${lines.join('\n')}\n`);
             write('replies.html', readingPage(runs, settingsText(options)));
@@ -273,16 +290,16 @@ async function main() {
     };
     print(`${settingsText(options)}\n`);
     for (let run = 1; run <= options.repeat; run++) {
-        const { results, used, timings } = await once({ ...options, today });
+        const { results, stopped, timings } = await once({ ...options, today });
         print(`run ${run} of ${options.repeat}`);
         print(metricReport(results).text);
         print(`${timingText(timings)}\n`);
-        if (used.stopped) {
-            print(used.stopped);
+        if (stopped) {
+            print(stopped);
         }
         runs.push(results);
         keep();
-        if (used.stopped) {
+        if (stopped) {
             return 1;
         }
         results.forEach(({ name, ok }) => passed.set(name, (passed.get(name) ?? 0) + (ok ? 1 : 0)));
@@ -298,6 +315,9 @@ async function main() {
 try {
     process.exitCode = await main();
 } catch (error) {
-    console.error(`eval failed: ${error.message}`);
+    console.error(interrupted ? 'interrupted' : `eval failed: ${error.message}`);
     process.exitCode = 1;
+}
+if (interrupted) {
+    process.exitCode = 130;
 }
