@@ -37,7 +37,7 @@ const shell = {
     refresh: () => shellReads(),
 } as unknown as Shell;
 
-const stored = () =>
+const stored = (more: object = {}) =>
     Response.json({
         schema: 1,
         dashboard: {
@@ -51,6 +51,7 @@ const stored = () =>
             canEdit: false,
             canPublish: false,
             definition: salesDashboard,
+            ...more,
         },
         state: null,
     });
@@ -60,14 +61,18 @@ const withdrawn = () => Response.json({ error: WORDS, code: 'dashboards.not_foun
 
 let root: Root;
 let dashboard: () => Response | Promise<Response>;
+let run: () => unknown;
+let runs: number;
 let asked: number;
 /** The page's own question, as its timer asks it. */
 let tick: (() => void) | undefined;
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    dashboard = stored;
+    dashboard = () => stored();
+    run = () => salesRun;
     asked = 0;
+    runs = 0;
     tick = undefined;
     const real = globalThis.setInterval;
     vi.stubGlobal('setInterval', ((run: () => void, ms: number) => {
@@ -82,7 +87,11 @@ beforeEach(() => {
             asked += 1;
             return dashboard();
         }
-        return Response.json(pathname.endsWith('/run') ? salesRun : {});
+        if (pathname.endsWith('/run')) {
+            runs += 1;
+            return Response.json(await run());
+        }
+        return Response.json({});
     });
     const host = document.createElement('div');
     document.body.append(host);
@@ -155,7 +164,7 @@ it('asks at once when its tab comes back, and not while nobody sees it', async (
     await act(() => refreshShown());
     await saysGone();
     // Shared again: the next time the tab comes back, it is there.
-    dashboard = stored;
+    dashboard = () => stored();
     await act(() => refreshShown());
     await until(figures, 'the figures again');
 });
@@ -187,6 +196,50 @@ it.each([
     expect(document.querySelector('[role="alert"]')).toBeNull();
 });
 
+const clickOn = (text: string) =>
+    act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes(text))!.click());
+
+it('never shows the figures of a run that was out when it was taken back', async () => {
+    await open();
+    let answer!: (value: unknown) => void;
+    run = () => new Promise((resolve) => (answer = resolve));
+    clickOn('Refresh');
+    await until(() => runs === 2, 'the run');
+    dashboard = withdrawn;
+    await act(async () => tick!());
+    await saysGone();
+    await act(async () => answer(salesRun));
+    await saysGone();
+    expect(runs).toBe(2);
+});
+
+it('takes no late answer from before it was shared again', async () => {
+    await open();
+    const late: Array<(value: Response) => void> = [];
+    dashboard = () => new Promise((resolve) => late.push(resolve));
+    await act(async () => tick!());
+    dashboard = withdrawn;
+    await act(async () => tick!());
+    await saysGone();
+    dashboard = () => stored();
+    await act(() => refreshShown());
+    await until(figures, 'the figures again');
+    await act(async () => late[0]!(withdrawn()));
+    expect(figures()).toBe(true);
+});
+
+it('keeps what it shows when someone saved it in between, until the next refresh', async () => {
+    await open();
+    dashboard = () => stored({ version: 4, definition: { ...salesDashboard, title: 'Acme sales (new)' } });
+    await act(async () => tick!());
+    expect(figures()).toBe(true);
+    expect(document.body.textContent).not.toContain('(new)');
+    expect(runs).toBe(1);
+    run = () => ({ ...salesRun, version: 4 });
+    clickOn('Refresh');
+    await until(() => document.body.textContent!.includes('Acme sales (new)') && figures(), 'the new version');
+});
+
 it.each([
     ['page', DashboardPage],
     ['editor', DashboardEditor],
@@ -202,7 +255,7 @@ it('offers to try again when loading it failed', async () => {
     dashboard = () => new Response('no', { status: 500 });
     render(<DashboardPage id="db1" />);
     await until(() => !!document.querySelector('[role="alert"]'), 'the words');
-    dashboard = stored;
+    dashboard = () => stored();
     expect(document.body.textContent).not.toContain('Back to Dashboards');
     act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes('Try again'))!.click());
     await until(figures, 'the figures');
