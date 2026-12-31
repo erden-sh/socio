@@ -514,9 +514,19 @@ it('says a refusal in words: a deleted row leaves, a read-only field comes back 
     expect(vi.mocked(toast.error).mock.calls.at(-1)![0]).toBe('"Title" can’t be changed in a view.');
 });
 
-it('puts an unsent edit back, and tries the same edit again, which a landed one answers as written', async () => {
+const BUSY = {
+    status: 503,
+    body: {
+        error: 'This data is in use right now, so that didn’t go through. Try again in a moment.',
+        code: 'dataspace.dataset_busy',
+    },
+};
+it.each([
+    ['an unsent edit', 'offline' as const, 'Could not save Title: the server could not be reached.'],
+    ['an edit of a busy dataset', BUSY, BUSY.body.error],
+])('puts %s back, and tries the same edit again, which a landed one answers as written', async (_what, reply, why) => {
     await openView();
-    replies[`PATCH ${rowPath(1)}`] = ['offline', { status: 200, body: written(row(1, { title: 'Again' })) }];
+    replies[`PATCH ${rowPath(1)}`] = [reply, { status: 200, body: written(row(1, { title: 'Again' })) }];
     act(() => cellAt('0:0').focus());
     key(cellAt('0:0'), 'Enter');
     type(editor()!, 'Again');
@@ -527,7 +537,7 @@ it('puts an unsent edit back, and tries the same edit again, which a landed one 
         string,
         { action: { label: string; onClick: () => void } },
     ];
-    expect(words).toBe('Could not save Title: the server could not be reached.');
+    expect(words).toBe(why);
     expect(options.action.label).toBe('Try again');
     act(() => options.action.onClick());
     await until(() => patches().length === 2, 'the retry');
