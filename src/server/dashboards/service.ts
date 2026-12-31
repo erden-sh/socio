@@ -216,6 +216,12 @@ const unitsOf = (used: UsedMetric | undefined) =>
         [used?.metric, used?.metric.parts?.numerator, used?.metric.parts?.denominator].map((one) => one?.unit ?? null),
     );
 
+/** What a metric and its parts are: which versions, by their ids, how they are defined, and in what units. */
+const madeOf = (used: UsedMetric | undefined) =>
+    canonicalJson(used ? [used.metric, [used.standing, ...used.parts].map(({ versionId }) => versionId)] : null);
+/** Instead of a figure that was read while its metric was saved again, so that it may be of neither. */
+const MOVED: NotRun = { status: 'error', code: DASHBOARD_RUN_CODES.queryFailed };
+
 /** On its own page a metric whose data can't be read any more isn't there; a dashboard says so in its place. */
 function seenAlone<T extends { answer: { status: string } }>(of: Explainable, response: T): T {
     if (typeof of !== 'string' && response.answer.status === 'no_access') {
@@ -2422,13 +2428,16 @@ export class Dashboards {
         }
         const metric = used?.get(body.metric);
         const units = unitsOf(metric);
-        const changed = { status: 'error' as const, code: DASHBOARD_RUN_CODES.figureChanged };
-        /** As `run` checks after its reads: a unit, or an access, that changed meanwhile gives no figure. */
+        /** As `run` checks after its reads: a unit, or an access, that changed meanwhile gives no figure, nor does a definition. */
         const settled = async <Read>(answer: Read): Promise<Read | NotRun> => {
             const { metrics: after, used: now } = await again();
             told();
-            // A draft as it goes live is in whatever its columns say by then: nothing else tells that they changed.
-            return refusedIn(after) ?? (unitsOf(now?.get(body.metric)) === units ? answer : changed);
+            // What may be read by now is known of the metric as it is now, not as it was read.
+            // The block's other metrics too: whether they have rows decides whether this one, without any, is 0.
+            const same = queryMetrics(written.query).every(
+                (name) => madeOf(now?.get(name)) === madeOf(used?.get(name)),
+            );
+            return refusedIn(after) ?? (same ? answer : MOVED);
         };
         const asked = { version: d.version, metric, zone: dashboardTimeZone(d.definition as DashboardDefinition, ctx) };
         const refused = (notRun: NotRun) => ({ ...asked, notRun });
@@ -2436,7 +2445,7 @@ export class Dashboards {
             return refused('status' in run ? run : { status: 'error', code: DASHBOARD_RUN_CODES.figureGone });
         }
         if (body.units !== undefined && body.units !== units) {
-            return refused(changed);
+            return refused({ status: 'error', code: DASHBOARD_RUN_CODES.figureChanged });
         }
         const how = clockOf(run, { ...asOf, ...moment });
         const block = def.blocks[body.block];
@@ -2461,6 +2470,12 @@ export class Dashboards {
         return { ...asked, metric, def, values, ctx, plan: run, past, place, query: written.query, settled, how };
     }
 
+    /** What `read` answers, read once more by itself where the metric was saved again meanwhile. */
+    private async steady<T extends { answer: { status: string } }>(of: Explainable, read: () => Promise<T>) {
+        const first = await read();
+        return seenAlone(of, first.answer === MOVED ? await read() : first);
+    }
+
     private noMetric({ block, metric }: DashboardExplainBody) {
         const message = `The block "${block}" doesn't show "${metric}".`;
         return new DashboardError(message, 400, DASHBOARD_ROUTE_CODES.noMetric, { block, metric });
@@ -2480,10 +2495,8 @@ export class Dashboards {
         dated = false,
     ): Promise<DashboardExplainResponse> {
         // All its reads in the time of one run, and no longer than the panel is open.
-        const answered = this.runs.within({ fresh: body.fresh ?? false, at: this.now(), signal }, (how) =>
-            this.explained(who, of, body, how, dated),
-        );
-        return seenAlone(of, await answered);
+        const how = { fresh: body.fresh ?? false, at: this.now(), signal };
+        return this.steady(of, () => this.runs.within(how, (within) => this.explained(who, of, body, within, dated)));
     }
 
     /** The day the dashboard, as it was at `at`, moved to this version of a metric; undefined when it had never used another. */
@@ -2547,10 +2560,8 @@ export class Dashboards {
         body: DashboardExplainRowsBody,
         signal?: AbortSignal,
     ): Promise<DashboardExplainRowsResponse> {
-        const answered = this.runs.within({ fresh: body.fresh ?? false, at: this.now(), signal }, (how) =>
-            this.explainedRows(who, of, body, how),
-        );
-        return seenAlone(of, await answered);
+        const how = { fresh: body.fresh ?? false, at: this.now(), signal };
+        return this.steady(of, () => this.runs.within(how, (within) => this.explainedRows(who, of, body, within)));
     }
 
     private async explainedRows(
@@ -2598,7 +2609,7 @@ export class Dashboards {
         signal?: AbortSignal,
     ): Promise<DashboardExplainQueryResponse> {
         const how = { fresh: body.fresh ?? false, at: this.now(), signal };
-        const answered = this.runs.within(how, async (within) => {
+        const read = async (within: RunHow): Promise<DashboardExplainQueryResponse> => {
             const asked = await this.explaining(who, of, body, within, true);
             const answered = (answer: DashboardExplainQueryResponse['answer']): DashboardExplainQueryResponse => ({
                 schema: DASHBOARDS_SCHEMA,
@@ -2622,8 +2633,8 @@ export class Dashboards {
             const part = parts ? (at ? parts.denominator : parts.numerator) : metric;
             const explaining = { ...asked, metric: body.metric };
             return answered(await settled(await explainedQuery(this.runs, explaining, part, at, readerOf(who), asOf)));
-        });
-        return seenAlone(of, await answered);
+        };
+        return this.steady(of, () => this.runs.within(how, read));
     }
 
     /**
