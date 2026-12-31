@@ -53,6 +53,7 @@ export function dashboardsService({ db, services }: Pick<ModuleContext, 'db' | '
                 on: (userId) => services.get(Flags).enabled('metrics', userId),
                 used: (...asked) => services.get(MetricUses).used(...asked),
                 unrecorded: (...asked) => services.get(MetricUses).unrecorded(...asked),
+                newerParts: (...asked) => services.get(MetricUses).newerParts(...asked),
                 kept: (...asked) => services.get(MetricUses).kept(...asked),
                 publishWith: (...asked) => services.get(MetricUses).publishWith(...asked),
                 publishProblems: (...asked) => services.get(MetricUses).publishProblems(...asked),

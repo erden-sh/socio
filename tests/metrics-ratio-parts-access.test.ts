@@ -53,6 +53,7 @@ async function world(sharedSales: boolean) {
             on: () => true,
             used: (...asked) => f.service.used(...asked),
             unrecorded: async () => [],
+            newerParts: (...asked) => f.service.newerParts(...asked),
             kept: (...asked) => f.service.kept(...asked),
             publishWith: (...asked) => f.service.publishWith(...asked),
             publishProblems: (...asked) => f.service.publishProblems(...asked),

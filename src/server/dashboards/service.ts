@@ -743,22 +743,28 @@ export class Dashboards {
         return { definition: asWritten(dashboard, open, reading), newer: newerOf(dashboard, reading) };
     }
 
-    /** What each metric is, and to who may change the dashboard which has a newer version, and whether they keep theirs. */
+    /**
+     * What each metric is; to who may change the dashboard which has a newer version, and whether they keep
+     * theirs; and to a ratio's owner, whatever they may do here, which of its parts have one.
+     */
     private async namesTo(userId: string, dashboard: DashboardResponse['dashboard'], reading: MetricReading) {
         const newer = Object.entries(newerOf(dashboard, reading));
         const kept = newer.length ? await this.ports.repo.keptFrom(dashboard.id, userId) : {};
-        return {
-            ...reading.info.names,
-            ...Object.fromEntries(
-                newer.map(([name, version]) => [
-                    name,
-                    {
-                        ...(reading.info.names[name] as DashboardMetricInfo),
-                        newer: { version, ...((kept[name] ?? 0) >= version ? { kept: true as const } : {}) },
-                    },
-                ]),
-            ),
+        const theirs = [...reading.used].flatMap(([name, { standing, metric }]) =>
+            standing.ownerUserId === userId && metric.parts ? [name] : [],
+        );
+        const parts = theirs.length ? await this.ports.metrics!.newerParts(userId, theirs) : {};
+        const told = { ...reading.info.names };
+        const tell = (name: string, more: Partial<DashboardMetricInfo>) => {
+            told[name] = { ...(told[name] as DashboardMetricInfo), ...more };
         };
+        for (const [name, version] of newer) {
+            tell(name, { newer: { version, ...((kept[name] ?? 0) >= version ? { kept: true as const } : {}) } });
+        }
+        for (const [name, newerParts] of Object.entries(parts)) {
+            tell(name, { newerParts });
+        }
+        return told;
     }
 
     /**

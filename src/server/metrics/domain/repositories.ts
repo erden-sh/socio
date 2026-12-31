@@ -148,4 +148,8 @@ export interface MetricRepository {
      * counts what another published metric does now.
      */
     archive(name: string, archived: boolean, by: string, at: number, baseRevision: number): Promise<boolean>;
+    /** The newer versions of parts of their ratios that a person doesn't take now. */
+    keptParts(ownerUserId: string): Promise<Array<{ metric: string; part: string; version: number }>>;
+    /** Those of one ratio, by part; `null` takes it back. An older version than the one kept changes nothing. */
+    keepParts(metric: string, ownerUserId: string, parts: ReadonlyArray<[string, number | null]>): Promise<void>;
 }

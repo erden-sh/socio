@@ -60,10 +60,13 @@ import {
     type ArchiveMetricBody,
     type CreateMetricBody,
     type DiscardMetricBody,
+    type KeepPartsBody,
     type ListMetricsQuery,
     type MetricDiscarded,
     type MetricChoicesResponse,
     type MetricFigure,
+    type MetricNewerParts,
+    type NewerPart,
     type MetricListItem,
     type MetricListResponse,
     type MetricOutline,
@@ -216,6 +219,8 @@ interface Access {
     /** Whether they read a dataset now. */
     reads: (datasetId: string) => boolean;
     find: (name: string) => Promise<StoredMetricWithVersions | undefined>;
+    /** The newer version of a ratio's part that they don't take now. */
+    kept: (metric: string, part: string) => Promise<number | undefined>;
 }
 
 const pinKey = ({ metric, version }: MetricPin) => `${metric}@${version}`;
@@ -410,7 +415,12 @@ export class Metrics implements MetricUsesShape {
             found.set(name, metric);
             return metric;
         };
-        return { reader, reads: this.reads(reader), find };
+        let parts: ReturnType<MetricRepository['keptParts']> | undefined;
+        const kept = async (metric: string, part: string) =>
+            (await (parts ??= this.ports.repo.keptParts(reader.userId))).find(
+                (one) => one.metric === metric && one.part === part,
+            )?.version;
+        return { reader, reads: this.reads(reader), find, kept };
     }
 
     /**
@@ -806,6 +816,7 @@ export class Metrics implements MetricUsesShape {
         const def = readMetricDefinition(shown.definition);
         const owner = reader.userId === metric.ownerUserId;
         const draft = metric.versions.find((v) => !isPublished(v));
+        const newerParts = def?.kind === 'ratio' ? await this.partsSince(access, metric.name) : [];
         return {
             metric: metric.name,
             label: def?.label ?? metric.name,
@@ -827,6 +838,7 @@ export class Metrics implements MetricUsesShape {
             // It counts a draft's saves too, which nobody else may know of.
             ...(owner ? { revision: metric.revision } : {}),
             ...(draft ? { draftVersion: draft.version } : {}),
+            ...(newerParts.length ? { newerParts } : {}),
             canEdit: owner && metric.archivedAt === null,
             ...(!owner && (await this.mayTakeOver(access, metric.name)) ? { canTakeOver: true as const } : {}),
         };
@@ -1627,6 +1639,76 @@ export class Metrics implements MetricUsesShape {
         return {};
     }
 
+    /**
+     * The parts of a ratio with a newer version, for its owner: of its newest
+     * published version, since that is what a new one would start from.
+     */
+    private async partsSince(access: Access, name: string): Promise<NewerPart[]> {
+        const metric = await access.find(name);
+        const data = dataOf(metric?.versions.find(isPublished));
+        const told: NewerPart[] = [];
+        if (metric?.ownerUserId !== access.reader.userId || metric.archivedAt !== null || !data || 'dataset' in data) {
+            return told;
+        }
+        for (const pin of data.parts) {
+            const part = await this.pinned(access, pin, pin.id);
+            if (!part || part.metric.archivedAt !== null || told.some((one) => one.metric === pin.metric)) {
+                continue;
+            }
+            const { newer } = await this.newerThan(access, part);
+            const version = part.metric.versions.find((one) => one.version === newer);
+            const reads = dataOf(version);
+            // A ratio can't be a part of another.
+            if (newer === undefined || !version || !reads || 'parts' in reads) {
+                continue;
+            }
+            const kept = ((await access.kept(name, pin.metric)) ?? 0) >= newer;
+            told.push({
+                metric: pin.metric,
+                version: pin.version,
+                label: wordsOf(part.metric, version).label,
+                newer,
+                ...(kept ? { kept } : {}),
+            });
+        }
+        return told;
+    }
+
+    /** `MetricUsesShape.newerParts`. */
+    async newerParts(userId: string, names: readonly string[]): Promise<Record<string, NewerPart[]>> {
+        const access = this.access(userId);
+        const told: Array<[string, NewerPart[]]> = [];
+        for (const name of new Set(names)) {
+            const parts = await this.partsSince(access, name);
+            if (parts.length) {
+                told.push([name, parts]);
+            }
+        }
+        return Object.fromEntries(told);
+    }
+
+    /**
+     * `PUT /metrics/:name/newer-parts`: its owner stays with the parts as they are, and isn't told again of those
+     * newer versions. What names no such version of a part changes nothing. The metric itself doesn't change.
+     */
+    async keepParts(userId: string, name: string, { keep }: KeepPartsBody): Promise<MetricNewerParts> {
+        if ((await this.ports.repo.get(name))?.ownerUserId !== userId) {
+            // Refused as any change of it: not theirs, or not there.
+            await this.editable(readerOf(userId), name);
+        }
+        await this.ports.repo.together(async () => {
+            const told = await this.partsSince(this.access(userId), name);
+            const kept = told.flatMap(({ metric, newer }): Array<[string, number | null]> => {
+                const version = Object.hasOwn(keep, metric) ? keep[metric] : undefined;
+                return version === null || (version !== undefined && version <= newer) ? [[metric, version]] : [];
+            });
+            if (kept.length) {
+                await this.ports.repo.keepParts(name, userId, kept);
+            }
+        });
+        return { schema: METRICS_SCHEMA, newerParts: await this.partsSince(this.access(userId), name) };
+    }
+
     /** `MetricUsesShape.kept`. */
     async kept(who: string | DataReader, { use, range, splits }: LevelAsk): Promise<LevelKept | undefined> {
         const readable = async () => {
@@ -1926,7 +2008,7 @@ export class Metrics implements MetricUsesShape {
      * other hands that can't, it would be stuck again.
      */
     private async mayTakeOver(access: Access, name: string): Promise<'left' | 'unreadable' | undefined> {
-        const { reader, find } = access;
+        const { reader } = access;
         if (
             reader.kind !== 'user' ||
             reader.agent ||
@@ -1935,7 +2017,7 @@ export class Metrics implements MetricUsesShape {
         ) {
             return undefined;
         }
-        const metric = await find(name);
+        const metric = await access.find(name);
         const current = metric?.versions.find(isPublished);
         if (!current || metric!.ownerUserId === reader.userId || !(await this.sees(access, metric!, current))) {
             return undefined;
@@ -1944,7 +2026,7 @@ export class Metrics implements MetricUsesShape {
             return 'left';
         }
         const owner = readerOf(metric!.ownerUserId);
-        const seen = await this.sees({ reader: owner, reads: this.reads(owner), find }, metric!, current);
+        const seen = await this.sees({ ...access, reader: owner, reads: this.reads(owner) }, metric!, current);
         return seen ? undefined : 'unreadable';
     }
 
