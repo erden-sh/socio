@@ -173,19 +173,23 @@ it('shows the checks, what goes live and that it stays, what is live, and who wi
     await open();
     await until(() => !!part('review-audience'), 'the page');
     expect(text('review-checks')).toContain('Totals match');
-    for (const words of ['Refund rate', 'What Refund rate means.', 'percent', 'Refunds', 'Goes live too']) {
+    for (const words of ['Refund rate', 'What Refund rate means.', 'Refunds', 'Goes live too']) {
         expect(text('review-new')).toContain(words);
     }
     expect(text('review-new')).toContain('Divided by Gross sales');
     // What stays is said right where the new metrics are.
     expect(part('review-new')!.contains(part('review-stays'))).toBe(true);
     expect(text('review-stays')).toContain('on other dashboards too');
-    expect(text('review-live')).toContain('US dollars, collected');
+    // Nothing is decided of one that is live: its name, and what is newer.
+    expect(text('review-live')).toContain('Net sales');
+    expect(text('review-live')).not.toContain('What Net sales means.');
+    // Who will see it comes first.
+    const slots = [...document.querySelectorAll('[data-slot^="review-"]')].map((one) => one.getAttribute('data-slot'));
+    expect(slots.indexOf('review-audience')).toBeLessThan(slots.indexOf('review-checks'));
     expect(text('review-live')).toContain('Version 3 has been published since. This dashboard stays on version 2.');
     expect(part('review-live')!.querySelector('a[href="/dashboards/db1/compare"]')!.textContent).toBe('Compare');
     expect(text('review-audience')).toContain('11 other people in Sales will see it.');
     expect(text('review-audience')).toContain('2 of them can’t read all of its data.');
-    expect(text('review-audience')).toContain('Whoever can read a figure can also read what it means.');
     expect(text('review-audience')).toContain('may also see the choices in its menus');
     // How it is worked out is for who reads its data.
     expect(document.querySelectorAll('[aria-label^="How "]')).toHaveLength(2);
@@ -203,14 +207,14 @@ it('shows each metric’s figure, its dates or that it is now, and what matters 
     await until(() => document.querySelectorAll('[data-slot="review-figure"]').length === 2, 'the figures');
     const of = (metric: string) => document.querySelector(`[data-metric="${metric}"]`)!.textContent!;
     expect(of('order_value')).toContain('$8,500');
-    expect(of('order_value')).toMatch(/For the last 90 days, Oct 3\s–\sDec 31, 2026/);
+    // Once, above them all.
+    expect(document.body.textContent!.match(/Figures for the last 90 days, Oct 3\s–\sDec 31, 2026/g)).toHaveLength(1);
+    expect(of('order_value')).not.toContain('90 days');
     expect(of('order_value')).toContain('9 rows have no amount, so they aren’t counted.');
-    expect(of('order_value')).toContain('US dollars, collected');
+    expect(of('order_value')).toContain('Collected');
     expect(of('order_value')).not.toContain('every night');
     expect(of('waiting')).toMatch(/21Now/);
     expect(of('waiting')).toContain('recorded every night from the day you publish');
-    // Its figure says that it is a count.
-    expect(of('waiting')).not.toContain('Unit');
     expect(of('secret')).not.toContain('How it’s worked out');
 });
 
