@@ -21,10 +21,19 @@ import { cleanup, world } from './helpers/plugin-world.js';
  * the server's own thread is shortened, 2 s to 50 ms.
  */
 
+/** Runs once, right after the next commit to this file. */
+let afterCommit: { path: string; run: () => void } | undefined;
+
 beforeEach(() => {
+    afterCommit = undefined;
     const exec = DatabaseSync.prototype.exec;
     vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql: string) {
-        return exec.call(this, sql.replace('busy_timeout=2000', 'busy_timeout=50'));
+        exec.call(this, sql.replace('busy_timeout=2000', 'busy_timeout=50'));
+        if (sql === 'COMMIT' && afterCommit && this.location() === afterCommit.path) {
+            const { run } = afterCommit;
+            afterCommit = undefined;
+            run();
+        }
     });
 });
 afterEach(async () => {
@@ -122,6 +131,64 @@ it('tells a person, a script and an intake token that the data is in use, and ta
     // The table's own rule is another matter: the same request fails again.
     const clash = await script(rows, 'POST', { rows: [{ id: 'e', note: 'new' }] });
     expect(clash).toMatchObject({ status: 400, body: { code: 'dataspace.database_error' } });
+});
+
+it('never says so of a change that is saved, when the file is taken right after its commit', async () => {
+    const { f, alice, script, id, rows, path, saved } = await setup();
+    const token = (await alice('/data/intake-tokens', 'POST', { name: 'Form', datasetId: id, table: 'orders' }))
+        .body as unknown as CreatedIntakeToken;
+    const form = f.withToken(token.token);
+    const sends = {
+        cell: () =>
+            alice(`${rows}/${encodeURIComponent(rowKey('a'))}`, 'PATCH', {
+                schema: 1,
+                field: 'note',
+                from: 'first',
+                to: 'new',
+            }),
+        script: () => script(rows, 'POST', { rows: [{ id: 'b', note: 'by a script' }] }),
+        form: () => form(rows, 'POST', { rows: [{ id: 'd', note: 'by a form' }], key: ['id'] }),
+        table: () => script(`/data/datasets/${id}/tables`, 'POST', { table: 'more', columns: COLUMNS }),
+    };
+    for (const [who, send] of Object.entries(sends)) {
+        let release: (() => void) | undefined;
+        afterCommit = { path, run: () => (release = hold(path, 'whole')) };
+        const { status } = await send();
+        expect({ who, status, held: !!release }).toEqual({ who, status: 200, held: true });
+        release!();
+    }
+    expect(saved().map((row) => row.id)).toEqual(['a', 'b', 'd']);
+    // The table it couldn't count is counted by the next write.
+    await script(rows, 'POST', { rows: [{ id: 'e', note: 'later' }] });
+    const listed = (await alice('/data/datasets')).body as unknown as DatasetView[];
+    expect(listed.find((d) => d.id === id)).toMatchObject({ tableCount: 2 });
+});
+
+it('leaves no copy behind when tables can’t leave a busy dataset', async () => {
+    const { data } = await setup();
+    // A person's own dataset, with a table in it.
+    const id = data.createDataset('alice', { name: 'Mine' }).id;
+    const path = data.datasetPath({ id, ownerUserId: 'alice' });
+    const file = () => new DatabaseSync(path);
+    const setUp = file();
+    setUp.exec('CREATE TABLE orders (id TEXT PRIMARY KEY)');
+    setUp.close();
+    const tables = () => {
+        const db = file();
+        const found = db.prepare("SELECT name FROM sqlite_master WHERE name='orders'").all().length;
+        db.close();
+        return found;
+    };
+    const names = () => data.datasetsFor('alice').map((d) => d.name);
+    const before = names();
+    const release = hold(path);
+    const move = () => data.moveToNewDataset('alice', id, { name: 'Moved', tables: ['orders'] });
+    expect(move).toThrow(BUSY.error);
+    release();
+    expect(names()).toEqual(before);
+    expect(tables()).toBe(1);
+    expect(move().name).toBe('Moved');
+    expect(tables()).toBe(0);
 });
 
 it('tells a socio, and a job that marks an item done', async () => {

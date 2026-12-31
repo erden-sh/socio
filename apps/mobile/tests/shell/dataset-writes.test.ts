@@ -121,6 +121,10 @@ describe('refusals in plain words', () => {
         expect(mayHaveSaved({ status: 201, code: LOCAL_WRITE_CODES.unreadable })).toBe(true);
         expect(mayHaveSaved({ status: 409, code: VIEW_WRITE_CODES.keyTaken })).toBe(false);
         expect(mayHaveSaved({ status: 413, code: VIEW_WRITE_CODES.quotaFull })).toBe(false);
+        // Busy is a 503 that saved nothing: someone else's row with the key isn't "the one you just saved".
+        const busy = { status: 503, code: VIEW_WRITE_CODES.datasetBusy };
+        expect(mayHaveSaved(busy)).toBe(false);
+        expect(newRowRefusalCopy(keyTaken, mayHaveSaved(busy))).toBe(REFUSAL_COPY.key_taken);
     });
 
     it('says an export’s counts, a wait’s seconds and the options in use', () => {

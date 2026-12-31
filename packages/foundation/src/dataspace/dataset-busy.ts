@@ -17,6 +17,9 @@ const RETRY_SECONDS = 2;
 export const datasetBusy = () =>
     new DataError('This data is in use right now, so that didn’t go through. Try again in a moment.', 503, BUSY);
 
+/** Whether an error is `datasetBusy`: what was asked surely didn't happen. */
+export const isDatasetBusy = (error: unknown) => error instanceof DataError && error.code === BUSY;
+
 /** The headers a data error's answer has beside its body: how soon to send again what met a busy dataset. */
 export const dataErrorHeaders = (error: { readonly code?: unknown }): Record<string, string> =>
     error.code === BUSY ? { 'Retry-After': String(RETRY_SECONDS) } : {};

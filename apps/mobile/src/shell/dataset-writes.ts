@@ -132,9 +132,13 @@ export function newRowRefusalCopy(
     return refusalCopy(refused);
 }
 
-/** Whether a Save got no clear answer, so the server may have added the row: the next Save is a replay. */
+/**
+ * Whether a Save got no clear answer, so the server may have added the row:
+ * the next Save is a replay. A busy dataset's 503 is clear: nothing was saved.
+ */
 export const mayHaveSaved = (refused: Pick<Refused, 'status' | 'code'>) =>
-    refused.status === null || refused.status >= 500 || refused.code === LOCAL_WRITE_CODES.unreadable;
+    refused.code !== VIEW_WRITE_CODES.datasetBusy &&
+    (refused.status === null || refused.status >= 500 || refused.code === LOCAL_WRITE_CODES.unreadable);
 
 /** `options_in_use`'s question: which options, and how many rows hold each. */
 export function optionsInUseCopy(inUse: readonly { label: string; rows: number }[]): {
