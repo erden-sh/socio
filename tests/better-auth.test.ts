@@ -916,32 +916,45 @@ async function withFake() {
     cleanups.push(() => fake.stop());
 }
 
+/** A link followed from another site: the browser holds back the Strict session cookie, and only that one. */
+async function fromElsewhere(b: Brain, jar: Jar, path: string, into = jar) {
+    const cookie = jar.header
+        .split('; ')
+        .filter((pair) => pair && !pair.startsWith(`${b.sessionCookie}=`))
+        .join('; ');
+    return into.store(
+        await b.app.request(`${b.origin}${path}`, {
+            headers: { ...(cookie ? { cookie } : {}), 'sec-fetch-site': 'cross-site' },
+        }),
+    );
+}
+
+/** The accounts with a session on the server. */
+function sessionsLeft(b: Brain) {
+    const db = new DatabaseSync(b.path, { readOnly: true });
+    const rows = db.prepare('SELECT u.email FROM auth_session s JOIN auth_user u ON u.id = s.userId ORDER BY 1').all();
+    db.close();
+    return rows.map((row) => row.email);
+}
+
 /** Sign in → the fake issuer's authorize endpoint → back to the callback. */
-async function oauth(b: Brain, { callback = (url: URL) => url, jar = new Jar(), withoutCookies = false } = {}) {
+async function oauth(
+    b: Brain,
+    {
+        callback = (url) => url,
+        jar = new Jar(),
+        withoutCookies = false,
+    }: { callback?: (url: URL) => URL | Promise<URL>; jar?: Jar; withoutCookies?: boolean } = {},
+) {
     const start = await b.call(jar, '/api/auth/sign-in/social', {
         body: { provider: 'logto', callbackURL: '/', errorCallbackURL: '/' },
     });
     expect(start.status).toBe(200);
     const { url } = (await start.json()) as { url: string };
     const authorize = await fetch(url, { redirect: 'manual' });
-    const back = callback(new URL(authorize.headers.get('location')!));
-    // The issuer is another site: the browser says so, and holds back the Strict session
-    // cookie. A page of ours takes the return and asks again, with every cookie.
-    const lax = jar.header
-        .split('; ')
-        .filter((pair) => pair && !pair.startsWith(`${b.sessionCookie}=`))
-        .join('; ');
-    const landed = await b.app.request(`${b.origin}${back.pathname}${back.search}`, {
-        headers: { ...(withoutCookies ? {} : { cookie: lax }), 'sec-fetch-site': 'cross-site' },
-    });
-    expect(landed.status).toBe(200);
-    expect(landed.headers.getSetCookie()).toEqual([]);
-    const next = /http-equiv="refresh" content="0;url=([^"]+)"/.exec(await landed.text())![1]!.replaceAll('&#38;', '&');
-    const response = jar.store(
-        await b.app.request(`${b.origin}${next}`, {
-            headers: { ...(withoutCookies ? {} : { cookie: jar.header }), 'sec-fetch-site': 'same-origin' },
-        }),
-    );
+    const back = await callback(new URL(authorize.headers.get('location')!));
+    // The issuer is another site: the browser says so, and it must still work.
+    const response = await fromElsewhere(b, withoutCookies ? new Jar() : jar, `${back.pathname}${back.search}`, jar);
     expect(response.status).toBe(302);
     const location = new URL(response.headers.get('location')!, b.origin);
     return {
@@ -952,17 +965,92 @@ async function oauth(b: Brain, { callback = (url: URL) => url, jar = new Jar(), 
     };
 }
 
-it('ends the session that a provider’s sign-in takes the place of', async () => {
+/** A site with a provider, and Ada signed in through it in one browser, which has made a request since. */
+async function adaByProvider(env: Record<string, string> = {}, mailer?: Mailer) {
     await withFake();
-    const b = await brain(oauthEnv());
-    fake.claims = { sub: 'ada', name: 'Ada', email: 'ada@example.com', email_verified: true };
+    const b = await brain(oauthEnv(env), mailer);
+    const as = (name: string) => {
+        fake.sub = `sub-${name}`;
+        fake.claims = { name, email: `${name}@example.com`, email_verified: true };
+    };
+    as('ada');
     const { jar } = await oauth(b);
-    fake.claims = { sub: 'bob', name: 'Bob', email: 'bob@example.com', email_verified: true };
-    expect((await oauth(b, { jar })).signedIn).toBe(true);
+    expect((await b.call(jar, '/api/workspace')).status).toBe(200);
+    return { b, as, jar };
+}
+
+it.each<Record<string, string>>([{}, { APP_ORIGIN: 'https://brain.example.com' }])(
+    'ends the session a provider’s sign-in takes the place of, once that has worked (%o)',
+    async (env) => {
+        const { b, as, jar } = await adaByProvider(env);
+        const elsewhere = await oauth(b);
+        expect(elsewhere.signedIn).toBe(true);
+        as('bob');
+        // Started, and canceled at the provider: nothing ends.
+        const canceled = await oauth(b, {
+            jar,
+            callback: (url) => {
+                url.searchParams.delete('code');
+                url.searchParams.set('error', 'access_denied');
+                return url;
+            },
+        });
+        expect(canceled.error).toBe('access_denied');
+        expect((await b.call(jar, '/api/workspace')).status).toBe(200);
+        expect(sessionsLeft(b)).toEqual(['ada@example.com', 'ada@example.com']);
+        // Done: this browser's ends, not the one in the other browser.
+        expect((await oauth(b, { jar })).signedIn).toBe(true);
+        expect(sessionsLeft(b)).toEqual(['ada@example.com', 'bob@example.com']);
+        expect((await b.call(elsewhere.jar, '/api/workspace')).status).toBe(200);
+    },
+);
+
+it('ends the session another tab has signed in meanwhile, not only the one the sign-in began with', async () => {
+    const { b, as, jar } = await adaByProvider();
+    await b.provider.createAccount({ email: 'carol@example.com', name: 'Carol', role: 'member', password: PASSWORD });
+    as('bob');
+    const { signedIn } = await oauth(b, {
+        jar,
+        callback: async (url) => {
+            expect((await b.signIn('carol@example.com', PASSWORD, jar)).response.status).toBe(200);
+            expect(sessionsLeft(b)).toEqual(['carol@example.com']);
+            expect((await b.call(jar, '/api/workspace')).status).toBe(200);
+            return url;
+        },
+    });
+    expect(signedIn).toBe(true);
+    expect(sessionsLeft(b)).toEqual(['bob@example.com']);
+});
+
+it('ends no session a browser was not given', async () => {
+    const { b, as, jar } = await adaByProvider();
     const db = new DatabaseSync(b.path, { readOnly: true });
-    const left = db.prepare('SELECT u.email FROM auth_session s JOIN auth_user u ON u.id = s.userId').all();
+    const { id } = db.prepare('SELECT id FROM auth_session').get() as { id: string };
     db.close();
-    expect(left.map((row) => row.email)).toEqual(['bob@example.com']);
+    expect(jar.get('cb.session_here')).toMatch(new RegExp(`^${id}\\.`));
+    as('bob');
+    for (const forged of [id, `${id}.`, `${id}.${'A'.repeat(43)}`]) {
+        const other = new Jar();
+        other.set('cb.session_here', forged);
+        expect((await oauth(b, { jar: other })).signedIn).toBe(true);
+    }
+    expect(sessionsLeft(b)).toContain('ada@example.com');
+});
+
+it('ends the session a link in an email takes the place of', async () => {
+    const mails: string[] = [];
+    const { b, jar } = await adaByProvider(
+        { AUTH_OPEN_SIGNUP: 'true', AUTH_ALLOWED_DOMAINS: 'example.com' },
+        { send: async ({ text }) => void mails.push(text) },
+    );
+    await b.call(new Jar(), '/api/auth/sign-up/email', {
+        body: { name: 'Bob', email: 'bob@example.com', password: PASSWORD, callbackURL: '/' },
+    });
+    await vi.waitFor(() => expect(mails).toHaveLength(1));
+    const link = new URL(/https?:\S+verify-email\S+/.exec(mails[0]!)![0]);
+    const opened = await fromElsewhere(b, jar, `${link.pathname}${link.search}`);
+    expect(opened.status).toBe(302);
+    expect(sessionsLeft(b)).toEqual(['bob@example.com']);
 });
 
 it('signs in with OAuth/OIDC (code + PKCE + nonce), admin by group', async () => {

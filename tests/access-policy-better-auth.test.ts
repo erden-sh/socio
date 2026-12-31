@@ -714,10 +714,9 @@ it('turns a sign-in provider off: its sessions end and its sign-ins are refused'
         const { url } = (await start.json()) as { url: string };
         const authorize = await fetch(url, { redirect: 'manual' });
         const back = new URL(authorize.headers.get('location')!);
-        // As the landing page asks (better-auth.test.ts covers the page itself).
         const response = jar.store(
             await b.app.request(`${ORIGIN}${back.pathname}${back.search}`, {
-                headers: { cookie: jar.header, 'sec-fetch-site': 'same-origin' },
+                headers: { cookie: jar.header, 'sec-fetch-site': 'cross-site' },
             }),
         );
         return { jar, start, response };
@@ -742,7 +741,7 @@ it('turns a sign-in provider off: its sessions end and its sign-ins are refused'
     expect(again.start.status).toBe(403);
     // A callback already under way comes back to the sign-in screen.
     const callback = await b.app.request(`${ORIGIN}/api/auth/callback/logto?code=x&state=y`, {
-        headers: { 'sec-fetch-site': 'same-origin' },
+        headers: { 'sec-fetch-site': 'cross-site' },
     });
     expect(callback.status).toBe(302);
     expect(callback.headers.get('location')).toBe(`${ORIGIN}/?error=METHOD_OFF`);

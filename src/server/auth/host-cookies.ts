@@ -53,10 +53,32 @@ export class HostCookies {
         return cookiePairs(headers.get('cookie')).find(([name]) => name === this.sessionCookie)?.[1];
     }
 
-    /** The session cookie's value in headers that went through `incoming`. */
-    receivedValue(headers: Headers): string | undefined {
-        const received = `${this.secure ? SECURE : ''}${this.prefix}.session_token`;
-        return cookiePairs(headers.get('cookie')).find(([name]) => name === received)?.[1];
+    /** A cookie's value (`session_token`, `session_here`) in headers that went through `incoming`. */
+    receivedValue(headers: Headers, name: string): string | undefined {
+        const received = `${this.secure ? SECURE : ''}${this.prefix}.${name}`;
+        return cookiePairs(headers.get('cookie')).find(([key]) => key === received)?.[1];
+    }
+
+    /** Whether the browser sent exactly this value for the cookie `session_here`. */
+    hasHere(headers: Headers, value: string) {
+        const name = `${this.secure ? HOST : ''}${this.prefix}.session_here`;
+        return cookiePairs(headers.get('cookie')).some(([key, sent]) => key === name && sent === value);
+    }
+
+    /**
+     * Names the browser's session beside its cookie: `value` is no credential.
+     * `SameSite=Lax`, so it comes along where the session cookie (Strict)
+     * stays behind: on a provider's return and on a link in an email.
+     */
+    hereSetCookie(value: string, maxAgeSeconds: number): string {
+        return [
+            `${this.secure ? HOST : ''}${this.prefix}.session_here=${value}`,
+            `Max-Age=${maxAgeSeconds}`,
+            'Path=/',
+            'HttpOnly',
+            ...(this.secure ? ['Secure'] : []),
+            'SameSite=Lax',
+        ].join('; ');
     }
 
     /**

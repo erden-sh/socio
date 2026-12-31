@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
 import type { OAuthOptions, Scope } from '@better-auth/oauth-provider';
@@ -297,9 +297,6 @@ export function sessionMethod(
  */
 const signedOutCode = (state: DeviceState): DeviceRefusalCode =>
     state === 'revoked_and_erase' ? 'device_revoked' : 'session_ended';
-
-/** Marks a request the landing page made (`landingFor`), for a browser that doesn't say where it comes from. */
-const LANDED_PARAM = 'socio_landed';
 
 /** The session token in a session cookie's value (`<token>.<signature>`, URL-encoded). */
 function sessionToken(value: string): string | undefined {
@@ -1498,6 +1495,12 @@ export class BetterAuthProvider implements AuthProvider {
             }
             this.devices().touch(session.deviceId, now);
             this.requestDevices.set(request, session.deviceId);
+        } else {
+            // A browser names its session beside the session cookie (`replaceSession`).
+            const here = this.hereValue(response.session.id);
+            if (!this.cookies.hasHere(request.headers, here)) {
+                setHeader?.('Set-Cookie', this.cookies.hereSetCookie(here, SESSION_SECONDS));
+            }
         }
         this.recordActivity(response.user.id);
         return this.appUser(response.user, this.rules(signInInForce(this.signInCeiling(), saved)));
@@ -1585,30 +1588,63 @@ export class BetterAuthProvider implements AuthProvider {
      * ends here too, not only in the browser's cookie. The same person's
      * (a changed password, signing in again) hands on what hangs on it
      * first. Never across the app's devices: each keeps its own session.
+     * Nobody is kept from signing in by a failure here.
      */
     private async replaceSession(
         made: { id: string; userId: string; deviceId?: string | null },
         ctx: { headers?: Headers; context: { session?: { session: unknown } | null } } | null,
     ) {
-        type Old = { id: string; userId: string; token: string; deviceId?: string | null };
-        const value = ctx?.headers ? sessionToken(this.cookies.receivedValue(ctx.headers) ?? '') : undefined;
-        const old =
-            // A password change ended the old session just before; the request still names it.
-            (ctx?.context.session?.session as Old | undefined) ??
-            (value
-                ? (this.database()
-                      .prepare('SELECT id, userId, token, deviceId FROM auth_session WHERE token = ?')
-                      .get(value) as Old | undefined)
-                : undefined);
-        if (!old || old.id === made.id || (old.deviceId ?? null) !== (made.deviceId ?? null)) {
-            return;
-        }
-        if (old.userId === made.userId) {
-            for (const listener of this.replacedListeners) {
-                await listener(old.id, made.id);
+        try {
+            const old = this.sessionBefore(ctx);
+            if (!old || old.id === made.id || (old.deviceId ?? null) !== (made.deviceId ?? null)) {
+                return;
             }
+            if (old.userId === made.userId) {
+                for (const listener of this.replacedListeners) {
+                    await listener(old.id, made.id);
+                }
+            }
+            await this.endSession(old.token);
+        } catch (error) {
+            reportFailure('Ending a replaced session failed', [safeFailure(error)]);
         }
-        await this.endSession(old.token);
+    }
+
+    /**
+     * The session the browser had when it asked for a new one: the request's
+     * (a password change has just ended it, but still names it), the session
+     * cookie's, or, where the browser holds that one back because the request
+     * comes from another site (a provider's return, a link in an email), the
+     * one named beside it.
+     */
+    private sessionBefore(
+        ctx: { headers?: Headers; context: { session?: { session: unknown } | null } } | null,
+    ): { id: string; userId: string; token: string; deviceId?: string | null } | undefined {
+        type Old = ReturnType<BetterAuthProvider['sessionBefore']>;
+        const own = ctx?.context.session?.session as Old;
+        if (own || !ctx?.headers) {
+            return own;
+        }
+        const read = (column: 'token' | 'id', value: string) =>
+            this.database()
+                .prepare(`SELECT id, userId, token, deviceId FROM auth_session WHERE ${column} = ?`)
+                .get(value) as Old;
+        const cookie = this.cookies.receivedValue(ctx.headers, 'session_token');
+        if (cookie !== undefined) {
+            const token = sessionToken(cookie);
+            return token ? read('token', token) : undefined;
+        }
+        const here = this.cookies.receivedValue(ctx.headers, 'session_here');
+        const id = here?.slice(0, here.lastIndexOf('.'));
+        return id && here === this.hereValue(id) ? read('id', id) : undefined;
+    }
+
+    /** A session's id, signed: a browser can name the session it was given, and no other. */
+    private hereValue(sessionId: string) {
+        const signature = createHmac('sha256', this.settings.secret)
+            .update(`socio-session-here\u0000${sessionId}`)
+            .digest('base64url');
+        return `${sessionId}.${signature}`;
     }
 
     sessionLive(sessionId: string): boolean {
@@ -2446,41 +2482,6 @@ export class BetterAuthProvider implements AuthProvider {
         ].join('; ');
     }
 
-    /** A page of this origin that goes on to `action` at once, with every cookie (`webSocialLanding`). */
-    private landing(c: Context<AppEnv>, action: string, fields: Record<string, string | undefined>) {
-        c.header(
-            'content-security-policy',
-            "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        );
-        c.header('cache-control', 'no-store');
-        c.header('referrer-policy', 'no-referrer');
-        return c.html(webSocialLanding(action, fields));
-    }
-
-    /**
-     * The landing page for a sign-in that comes in from another site (a
-     * provider's return, an emailed confirmation), if this is one: the
-     * browser holds back the session cookie (SameSite=Strict) there, and the
-     * session it has must be known, for the new one to take its place
-     * (`replaceSession`). The page asks again, once, from this origin.
-     */
-    private landingFor(c: Context<AppEnv>, path: string) {
-        const site = c.req.header('sec-fetch-site');
-        if (
-            c.req.method !== 'GET' ||
-            !(path.startsWith('/callback/') || path === '/verify-email') ||
-            // The cookie came along, or there is none.
-            site === 'same-origin' ||
-            site === 'none' ||
-            this.cookies.hasSession(c.req.raw.headers) ||
-            c.req.query(LANDED_PARAM) !== undefined
-        ) {
-            return undefined;
-        }
-        const fields = Object.fromEntries(new URL(c.req.url).searchParams);
-        return this.landing(c, c.req.path, { ...fields, [LANDED_PARAM]: '1' });
-    }
-
     /**
      * Google and Apple on the website, through Socio's sign-in page: the
      * page's start, and the browser's return from Socio's sign-in page.
@@ -2514,9 +2515,15 @@ export class BetterAuthProvider implements AuthProvider {
         // page of this origin that goes on to `complete` at once by a meta
         // refresh (or a link), a same-origin navigation with every cookie.
         // No script runs on it: the page goes on without JavaScript.
-        app.get(WEB_SOCIAL_CALLBACK_PATH, (c) =>
-            this.landing(c, WEB_SOCIAL_COMPLETE_PATH, { r: query(c, 'r'), error: query(c, 'error') }),
-        );
+        app.get(WEB_SOCIAL_CALLBACK_PATH, (c) => {
+            c.header(
+                'content-security-policy',
+                "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            );
+            c.header('cache-control', 'no-store');
+            c.header('referrer-policy', 'no-referrer');
+            return c.html(webSocialLanding(WEB_SOCIAL_COMPLETE_PATH, { r: query(c, 'r'), error: query(c, 'error') }));
+        });
         // The landing page's request: the one place a result is redeemed.
         // Same-origin only (a cross-site request is refused before it: it
         // isn't a navigation path).
@@ -2719,10 +2726,6 @@ export class BetterAuthProvider implements AuthProvider {
             ) {
                 return next();
             }
-            const landing = this.landingFor(c, path);
-            if (landing) {
-                return landing;
-            }
             // Signing sessions out through Better Auth ends their devices too
             // (their push subscriptions, audited), before it deletes the sessions.
             // Better Auth's own endpoints read the session without `resolve`:
@@ -2780,10 +2783,6 @@ export class BetterAuthProvider implements AuthProvider {
                     'token',
                     link.emailed === (this.linkVia(link.token) === 'email') ? link.token : 'refused',
                 );
-                forward = new Request(url, c.req.raw);
-            } else if (c.req.query(LANDED_PARAM) !== undefined) {
-                const url = new URL(c.req.url);
-                url.searchParams.delete(LANDED_PARAM);
                 forward = new Request(url, c.req.raw);
             }
             if (path === '/sign-in/social' || path.startsWith('/callback/')) {
