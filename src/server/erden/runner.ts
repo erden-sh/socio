@@ -399,9 +399,9 @@ const text = (key: 'about' | 'path' | 'rule', value: unknown) =>
 /** The most of a value that is shown, and that is looked for in the files. */
 const [SHOWN, SOUGHT] = [200, 20_000];
 const ESCAPES: Record<string, string> = { t: '\t', b: '\b', n: '\n', r: '\r', f: '\f' };
-/** The value Erden found, unless that is the very thing the problem is about. */
-function valueOf(value: unknown, focus: unknown): Pick<ErdenProblem, 'value'> {
-    if (typeof value !== 'string' || value === `<${String(focus)}>`) {
+/** The value Erden found. A rule about the thing itself, not one of its properties, has that thing there. */
+function valueOf({ value, path, focus }: Finding): Pick<ErdenProblem, 'value'> {
+    if (typeof value !== 'string' || (!path && value === `<${String(focus)}>`)) {
         return {};
     }
     const [, iri, quoted] = /^(?:<([^>]*)>|"((?:[^"\\]|\\.)*)")/s.exec(value) ?? [];
@@ -442,7 +442,7 @@ function problemsOf(stages: NonNullable<Report['stages']>): ErdenProblem[] {
                 ...text('about', focus),
                 ...text('path', path),
                 ...text('rule', shape),
-                ...valueOf(value, focus),
+                ...valueOf({ value, path, focus }),
                 message: message === NO_MESSAGE ? 'This breaks a rule.' : String(message).slice(0, 500),
             })),
             ...(shacl?.details?.selfTest ?? [])

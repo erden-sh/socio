@@ -322,7 +322,7 @@ it.runIf(process.platform === 'linux')(
         const words = `${head}:Product a owl:Class . :Shop a owl:Class .
 :price ${property} :note ${property}
 :netPrice rdfs:subPropertyOf :price ; ${property}
-:soldAt a owl:ObjectProperty ; rdfs:domain :Product ; rdfs:range :Shop .
+:soldAt a owl:ObjectProperty ; rdfs:domain :Product ; rdfs:range :Shop . :next a owl:ObjectProperty ; rdfs:domain :Product ; rdfs:range :Product .
 :corner a :Shop .
 :pen a :Product ;
     :price 120 .
@@ -335,14 +335,17 @@ it.runIf(process.platform === 'linux')(
 :cap a :Product .
 :mug a :Product ; :price 2 ;
     :note """${LONG}""" .
+:own a :Product ; :price 3 ;
+    :next :own .
 `;
         const rules = `${head}:Priced a sh:NodeShape ; sh:targetClass :Product ;
     sh:property [ sh:path :price ; sh:maxInclusive 100 ; sh:message "At most 100." ] ;
     sh:property [ sh:path :note ; sh:maxLength 20 ; sh:message "A few words." ] ;
     sh:property [ sh:path :price ; sh:minCount 1 ; sh:message "Has a price." ] ;
     sh:property [ sh:path :soldAt ; sh:in ( :market ) ; sh:message "Sold at the market." ] ;
+    sh:property [ sh:path :next ; sh:in ( :pen ) ; sh:message "Next is a pen." ] ;
     sh:property [ sh:path [ sh:inversePath :soldAt ] ; sh:maxCount 0 ; sh:message "Sells nothing." ] .
-:Selling a sh:NodeShape ; sh:targetNode :corner ;
+:Selling a sh:NodeShape ; sh:targetNode :corner ; sh:in ( :market ) ; sh:message "The market only." ;
     sh:property [ sh:path [ sh:inversePath :soldAt ] ; sh:in ( :pen ) ; sh:message "Sells pens." ] .
 `;
         const files = { 'words.ttl': words, 'words.shapes.ttl': rules };
@@ -362,11 +365,15 @@ it.runIf(process.platform === 'linux')(
             // Nothing is there to show.
             ['cap', 'Has a price.', undefined, undefined, 'words.ttl', 16],
             ['corner', 'Sells pens.', undefined, 'cup', 'words.ttl', 7],
+            // The rule is about the thing itself: its name is there already.
+            ['corner', 'The market only.', undefined, undefined, 'words.ttl', 7],
             ['cup', 'Sold at the market.', 'soldAt', 'corner', 'words.ttl', 15],
             // The file says it of a narrower property: Erden's line isn't there, so it leads to the thing.
             ['ink', 'At most 100.', 'price', '130', 'words.ttl', 10],
             // Its beginning, and the way to all of it.
             ['mug', 'A few words.', 'note', `${LONG.slice(0, 200)}…`, 'words.ttl', 18],
+            // A thing may be its own value.
+            ['own', 'Next is a pen.', 'next', 'own', 'words.ttl', 21],
             ['pen', 'At most 100.', 'price', '120', 'words.ttl', 9],
         ]);
     },
