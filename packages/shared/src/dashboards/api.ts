@@ -228,6 +228,8 @@ export interface DashboardSummary {
     canUnshare?: true;
     /** Set when it is the person's own, in no Space: they may share it to any Space they edit (`POST /dashboards/:id/share`). */
     canShare?: true;
+    /** Set when they could change it, but it uses metrics and they don't have those: they can't edit, publish nor share it. */
+    needsMetrics?: true;
 }
 
 /**
@@ -307,12 +309,25 @@ export interface DashboardMetricsInfo {
     unrecorded?: UnrecordedMetric[];
 }
 
+/**
+ * What is to be said beside the figures of a dashboard with metrics, to everyone who sees them,
+ * whether or not they have metrics. What a run can say of its own figures is in its answers.
+ */
+export interface DashboardNotes {
+    /** The blocks that show metrics and have no dates to say: levels, as they are now. */
+    dateless?: string[];
+    /** `DashboardMetricsInfo.unrecorded`, to the same people, with the blocks whose own figures use each. */
+    unrecorded?: Array<Omit<UnrecordedMetric, 'metric'> & { blocks: string[] }>;
+}
+
 export interface DashboardResponse {
     schema: typeof DASHBOARDS_SCHEMA;
     /** The stored definition; read it with `readDashboardDefinition`. */
     dashboard: DashboardSummary & {
         definition: unknown;
         metrics?: DashboardMetricsInfo;
+        /** Absent from a server from before it: `metrics` says it then, to who has them (`datelessBlocks`). */
+        notes?: DashboardNotes;
         /**
          * The blocks whose query stands in for one over data the person couldn't read
          * when this was answered, and `<block>.detail` for a table whose rows alone open to
@@ -577,6 +592,8 @@ export const keepVersionsBody = z
         keep: z
             .record(dashboardName, z.number().int().min(1).nullable())
             .refine((o) => Object.keys(o).length <= 20, 'Too many metrics.'),
+        /** The dashboard's version they looked at. Once it was saved since, the names may mean other metrics: nothing is kept. */
+        version: z.number().int().min(1).optional(),
     })
     .strict();
 export type KeepVersionsBody = z.infer<typeof keepVersionsBody>;

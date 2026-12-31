@@ -30,6 +30,12 @@ export function metricOwnership(db: DatabaseSync): MetricOwnershipShape {
         },
         transfer({ from, to }) {
             return transactionSync(db, 'transfer metrics', () => {
+                // The one who gives it away may make another of its name once this one is removed.
+                db.prepare(
+                    `INSERT INTO metric_freed_names (name, ownerUserId, revision)
+                    SELECT name, ownerUserId, revision FROM metrics WHERE ownerUserId=? AND ${PUBLISHED}
+                    ON CONFLICT(name, ownerUserId) DO UPDATE SET revision=max(revision, excluded.revision)`,
+                ).run(from);
                 const { changes } = db
                     .prepare(
                         `UPDATE metrics SET ownerUserId=?, updatedAt=?, revision=1+max(revision, coalesce((SELECT freed.revision

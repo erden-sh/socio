@@ -6,7 +6,14 @@ import type { LevelSamples } from '@socio/shared/dashboards/level-results';
 import type { DashboardMetric } from '@socio/shared/dashboards/metric-refs';
 import type { ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn } from '@socio/shared/dataset-query/result';
-import type { MetricDashboard, MetricPin, MetricProblem, NewerPart, UnrecordedMetric } from '@socio/shared/metrics/api';
+import type {
+    MetricDashboard,
+    MetricDashboardUse,
+    MetricPin,
+    MetricProblem,
+    NewerPart,
+    UnrecordedMetric,
+} from '@socio/shared/metrics/api';
 import type { UnsampledSplit } from '@socio/shared/metrics/samples';
 
 import type { DataReader } from '../dataspace/contract.js';
@@ -52,6 +59,8 @@ export interface UsedMetric {
     unitChanged?: true;
     /** The newest version published since this one whose data the reader reads, whether or not they read this one's. */
     newer?: number;
+    /** When the metric was made: what named one of its name before meant another. */
+    madeAt: number;
 }
 
 /** A level's samples over some dates, whole and by a split. */
@@ -159,6 +168,13 @@ export interface MetricDashboardsShape {
     shows(reader: DataReader, versionId: string): Promise<boolean>;
     /** The drafts the reader sees that use one of them, each once, by title. */
     drafts(reader: DataReader, versionIds: readonly string[]): Promise<MetricDashboard[]>;
+    /** Those the reader sees that use one of them, drafts too, each once, by title. */
+    using(
+        reader: DataReader,
+        versionIds: readonly string[],
+    ): Promise<Array<Omit<MetricDashboardUse, 'version'> & { versionId: string }>>;
+    /** Drops what is kept by a metric's name, as it is removed: another may take the name. Part of the caller's unit of work. */
+    forget(metric: string): Promise<void>;
 }
 
 export class MetricDashboards extends Context.Service<MetricDashboards, MetricDashboardsShape>()(

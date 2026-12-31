@@ -57,6 +57,7 @@ beforeEach(() => {
             ...{ metric: mine, value: 10_582_900, at: 1, timeZone: 'UTC' },
             range: { from: '2026-10-02', to: '2026-12-30' },
         }),
+        'GET /api/metrics/net/dashboards': () => ({ schema: 1, dashboards: [] }),
         'POST /api/people/lookup': () => ({
             schema: 1,
             users: { 'u-bob': { name: 'Bob', avatar: null, active: true } },
@@ -76,9 +77,12 @@ beforeEach(() => {
     root = createRoot(host);
 });
 afterEach(() => {
+    const shown = document.body.textContent;
     act(() => root.unmount());
     document.body.innerHTML = '';
     vi.unstubAllGlobals();
+    // No text is left with a value nobody filled in.
+    expect(shown).not.toContain('{{');
 });
 
 const text = () => document.body.textContent ?? '';
@@ -99,7 +103,12 @@ const show = async (at: string, shows: string) => {
         ],
         { initialEntries: [at] },
     );
-    const workspace = { user: { id: 'u-ada' }, spaces: [], dots: [], flags: { on: flags } };
+    const workspace = {
+        user: { id: 'u-ada' },
+        spaces: [{ id: 's1', name: 'Sales team' }],
+        dots: [],
+        flags: { on: flags },
+    };
     act(() =>
         root.render(
             <ShellContext.Provider value={{ workspace: workspace as unknown as WorkspaceState } as unknown as Shell}>
@@ -150,8 +159,74 @@ it('archives it once the person agrees, and restores it', async () => {
     expect(posted('POST /api/metrics/net/restore')).toEqual([{ baseRevision: 6 }]);
 });
 
+it('names the dashboards that use it, on the page and before archiving', async () => {
+    const use = (id: number, more: object = {}) => ({
+        ...{ id: `d${id}`, title: `Dashboard ${id}`, status: 'published', spaceId: 's1', version: 3 },
+        ...more,
+    });
+    const own = use(1, { status: 'draft', spaceId: undefined, version: 2 });
+    let using = [own, ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((id) => use(id))];
+    server['GET /api/metrics/net/dashboards'] = () => ({ schema: 1, dashboards: using });
+    server['POST /api/metrics/net/archive'] = () => {
+        using = [];
+        return whole(archived);
+    };
+    await show('/metrics/net', 'Dashboard 8');
+    const rows = () => [...host.querySelectorAll('[data-slot="metric-uses"] li')].map((row) => row.textContent);
+    expect(rows().slice(0, 2)).toEqual(['Dashboard 1DraftPersonalShows version 2', 'Dashboard 2Sales team']);
+    expect(host.querySelector('a[href="/dashboards/d2"]')).not.toBeNull();
+    expect(rows()).toHaveLength(8);
+    await click('Show all 10');
+    expect(rows()).toHaveLength(10);
+    await click('Archive…');
+    const asked = document.querySelector('[data-slot="metric-archive"]')!;
+    expect([...asked.querySelectorAll('li')].map((one) => one.textContent)).toEqual([
+        'Dashboard 1',
+        'Dashboard 2',
+        'Dashboard 3',
+    ]);
+    expect(asked.textContent).toContain('And 7 more');
+    expect(asked.textContent).toContain('Dashboards you can’t see may use it too.');
+    await click('Archive');
+    // Asked for again with the next answer, as its figure is.
+    await until(() => text().includes('None that you can open.'), 'that there are none');
+    // Said just the same with none, so that it tells nothing.
+    expect(text()).toContain('Dashboards you can’t see may use it too.');
+});
+
+it('says before archiving that its dashboards aren’t known yet, or couldn’t load', async () => {
+    let answer!: (response: Response) => void;
+    server['GET /api/metrics/net/dashboards'] = () => new Promise((resolve) => (answer = resolve));
+    await show('/metrics/net', '$105,829');
+    await click('Archive…');
+    const asked = () => document.querySelector('[data-slot="metric-archive"]')!;
+    const pressed = (name: string) => [...asked().querySelectorAll('button')].find((one) => one.textContent === name)!;
+    expect(asked().querySelector('[aria-busy="true"]')).not.toBeNull();
+    expect(pressed('Archive').disabled).toBe(true);
+    await act(async () => answer(refuse(500, 'x')));
+    await until(() => asked().textContent!.includes('Couldn’t load them.'), 'that it failed');
+    expect(pressed('Archive').disabled).toBe(false);
+    const costs = { id: 'd1', title: 'Costs', status: 'published', spaceId: 's1', version: 3 };
+    server['GET /api/metrics/net/dashboards'] = () => ({ schema: 1, dashboards: [costs] });
+    await act(async () => pressed('Try again').click());
+    await until(() => asked().querySelector('li')?.textContent === 'Costs', 'the dashboard');
+    server['GET /api/metrics/net/dashboards'] = () => ({ schema: 1, dashboards: [] });
+});
+
+it('says when its dashboards couldn’t load, and asks again', async () => {
+    server['GET /api/metrics/net'] = () => ({ schema: 1, outline });
+    server['GET /api/metrics/net/dashboards'] = () => refuse(500, 'x');
+    await show('/metrics/net', 'Couldn’t load them.');
+    server['GET /api/metrics/net/dashboards'] = () => ({
+        ...{ schema: 1, dashboards: [{ id: 'd1', title: 'Costs', status: 'published', spaceId: 's1', version: 3 }] },
+    });
+    await click('Try again');
+    await until(() => text().includes('Costs'), 'the dashboard they know it from');
+});
+
 it('says what archiving means for a level, whose figure is of now', async () => {
     server['GET /api/metrics/open'] = () => whole(open);
+    server['GET /api/metrics/open/dashboards'] = () => ({ schema: 1, dashboards: [] });
     server['POST /api/metrics/open/query'] = () => ({
         metric: open,
         value: 4_197_000,
@@ -171,7 +246,8 @@ it('shows it as it is now when someone changed it, and why it can’t come back'
         server['GET /api/metrics/net'] = () => whole({ ...archived, label: 'Net sales, renamed' });
         return refuse(409, 'metrics.conflict');
     };
-    const problem = { code: 'same_formula', path: '$', message: 'x', params: { name: 'other', label: 'Net sales' } };
+    // As the server answers: whose problem it is, and the other one's name.
+    const problem = { code: 'same_formula', path: '$', message: 'x', params: { name: 'other' }, metric: 'net' };
     server['POST /api/metrics/net/restore'] = () => refuse(400, 'metrics.invalid', { problems: [problem] });
     await show('/metrics/net', '$105,829');
     await click('Archive…');
@@ -180,8 +256,13 @@ it('shows it as it is now when someone changed it, and why it can’t come back'
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
     await click('Restore');
     await until(() => text().includes('Nothing was changed:'), 'the reason');
-    expect(text()).toContain('counts the same as the metric “other”');
+    expect(text()).toContain('Net sales, renamed counts the same as the metric “other”');
     expect(button('Restore')!.disabled).toBe(false);
+    // One they can't see isn't named.
+    const hidden = { code: 'same_formula_hidden', path: '$', message: 'x', metric: 'net' };
+    server['POST /api/metrics/net/restore'] = () => refuse(400, 'metrics.invalid', { problems: [hidden] });
+    await click('Restore');
+    await until(() => text().includes('Net sales, renamed counts the same as another published metric'), 'the reason');
 });
 
 it('never shows a draft’s figure beside another definition, or in another unit', async () => {
@@ -312,6 +393,14 @@ it('isn’t there without metrics, and says where it is', async () => {
     const context = { params: { id: 'net' }, t: getI18n().t, title: { key: 'net', title: 'Net sales' } };
     expect(metricHandle.crumb!(context as unknown as CrumbContext)).toEqual([
         { label: 'Dashboards', to: '/dashboards' },
+        { label: 'Metrics', to: '/dashboards/metrics' },
         { label: 'Net sales' },
     ]);
+});
+
+it('is as absent as it was while its data is deleted, though its owner is told more', async () => {
+    const dataGone = { metric: 'net', ownerUserId: 'u-ada', revision: 6, version: 3, status: 'published' };
+    server['GET /api/metrics/net'] = () => ({ schema: 1, dataGone });
+    await show('/metrics/net', 'Couldn’t load this metric.');
+    expect(button('Archive')).toBeUndefined();
 });

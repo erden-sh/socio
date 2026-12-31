@@ -8,7 +8,7 @@
     "drawn_too_long_ago": "This dashboard was loaded too long ago to answer that. Reload it and try again.",
     "figure_changed": "What this block’s amounts are in has changed, for example the currency. They aren’t shown until the person who defined them confirms it.",
     "too_many_to_sort": "There are too many rows here to sort, so the first ones shown could be wrong. Narrow them down, for example with a filter.",
-    "figure_gone": "What this block shows isn’t there any more. Someone who can edit this dashboard can choose something else.",
+    "figure_gone": "The metric this block shows is gone. Someone who can edit this dashboard can choose something else.",
     "forbidden": "You can see this dashboard but not change it.",
     "in_another_space": "This dashboard is already in a Space. Unshare it first, then share it to another one.",
     "invalid": "This dashboard has problems.",

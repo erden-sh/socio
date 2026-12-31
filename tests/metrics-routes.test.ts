@@ -13,6 +13,8 @@ import { addMetricBlock, type WrittenDashboard } from '@socio/shared/dashboards/
 import {
     METRIC_API_LIMITS,
     type MetricChoicesResponse,
+    type MetricDashboardsResponse,
+    type MetricGone,
     type MetricListResponse,
     type MetricResponse,
 } from '@socio/shared/metrics/api';
@@ -38,19 +40,24 @@ afterEach(async () => {
     }
 });
 
-async function world(flags: boolean | Record<string, boolean> = true) {
-    const w = await makeWorld({ flags: typeof flags === 'boolean' ? { metrics: flags } : flags });
-    cleanup.push(w.dispose);
-    await w.table('payments', METRIC_COLUMNS as Parameters<typeof w.table>[1]);
-    const { id } = await w.dataset();
-    await w.share(id);
-    const declared = await w.platform.data.saveFieldSetting('alice', id, 'payments', 'amount_cents', {
+/** What a column of payments holds: dollars, in cents. */
+const declareAmounts = async (w: Awaited<ReturnType<typeof makeWorld>>, dataset: string) => {
+    const declared = await w.platform.data.saveFieldSetting('alice', dataset, 'payments', 'amount_cents', {
         schema: 1,
         kind: 'currency',
         settings: { currency: 'USD', minorUnits: true },
         baseVersion: 0,
     });
     expect(declared.ok).toBe(true);
+};
+
+async function world(flags: boolean | Record<string, boolean> = true) {
+    const w = await makeWorld({ flags: typeof flags === 'boolean' ? { metrics: flags } : flags });
+    cleanup.push(w.dispose);
+    await w.table('payments', METRIC_COLUMNS as Parameters<typeof w.table>[1]);
+    const { id } = await w.dataset();
+    await w.share(id);
+    await declareAmounts(w, id);
     const make = async (definition: unknown, by = w.alice) =>
         (await json<MetricResponse>(by('/metrics', 'POST', { definition }), 201)).metric;
     const publish = async (definition: { metric: string }) => {
@@ -77,6 +84,7 @@ const everyRoute = (id: string) => {
         ['/metrics/try', 'POST', { definition }],
         [at, 'GET'],
         [`${at}/choices`, 'GET'],
+        [`${at}/dashboards`, 'GET'],
         [`${at}/query`, 'POST', {}],
         [at, 'PUT', { version: 1, baseRevision: 3, definition }],
         [`${at}/publish`, 'POST', { version: 2, baseRevision: 3 }],
@@ -87,6 +95,8 @@ const everyRoute = (id: string) => {
         [`${at}/newer-parts/compare`, 'POST'],
         [`${at}/newer-parts/publish`, 'POST', { of: 'x', take: { refunds: 2 } }],
         [`${at}/take-over`, 'POST'],
+        ['/metrics/data-gone', 'GET'],
+        [`${at}/remove`, 'POST', { baseRevision: 3 }],
     ] as const;
 };
 const withDraft = async (metrics = true) => {
@@ -202,6 +212,7 @@ it('says to someone without its data what it says of a metric that isn’t there
         'POST /metrics/try': '200 ok',
         'GET /metrics/gross_sales': '200 ok',
         'GET /metrics/gross_sales/choices': '200 ok',
+        'GET /metrics/gross_sales/dashboards': '200 ok',
         'POST /metrics/gross_sales/query': '200 ok',
         'PUT /metrics/gross_sales': '403 metrics.forbidden',
         // Not even that there is a draft to publish.
@@ -213,32 +224,129 @@ it('says to someone without its data what it says of a metric that isn’t there
         'POST /metrics/gross_sales/newer-parts/compare': '403 metrics.forbidden',
         'POST /metrics/gross_sales/newer-parts/publish': '403 metrics.forbidden',
         'POST /metrics/gross_sales/take-over': '403 metrics.not_yours',
+        'GET /metrics/data-gone': '200 ok',
+        'POST /metrics/gross_sales/remove': '403 metrics.forbidden',
     });
     await w.share(w.id, null);
     expect((await w.list('', w.bob)).names).toEqual([]);
-    for (const [path, method, body] of everyRoute(w.id).filter(([path]) => path.startsWith('/metrics/gross_sales'))) {
-        const hidden = await w.bob(path, method, body);
-        const absent = await w.bob(path.replace('gross_sales', 'nothing_here'), method, body);
-        expect(hidden.status, `${method} ${path}`).toBe(404);
-        expect(await hidden.json()).toEqual(await absent.json());
-        expect(absent.status).toBe(404);
+    const own = everyRoute(w.id).filter(([path]) => path.startsWith('/metrics/gross_sales'));
+    // The same once its dataset is deleted, which only its owner and admins are told.
+    for (const deleted of [false, true]) {
+        if (deleted) {
+            w.platform.data.deleteDataset('alice', w.id);
+            expect(await json(w.bob('/metrics/data-gone'))).toEqual({ schema: 1, metrics: [] });
+        }
+        for (const [path, method, body] of own) {
+            const hidden = await w.bob(path, method, body);
+            const absent = await w.bob(path.replace('gross_sales', 'nothing_here'), method, body);
+            expect(hidden.status, `${method} ${path}`).toBe(404);
+            expect(await hidden.json()).toEqual(await absent.json());
+            expect(absent.status).toBe(404);
+        }
     }
+});
+
+/** A dashboard with a figure of a metric's newest published version, as `by` may make it now. */
+const boardOver = async (by: Call, metric: string, title: string) => {
+    const { choices } = await json<MetricChoicesResponse>(by(`/metrics/${metric}/choices`));
+    const words = { range: 'Dates', time: 'Time', share: 'Share', overTime: String, splitBy: String };
+    const empty: WrittenDashboard = { schema: 1, title, sources: {}, layout: { rows: [] }, blocks: {} };
+    const made = addMetricBlock(empty, choices, 'figure', words, { timeZone: 'UTC' });
+    return (made as Extract<typeof made, { ok: true }>).definition;
+};
+
+it('names each dashboard the person can open, whichever version of the metric it shows', async () => {
+    const w = await world({ metrics: true, dashboards: true });
+    const at = '/metrics/gross_sales';
+    await w.publish(flow(w.id));
+    const bobs = await json<DashboardResponse>(
+        w.bob('/dashboards', 'POST', { definition: await boardOver(w.bob, 'gross_sales', 'Bob’s draft') }),
+        201,
+    );
+    await json(w.alice(at, 'PUT', { version: 1, baseRevision: 2, definition: { ...flow(w.id), exclude: [] } }));
+    await json(w.alice(`${at}/publish`, 'POST', { version: 2, baseRevision: 3 }));
+    const definition = await boardOver(w.alice, 'gross_sales', 'For everyone');
+    const { dashboard } = await json<DashboardResponse>(
+        w.alice('/dashboards', 'POST', { spaceId: w.spaceId, definition }),
+        201,
+    );
+    const { review } = await json<DashboardReview>(w.alice(`/dashboards/${dashboard.id}/review`));
+    await json(w.alice(`/dashboards/${dashboard.id}/publish`, 'POST', { review }));
+    // He knows version 2 from that one alone, and still has his own over version 1.
+    await w.share(w.id, null);
+    expect(await json(w.bob(at))).toMatchObject({ outline: { version: 2 } });
+    expect((await json<MetricDashboardsResponse>(w.bob(`${at}/dashboards`))).dashboards).toEqual([
+        { id: bobs.dashboard.id, title: 'Bob’s draft', status: 'draft', version: 1 },
+        { id: dashboard.id, title: 'For everyone', status: 'published', spaceId: w.spaceId, version: 2 },
+    ]);
+    // Alice isn't told of his.
+    expect(
+        (await json<MetricDashboardsResponse>(w.alice(`${at}/dashboards`))).dashboards.map(({ title }) => title),
+    ).toEqual(['For everyone']);
+});
+
+it('names the dashboards of a metric whose data was deleted to its owner and admins, those each can open', async () => {
+    const w = await world({ metrics: true, dashboards: true });
+    const at = '/metrics/bobs_sales';
+    const listed = async (by: Call) =>
+        (await json<MetricDashboardsResponse>(by(`${at}/dashboards`))).dashboards.map(({ title }) => title);
+    const publishOver = async (dataset: string) => {
+        const { metric } = await json<MetricResponse>(
+            w.bob('/metrics', 'POST', { definition: flow(dataset, 'bobs_sales') }),
+            201,
+        );
+        const pin = { version: metric.version, baseRevision: metric.revision };
+        return json<MetricResponse>(w.bob(`${at}/publish`, 'POST', pin));
+    };
+    await publishOver(w.id);
+    await json(w.bob('/dashboards', 'POST', { definition: await boardOver(w.bob, 'bobs_sales', 'Bob’s own') }), 201);
+    const definition = await boardOver(w.alice, 'bobs_sales', 'For everyone');
+    const { dashboard } = await json<DashboardResponse>(
+        w.alice('/dashboards', 'POST', { spaceId: w.spaceId, definition }),
+        201,
+    );
+    const { review } = await json<DashboardReview>(w.alice(`/dashboards/${dashboard.id}/review`));
+    await json(w.alice(`/dashboards/${dashboard.id}/publish`, 'POST', { review }));
+    // One that is only on a dashboard of his own.
+    const quiet = { ...flow(w.id, 'quiet'), exclude: [] };
+    await json(w.bob('/metrics', 'POST', { definition: quiet }), 201);
+    await json(w.bob('/metrics/quiet/publish', 'POST', { version: 1, baseRevision: 1 }));
+    await json(w.bob('/dashboards', 'POST', { definition: await boardOver(w.bob, 'quiet', 'Quiet') }), 201);
+    w.platform.data.deleteDataset('alice', w.id);
+    expect(await json(w.alice('/metrics/quiet'))).toHaveProperty('dataGone');
+    expect(await json(w.alice('/metrics/quiet/dashboards'))).toEqual({ schema: 1, dashboards: [] });
+    // Alice is an admin. That Bob has another, she isn't told.
+    const { dataGone } = await json<MetricGone>(w.alice(at));
+    expect(dataGone).toMatchObject({ ownerUserId: 'bob', onDashboards: true });
+    expect([await listed(w.bob), await listed(w.alice)]).toEqual([['Bob’s own', 'For everyone'], ['For everyone']]);
+    // Nor once it is hers, with versions she never saw; and he knows it from that one alone.
+    const { id } = dataGone;
+    await json(w.alice(`${at}/take-over`, 'POST', { id }));
+    expect([await listed(w.bob), await listed(w.alice)]).toEqual([['Bob’s own', 'For everyone'], ['For everyone']]);
+    // Removed for good, its name is anyone's: what used it isn't over the next of that name.
+    await json(w.alice(`${at}/archive`, 'POST', { baseRevision: 3, id }));
+    await json(w.alice(`${at}/remove`, 'POST', { baseRevision: 4, id }));
+    expect(await code(w.bob(`${at}/dashboards`), 404)).toBe('metrics.not_found');
+    await w.table('payments', METRIC_COLUMNS as Parameters<typeof w.table>[1]);
+    const { id: next } = await w.dataset();
+    await w.share(next);
+    await declareAmounts(w, next);
+    await publishOver(next);
+    expect([await listed(w.bob), await listed(w.alice)]).toEqual([[], []]);
 });
 
 it('says what a metric means only while a published dashboard they can open shows it', async () => {
     const w = await world({ metrics: true, dashboards: true });
     await w.publish(flow(w.id, 'severance_pay', { label: 'Severance pay' }));
-    const { choices } = await json<MetricChoicesResponse>(w.alice('/metrics/severance_pay/choices'));
+    const definition = await boardOver(w.alice, 'severance_pay', 'Costs');
     await w.share(w.id, null);
-    const words = { range: 'Dates', time: 'Time', share: 'Share', overTime: String, splitBy: String };
-    const empty: WrittenDashboard = { schema: 1, title: 'Costs', sources: {}, layout: { rows: [] }, blocks: {} };
-    const made = addMetricBlock(empty, choices, 'figure', words, { timeZone: 'UTC' });
-    const { definition } = made as Extract<typeof made, { ok: true }>;
     const { dashboard } = await json<DashboardResponse>(
         w.alice('/dashboards', 'POST', { spaceId: w.spaceId, definition }),
         201,
     );
     const at = `/dashboards/${dashboard.id}`;
+    const shows = async (as: Call) =>
+        (await json<MetricDashboardsResponse>(as('/metrics/severance_pay/dashboards'))).dashboards;
     const move = async (to: 'draft' | 'unshare') => {
         const { version: baseVersion } = (await json<DashboardResponse>(w.alice(at))).dashboard;
         await json(w.alice(`${at}/${to}`, 'POST', { baseVersion }));
@@ -265,6 +373,15 @@ it('says what a metric means only while a published dashboard they can open show
         schema: 1,
         outline: { metric: 'severance_pay', version: 1, label, meaning, ownerUserId: 'alice' },
     });
+    // And which dashboards that is: never that Alice has another, which he can't open.
+    const own = { ...definition, title: 'Another of hers' };
+    const { dashboard: hers } = await json<DashboardResponse>(w.alice('/dashboards', 'POST', { definition: own }), 201);
+    const shared = { id: dashboard.id, title: 'Costs', status: 'published', spaceId: w.spaceId, version: 1 };
+    expect(await shows(w.bob)).toEqual([shared]);
+    expect(await shows(w.alice)).toEqual([
+        { id: hers.id, title: 'Another of hers', status: 'draft', version: 1 },
+        shared,
+    ]);
     await move('draft');
     expect(await told()).toBe(404);
     await publish();

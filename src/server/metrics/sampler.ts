@@ -52,8 +52,6 @@ export interface SamplerPorts {
     >;
     /** The version ids published dashboards use. */
     pinnedVersions: () => Promise<string[]>;
-    /** Whether a person has metrics: only what they own is sampled then. */
-    enabled: (userId: string) => boolean;
     workspaceTimeZone: () => string;
     log: (line: string) => void;
     now?: () => number;
@@ -243,15 +241,22 @@ export class MetricSampler {
     /** The published levels to sample, each once. */
     private async targets(): Promise<Target[]> {
         const levels = recordedLevels(await this.ports.repo.all(), new Set(await this.ports.pinnedVersions()));
-        return [...levels].flatMap(([versionId, { metric, version }]) => {
-            if (!this.ports.enabled(metric.ownerUserId)) {
-                return [];
-            }
-            const { name, ownerUserId } = metric;
-            return [
-                { metric: name, version: version.version, versionId, ownerUserId, table: tableOf(version.definition) },
-            ];
-        });
+        // Whether or not their owner has the metrics flag: dashboards show them to everyone. A tick comes only while someone has it.
+        return [...levels].map(
+            ([
+                versionId,
+                {
+                    metric: { name, ownerUserId },
+                    version,
+                },
+            ]) => ({
+                metric: name,
+                version: version.version,
+                versionId,
+                ownerUserId,
+                table: tableOf(version.definition),
+            }),
+        );
     }
 
     /** How many of a person's metrics are recorded each night with their access, as things stand. */

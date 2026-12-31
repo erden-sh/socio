@@ -79,7 +79,7 @@ function reachLines({ others, withoutData }: DashboardOthers, counted: (count: n
 /** The question for an action on `dashboard`, with who loses it, or will see it once published. */
 export function dashboardQuestion(
     action: Exclude<DashboardAction, 'share'>,
-    dashboard: Pick<DashboardSummary, 'status' | 'spaceId'>,
+    dashboard: Pick<DashboardSummary, 'status' | 'spaceId' | 'needsMetrics'>,
     space: string,
     who: DashboardOthers,
 ): DashboardQuestion {
@@ -109,7 +109,10 @@ export function dashboardQuestion(
     if (action === 'unshare') {
         return {
             title: webDashboards('move.unshare-title', { space }),
-            message: [lose, dashboards('move.unshare-after')],
+            message: [
+                lose,
+                dashboard.needsMetrics ? webDashboards('move.unshare-after-metrics') : dashboards('move.unshare-after'),
+            ],
             confirm: webDashboards('move.unshare'),
         };
     }
@@ -117,9 +120,11 @@ export function dashboardQuestion(
         title: webDashboards('move.draft-title'),
         message: [
             lose,
-            dashboard.spaceId === null
-                ? webDashboards('move.draft-after-personal')
-                : webDashboards('move.draft-after', { space }),
+            dashboard.needsMetrics
+                ? webDashboards('move.draft-after-metrics')
+                : dashboard.spaceId === null
+                  ? webDashboards('move.draft-after-personal')
+                  : webDashboards('move.draft-after', { space }),
         ],
         confirm: webDashboards('menu.draft'),
     };
