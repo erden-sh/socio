@@ -59,7 +59,14 @@ const closeServer = (server: Server) => () =>
 async function task() {
     const upgrades: Array<{ url: string; headers: IncomingHttpHeaders }> = [];
     const sockets = new Set<Socket>();
-    const server = createServer((_req, res) => res.end('ok'));
+    const server = createServer((req, res) => {
+        if (req.url !== '/stream') {
+            res.end('ok');
+            return;
+        }
+        // Stays open.
+        res.write('first');
+    });
     server.on('upgrade', (req, socket: Socket) => {
         upgrades.push({ url: req.url!, headers: req.headers });
         sockets.add(socket);
@@ -302,6 +309,7 @@ async function fixture(options: { socioOnPublicHost?: boolean; socioOnly?: boole
         }
     });
     return {
+        app,
         platform,
         workspace,
         plugins,
@@ -490,6 +498,26 @@ it('closes a person’s socket within 5 s of their session ending on any runtime
     await vi.advanceTimersByTimeAsync(5_000);
     await shut;
     expect(f.plugins.socketCount('crm')).toBe(0);
+});
+
+it('ends a person’s open stream within 5 s of their session ending', async () => {
+    const f = await fixture();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const cookie = await f.signIn('bob');
+    const answer = await f.app.request(`${f.origin}/stream`, { headers: { cookie } });
+    expect(answer.status).toBe(200);
+    const reader = answer.body!.getReader();
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe('first');
+    const more = reader.read().then(
+        () => 'more',
+        () => 'cut off',
+    );
+    // Still live: the re-check keeps it open.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await Promise.race([more, new Promise((ok) => setTimeout(ok, 50, 'open'))])).toBe('open');
+    f.workspace.db.prepare('DELETE FROM plugin_sessions').run();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await more).toBe('cut off');
 });
 
 it('closes a deactivated person’s plugin sockets', async () => {

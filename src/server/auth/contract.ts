@@ -344,6 +344,18 @@ export interface AuthProvider {
     readonly stepUp?: StepUpVerifier;
     /** The request's session and sign-in account, if it has a session. */
     sessionOf?(request: Request): Promise<StepUpSession | null>;
+    /**
+     * Whether a session (`StepUpSession.sessionId`) goes on: not signed out,
+     * revoked, replaced or expired. Read on every request to a mini app or a
+     * plugin; throws when the database can't be read, which is no answer.
+     */
+    sessionLive?(sessionId: string): boolean;
+    /**
+     * Called when a new session took the place of the same person's in one
+     * browser (a changed password, signing in again): what hangs on the old
+     * one goes on under the new one.
+     */
+    onSessionReplaced?(listener: (from: string, to: string) => void | Promise<void>): void;
     /** Which of these app users a sign-in link can reach now. */
     linkReachable?(userIds: string[]): Promise<Set<string>>;
     /**

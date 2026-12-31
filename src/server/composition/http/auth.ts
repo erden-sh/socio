@@ -76,6 +76,12 @@ export function wireAccounts(auth: AuthSetup, edge: AppEdge) {
     const plugins = Context.get(services, LegacyPlugins);
     const workspace = Context.get(services, LegacyWorkspace);
     plugins.useActiveUsers(() => auth.provider.users());
+    // A mini app's or plugin's session ends with the Socio session it was opened from.
+    const apps = Context.get(services, LegacyApps);
+    const live = (sessionId: string) => auth.provider.sessionLive?.(sessionId) ?? false;
+    apps.useSessions(live);
+    plugins.useSessions(live);
+    auth.provider.onSessionReplaced?.((from, to) => apps.moveSessions(from, to));
     // What a deactivation reaches, as one slice made here, once.
     auth.provider.onAccountChange?.(
         accountLifecycle({
@@ -83,7 +89,7 @@ export function wireAccounts(auth: AuthSetup, edge: AppEdge) {
             serviceAccounts: Context.get(services, LegacyServiceAccounts),
             agentGrants: Context.get(services, LegacyAgentGrants),
             actors: Context.get(services, LegacyActors),
-            apps: Context.get(services, LegacyApps),
+            apps,
             plugins,
             store: Context.get(services, LegacyStore).scheduled,
             jobs: Context.get(services, LegacyJobs),
@@ -325,6 +331,11 @@ export function mountSession(app: Hono<AppEnv>, auth: AuthSetup, edge: AppEdge |
                 : c.json({ error: 'Sign in to continue.', code: 'sign_in' }, 401);
         }
         c.set('user', user);
+        const { provider } = auth;
+        if (provider.sessionOf) {
+            // Ended since the line above: an id no session has, so nothing opened from it holds.
+            c.set('sessionId', async () => (await provider.sessionOf!(c.req.raw))?.sessionId ?? 'ended');
+        }
         await next();
     });
 }

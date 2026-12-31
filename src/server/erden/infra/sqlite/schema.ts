@@ -1,7 +1,7 @@
 import { primaryKey, sqliteTable } from 'drizzle-orm/sqlite-core';
 
 import { int, ms, str } from '@socio/data/columns.sqlite';
-import type { ErdenLastCheck } from '@socio/shared/erden/api';
+import type { ErdenLastCheck, ErdenProjectSave } from '@socio/shared/erden/api';
 
 /** The projects' tables, as `../../migrations.ts` makes them; tests/erden-store.test.ts holds these to it. */
 export const erdenProjects = sqliteTable('erden_projects', {
@@ -18,7 +18,13 @@ export const erdenProjects = sqliteTable('erden_projects', {
 
 export const erdenProjectSaves = sqliteTable(
     'erden_project_saves',
-    { project: str().notNull(), revision: int().notNull(), savedBy: str().notNull(), savedAt: ms().notNull() },
+    {
+        project: str().notNull(),
+        revision: int().notNull(),
+        savedBy: str().notNull(),
+        savedAt: ms().notNull(),
+        did: str().$type<NonNullable<ErdenProjectSave['did']>>(),
+    },
     (table) => [primaryKey({ columns: [table.project, table.revision] })],
 );
 

@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, lt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, lt, or, sql } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
+import type { ErdenProjectSave, ErdenSavedFile } from '@socio/shared/erden/api';
 
 import type {
     ErdenCheckToKeep,
@@ -56,13 +57,36 @@ export class SqliteErdenProjects implements ErdenProjectRepository {
     }
 
     async saves(id: string, limit: number) {
-        return this.db
-            .select({ revision: s.revision, savedBy: s.savedBy, savedAt: s.savedAt })
+        const saves = await this.db
+            .select({ revision: s.revision, savedBy: s.savedBy, savedAt: s.savedAt, did: s.did })
             .from(s)
             .where(eq(s.project, id))
             .orderBy(desc(s.revision))
             .limit(limit)
             .all();
+        // The list has no gaps: every change is one revision on.
+        const changed = await this.db
+            .select({
+                revision: f.revision,
+                name: f.path,
+                // Whether it was there before and is there now: no text is read for that.
+                change: sql<ErdenSavedFile['change']>`CASE
+                    WHEN erden_project_files.text IS NULL THEN 'removed'
+                    WHEN (SELECT older.text IS NOT NULL FROM erden_project_files AS older
+                        WHERE older.project = erden_project_files.project AND older.path = erden_project_files.path
+                            AND older.revision < erden_project_files.revision
+                        ORDER BY older.revision DESC LIMIT 1) THEN 'changed'
+                    ELSE 'added' END`,
+            })
+            .from(f)
+            .where(and(eq(f.project, id), gte(f.revision, saves.at(-1)?.revision ?? 1)))
+            .orderBy(asc(f.path))
+            .all();
+        const files = new Map(saves.map(({ revision }): [number, ErdenSavedFile[]] => [revision, []]));
+        for (const { revision, ...file } of changed) {
+            files.get(revision)?.push(file);
+        }
+        return saves.map((save) => ({ ...save, files: files.get(save.revision)! }));
     }
 
     async lastChecks(id?: string) {
@@ -167,7 +191,8 @@ export class SqliteErdenProjects implements ErdenProjectRepository {
             if (!Number(changes)) {
                 return false;
             }
-            await this.saved(id, revision, files, by, at);
+            const did = archivedAt === undefined ? 'renamed' : archivedAt === null ? 'restored' : 'archived';
+            await this.saved(id, revision, files, by, at, Object.keys(files).length ? undefined : did);
             return true;
         });
     }
@@ -178,8 +203,9 @@ export class SqliteErdenProjects implements ErdenProjectRepository {
         files: Record<string, string | null>,
         by: string,
         at: number,
+        did?: ErdenProjectSave['did'],
     ) {
-        await this.db.insert(s).values({ project, revision, savedBy: by, savedAt: at }).run();
+        await this.db.insert(s).values({ project, revision, savedBy: by, savedAt: at, did }).run();
         for (const [path, text] of Object.entries(files)) {
             await this.db.insert(f).values({ project, path, revision, text }).run();
         }

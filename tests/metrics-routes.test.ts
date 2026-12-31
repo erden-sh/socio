@@ -75,6 +75,7 @@ const everyRoute = (id: string) => {
         [`${at}/discard`, 'POST', { version: 2, baseRevision: 3 }],
         [`${at}/archive`, 'POST', { baseRevision: 3 }],
         [`${at}/restore`, 'POST', { baseRevision: 3 }],
+        [`${at}/newer-parts`, 'PUT', { keep: {} }],
         [`${at}/take-over`, 'POST'],
     ] as const;
 };
@@ -198,6 +199,7 @@ it('says to someone without its data what it says of a metric that isn’t there
         'POST /metrics/gross_sales/discard': '403 metrics.forbidden',
         'POST /metrics/gross_sales/archive': '403 metrics.forbidden',
         'POST /metrics/gross_sales/restore': '403 metrics.forbidden',
+        'PUT /metrics/gross_sales/newer-parts': '403 metrics.forbidden',
         'POST /metrics/gross_sales/take-over': '403 metrics.not_yours',
     });
     await w.share(w.id, null);
@@ -248,6 +250,40 @@ it('takes a metric from a check to a published version, reworded, changed and ar
     const discarded = await json(w.alice(`${at}/discard`, 'POST', { version: 2, baseRevision: 8 }));
     expect(discarded).toMatchObject({ metric: { version: 1, status: 'published' }, usedBy: [] });
     expect(await code(w.bob(`${at}/take-over`, 'POST'), 403)).toBe('metrics.not_yours');
+});
+
+it('answers a dashboard anew when a part of its ratio is published, and when the ratio’s owner keeps theirs', async () => {
+    const w = await world({ metrics: true, dashboards: true });
+    await w.publish(flow(w.id));
+    await w.publish(refunds(w.id));
+    await w.publish(rate());
+    const query = { metric: 'refund_rate', window: 'this_month' };
+    const definition = {
+        ...{ schema: 1, title: 'Acme', sources: {}, metrics: { refund_rate: { version: 1 } } },
+        layout: { rows: [{ blocks: ['b'] }] },
+        blocks: { b: { type: 'tiles', title: 'B', query, tiles: [{ measure: 'refund_rate' }] } },
+    };
+    const { dashboard } = await json<{ dashboard: { id: string } }>(
+        w.alice('/dashboards', 'POST', { definition }),
+        201,
+    );
+    const etag = async () => (await w.alice(`/dashboards/${dashboard.id}`)).headers.get('etag');
+    const first = await etag();
+    expect(await etag()).toBe(first);
+    const at = '/metrics/gross_sales';
+    await json(w.alice(at, 'PUT', { version: 1, baseRevision: 2, definition: { ...flow(w.id), exclude: [] } }));
+    await json(w.alice(`${at}/publish`, 'POST', { version: 2, baseRevision: 3 }));
+    const told = await etag();
+    expect(told).not.toBe(first);
+    const parts = '/metrics/refund_rate/newer-parts';
+    const newer = { metric: 'gross_sales', version: 1, label: 'Gross sales', newer: 2 };
+    expect(await json(w.alice(parts, 'PUT', { keep: { gross_sales: 2 } }))).toMatchObject({
+        newerParts: [{ ...newer, kept: true }],
+    });
+    expect([first, told]).not.toContain(await etag());
+    for (const keep of [{ gross_sales: 0 }, { a: 1, b: 1, c: 1 }, undefined]) {
+        expect(await code(w.alice(parts, 'PUT', { keep }), 400)).toBe('metrics.bad_request');
+    }
 });
 
 it('lists what the person sees by words, dataset, kind and basis, a page at a time', async () => {

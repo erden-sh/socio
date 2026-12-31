@@ -31,6 +31,8 @@ import { MODULE_IDS } from '@socio/shared/modules';
  * - `metric_lost_access`: who was told that a version of a metric of theirs isn't
  *   recorded any more, as they can't read its data, and of which `day`. A value of a
  *   later day means they could again: losing it after that is told again.
+ * - `metric_kept_parts`: the newer version of a ratio's `part` that the ratio's
+ *   owner was told of and doesn't take now. Whoever owns it next is told anew.
  */
 export const metricsSchema: SchemaSet = {
     id: MODULE_IDS.metrics,
@@ -164,6 +166,18 @@ export const metricsSchema: SchemaSet = {
         ownerUserId TEXT NOT NULL,
         day TEXT NOT NULL,
         PRIMARY KEY(versionId, ownerUserId)
+      );`,
+        },
+        {
+            // Which newer versions of a ratio's parts its owner stays without. Expand only.
+            version: 6,
+            name: 'newer parts a ratio’s owner doesn’t take',
+            up: `CREATE TABLE metric_kept_parts(
+        metric TEXT NOT NULL COLLATE NOCASE,
+        ownerUserId TEXT NOT NULL,
+        part TEXT NOT NULL COLLATE NOCASE,
+        version INTEGER NOT NULL CHECK(version > 0),
+        PRIMARY KEY(metric, ownerUserId, part)
       );`,
         },
     ],

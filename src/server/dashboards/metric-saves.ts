@@ -29,7 +29,7 @@ import type { SavedMetric, StoredDashboard } from './domain/repositories.js';
 /** Metrics, for the people who have them. */
 export interface DashboardMetrics extends Pick<
     MetricUsesShape,
-    'used' | 'unrecorded' | 'kept' | 'publishWith' | 'publishProblems'
+    'used' | 'unrecorded' | 'newerParts' | 'kept' | 'publishWith' | 'publishProblems'
 > {
     /** Whether a person has the `metrics` flag. Without it a reference is refused like any field there isn't. */
     on(userId: string): boolean;
