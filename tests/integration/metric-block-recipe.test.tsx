@@ -6,6 +6,7 @@
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { DashboardResponse } from '@socio/shared/dashboards/api';
@@ -88,17 +89,19 @@ async function onPage(definition: WrittenDashboard, place: number) {
     let added: AddedBlock | undefined;
     act(() =>
         root.render(
-            <ShowMetric
-                key={JSON.stringify([choices, definition, place])}
-                dashboard={{ status: 'draft', definition } as unknown as DashboardResponse['dashboard']}
-                metric={metric}
-                version={3}
-                range="ytd"
-                timeZone="UTC"
-                busy={false}
-                onChoose={() => undefined}
-                onAdd={(block) => (added = block(definition))}
-            />,
+            <MemoryRouter>
+                <ShowMetric
+                    key={JSON.stringify([choices, definition, place])}
+                    dashboard={{ status: 'draft', definition } as unknown as DashboardResponse['dashboard']}
+                    metric={metric}
+                    version={3}
+                    range="ytd"
+                    timeZone="UTC"
+                    busy={false}
+                    onChoose={() => undefined}
+                    onAdd={(block) => (added = block(definition))}
+                />
+            </MemoryRouter>,
         ),
     );
     await until(() => host.querySelectorAll('input[type="radio"]').length > place);
