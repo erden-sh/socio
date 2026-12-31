@@ -2,10 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
-import { useNoteWords, useRangeWords } from '@socio/plugin-ui/blocks';
+import { useNoteWords } from '@socio/plugin-ui/blocks';
 import { formatDays, formatFigure } from '@socio/shared/dashboards/blocks';
 import { unitColumn } from '@socio/shared/dashboards/explain-lines';
-import { datesText } from '@socio/shared/dashboards/range-lines';
 import { recordedDay } from '@socio/shared/dashboards/recorded-notes';
 import type { MetricNewerParts, NewerPart } from '@socio/shared/metrics/api';
 import type {
@@ -123,7 +122,7 @@ export function NewerParts({ name }: { name: string }) {
     };
     const both = parts.length > 1 ? ways.at(-1) : undefined;
     return (
-        <WorkspacePage {...page} description={t('dashboards.newer:parts.description', { label })}>
+        <WorkspacePage {...page} description={t('dashboards.newer:parts.description', { label, count: parts.length })}>
             <div className="grid max-w-3xl gap-4 text-sm">
                 {unsteady && (
                     <div className="grid justify-items-start gap-2">
@@ -218,11 +217,12 @@ function Part({
 /** The ratio's figures as it is and this way, over each of the dates, and what keeps this way from being published. */
 function WayFigures({ comparison, way, heading }: { comparison: PartsComparison; way: PartsWay; heading: string }) {
     const { t } = useTranslation(['dashboards.newer', 'dashboards']);
-    const said = useRangeWords();
     const note = useNoteWords('recorded');
     const line = useProblemLine();
     const difference = useDifference();
-    const { periods, ways, unsteady } = comparison;
+    const { label, periods, ways, unsteady } = comparison;
+    // The sentences name the metric a problem is of; each is of this one.
+    const problems = way.problems.map((problem) => ({ ...problem, params: { ...problem.params, label } }));
     const sides = [ways[0]!, way];
     const headings = [t('dashboards.newer:parts.now'), heading];
     const today = periods[0]!.to;
@@ -260,24 +260,26 @@ function WayFigures({ comparison, way, heading }: { comparison: PartsComparison;
                         const figures = sides.map((side) => side.figures?.[i]);
                         const columns = sides.map(({ unit }) => unit && unitColumn(unit));
                         const [was, is] = figures.map(valueOf);
+                        const notes = figures.map(noteOf);
+                        const alike = notes[0] !== undefined && notes[0] === notes[1];
                         return (
                             <tr key={period}>
                                 <th scope="row">
-                                    <span>{said(datesText(period))}</span>
+                                    <span>{t(`dashboards:range.${period}`)}</span>
                                     <span className="compared-quiet">{formatDays(from, to)}</span>
-                                    {figures.map((figure, side) => {
-                                        const words = noteOf(figure);
-                                        return (
-                                            words && (
+                                    {alike && <span className="compared-quiet">{notes[0]}</span>}
+                                    {notes.map(
+                                        (words, side) =>
+                                            words &&
+                                            !alike && (
                                                 <span key={headings[side]} className="compared-quiet">
                                                     {t('dashboards.newer:parts.note', {
                                                         side: headings[side]!,
                                                         note: words,
                                                     })}
                                                 </span>
-                                            )
-                                        );
-                                    })}
+                                            ),
+                                    )}
                                     {figures.some((figure) => figure && 'asOf' in figure) && (
                                         <span className="compared-quiet">{t('dashboards.newer:parts.as-of')}</span>
                                     )}
@@ -302,11 +304,11 @@ function WayFigures({ comparison, way, heading }: { comparison: PartsComparison;
                     })}
                 </tbody>
             </table>
-            {way.problems.length > 0 && (
+            {problems.length > 0 && (
                 <div className="grid gap-1">
                     <p>{t('dashboards.newer:parts.cant')}</p>
                     <ul className="grid list-disc gap-1 pl-5">
-                        {[...new Set(way.problems.map(line))].map((words) => (
+                        {[...new Set(problems.map(line))].map((words) => (
                             <li key={words}>{words}</li>
                         ))}
                     </ul>

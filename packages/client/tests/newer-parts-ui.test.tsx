@@ -106,6 +106,7 @@ it('shows the ratio as it is beside itself with the newer part, and what changed
     await open();
     expect(sent).toEqual([{ at: 'POST /api/metrics/refund_rate/newer-parts/compare', body: undefined }]);
     expect(host.querySelector('h2')!.textContent).toBe('Orders');
+    expect(host.textContent).toContain('Refund rate uses a metric that has a newer definition.');
     expect(host.textContent).toContain('Refund rate uses version 3. The newest is version 4.');
     expect(rows()).toEqual([
         ['10%', '10%', 'The same'],
@@ -118,7 +119,7 @@ it('shows the ratio as it is beside itself with the newer part, and what changed
 });
 
 it('has a card for each of two parts and one for both, with why one can’t be published or has no figure', async () => {
-    const problem = { path: '$', message: '', code: 'ratio_currencies', params: { label: 'Refund rate' } };
+    const problem = { path: '$', message: '', code: 'ratio_currencies' };
     const euros: PartsWay = { take: ['refunds'], problems: [problem] };
     const ways = [
         way([], [0.1, null, 0.1]),
@@ -136,13 +137,22 @@ it('has a card for each of two parts and one for both, with why one can’t be p
     ]);
     expect(rows(0)[0]).toEqual(['10%', '–', '–']);
     expect(host.querySelector('section')!.textContent).toContain('It can’t be published this way:');
-    expect(host.querySelector('section')!.textContent).toContain('are in different currencies');
+    expect(host.querySelector('section')!.textContent).toContain(
+        'The two amounts Refund rate compares are in different currencies',
+    );
     expect(rows(1)).toEqual([
         ['10%', '20%', '+10 pts'],
         ['–', '–', '–'],
         ['10%', 'Couldn’t work it out', '–'],
     ]);
-    expect(host.querySelectorAll('table')[1]!.textContent).toContain('As it is: No figure: how much there was then');
+    // The same of both columns is said once; of one of them, with which.
+    const table = host.querySelectorAll('table')[1]!.textContent!;
+    expect(table.match(/No figure: how much there was then/g)).toHaveLength(1);
+    expect(table).not.toContain('As it is: No figure');
+    expect(host.querySelectorAll('table')[2]!.textContent).toContain('As it is: No figure: how much there was then');
+    expect(
+        [...host.querySelectorAll('table')[1]!.querySelectorAll('th span:first-child')].map((one) => one.textContent),
+    ).toEqual(['Dates', 'This month', 'Last month', 'Last 12 months']);
     // Of the older version of Refunds or Orders, the owner can't read the data.
     expect(host.textContent).toContain('You don’t have access to the data behind version 3');
 });

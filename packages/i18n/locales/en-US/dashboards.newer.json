@@ -98,7 +98,8 @@
     "parts": {
         "loading": "Working out the figures…",
         "nothing": "This ratio already uses the newest versions of its parts that you can read.",
-        "description": "{{label}} uses metrics that have a newer definition. Compare its figures as it is with how they’d be with the newer ones.",
+        "description_one": "{{label}} uses a metric that has a newer definition. Compare its figures as it is with how they’d be with the newer one.",
+        "description_other": "{{label}} uses metrics that have newer definitions. Compare its figures as it is with how they’d be with the newer ones.",
         "uses": "{{ratio}} uses version {{version, number}}. The newest is version {{newer, number}}.",
         "now": "As it is",
         "with": "With version {{version, number}}",

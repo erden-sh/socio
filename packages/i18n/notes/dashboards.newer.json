@@ -85,7 +85,7 @@
     "changed.same-name": "A change: where the rows come from, when both datasets have the same name.",
     "parts.loading": "For screen readers, while the page's figures are worked out.",
     "parts.nothing": "The whole page, when none of the ratio's two parts has a newer version. A ratio is a metric that divides one metric by another, such as refunds by sales.",
-    "parts.description": "Under the page's title. {{label}} is the ratio's name.",
+    "parts.description": "Under the page's title. {{label}} is the ratio's name; the count is how many of its two parts have a newer version.",
     "parts.uses": "Under the name of one of the ratio's parts. {{ratio}} is the ratio's name; both versions are the part's.",
     "parts.now": "Column heading over the ratio's figures as it is published now.",
     "parts.with": "Column heading over the ratio's figures if it used that version of the part.",
