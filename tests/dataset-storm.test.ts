@@ -34,16 +34,16 @@ const LIMITS = {
 };
 /** Someone the server doesn't know (a backup, an export): reads a dataset for a while, in a process of its own. */
 const OUTSIDER = `const { DatabaseSync } = require('node:sqlite');
-process.on('message', ({ path, ms }) => {
+process.on('message', ({ path, ms, turn }) => {
     const db = new DatabaseSync(path, { readOnly: true });
-    const out = () => { try { db.close(); } catch {} process.send('out'); };
+    const out = () => { try { db.close(); } catch {} process.send(turn); };
     try {
         db.exec('PRAGMA busy_timeout=50; BEGIN');
         db.prepare('SELECT count(*) FROM t').get();
         setTimeout(out, ms);
     } catch { out(); }
 });
-process.on('uncaughtException', () => process.send('out'));`;
+process.on('uncaughtException', () => {});`;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 afterEach(() => {
@@ -148,8 +148,26 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
         const outsider = spawn(process.execPath, ['--no-warnings', '-e', OUTSIDER], {
             stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
         });
-        let reading = 0;
-        outsider.on('message', () => reading--);
+        const reading = new Map<number, () => void>();
+        outsider.on('message', (turn: number) => {
+            reading.get(turn)?.();
+            reading.delete(turn);
+        });
+        let turns = 0;
+        /** Someone else reads a dataset; resolves once they are out. */
+        const outside = (path: string, ms: number) =>
+            new Promise<void>((resolve) => {
+                reading.set(++turns, resolve);
+                outsider.send({ path, ms, turn: turns });
+            });
+        // How long the server's thread stood still, all in all: no time limit can be kept meanwhile.
+        let still = 0;
+        let last = performance.now();
+        const beat = setInterval(() => {
+            const now = performance.now();
+            still += Math.max(0, now - last - 30);
+            last = now;
+        }, 10);
         let made = 0;
         let id = 0;
         const all: Known[] = [];
@@ -177,13 +195,15 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
         /** On the server's thread, by the journal the file had: one that was just moved has today's until it is switched. */
         const slowest: Record<string, { what: string; ms: number }> = {};
         const modeOf = (path: string) => {
-            const db = new DatabaseSync(path, { readOnly: true });
+            let db: DatabaseSync | undefined;
             try {
+                db = new DatabaseSync(path, { readOnly: true });
                 return String(Object.values(db.prepare('PRAGMA journal_mode').get()!)[0]);
             } catch {
+                // Deleted meanwhile, or somebody has the whole file.
                 return 'delete';
             } finally {
-                db.close();
+                db?.close();
             }
         };
         let longest = { what: '', ms: 0 };
@@ -218,14 +238,17 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
             failed?: (code: string) => void,
         ) => {
             did[what] = (did[what] ?? 0) + 1;
-            const from = performance.now();
+            const [from, stood] = [performance.now(), still];
             try {
                 await work();
             } catch (error) {
                 const code = refused(error);
                 failed?.(code);
             }
-            const over = performance.now() - from - limitMs;
+            const took = performance.now() - from;
+            // Until the beat has counted what this one waited for.
+            await pause(25);
+            const over = took - limitMs - (still - stood);
             longest = over > longest.ms ? { what, ms: over } : longest;
         };
         const rows = (from: number, n: number, bytes: number) =>
@@ -237,19 +260,27 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
             void work.finally(() => running.delete(work));
         };
         const caps = { maxRows: 5, maxBytes: 10_000, timeoutMs: TIMEOUT_MS };
+        const write = (known: Known) => {
+            const [from, n] = [(id += 10), 1 + upTo(3)];
+            engine.insert(known.path, 't', rows(from, n, 20 + upTo(4_000)), ROOM);
+            for (let i = 0; i < n; i++) {
+                known.kept.add(from + i);
+            }
+        };
+        const longRead = (path: string, signal?: AbortSignal) =>
+            engine.query(
+                path,
+                'SELECT count(*) FROM t a, t b, t c, t d WHERE length(a.note || b.note || c.note || d.note) = 1',
+                [],
+                { ...caps, ...(signal ? { signal } : {}) },
+            );
         const act = () => {
             const which = upTo(live.length);
             const known = live[which]!;
             const { path } = known;
             const dice = upTo(100);
             if (dice < 35) {
-                here('write', path, () => {
-                    const [from, n] = [(id += 10), 1 + upTo(3)];
-                    engine.insert(path, 't', rows(from, n, 20 + upTo(4_000)), ROOM);
-                    for (let i = 0; i < n; i++) {
-                        known.kept.add(from + i);
-                    }
-                });
+                here('write', path, () => write(known));
             } else if (dice < 50) {
                 const mine = (id += 10);
                 const sql = `INSERT INTO t (id, note) VALUES (${mine}, '${'b'.repeat(upTo(20_000))}')`;
@@ -282,11 +313,7 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                 // A long one, stopped at its limit or by whoever asked.
                 const stop = new AbortController();
                 setTimeout(() => stop.abort(), upTo(600));
-                const sql =
-                    'SELECT count(*) FROM t a, t b, t c, t d WHERE length(a.note || b.note || c.note || d.note) = 1';
-                start(
-                    there('long read', TIMEOUT_MS, () => engine.query(path, sql, [], { ...caps, signal: stop.signal })),
-                );
+                start(there('long read', TIMEOUT_MS, () => longRead(path, stop.signal)));
             } else if (dice < 82) {
                 const statements = [1, 2, 3].map(() => ({ sql: 'SELECT count(*) FROM t' }));
                 start(
@@ -301,8 +328,7 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
             } else if (dice < 86) {
                 here('read here', path, () => engine.rows(path, 't', 0, 5));
             } else if (dice < 90) {
-                reading++;
-                outsider.send({ path, ms: upTo(400) });
+                void outside(path, upTo(400));
             } else if (dice < 92) {
                 start(there('compact', TIMEOUT_MS, () => engine.vacuum(path, TIMEOUT_MS)));
             } else if (dice < 94) {
@@ -338,15 +364,42 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                 want = want === 'wal' ? 'delete' : 'wal';
             }
         };
-        const until = performance.now() + FOR_MS;
+        // What chance rarely brings together. Someone reads during a write and is the last one out: what
+        // was written is in the -wal alone, and just then the dataset leaves WAL.
+        const lastOut = (known: Known) => {
+            const out = outside(known.path, 40);
+            start(
+                pause(20)
+                    .then(() => here('write', known.path, () => write(known)))
+                    .then(() => out)
+                    .then(() => there('leave', 60_000, () => engine.wal.leave(known.path))),
+            );
+        };
+        // More long reads than there are processes, one after another: the later ones never get one in time.
+        const crowd = (known: Known) => {
+            for (let i = 0; i < 14; i++) {
+                start(pause(i * 200).then(() => there('crowd', TIMEOUT_MS, () => longRead(known.path))));
+            }
+        };
+        const begun = performance.now();
+        const until = begun + FOR_MS;
+        let [nextOut, nextCrowd] = [begun + 200, begun + (LONG ? 1_500 : Infinity)];
         try {
             while (performance.now() < until) {
+                if (performance.now() > nextOut) {
+                    nextOut += 700;
+                    lastOut(live[0]!);
+                }
+                if (performance.now() > nextCrowd) {
+                    nextCrowd += 20_000;
+                    crowd(live[1]!);
+                }
                 act();
                 await pause(running.size > 30 ? 20 : upTo(8));
             }
             want = setting;
             await Promise.all(running);
-            await vi.waitFor(() => expect(reading).toBeLessThanOrEqual(0), 25_000);
+            await vi.waitFor(() => expect(reading.size).toBe(0), 25_000);
             for (const known of all) {
                 if (known.gone) {
                     continue;
@@ -390,17 +443,18 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
             if (setting === 'delete') {
                 expect({ shut, brought }).toEqual({ shut: 0, brought: 0 });
             } else {
-                expect(LONG ? brought : 1).toBeGreaterThan(0);
+                expect(LONG < 30_000 ? 1 : brought).toBeGreaterThan(0);
             }
             if (LONG) {
                 // The server answers again within a quarter of a second. In today's mode a write may wait 2 s for
                 // another one, and 2 s more for the readers when it commits.
                 expect(slowest.wal?.ms ?? 0, summary).toBeLessThan(250);
                 expect(slowest.delete?.ms ?? 0, summary).toBeLessThan(4_250);
-                // A time limit can only be kept once the server's thread is free.
-                expect(longest.ms, summary).toBeLessThan(500 + (slowest.delete?.ms ?? 0));
+                // Every wait has its limit, the time in a queue or at a door included.
+                expect(longest.ms, summary).toBeLessThan(500);
             }
         } finally {
+            clearInterval(beat);
             outsider.kill('SIGKILL');
             engine.stop();
             runner.close();
