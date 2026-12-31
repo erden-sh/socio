@@ -12,7 +12,7 @@ import {
     tileFigure,
     type Better,
 } from '@socio/shared/dashboards/blocks';
-import { type FigureReasons, tileRecorded } from '@socio/shared/dashboards/recorded-notes';
+import { type FigureReasons, tileRecorded, tileSoFar } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
 import { BlockState, Mark, useBlockWords, type BlockStatus } from './Block';
@@ -79,6 +79,7 @@ export function StatTile(props: TileProps) {
         !state && result?.today !== undefined
             ? tileRecorded({ ...result, today: result.today }, measure, props.comparison)
             : {};
+    const soFar = !state && result ? tileSoFar(result, measure) : undefined;
     const marks: ReactNode[] = [];
     if (!state && partial) {
         marks.push(
@@ -181,7 +182,7 @@ export function StatTile(props: TileProps) {
                             </p>
                         )
                     )}
-                    {[recorded.on, recorded.against].map(
+                    {[props.partialLine ? undefined : soFar, recorded.on, recorded.against].map(
                         (note) =>
                             note && (
                                 <p key={note.key} className="tile-line" data-slot="tile-recorded">

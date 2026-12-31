@@ -309,12 +309,25 @@ export interface DashboardMetricsInfo {
     unrecorded?: UnrecordedMetric[];
 }
 
+/**
+ * What is to be said beside the figures of a dashboard with metrics, to everyone who sees them,
+ * whether or not they have metrics. What a run can say of its own figures is in its answers.
+ */
+export interface DashboardNotes {
+    /** The blocks that show metrics and have no dates to say: levels, as they are now. */
+    dateless?: string[];
+    /** `DashboardMetricsInfo.unrecorded`, to the same people, with the blocks whose own figures use each. */
+    unrecorded?: Array<Omit<UnrecordedMetric, 'metric'> & { blocks: string[] }>;
+}
+
 export interface DashboardResponse {
     schema: typeof DASHBOARDS_SCHEMA;
     /** The stored definition; read it with `readDashboardDefinition`. */
     dashboard: DashboardSummary & {
         definition: unknown;
         metrics?: DashboardMetricsInfo;
+        /** Absent from a server from before it: `metrics` says it then, to who has them (`datelessBlocks`). */
+        notes?: DashboardNotes;
         /**
          * The blocks whose query stands in for one over data the person couldn't read
          * when this was answered, and `<block>.detail` for a table whose rows alone open to

@@ -1290,7 +1290,8 @@ it('has a page to look it over instead, when it has checks', async () => {
     expect(link()!.textContent).toBe('Publish');
 });
 
-describe('metrics whose nightly history stopped', () => {
+// Who doesn't have metrics is told the same of the figures they see.
+describe.each(['with', 'without'])('metrics whose nightly history stopped, %s the metrics flag', (flag) => {
     const part = (metric: string) => ({ metric, version: 1, label: metric, meaning: '', ownerUserId: 'u-ada' });
     const metric = {
         version: 1,
@@ -1313,7 +1314,17 @@ describe('metrics whose nightly history stopped', () => {
         const answer = stored(3);
         const names = { open_orders: metric, turnover: { ...metric, parts: [part('sales'), part('stock')] } };
         const metrics = { names, blocks: { kpis, trend: ['turnover'] }, unrecorded, ...(details ? { details } : {}) };
-        server.dashboard = () => ({ ...answer, dashboard: { ...answer.dashboard, metrics } });
+        const notes = {
+            dateless: [],
+            unrecorded: unrecorded.map(({ metric, ...told }) => {
+                const [block, shown] = metric === 'stock' ? ['trend', 'turnover'] : ['kpis', metric];
+                return { ...told, blocks: details?.[block]?.includes(shown) ? [] : [block] };
+            }),
+        };
+        server.dashboard = () => ({
+            ...answer,
+            dashboard: { ...answer.dashboard, notes, ...(flag === 'with' ? { metrics } : {}) },
+        });
         render('/dashboards/db1');
         return until(() => !!notice(), 'the notice');
     };

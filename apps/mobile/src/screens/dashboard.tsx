@@ -215,6 +215,7 @@ function Dashboard({ id }: { id: string }) {
                   open: state.open,
                   details: state.details,
                   metrics: state.dashboard?.dashboard.metrics,
+                  notes: state.dashboard?.dashboard.notes,
                   now: Date.now(),
                   words: {
                       none: say(dashboards('value.none')),

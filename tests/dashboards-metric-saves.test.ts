@@ -1480,7 +1480,7 @@ it('reads as the plain dashboard every client draws, and to edit as it was saved
         blocks: { sales: ['gross_sales'], rate: ['refund_rate'], same: ['gross_sales'] },
     });
     const edited = await shown(f, saved, 'alice', true);
-    expect(edited).toEqual({ ...saved.dashboard, metrics: read.metrics });
+    expect(edited).toEqual({ ...saved.dashboard, notes: read.notes, metrics: read.metrics });
     expect(edited.definition).toEqual(definition);
     expect(JSON.stringify([read, edited])).not.toContain((f.ids()[0] as { versionId: string }).versionId);
 
@@ -1493,8 +1493,26 @@ it('reads as the plain dashboard every client draws, and to edit as it was saved
     // Without the flag nothing beside it, and no word of it inside.
     f.flag.on = false;
     const without = await shown(f, saved);
-    expect(without).toEqual({ ...saved.dashboard, definition: read.definition });
+    expect(without).toEqual({ ...saved.dashboard, definition: read.definition, notes: { dateless: [] } });
     expect(JSON.stringify(without)).not.toMatch(/metric/i);
+});
+
+it('says which blocks have no dates of their own, whoever reads it', async () => {
+    const f = await fixture();
+    const { time: _, exclude: _e, ...level } = flow(f.sales, 'stock', { kind: 'balance' });
+    await published(f, level);
+    await published(f, flow(f.sales));
+    const saved = await create(
+        f,
+        dashboard(
+            { now: tiles({ metric: 'stock' }, 'stock'), month: tiles(month, 'gross_sales') },
+            { metrics: { stock: { version: 1 }, gross_sales: { version: 1 } } },
+        ),
+    );
+    for (const on of [true, false]) {
+        f.flag.on = on;
+        expect((await shown(f, saved)).notes).toEqual({ dateless: ['now'] });
+    }
 });
 
 it('never lets the plain form of a level be saved as a count', async () => {
@@ -1666,8 +1684,16 @@ it('tells the owner and admins which of its metrics aren’t recorded any more, 
     await f.share(f.sales, false);
     expect(await bobs()).not.toHaveProperty('unrecorded');
     expect((await shown(f, saved)).metrics!.unrecorded).toEqual(told);
+    // Beside the figures it is said the same without the flag, by the blocks and not the metric's name.
+    const { notes } = await shown(f, saved);
+    expect(notes).toEqual({
+        dateless: [],
+        unrecorded: [{ label: 'Open orders', since: '2026-01-02', blocks: ['open'] }],
+    });
     f.flag.on = false;
-    expect(await shown(f, saved)).not.toHaveProperty('metrics');
+    const without = await shown(f, saved);
+    expect(without).not.toHaveProperty('metrics');
+    expect(without.notes).toEqual(notes);
 });
 
 it('knows which dashboards read a column through a metric, for who sees them', async () => {

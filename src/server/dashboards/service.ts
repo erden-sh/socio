@@ -54,6 +54,7 @@ import {
     type ShareDashboardBody,
     type MoveDashboardBody,
     type PublishDashboardBody,
+    type DashboardNotes,
 } from '@socio/shared/dashboards/api';
 import {
     blockingChecks,
@@ -95,6 +96,7 @@ import {
 } from '@socio/shared/dashboards/metric-refs';
 import type { CompareVersionsBody, CompareVersionsResponse } from '@socio/shared/dashboards/newer-version';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
+import { blockHasWindow } from '@socio/shared/dashboards/range';
 import {
     blockSource,
     dashboardTimeZone,
@@ -117,7 +119,7 @@ import {
     type SpecProblem,
     type SpecValidation,
 } from '@socio/shared/dataset-query/spec';
-import { METRIC_ROUTE_CODES, type MetricProblem } from '@socio/shared/metrics/api';
+import { METRIC_ROUTE_CODES, type MetricProblem, type UnrecordedMetric } from '@socio/shared/metrics/api';
 
 import {
     draftsOnly,
@@ -228,6 +230,32 @@ const newerOf = ({ canEdit }: Pick<DashboardSummary, 'canEdit'>, reading: Metric
             newer === undefined || archived ? [] : [[name, newer] as const],
         ),
     );
+
+/** What everyone is told beside the figures (`DashboardNotes`); `unrecorded` is this person's to know. */
+function notesOf(
+    { info: { names, blocks, details }, expanded }: MetricReading,
+    unrecorded: readonly UnrecordedMetric[],
+): DashboardNotes {
+    const def = readDashboardDefinition(expanded.definition);
+    const uses = (name: string, metric: string) => {
+        const info = names[name];
+        return name === metric || (!!info && 'parts' in info && !!info.parts?.some((part) => part.metric === metric));
+    };
+    return {
+        dateless: def ? Object.keys(blocks).filter((name) => !blockHasWindow(def, name)) : [],
+        ...(unrecorded.length
+            ? {
+                  unrecorded: unrecorded.map(({ metric, ...told }) => ({
+                      ...told,
+                      // One only in the rows a block opens to isn't in the block's own answer.
+                      blocks: Object.entries(blocks).flatMap(([block, shown]) =>
+                          shown.some((name) => uses(name, metric) && !details?.[block]?.includes(name)) ? [block] : [],
+                      ),
+                  })),
+              }
+            : {}),
+    };
+}
 
 const CANT_CHANGE = 'You can see this dashboard but not change it.';
 const reviewFirst = () =>
@@ -715,16 +743,15 @@ export class Dashboards {
         const open = this.opened(readerOf(userId), dashboard);
         const reading = await this.reading(userId, open.definition, this.answered.get(dashboard));
         const locked = whole && dashboard.canEdit ? [] : lockedOf(open, reading);
-        const unrecorded =
-            reading && this.hasMetrics(userId)
-                ? await this.ports.metrics!.unrecorded(
-                      userId,
-                      // That one is a level, and why it stopped, says something of its data: its owner knows both.
-                      [...reading.used.values()].flatMap(({ standing, parts, reads }) =>
-                          [standing, ...parts].filter((one) => reads || one.ownerUserId === userId),
-                      ),
-                  )
-                : [];
+        const unrecorded = reading
+            ? await this.ports.metrics!.unrecorded(
+                  userId,
+                  // That one is a level, and why it stopped, says something of its data: its owner knows both.
+                  [...reading.used.values()].flatMap(({ standing, parts, reads }) =>
+                      [standing, ...parts].filter((one) => reads || one.ownerUserId === userId),
+                  ),
+              )
+            : [];
         const shown = whole
             ? asWritten(dashboard, open, reading)
             : readerForm(
@@ -740,6 +767,7 @@ export class Dashboards {
                   ...dashboard,
                   definition: shown,
                   ...(locked.length ? { locked } : {}),
+                  ...(reading ? { notes: notesOf(reading, unrecorded) } : {}),
                   ...(reading && this.hasMetrics(userId)
                       ? {
                             metrics: {
