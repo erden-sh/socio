@@ -253,9 +253,7 @@ function OneBlock({
     /** Under the block: whose dates, since when it is from, and whose days its levels are recorded by. */
     const kept = (
         <>
-            {result?.recordedZone && !props.failed && (
-                <RecordedZone timeZone={result.recordedZone} today={result.today} />
-            )}
+            {result && !props.failed && <RecordedZone result={result} />}
             {dates && (
                 <p className="block-note" data-slot="block-dates">
                     {saidRange(dates)}

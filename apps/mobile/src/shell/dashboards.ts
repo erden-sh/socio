@@ -79,7 +79,7 @@ import {
     saysWhy,
     tileRecorded,
     usesDay,
-    zoneName,
+    zoneNotes,
 } from '@socio/shared/dashboards/recorded-notes';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -705,8 +705,8 @@ interface Base {
     readonly kept: Words | null;
     /** On a dashboard with a date range: the dates it covers when it has its own, or those its figures are checked for. */
     readonly dates: Words | null;
-    /** Whose days its balances are recorded by, where they aren't the dashboard's. */
-    readonly zone: Words | null;
+    /** Whose days its balances are recorded by, where they aren't the dashboard's, or were another zone's before. */
+    readonly zones: readonly Words[];
     /** The metrics it shows that can say how they are worked out, to those who can't read their data too. */
     readonly explains: readonly string[];
 }
@@ -1392,9 +1392,7 @@ function blockView(
             : null,
         dates: (ranged && blockDatesLine(def, name, run.params, figures, input.metrics?.blocks)) || null,
         explains: explainable(input.metrics, name),
-        zone: result?.recordedZone
-            ? webBlocks('recorded.zone', { zone: zoneName(result.recordedZone, result.today) })
-            : null,
+        zones: result ? zoneNotes(result).map(recordedWords) : [],
     };
     const failed: BlockState | null = input.failed !== null && !ran ? { kind: 'error', line: input.failed } : null;
     const state = failed ?? answerState(answer, ran, block.type);

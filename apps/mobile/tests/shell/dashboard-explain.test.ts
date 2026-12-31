@@ -140,6 +140,9 @@ it('says when a balance was recorded, or why it wasn’t, and never works one ou
         'Days are in the workspace’s time zone, Eastern Time.',
         ...['What Open orders means.', DATA, 'Defined by: Ada'],
     ]);
+    // The workspace has changed its zone since.
+    const moved = figure([level], { timeZone: 'America/Los_Angeles', recordedZone: 'America/Los_Angeles' });
+    expect(read(state, 'open', ready(moved))).toContain('Recorded in Eastern Time.');
     const none = { ...level, value: null, recorded: { notSampled: { last: '2026-11-03' } } };
     expect(read(state, 'open', ready(figure([none], { empty: 'not_sampled' })))!.slice(1, 3)).toEqual([
         ...['No figure: not recorded at the end of November. Last recorded November 3.', DAYS],

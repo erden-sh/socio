@@ -163,6 +163,11 @@ export interface SpecResult {
     ungrouped?: RecordedFigures;
     /** The zone whose days a level is recorded by, where it isn't `timeZone`. */
     recordedZone?: string;
+    /**
+     * The zones the days of its levels' past figures are of, by name: each as it was recorded, the workspace's
+     * now too where any is of its days. Only where one isn't: the workspace has changed its zone since.
+     */
+    recordedIn?: string[];
     /** Some of its figures are levels' past ones, from their nightly samples: not what they are now. */
     sampled?: true;
     /**

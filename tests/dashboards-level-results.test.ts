@@ -343,6 +343,44 @@ it('says whose days they are where the dashboard has others', () => {
     expect(alone(levelResult(asked('2026-11-01', '2026-11-30'), { whole: NIGHTS }))).not.toHaveProperty('recordedZone');
 });
 
+it('says in which zones its figures were recorded, once the workspace has changed its own', () => {
+    const [before, now] = ['America/Los_Angeles', 'America/New_York'];
+    const shown = { timeZone: now, today: TODAY };
+    const nights = {
+        first: '2026-10-25',
+        samples: [
+            { ...whole('2026-10-31', 80), takenAt: 1, timeZone: before },
+            { ...whole('2026-11-30', 100), takenAt: 2, timeZone: now },
+        ],
+    };
+    const of = (from: string, to: string, more: Partial<LevelAsked> = {}, live?: ReadResult) =>
+        alone(
+            levelResult(asked(from, to, { recordedZone: now, shown, ...more }), {
+                whole: nights,
+                ...(live ? { live } : {}),
+            }),
+            more.bucket ? { bucket: more.bucket as 'month' } : {},
+        );
+    expect(of('2026-10-01', '2026-10-31').recordedIn).toEqual([before]);
+    expect(of('2026-10-01', '2026-11-30', { bucket: 'month' }).recordedIn).toEqual([before, now]);
+    expect(of('2026-11-01', '2026-11-30')).not.toHaveProperty('recordedIn');
+    // A dashboard of the old zone's days: the workspace's are still others.
+    const old = { shown: { ...shown, timeZone: before } };
+    expect(of('2026-10-01', '2026-10-31', old)).toMatchObject({ recordedZone: now, recordedIn: [before] });
+    // What it is now is of the workspace's days, also beside an earlier figure from before.
+    const live: ReadResult = { ...answer('open', [], 120), ...shown };
+    const past = levelResult(asked('2026-10-01', '2026-10-31', { recordedZone: now, shown }), { whole: nights });
+    const today = levelResult(asked('2026-12-01', '2026-12-31', { recordedZone: now, shown }), { whole: nights, live });
+    const { reads, figures } = plan();
+    const merged = mergeMetricResults({ ...plan(), reads: [reads[0]!], figures: [figures[0]!] }, [today], {
+        range: { from: '2026-10-01', to: '2026-10-31' },
+        steps: new Map(),
+        results: [past],
+    });
+    expect(merged.recordedIn).toEqual([before, now]);
+    expect(withoutRecorded(merged, 'Other')).not.toHaveProperty('recordedIn');
+});
+
 it('gives a client from before no figure of another day, and a name for the other values', () => {
     const cells = (values: Record<string, SpecCell>, more: Partial<SpecRow> = {}): SpecRow => ({ values, ...more });
     const late = { recorded: { open: { sampledOn: '2026-11-28' } } };

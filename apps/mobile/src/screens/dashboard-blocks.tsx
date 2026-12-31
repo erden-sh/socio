@@ -72,8 +72,8 @@ export function Card(props: {
     kept?: Words | null;
     /** Which dates it covers, or is checked for, on a dashboard with a date range. */
     dates?: Words | null;
-    /** Whose days its balances are recorded by, where they aren't the dashboard's. */
-    zone?: Words | null;
+    /** Whose days its balances are recorded by, where they aren't the dashboard's, or were another zone's before. */
+    zones?: readonly Words[];
     children: ReactNode;
 }) {
     const say = useSay();
@@ -102,11 +102,11 @@ export function Card(props: {
                 )}
             </View>
             {props.children}
-            {props.zone ? (
-                <Text variant="footnote" tone="muted" testID={`dashboard-block-${props.name}-zone`}>
-                    {say(props.zone)}
+            {props.zones?.map((zone, index) => (
+                <Text key={index} variant="footnote" tone="muted" testID={`dashboard-block-${props.name}-zone`}>
+                    {say(zone)}
                 </Text>
-            ) : null}
+            ))}
             {props.dates ? (
                 <Text variant="footnote" tone="muted" testID={`dashboard-block-${props.name}-dates`}>
                     {say(props.dates)}
@@ -1128,7 +1128,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     title={view.title}
                     description={view.description}
                     kept={view.kept}
-                    zone={view.zone}
+                    zones={view.zones}
                     dates={view.dates}
                 >
                     {view.state !== null && view.state.kind !== 'empty' ? (
@@ -1151,7 +1151,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     description={view.description}
                     badge={view.unverified ? say(dashboards('block.unverified')) : null}
                     kept={view.kept}
-                    zone={view.zone}
+                    zones={view.zones}
                     dates={view.dates}
                 >
                     {view.state !== null ? <StateLine state={view.state} view={view} actions={actions} /> : null}
@@ -1179,7 +1179,7 @@ export function DashboardBlock({ view, actions }: { view: BlockView; actions: Bl
                     description={view.description}
                     badge={view.unverified ? say(dashboards('block.unverified')) : null}
                     kept={view.kept}
-                    zone={view.zone}
+                    zones={view.zones}
                     dates={view.dates}
                 >
                     {view.state !== null ? <StateLine state={view.state} view={view} actions={actions} /> : null}
