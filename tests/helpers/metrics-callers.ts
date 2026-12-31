@@ -50,11 +50,13 @@ export async function expectMetricCaller(
         'openGone',
         'remove',
         'versionId',
+        'dashboards',
         'used',
         'unrecorded',
         'newerParts',
         'keepParts',
         'compareParts',
+        'compareDraft',
         'publishParts',
         'kept',
     ] as const;

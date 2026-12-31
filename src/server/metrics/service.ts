@@ -66,6 +66,7 @@ import {
     type DiscardMetricBody,
     type KeepPartsBody,
     type ListMetricsQuery,
+    type MetricDashboardsResponse,
     type MetricDiscarded,
     type MetricChoicesResponse,
     type MetricFigure,
@@ -95,6 +96,7 @@ import {
     type TryMetricBody,
     type UnrecordedMetric,
 } from '@socio/shared/metrics/api';
+import type { CompareDraftResponse } from '@socio/shared/metrics/compare-draft';
 import {
     COMPARED_PERIODS,
     type ComparedNewerPart,
@@ -234,6 +236,8 @@ export interface MetricsPorts {
     onDashboard?: (reader: DataReader, use: MetricPin & { versionId: string }) => Promise<boolean>;
     /** The draft dashboards the reader sees that use one of these versions (`MetricDashboardsShape.drafts`). */
     draftDashboards?: MetricDashboardsShape['drafts'];
+    /** The dashboards the reader sees that use one of these versions (`MetricDashboardsShape.using`). */
+    dashboardsUsing?: MetricDashboardsShape['using'];
     /** What dashboards keep of a metric by its name, dropped with it (`MetricDashboardsShape.forget`). */
     forgetOnDashboards?: MetricDashboardsShape['forget'];
     /** Erden's check before drafts go live, for whom it is `on`. */
@@ -628,7 +632,7 @@ export class Metrics implements MetricUsesShape {
      */
     private async dataGone(access: Access, name: string): Promise<StoredMetricWithVersions | undefined> {
         const { reader } = access;
-        if (!this.isPerson(reader)) {
+        if (!isPerson(reader)) {
             return undefined;
         }
         const metric = await access.find(name);
@@ -644,11 +648,6 @@ export class Metrics implements MetricUsesShape {
             }
         }
         return metric;
-    }
-
-    /** Whether a reader is the person themselves, not who acts for them. */
-    private isPerson(reader: DataReader) {
-        return reader.kind === 'user' && !reader.agent && reader.plugin === undefined;
     }
 
     /** What its owner or an admin is told of one, and may do. */
@@ -697,7 +696,7 @@ export class Metrics implements MetricUsesShape {
     private async editable(reader: DataReader, name: string, baseRevision?: number) {
         const access = this.access(reader);
         let metric = (await this.dataGone(access, name)) ?? (await this.visible(access, name));
-        if (metric.ownerUserId === reader.userId && this.isPerson(reader)) {
+        if (metric.ownerUserId === reader.userId && isPerson(reader)) {
             const { versions } = (await access.find(name))!;
             const seen = new Set(metric.versions);
             const theirs = [];
@@ -897,6 +896,22 @@ export class Metrics implements MetricUsesShape {
         }
         // Not what a ratio divides: that is how it is worked out, and may be metrics the reader never sees.
         return { schema: METRICS_SCHEMA, outline: wordsOf(metric, shown) };
+    }
+
+    /** The dashboards the reader can open that use the metric, each with the version it shows. */
+    async dashboards(who: string | DataReader, name: string): Promise<MetricDashboardsResponse> {
+        const access = this.access(who);
+        // Who is told of one whose data was deleted, too: they decide whether it goes for good.
+        const seen = (await this.dataGone(access, name)) ?? (await this.visible(access, name));
+        // Over any version: one the reader doesn't see otherwise is no secret on a dashboard they open. By their ids:
+        // what used another metric of the name, since removed, isn't over this one.
+        const stored = (await access.find(seen.name))!.versions;
+        const versions = new Map(stored.flatMap(({ id, version }) => (id === null ? [] : [[id, version]])));
+        const using = (await this.ports.dashboardsUsing?.(access.reader, [...versions.keys()])) ?? [];
+        return {
+            schema: METRICS_SCHEMA,
+            dashboards: using.map(({ versionId, ...use }) => ({ ...use, version: versions.get(versionId)! })),
+        };
     }
 
     /** One whose data was deleted, as its owner or an admin sees it; nothing for any other metric or person. */
@@ -2165,6 +2180,26 @@ export class Metrics implements MetricUsesShape {
         return JSON.stringify([...states]);
     }
 
+    /**
+     * A figure that is one of several. One that takes too long, or whose table went since it was checked (`run`
+     * refuses that), leaves the others: what is so now is looked at next. Too many reads a minute doesn't.
+     */
+    private async figureOrFailed(
+        counted: ReturnType<Metrics['figures']>,
+        signal: AbortSignal | undefined,
+    ): Promise<PartsFigure> {
+        try {
+            const { value, empty, sample } = await counted;
+            return { value, ...(empty ? { empty } : {}), ...(sample ? { sample } : {}) };
+        } catch (error) {
+            const one = error instanceof DataError || error instanceof MetricError;
+            if (signal?.aborted || !one || error.status === 429) {
+                throw error;
+            }
+            return { failed: true };
+        }
+    }
+
     /** Each way's figures, period by period: what two ways divide alike is read once. */
     private async partsFigures(
         userId: string,
@@ -2185,29 +2220,15 @@ export class Metrics implements MetricUsesShape {
                     const isNow = containsDay({ from, to }, today);
                     const past = hasLevel(way) && !isNow ? { past: today } : {};
                     const how: Asked = { at, window: period, ...past, ...(signal ? { signal } : {}) };
-                    const figure = await this.figures(reader, way, how, (part) => {
+                    const counted = this.figures(reader, way, how, (part) => {
                         const key = `${pinKey(part.pin!)} ${how.past ?? ''}`;
                         const counted = read.get(key) ?? this.counted(reader, part, how);
                         read.set(key, counted);
                         return counted;
-                    }).then(
-                        ({ value, empty, sample }): PartsFigure => ({
-                            value,
-                            ...(empty ? { empty } : {}),
-                            ...(sample ? { sample } : {}),
-                            ...(hasLevel(way) && isNow ? { asOf: today } : {}),
-                        }),
-                        (error: unknown): PartsFigure => {
-                            // One that takes too long, or whose table went since it was checked (`run` refuses
-                            // that), leaves the others: what is so now is looked at next. Too many reads a minute doesn't.
-                            const one = error instanceof DataError || error instanceof MetricError;
-                            if (signal?.aborted || !one || error.status === 429) {
-                                throw error;
-                            }
-                            return { failed: true };
-                        },
-                    );
-                    figures[i]!.push(figure);
+                    });
+                    const figure = await this.figureOrFailed(counted, signal);
+                    const asOf = !('failed' in figure) && hasLevel(way) && isNow ? { asOf: today } : {};
+                    figures[i]!.push({ ...figure, ...asOf });
                 }),
             );
         }
@@ -2311,9 +2332,164 @@ export class Metrics implements MetricUsesShape {
     }
 
     /** One draft published by its owner; one already published is answered as it is. */
-    async publish(userId: string, name: string, body: PublishMetricBody): Promise<MetricResponse> {
-        await this.publishWith(userId, [{ metric: name, ...body, inUse: true }], async () => undefined);
-        return this.read(userId, name, body.version);
+    async publish(userId: string, name: string, { of, ...pin }: PublishMetricBody): Promise<MetricResponse> {
+        /** Refuses once what they decided by isn't so any more; without `of`, they decided by the revision alone. */
+        const asCompared = async () => {
+            // Who isn't its owner is refused as without it, below.
+            if (of === undefined || (await this.ports.repo.get(name))?.ownerUserId !== userId) {
+                return;
+            }
+            if ((await this.draftNow(userId, name))?.told.of !== of) {
+                throw await this.conflict(readerOf(userId), name);
+            }
+        };
+        await asCompared();
+        await this.publishWith(
+            userId,
+            [{ metric: name, ...pin, inUse: true }],
+            async () => undefined,
+            asCompared,
+        ).catch(async (error: unknown) => {
+            // What is refused is of what they compared: where that isn't so any more, they're told that instead.
+            if (error instanceof MetricError && error.code === METRIC_ROUTE_CODES.invalid) {
+                await asCompared();
+            }
+            throw error;
+        });
+        return this.read(userId, name, pin.version);
+    }
+
+    /**
+     * `POST /metrics/:name/draft/compare`, for the draft's owner. What it says is looked at again once the figures
+     * are read: where it isn't what it was, or the data changed meanwhile, all of it is read once more.
+     */
+    async compareDraft(userId: string, name: string, signal?: AbortSignal): Promise<CompareDraftResponse> {
+        await this.owned(userId, name);
+        const reader = readerOf(userId);
+        this.countCheck(reader);
+        const at = this.now();
+        const how: Asked = { ...this.asked({}, at), ...(signal ? { signal } : {}) };
+        for (let again = false; ; again = true) {
+            const is = await this.draftNow(userId, name);
+            if (!is) {
+                return { schema: METRICS_SCHEMA, comparison: null };
+            }
+            const figures = await Promise.all(
+                is.reads.map((read) => read && this.figureOrFailed(this.figures(reader, read, how), signal)),
+            );
+            const after = await this.draftNow(userId, name);
+            const steady = is.state !== undefined && is.state === after?.state;
+            if (after?.told.of === is.told.of && (steady || again)) {
+                const { draft, published, ...told } = is.told;
+                const [counts, counted] = figures;
+                const flows = is.reads.some((read) => read?.some(({ definition }) => definition.kind !== 'balance'));
+                return {
+                    schema: METRICS_SCHEMA,
+                    comparison: {
+                        ...told,
+                        draft: { ...draft, ...(counts ? { figure: counts } : {}) },
+                        ...(published ? { published: { ...published, ...(counted ? { figure: counted } : {}) } } : {}),
+                        ...(flows
+                            ? { range: windowRange(how.window, todayIn(this.ports.workspaceTimeZone(), at)) }
+                            : {}),
+                        ...(steady ? {} : { unsteady: true as const }),
+                    },
+                };
+            }
+            if (again) {
+                throw await this.conflict(reader, name);
+            }
+        }
+    }
+
+    /** What the owner of a draft decides by, but for the figures; how both are read; and the state of the data behind. */
+    private async draftNow(userId: string, name: string) {
+        const access = this.access(userId);
+        const { reader } = access;
+        // Only what they may read of it: after a takeover, a draft or a version from before may not be theirs to know.
+        const metric = await this.readable(access, name);
+        const draft = metric.versions.find((v) => !isPublished(v));
+        const def = definitionOf(draft);
+        if (!draft || !def) {
+            return undefined;
+        }
+        // The one that is published, though they may not read that: never an older one in its place.
+        const newest = (await access.find(name))!.versions.find(isPublished);
+        const current = metric.versions.find((v) => v.version === newest?.version);
+        const before = current && (await this.sees(access, metric, current)) ? definitionOf(current) : undefined;
+        const problems: SpecProblem[] =
+            metric.archivedAt !== null ? [] : await this.draftProblems(userId, metric, draft);
+        const over = draft.parts ?? { numerator: null, denominator: null };
+        const { unit } = await this.check(reader, def, { trying: true, parts: over });
+        const was = before && !(await this.unitChange(access, current!)) ? current!.unit : undefined;
+        const names = new Map(this.ports.specs.sources(reader).map((source) => [source.id, source.name]));
+        const mine = await this.divided(access, def, draft.parts);
+        const theirs = before && (await this.divided(access, before, current!.parts));
+        const told = {
+            revision: metric.revision,
+            draft: { version: draft.version, label: def.label, meaning: def.meaning, ...(unit ? { unit } : {}) },
+            ...(before ? { published: { version: current!.version, ...(was ? { unit: was } : {}) } } : {}),
+            ...(before
+                ? {
+                      changes: versionChanges(
+                          { definition: before, version: current!.version, unit: current!.unit, ...theirs?.told },
+                          { definition: def, version: draft.version, unit: unit ?? draft.unit, ...mine.told },
+                          (id) => names.get(id) ?? id,
+                      ),
+                  }
+                : {}),
+            problems,
+        };
+        // Every version it is made of, by its last save, and whose it is: also what the page doesn't show of them.
+        const madeOf = [
+            [
+                metric.ownerUserId,
+                metric.archivedAt,
+                draft.id,
+                draft.revision,
+                newest?.id ?? null,
+                newest?.revision ?? null,
+            ],
+            ...mine.madeOf,
+            ...(theirs?.madeOf ?? []),
+        ];
+        const of = createHash('sha256')
+            .update(canonicalJson({ ...told, definition: def, madeOf }))
+            .digest('base64url');
+        const reads = [
+            unit && (await this.reading(access, def, draft.parts)),
+            was && (await this.reading(access, before!, current!.parts, current!.id)),
+        ];
+        return { told: { ...told, of }, reads, state: await this.stateOf(userId, reads.flat()) };
+    }
+
+    /** What keeps a draft from being published now, as publishing it would say, but for Erden's check. */
+    private async draftProblems(userId: string, { name, revision }: StoredMetric, { version }: StoredMetricVersion) {
+        const problems = await this.publishProblems(userId, [{ metric: name, version, baseRevision: revision }]);
+        return problems.map(({ metric: _, ...problem }) => problem);
+    }
+
+    /**
+     * The two parts a ratio was saved over (`saved`), as they are now, for what is said of them and for the mark; none
+     * for any other metric. One that is gone, or that the reader can't read, isn't told, whatever has its name by now.
+     */
+    private async divided(access: Access, def: MetricDefinition, saved: MetricParts | null | undefined) {
+        const parts: ResolvedPart[] = [];
+        const madeOf: unknown[] = [];
+        for (const side of ['numerator', 'denominator'] as const) {
+            const pin = def[side];
+            const part = pin && (await this.pinned(access, pin, saved?.[side] ?? null));
+            const definition = definitionOf(part?.version);
+            if (part && definition && (await this.sees(access, part.metric, part.version))) {
+                const { id, version, revision, unit } = part.version;
+                parts.push({ definition, version, unit });
+                madeOf.push([part.metric.ownerUserId, part.metric.archivedAt, id, revision]);
+            } else {
+                madeOf.push(null);
+            }
+        }
+        const [first, second] = parts;
+        return { told: first && second ? { parts: { numerator: first, denominator: second } } : {}, madeOf };
     }
 
     /**

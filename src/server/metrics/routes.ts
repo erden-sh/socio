@@ -114,6 +114,10 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
         }),
     );
     app.get(
+        '/metrics/:name/dashboards',
+        answer((c, userId) => service.dashboards(userId, c.req.param('name')!)),
+    );
+    app.get(
         '/metrics/:name/choices',
         answer((c, userId) => service.choices(userId, c.req.param('name')!, versionAsked(c))),
     );
@@ -139,6 +143,10 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
         '/metrics/:name/newer-parts',
         limit,
         answer(async (c, userId) => service.keepParts(userId, c.req.param('name')!, await body(c, keepPartsBody))),
+    );
+    app.post(
+        '/metrics/:name/draft/compare',
+        answer((c, userId) => service.compareDraft(userId, c.req.param('name')!, c.req.raw.signal)),
     );
     app.post(
         '/metrics/:name/newer-parts/compare',

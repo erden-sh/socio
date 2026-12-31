@@ -91,7 +91,7 @@ import {
     tileRecorded,
     tileSoFar,
     usesDay,
-    zoneNotes,
+    whenNotes,
 } from '@socio/shared/dashboards/recorded-notes';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -1448,7 +1448,7 @@ function blockView(
                 )) ||
             null,
         explains: explainable(input.metrics, name),
-        zones: result ? zoneNotes(result).map(recordedWords) : [],
+        zones: result ? whenNotes(result).map(recordedWords) : [],
     };
     const failed: BlockState | null = input.failed !== null && !ran ? { kind: 'error', line: input.failed } : null;
     const inRange = ranged && blockDates(def, name, run.params) === 'range';
