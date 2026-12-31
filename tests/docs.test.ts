@@ -10,6 +10,7 @@ import type { Role, User } from '@socio/shared/types';
 
 import { buildDocsCatalog, readDocs } from '../src/server/docs/catalog.js';
 import { Docs, type DocsFile } from '../src/server/docs/contract.js';
+import { FLAGGED_GUIDES } from '../src/server/docs/flagged.js';
 import { mountDocsExports } from '../src/server/docs/http.js';
 import { helpDocsModule } from '../src/server/docs/module.js';
 import { Flags } from '../src/server/flags/contract.js';
@@ -193,6 +194,14 @@ describe('server-only documentation catalog', () => {
         }
         // One that the app or its tools name themselves can't be hidden.
         await expect(buildDocsCatalog(files, { '/docs/admin': 'metrics' })).rejects.toThrow('names itself');
+    });
+    it('tells of the guides behind a flag now only with it', async () => {
+        const real = await buildDocsCatalog(await readDocs(), FLAGGED_GUIDES);
+        const without = real.llms(true, 'admin');
+        for (const [url, flag] of Object.entries(FLAGGED_GUIDES)) {
+            expect(without).not.toContain(url);
+            expect(real.markdown(url, 'member', (one) => one === flag)).not.toBeNull();
+        }
     });
     it('rejects executable markup, unsafe URLs, audience overrides, collisions and restricted public links', async () => {
         for (const body of [
