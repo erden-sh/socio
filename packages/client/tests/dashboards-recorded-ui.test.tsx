@@ -330,7 +330,7 @@ it('says whose days they are only where the dashboard has another zone, and bind
             `Days are in the workspace’s time zone, ${name}.`,
         );
     }
-    draw({ recordedZone: 'UTC' });
+    draw({ timeZone: 'America/New_York', recordedZone: 'UTC' });
     expect(host.querySelector('[data-slot="block-recorded-zone"]')!.textContent).toBe(
         'Days are in the workspace’s time zone, UTC.',
     );
