@@ -54,7 +54,7 @@ export interface TableColumn {
     better?: Better;
 }
 
-type TableResult = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'excluded' | 'truncated'> &
+type TableResult = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'excluded' | 'truncated' | 'listedOf'> &
     Partial<Pick<SpecResult, 'limited' | 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows' | 'today'>> &
     FigureReasons;
 type LabelColumn = TableColumn & { bucket?: Bucket };
@@ -468,7 +468,7 @@ function DetailRows({
             </tr>
         );
     }
-    const { rows, truncated } = detail.result;
+    const { rows, truncated, listedOf } = detail.result;
     const more = truncated || recorded.length > 0;
     return (
         <>
@@ -497,7 +497,7 @@ function DetailRows({
             {more && (
                 <tr data-detail data-detail-last>
                     <td colSpan={span}>
-                        {truncated && <TruncatedNote shown={rows.length} />}
+                        {truncated && <TruncatedNote shown={rows.length} of={listedOf} />}
                         <RecordedLines notes={recorded} />
                     </td>
                 </tr>

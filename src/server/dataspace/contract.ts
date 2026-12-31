@@ -52,6 +52,7 @@ import type {
     FigureMeasures,
     EveryGroup,
     FirstGroups,
+    FirstRows,
 } from '@socio/shared/dataset-query/spec';
 import type {
     ViewDefinitionResponse,
@@ -1090,7 +1091,8 @@ export interface DataSpecsShape {
      * its query stops once nobody else waits for it.
      * `patient`: one of many a person asked for by opening a dashboard.
      * `groups`: only the first of the groups, and what the others come to (`FirstGroups`); or every
-     * one of them, more than an answer has, for the server to choose from (`EveryGroup`).
+     * one of them, more than an answer has, for the server to choose from (`EveryGroup`); or, where it lists
+     * rows, the first of those (`FirstRows`).
      */
     run(
         reader: string | DataReader,
@@ -1101,7 +1103,7 @@ export interface DataSpecsShape {
         figure?: FigureMeasures,
         signal?: AbortSignal,
         patient?: PatientRead,
-        groups?: FirstGroups | EveryGroup,
+        groups?: FirstGroups | EveryGroup | FirstRows,
     ): Promise<SpecResult | { ok: false; problems: SpecProblem[] }>;
     /**
      * Leave to read a dataset on a schedule with a person's access, for a

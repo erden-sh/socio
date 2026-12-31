@@ -205,12 +205,14 @@ export function useRowsNote(
     );
 }
 
-/** A cut-short answer's note: totals still count every row. */
-export function TruncatedNote({ shown }: { shown: number }) {
+/** A cut-short answer's note: totals still count every row. `of`: how many there are, of a list that says so. */
+export function TruncatedNote({ shown, of }: { shown: number; of?: number | undefined }) {
     const { t } = useTranslation(['blocks']);
     return (
         <p className="block-note" data-slot="block-truncated">
-            {t('blocks:state.truncated', { count: shown })}
+            {of === undefined
+                ? t('blocks:state.truncated', { count: shown })
+                : t('blocks:state.limited', { shown, of })}
         </p>
     );
 }
