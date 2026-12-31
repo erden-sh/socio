@@ -384,6 +384,7 @@
     "explain.as-of": "Under a figure that is a level (open orders, a balance): the day it is from.",
     "explain.so-far": "Under a figure whose period isn't over. {{days}} is a range of dates.",
     "explain.too-long-ago": "In place of the figure in the panel that says how it is worked out, when the page was loaded more than seven days ago.",
+    "explain.too-long-ago-page": "As explain.too-long-ago, on a metric's own page.",
     "explain.now": "The data changed after the page loaded, so the panel's figure differs from the one the person clicked. {{value}} is the new figure.",
     "explain.now-shown": "As explain.now, once the dashboard behind the panel shows the new figure as well.",
     "explain.now-empty": "As explain.now, when the new answer is that there is no figure.",

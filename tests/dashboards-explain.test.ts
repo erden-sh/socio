@@ -1054,23 +1054,28 @@ async function drafting() {
     return { ...f, save };
 }
 
-it('says of which save a draft’s explanation is, also of one that comes while it is looked up', async () => {
-    const f = await drafting();
-    const south = { label: 'The south', when: { field: 'region', op: 'is', value: 'south' } };
+it('explains one save of a draft, whichever it is, when another comes while it is read', async () => {
+    const f = await alone();
+    const { time: _, ...level } = { ...f.net, kind: 'balance', exclude: [] } as Json;
+    await make(f, level);
     const before = await f.revisionOf('net_sales');
     const used = f.service.used.bind(f.service);
-    let calls = 0;
-    vi.spyOn(f.service, 'used').mockImplementation(async (...asked) => {
+    let saved = false;
+    const spy = vi.spyOn(f.service, 'used').mockImplementation(async (...asked) => {
         const found = await used(...asked);
-        if (++calls === 1) {
-            await f.save([south]);
+        if (!saved) {
+            saved = true;
+            // A level counts the whole table; a flow the last 90 days of it.
+            await f.service.save('alice', 'net_sales', { version: 1, baseRevision: before, definition: f.net });
         }
         return found;
     });
-    const { version, answer } = await f.how('net_sales', 2);
-    expect((answer as ExplainedFigure).value).toBe(75_300);
-    expect(version).toBe(await f.revisionOf('net_sales'));
-    expect(version).toBeGreaterThan(before);
+    const first = await f.how('net_sales', 1);
+    const now = await f.how('net_sales', 1);
+    spy.mockRestore();
+    expect(first).toMatchObject({ version: before, answer: { value: 125_300 + 125_350 + 900, range: null } });
+    expect(now).toMatchObject({ version: await f.revisionOf('net_sales'), answer: { value: 125_000 } });
+    expect(now.version).toBeGreaterThan(before);
 });
 
 it('explains a draft in the unit it would be published in, as its comparison shows it', async () => {
@@ -1112,4 +1117,39 @@ it('says that there is no such metric to who loses its data while it is read', a
         return answer;
     });
     await expect(f.how('net_sales', 1, 'bob')).rejects.toMatchObject(ABSENT);
+});
+
+it('gives no figure, rows or query of a draft whose parts are in other units by then', async () => {
+    const f = await alone();
+    await make(f, flowMetric(f.sales));
+    await make(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    const { units } = await f.how('refund_rate', 1);
+    let version = 1;
+    const to = (currency: string) =>
+        f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency, minorUnits: true } }, version++);
+    const query = f.dashboards['runs'].query.bind(f.dashboards['runs']);
+    const spy = vi.spyOn(f.dashboards['runs'], 'query').mockImplementation(async (...asked) => {
+        const answer = await query(...asked);
+        if (version === 1) {
+            await to('EUR');
+        }
+        return answer;
+    });
+    const CHANGED = { status: 'error', code: 'dashboards.figure_changed' };
+    // Still a percentage: only its parts say that it isn't what was read.
+    const during = await f.how('refund_rate', 1);
+    expect(during.metric!.unit).toEqual({ unit: 'percent' });
+    expect(during.answer).toEqual(CHANGED);
+    spy.mockRestore();
+    const pin = { metric: 'refund_rate', version: 1 };
+    const body = { block: 'figure', metric: 'refund_rate', units };
+    expect((await f.dashboards.explainRows('alice', pin, body)).answer).toEqual(CHANGED);
+    expect((await f.dashboards.explainQuery('alice', pin, body)).answer).toEqual(CHANGED);
+    // Asked about as it is by now, there are both.
+    const now = await f.how('refund_rate', 1);
+    expect((now.answer as ExplainedFigure).reads[0]!.unit).toMatchObject({ currency: 'EUR' });
+    const again = { ...body, units: now.units };
+    expect((await f.dashboards.explainRows('alice', pin, again)).answer.status).toBe('ok');
+    expect((await f.dashboards.explainQuery('alice', pin, again)).answer.status).toBe('ok');
 });

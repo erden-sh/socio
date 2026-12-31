@@ -576,6 +576,26 @@ it('says how its figure is worked out in the panel dashboards have, and how a dr
     expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesCollectedVersion 4, draft');
 });
 
+it('reads the page again when a draft is in another unit than the page says', async () => {
+    const at = 'POST /api/dashboards/metrics/net/explain';
+    const dollars = { ...mine.unit, minorUnits: false } as MetricSummary['unit'];
+    let unit = mine.unit;
+    server['GET /api/metrics/net'] = () => whole(waiting);
+    server['POST /api/metrics/net/draft/compare'] = () => comparing({ ...waiting, unit }, 9_000, beside);
+    server[at] = () => {
+        const answer = explaining(5, 9_000);
+        return { ...answer, metric: { ...answer.metric, unit } };
+    };
+    server[`${at}/rows`] = () => ({ schema: 1, version: 5, answer: { ...noRows, timeZone: 'UTC', at: 1 } });
+    await show('/metrics/net', '$90');
+    unit = dollars;
+    await click('How version 4 is worked out');
+    await until(() => host.querySelector('[data-slot="metric-draft"]')!.textContent.includes('$9,000'), 'the page now');
+    await until(() => !!panel()?.textContent.includes('$9,000'), 'the panel now');
+    // Read again once: from then on they agree.
+    expect(posted(at)).toHaveLength(2);
+});
+
 it('reads the page again when the data is lost while a figure is explained', async () => {
     server['GET /api/metrics/net'] = () => whole(net);
     server['POST /api/metrics/net/query'] = () => ({ metric: net, value: 10_000, range: null, at: 77 });
@@ -593,8 +613,9 @@ it('reads the page again when the draft explained was saved since, and stays ope
     const at = 'POST /api/dashboards/metrics/net/explain';
     let now = waiting;
     server['GET /api/metrics/net'] = () => whole(now);
-    server['POST /api/metrics/net/draft/compare'] = () => comparing(now, now === waiting ? 9_000 : 8_000, beside);
-    server[at] = () => explaining(now.revision!, 8_000);
+    server['POST /api/metrics/net/draft/compare'] = () =>
+        comparing(now, now === waiting ? 9_000 : 8_000, { ...beside, at: now === waiting ? 88 : 99 });
+    server[at] = () => ({ ...explaining(now.revision!, 8_000), units: 'cents' });
     server[`${at}/rows`] = () => ({ schema: 1, version: now.revision, answer: { ...noRows, timeZone: 'UTC', at: 1 } });
     await show('/metrics/net', '$90');
     now = { ...waiting, revision: 6 };
@@ -602,6 +623,13 @@ it('reads the page again when the draft explained was saved since, and stays ope
     await until(() => host.querySelector('[data-slot="metric-draft"]')!.textContent.includes('$80'), 'the page now');
     await until(() => !!panel()?.textContent.includes('$80.00'), 'the figure in the panel');
     expect(panel()!.textContent).not.toContain('This is now');
+    // Asked about once the page has the draft now, and as of when that was read; so are its rows, in its units.
+    expect(posted(at)).toEqual([
+        { version: 4, at: 88 },
+        { version: 4, at: 99 },
+    ]);
+    await until(() => posted(`${at}/rows`).length > 0, 'its rows');
+    expect(posted(`${at}/rows`).at(-1)).toEqual({ version: 4, at: 99, units: 'cents', read: 0 });
     // What is published by is what the page has now.
     server['POST /api/metrics/net/publish'] = () => refuse(409, 'metrics.conflict');
     await click('Close');
