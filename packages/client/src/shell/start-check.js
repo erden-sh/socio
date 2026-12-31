@@ -4,6 +4,12 @@
     var typed = false;
     var tried = false;
     var notice;
+    function shift(transform) {
+        var root = document.getElementById('root');
+        if (root) {
+            root.style.transform = transform;
+        }
+    }
     function show() {
         if (over || notice) {
             return;
@@ -27,6 +33,7 @@
         var body = document.body;
         if (body) {
             body.style.overflow = 'auto';
+            shift('translate(0)');
             body.prepend(notice);
         } else {
             document.documentElement.append(notice);
@@ -92,6 +99,7 @@
         }
         if (document.body) {
             document.body.style.overflow = '';
+            shift('');
         }
         notice.remove();
     };

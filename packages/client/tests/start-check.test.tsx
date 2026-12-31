@@ -155,9 +155,11 @@ it('says so after 30 seconds without an answer, and takes it back when the app s
     await vi.advanceTimersByTimeAsync(1);
     expect(notice()!.textContent).toBe('No terminó de cargar.Reintentar');
     // Before the page's text, which it pushes down instead of covering it.
-    expect([document.body.firstElementChild, document.body.style.overflow]).toEqual([notice(), 'auto']);
+    const styles = () => [document.body.style.overflow, document.getElementById('root')!.style.transform];
+    expect(document.body.firstElementChild).toBe(notice());
+    expect(styles()).toEqual(['auto', 'translate(0px)']);
     page.start();
-    expect([notice(), document.body.style.overflow, page.reload.mock.calls.length]).toEqual([null, '', 0]);
+    expect([notice(), ...styles(), page.reload.mock.calls.length]).toEqual([null, '', '', 0]);
 });
 
 it('leaves other failures alone', async () => {

@@ -29,6 +29,9 @@ export const ServerNonce = createContext<string | undefined>(undefined);
  * a button, and takes that back when the app starts after all. "Once" is
  * chunk-reload.ts's own mark (`CHUNK_RELOAD_KEY`, 30 s, one tab), so the two
  * never take turns.
+ *
+ * The sentence goes above the page and pushes it down. The page's `transform`
+ * keeps its fixed parts (the sidebar) below it too, instead of on top of it.
  */
 export function StartCheck({ nonce }: { nonce: string | undefined }) {
     const { t, i18n } = useTranslation('common');
