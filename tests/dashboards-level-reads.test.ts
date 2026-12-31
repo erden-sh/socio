@@ -1037,6 +1037,23 @@ it('gives the others of an average no figure, and never what their averages add 
     expect(whyOf(now)).toEqual([]);
 });
 
+it('doesn’t say figures can’t be added up where they can, and only came out too close to tell', async () => {
+    const f = await world();
+    await f.keep('2026-11-30', [
+        { group: 'n', value: 20_000_000_000 },
+        { group: 's', value: 10_000_000_000 },
+        { group: null, value: -9_999_999_999 },
+    ]);
+    await f.keep('2026-11-30', 20_000_000_001);
+    const past = await f.result(await f.make({ ...open, window: NOVEMBER, ...LARGEST_AND_REST }));
+    expect(past.columns.at(-1)).toMatchObject({ name: 'open_orders', adds: true });
+    expect(past.rows.map((row) => [regionOf(row), row.values.open_orders])).toEqual([
+        ['n', 20_000_000_000],
+        ['others', null],
+    ]);
+    expect(whyOf(past)).toEqual([]);
+});
+
 it('adds up the others of a night only where that is what they come to together', () => {
     const night = (groups: readonly SampleGroup[]) =>
         ({

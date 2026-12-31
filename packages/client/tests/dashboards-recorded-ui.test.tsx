@@ -176,7 +176,8 @@ it('says once that the other values have no figure since theirs don’t add up, 
     expect(said(others(null, { empty: { open: 'not_sampled' }, recorded: none({ why: 'timed_out' }) }))).toEqual([
         'Not recorded for Other values: reading it took too long.',
     ]);
-    // Of figures that aren't recorded ones, or whose amounts nobody could count, it isn't known.
+    // Of figures that do add up, that aren't recorded ones, or whose amounts nobody could count, it isn't known.
+    expect(said(others(null), { columns: [REGION, { ...OPEN, adds: true }] })).toEqual([]);
     expect(said(others(null), { sampled: undefined })).toEqual([]);
     expect(said(others(null), { amountsUnchecked: ['open'] })).toEqual([]);
     // By month too: none before the figure of today, and nothing where it isn't the last one there is.
@@ -190,6 +191,32 @@ it('says once that the other values have no figure since theirs don’t add up, 
     ]);
     expect(monthly(month('2026-10-01', null), month('2026-11-01', null))).toEqual([line]);
     expect(monthly(month('2026-10-01', 3000), month('2026-11-01', null))).toEqual([]);
+    // Each figure from its own first month: the one with an earlier start is no reason to say nothing.
+    const two = (...figures: Array<[open: number | null, late: number | null]>) => {
+        const rows = figures.map(([open, late], i) => ({
+            ...{ values: { month: `2026-1${i}-01`, region: null, open, late }, other: true as const },
+        }));
+        render(
+            <DataTable
+                title="By region"
+                label={{ column: 'region', label: 'Region' }}
+                columns={[
+                    { column: 'open', label: 'Open orders' },
+                    { column: 'late', label: 'Late orders' },
+                ]}
+                result={answer([MONTH, REGION, OPEN, { ...OPEN, name: 'late' }], rows, { sampled: true })}
+            />,
+        );
+        return notes();
+    };
+    const earlier = 'There are no earlier figures for Other values, because these figures can’t be added up.';
+    expect(two([null, null], [200, null], [120, 120])).toEqual([earlier]);
+    const under = (text: string, label: string) => text.replace('Other values', `Other values under ${label}`);
+    expect(two([null, null], [null, null], [120, null])).toEqual([
+        under(earlier, 'Open orders'),
+        under(line, 'Late orders'),
+    ]);
+    expect(two([null, 200], [null, null], [120, 120])).toEqual([under(earlier, 'Open orders')]);
     // A chart says it under itself.
     const props = { title: 'By region', x: 'region', xLabel: 'Region', series: chart.series };
     render(<BarChart {...props} result={answer([REGION, OPEN], [north, others(null)], { sampled: true })} />);

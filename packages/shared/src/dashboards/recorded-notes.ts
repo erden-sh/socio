@@ -357,15 +357,15 @@ function emptyReasons(
     });
 }
 
-type OthersOf = Partial<Pick<SpecResult, 'sampled' | 'amountsUnchecked'>>;
+type OthersOf = Pick<SpecResult, 'columns'> & Partial<Pick<SpecResult, 'sampled' | 'amountsUnchecked'>>;
 /**
  * Whether a row of the other values together has no figure since theirs don't add up, such as averages or
  * distinct counts. The answer gives no reason for it, so that no app from before is sent one it has no words
- * for. Beside levels' past figures nothing else is empty without one, but a metric whose amounts couldn't be
- * counted, which `amountsUnchecked` names.
+ * for. Beside levels' past figures two more are empty without one: a metric whose amounts couldn't be counted,
+ * which `amountsUnchecked` names, and one that does add up (`adds`) with amounts too large to tell the sum of.
  */
 export const isNotAddedUp = (
-    { sampled, amountsUnchecked }: OthersOf,
+    { columns, sampled, amountsUnchecked }: OthersOf,
     { other, values, empty, recorded }: SpecRow,
     column: string,
 ): boolean =>
@@ -374,35 +374,45 @@ export const isNotAddedUp = (
     values[column] === null &&
     !empty?.[column] &&
     !(recorded?.[column] && 'notSampled' in recorded[column]) &&
-    !amountsUnchecked?.includes(column);
+    !amountsUnchecked?.includes(column) &&
+    !columns.some(({ name, adds }) => name === column && adds);
 
 /**
- * That the other values together have no figure in these `columns`, or none before the one they have now. Nothing
- * where one lacks it after another has it, which no answer of today's figure does.
+ * That the other values together have no figure in these `columns`, or none before the one they have now, told
+ * for each column on its own: one may have figures from an earlier day than another. Nothing for a column that
+ * lacks one after it had another, which no answer of today's figure does.
  */
 function notAddedUp(
-    result: Pick<SpecResult, 'columns' | 'rows'> & OthersOf,
+    result: Pick<SpecResult, 'rows'> & OthersOf,
     columns: ReadonlyMap<string, string>,
     lineNames: readonly string[],
 ): RecordedText[] {
     const time = result.columns.find(({ role }) => role === 'time')?.name;
     const step = ({ values }: SpecRow) => String((time === undefined ? null : values[time]) ?? '');
-    const others = result.rows.filter(({ other }) => other);
-    const lack = [...columns].filter(([column]) => others.some((row) => isNotAddedUp(result, row, column)));
-    const has = (row: SpecRow) => lack.some(([column]) => (row.values[column] ?? null) !== null);
-    const empty = result.rows.flatMap((row, line) =>
-        lack.some(([column]) => isNotAddedUp(result, row, column)) ? [{ row, name: lineNames[line]! }] : [],
-    );
-    const known = others.filter(has);
-    if (!empty.length || !empty.every(({ row }) => known.every((one) => step(row) < step(one)))) {
-        return [];
+    /** The columns with the same to say, by what that is. */
+    const said = new Map<string, { others: string[]; earlier: boolean; labels: string[] }>();
+    for (const [column, label] of columns) {
+        const empty = result.rows.flatMap((row, line) =>
+            isNotAddedUp(result, row, column) ? [{ row, name: lineNames[line]! }] : [],
+        );
+        const known = result.rows.filter(({ other, values }) => other && (values[column] ?? null) !== null);
+        if (!empty.length || !empty.every(({ row }) => known.every((one) => step(row) < step(one)))) {
+            continue;
+        }
+        const others = [...new Set(empty.map(({ name }) => name))];
+        const earlier = known.length > 0;
+        const key = JSON.stringify([earlier, others]);
+        const same = said.get(key) ?? { others, earlier, labels: [] };
+        same.labels.push(label);
+        said.set(key, same);
     }
-    return [
-        text(`not-added-up${known.length ? '-earlier' : ''}${lack.length < columns.size ? '-under' : ''}`, {
-            others: named(empty.map(({ name }) => name)),
-            ...(lack.length < columns.size ? { parts: named(lack.map(([, label]) => label)) } : {}),
-        }),
-    ];
+    return [...said.values()].map(({ others, earlier, labels }) => {
+        const some = labels.length < columns.size;
+        return text(`not-added-up${earlier ? '-earlier' : ''}${some ? '-under' : ''}`, {
+            others: named(others),
+            ...(some ? { parts: named(labels) } : {}),
+        });
+    });
 }
 
 /** A tile's own note and that of what it is compared with, over the dates its figure is of; and why it has none. */

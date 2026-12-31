@@ -172,9 +172,9 @@ it('says a tile’s day and that of what it is compared with, or why there is no
 it('says why the other values have no figure where theirs don’t add up: under a table, and of a tapped bar', () => {
     const line = 'There’s no figure for Other values, because these figures can’t be added up.';
     const region = { name: 'region', kind: 'select', role: 'group' } as SpecColumn;
-    const result = (open: number | null) =>
+    const result = (open: number | null, column = OPEN) =>
         answer(
-            [region, OPEN],
+            [region, column],
             [{ values: { region: 'North', open: 32 } }, { values: { region: null, open }, other: true }],
             {
                 sampled: true,
@@ -185,13 +185,13 @@ it('says why the other values have no figure where theirs don’t add up: under 
     expect(read('table', result(null)).filter((text) => text.includes('added up'))).toEqual([ofOpen]);
     expect(read('table', result(8)).join()).not.toContain('added up');
     const bars = { ...BLOCKS.compared, x: 'region', xLabel: 'Region', bucket: undefined, comparison: undefined };
-    const chartOf = (open: number | null) => {
+    const chartOf = (open: number | null, column = OPEN) => {
         const { bucket: _, comparison: _before, ...block } = bars;
         const view = dashboardBlocks({
             definition: { ...definition, blocks: { b: block }, layout: { rows: [{ blocks: ['b'] }] } } as never,
             run: {
                 ...{ schema: 1, version: 1, params: {}, timeZone: 'UTC', checks: [], at: 1 },
-                blocks: { b: { status: 'ok', result: result(open) } },
+                blocks: { b: { status: 'ok', result: result(open, column) } },
             } as never,
             ...{ failed: null, now: 1, open: {}, details: {}, words: VALUE_WORDS },
         })[0] as BlockView & { chart: { recorded: Words[]; summary: Words; columns: { reasons: Words[] }[] } };
@@ -200,6 +200,10 @@ it('says why the other values have no figure where theirs don’t add up: under 
     };
     expect(chartOf(null)).toEqual({ under: [line], tapped: [[], [line]], summary: 'app.dashboards:chart.summary' });
     expect(chartOf(8)).toMatchObject({ under: [], tapped: [[], []] });
+    // Where they do add up, that isn't why: nothing is said but that a figure is missing.
+    const adds = chartOf(null, { ...OPEN, adds: true });
+    expect(adds).toMatchObject({ under: [], tapped: [[], []] });
+    expect(adds.summary).not.toBe('app.dashboards:chart.summary');
 });
 
 it('lists the days of a chart’s points and the months without one, and says why where there is none', () => {
