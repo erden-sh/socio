@@ -2,11 +2,12 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, sep } from 'node:path';
 
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import {
     buildPlatformGraph,
     findCycles,
+    type ParsedImport,
     parseImports,
     type Platform,
     PLATFORM_EXTENSION_ORDER,
@@ -63,6 +64,18 @@ function otherScripts(root: string): string[] {
         .sort();
 }
 
+/** What each file imports, parsed once for every check here: the app's whole source takes seconds. */
+const parsed = new Map<string, ParsedImport[]>();
+function importsOf(file: string): ParsedImport[] {
+    let imports = parsed.get(file);
+    if (!imports) {
+        imports = parseImports(readFileSync(file, 'utf8'), file);
+        parsed.set(file, imports);
+    }
+    return imports;
+}
+const graphOf = (sourceRoot: string, platform: Platform) => buildPlatformGraph(sourceRoot, platform, importsOf);
+
 /**
  * The native packages the files in `folders` load, directly or through other
  * files under `sourceRoot` (dynamic imports included: they load too), each as
@@ -75,14 +88,14 @@ function nativeImports(sourceRoot: string, folders: readonly string[], platform:
     const inFolders = (file: string) => folders.some((folder) => file.startsWith(join(sourceRoot, folder) + sep));
     const routes = new Map<string, string[]>();
     const queue: string[] = [];
-    for (const file of buildPlatformGraph(sourceRoot, platform).files.filter(inFolders)) {
+    for (const file of graphOf(sourceRoot, platform).files.filter(inFolders)) {
         routes.set(file, [file]);
         queue.push(file);
     }
     const found = new Set<string>();
     for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
         const route = routes.get(file) ?? [file];
-        for (const { specifier } of parseImports(readFileSync(file, 'utf8'), file)) {
+        for (const { specifier } of importsOf(file)) {
             if (NATIVE.some((pattern) => pattern.test(specifier))) {
                 found.add(`${route.map((step) => relative(sourceRoot, step)).join(' -> ')}: ${specifier}`);
                 continue;
@@ -101,15 +114,13 @@ function nativeImports(sourceRoot: string, folders: readonly string[], platform:
 function reachable(sourceRoot: string, folder: string, platform: Platform): string[] {
     const order = PLATFORM_EXTENSION_ORDER[platform];
     const seen = new Set<string>();
-    const queue = buildPlatformGraph(sourceRoot, platform).files.filter((file) =>
-        file.startsWith(join(sourceRoot, folder) + sep),
-    );
+    const queue = graphOf(sourceRoot, platform).files.filter((file) => file.startsWith(join(sourceRoot, folder) + sep));
     for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
         if (seen.has(file)) {
             continue;
         }
         seen.add(file);
-        for (const { specifier } of parseImports(readFileSync(file, 'utf8'), file)) {
+        for (const { specifier } of importsOf(file)) {
             const next = resolveRelative(sourceRoot, file, specifier, order);
             if (next !== null && !seen.has(next)) {
                 queue.push(next);
@@ -120,8 +131,13 @@ function reachable(sourceRoot: string, folder: string, platform: Platform): stri
 }
 
 describe('the app’s dependency graph', () => {
+    // The parsing, with a time limit of its own: it is several times slower on a busy machine.
+    beforeAll(() => {
+        PLATFORMS.forEach((platform) => graphOf(src, platform));
+    }, 60_000);
+
     it.each(PLATFORMS)('has no circular imports under %s resolution', (platform) => {
-        const graph = buildPlatformGraph(src, platform);
+        const graph = graphOf(src, platform);
         expect(graph.files.map((file) => relative(src, file))).toEqual(
             expect.arrayContaining(NODE_ONLY.map((folder) => `${folder}/index.ts`)),
         );
@@ -293,7 +309,7 @@ describe('the checks themselves', () => {
     it.each(PLATFORMS)(
         'finds static import cycles, not one closed by a dynamic import or by types, under %s resolution',
         (platform) => {
-            expect(findCycles(buildPlatformGraph(fixture, platform))).toEqual([
+            expect(findCycles(graphOf(fixture, platform))).toEqual([
                 ['sync/a.ts', 'sync/b.ts'],
                 ['sync/e.ts', 'sync/f.tsx'],
                 ['sync/g.ts', 'sync/h.tsx'],

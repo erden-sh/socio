@@ -10,6 +10,7 @@ import { attachmentPart } from '@socio/shared/media/refs';
 
 import { PNG, pngOf } from './fixtures/media.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
+import { fixedDay } from './support/fixed-day.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -65,6 +66,7 @@ it.each([
     ['the 1.0 media part', ref],
     ['the pre-1.0 binary part, as stored history holds it', legacyRef],
 ])('shows the newest images as the original bytes and notes the rest (%s)', async (_, ref) => {
+    fixedDay();
     const f = await fixture();
     const old = await f.upload('old.png', pngOf(100, 1));
     const middle = await f.upload('middle.png', pngOf(100, 2));
