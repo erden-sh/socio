@@ -32,6 +32,7 @@ import { metricAgentTools } from '../src/server/metrics/module.js';
 
 import { boardOf } from './helpers/board.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
+import { hasFigure } from './support/figures.js';
 
 type Json = Record<string, unknown>;
 const SECRET = 'secret-0123456789abcdef-metric-runs';
@@ -570,9 +571,11 @@ it('gives who can’t read one of the metrics the blocks without it, and says wh
         rate: refused('Refund rate'),
         sales: { result: { totals: { sales: 2400 } } },
     });
-    // Without the time it ran at, whose digits may be the same.
-    const said = JSON.stringify(blocks, (key, value: unknown) => (key === 'at' ? undefined : value));
-    expect(said).not.toMatch(/260|0\.125/);
+    const alices = (await run(f.alice, id)).blocks;
+    for (const figure of [260, 0.125]) {
+        expect([figure, hasFigure(alices, figure)]).toEqual([figure, true]);
+        expect([figure, hasFigure(blocks, figure)]).toEqual([figure, false]);
+    }
 });
 
 /** Refunds over sales for a month whose rows are all on its second day, and why it is empty. */

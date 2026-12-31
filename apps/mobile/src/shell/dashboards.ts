@@ -71,6 +71,7 @@ import {
     tooManyLine,
 } from '@socio/shared/dashboards/range-lines';
 import {
+    isNotAddedUp,
     missingAmounts,
     recordedDay,
     recordedNotes,
@@ -1033,12 +1034,18 @@ function chartSummary(block: ChartBlock, result: SpecResult, model: ChartModel):
     // A period with only the figure it is compared with has a point too.
     const drawn = [...model.series, ...(model.comparison ? [model.comparison] : [])];
     const missing = [...model.titles.keys()].filter((i) => drawn.every(({ values }) => values[i] == null));
+    // Called by its month, a row doesn't show that it is of the other values, and the line under the chart says nothing.
+    const byGroup = columnOf(result, columnOrTime(result, block.x).name)?.role === 'group';
     // The reason of a figure it is compared with names the earlier period, not this one.
     const reasoned = (i: number) =>
         block.series.some(({ column }) => {
-            const { recorded, empty } = result.rows[i] ?? {};
-            const note = recorded?.[column];
-            return !!empty?.[column] || (note !== undefined && 'notSampled' in note);
+            const row = result.rows[i];
+            const note = row?.recorded?.[column];
+            return (
+                !!row?.empty?.[column] ||
+                (note !== undefined && 'notSampled' in note) ||
+                (row !== undefined && byGroup && isNotAddedUp(row, column))
+            );
         });
     const unsaid = missing.filter((i) => !reasoned(i)).map((i) => model.titles[i]!);
     const values = {

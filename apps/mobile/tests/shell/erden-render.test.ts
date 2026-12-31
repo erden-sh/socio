@@ -492,7 +492,7 @@ describe('a project', () => {
         act(() => byId('erden-save-2')[0]!.props.onPress());
         expect(save).toHaveBeenLastCalledWith('p1', 2);
         expect(words).toHaveBeenLastCalledWith('p1', 2, 'en-US');
-        expect(textOf(byId('erden-earlier')[0]!)).toMatch(/^You are reading an earlier save\. Dec 29, 2026/);
+        expect(textOf(byId('erden-earlier')[0]!)).toMatch(/^You’re reading the save of Dec 29, 2026, [^.]+\./);
         expect(byId('erden-none')).toHaveLength(1);
         // What changes the project is of the newest alone.
         expect(spies.bar.mock.lastCall![0].right).toEqual([]);
