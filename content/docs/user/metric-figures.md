@@ -25,6 +25,8 @@ If you can't read the data behind a figure, neither the figure nor its formula i
 
 A month that isn't over yet has fewer days than the month before, so its bar is shorter for that reason alone. Such a period is marked **Partial**, and a note says how much of it counts: "* May 2026 is partial (12 of 31 days)".
 
+A figure for the last 90 days, or any other dates that always end today, isn't marked: no more days are to come.
+
 A period is also partial when the dashboard's dates start or end in the middle of it. If you look at January 15 to March 31 by month, January has only 17 of its 31 days.
 
 Compare a partial period with the same days of an earlier one, not with a whole one.
