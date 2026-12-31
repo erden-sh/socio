@@ -53,6 +53,8 @@ export type ExplainedWords = Omit<ExplainedMetric, 'unit'> &
     Partial<Pick<ExplainedMetric, 'unit'>> & {
         /** The day since which the dashboard uses this version, when it used another one before. */
         since?: string;
+        /** The newest version published since, when it came out, where it counts otherwise and the person reads its data. */
+        recounted?: { version: number; publishedAt: number };
     };
 
 /** One of the sums or counts a figure is made of. */

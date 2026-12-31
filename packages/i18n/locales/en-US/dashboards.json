@@ -228,6 +228,7 @@
         "several_one": "{{count, number}} metric has a newer definition.",
         "several_other": "{{count, number}} metrics have newer definitions.",
         "since": "Version {{version, number}} has been published since.",
+        "stays": "This dashboard shows version {{version, number}}. It stays that way until one of its editors switches to version {{newer, number}}, which came out on {{day}} and counts differently.",
         "parts_one": "{{ratio}} uses {{names, list}}, which has a newer definition.",
         "parts_other": "{{ratio}} uses {{names, list}}, which have newer definitions.",
         "compare": "Compare"
