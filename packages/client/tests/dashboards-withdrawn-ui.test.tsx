@@ -172,13 +172,13 @@ it.each([
 });
 
 it.each([
-    ['page', <DashboardPage id="db1" />],
-    ['editor', <DashboardEditor id="db1" />],
-    ['review', <PublishReview id="db1" />],
-    ['newer versions', <CompareVersions id="db1" />],
-])('says the same of one that was never there: its %s', async (_name, page) => {
+    ['page', DashboardPage],
+    ['editor', DashboardEditor],
+    ['review', PublishReview],
+    ['newer versions', CompareVersions],
+])('says the same of one that was never there: its %s', async (_name, Page) => {
     dashboard = withdrawn;
-    render(page);
+    render(<Page id="db1" />);
     await saysGone();
 });
 
