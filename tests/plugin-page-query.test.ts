@@ -362,8 +362,8 @@ it('runs the blocks of other sources when one source’s grant is revoked, and a
     expect(detail.body.answer).toMatchObject({ status: 'ok' });
 });
 
-it('counts a metric only over data the plugin reaches too, and fills it in for the page', async () => {
-    const { bound, own, alice } = await chartsWorld({ dashboards: true, metrics: true });
+it('counts a metric only over data the plugin reaches too, and fills it in for the page, with the flag or without', async () => {
+    const { f, bound, own, alice } = await chartsWorld({ dashboards: true, metrics: true });
     const names = { shared_total: bound, own_total: own };
     for (const [metric, dataset] of Object.entries(names)) {
         const definition = {
@@ -380,26 +380,41 @@ it('counts a metric only over data the plugin reaches too, and fills it in for t
         expect(made.status, JSON.stringify(made.body)).toBe(201);
     }
     const definition = {
-        schema: 1,
-        title: 'Totals',
-        sources: {},
-        metrics: { shared_total: { version: 1 }, own_total: { version: 1 } },
-        layout: { rows: [{ blocks: ['shared_total', 'own_total'] }] },
-        blocks: Object.fromEntries(
-            Object.keys(names).map((metric) => [
-                metric,
-                { type: 'tiles', title: metric, query: { metric }, tiles: [{ measure: metric }] },
-            ]),
-        ),
+        ...dashboard(bound),
+        metrics: { shared_total: { version: 1 }, own_total: { version: 1 }, no_total: { version: 1 } },
+        layout: { rows: [{ blocks: ['kpis', 'by_kind'] }, { blocks: ['shared_total', 'own_total', 'no_total'] }] },
+        blocks: {
+            ...dashboard(bound).blocks,
+            ...Object.fromEntries(
+                [...Object.keys(names), 'no_total'].map((metric) => [
+                    metric,
+                    { type: 'tiles', title: metric, query: { metric }, tiles: [{ measure: metric }] },
+                ]),
+            ),
+        },
     };
-    const { status, body } = await query(alice, { kind: 'dashboard', definition });
-    expect(status).toBe(200);
-    expect(body.blocks).toMatchObject({
-        shared_total: { status: 'ok', result: { totals: { shared_total: 2 } } },
-        own_total: { status: 'no_access', source: 'own_total' },
-    });
-    expect(body.definition).toMatchObject({ blocks: { shared_total: { tiles: [{ label: 'The shared_total' }] } } });
-    expect(JSON.stringify(body)).not.toContain('The own_total');
+    const asked = async () => {
+        const { status, body } = await query(alice, { kind: 'dashboard', definition });
+        expect(status).toBe(200);
+        expect(body.blocks).toMatchObject({
+            kpis: { status: 'ok', result: { rows: [{ values: { total: 12 } }] } },
+            by_kind: { status: 'ok' },
+            shared_total: { status: 'ok', result: { totals: { shared_total: 2 } } },
+        });
+        // One the plugin doesn't reach is told as one that isn't there.
+        const { own_total, no_total } = body.blocks as Record<string, unknown>;
+        expect([own_total, no_total]).toEqual(
+            ['own_total', 'no_total'].map((source) => ({ status: 'no_access', source })),
+        );
+        expect(body.definition).toMatchObject({
+            blocks: { shared_total: { tiles: [{ label: 'The shared_total' }] } },
+        });
+        expect(JSON.stringify(body)).not.toContain('The own_total');
+    };
+    await asked();
+    await f.platform.flags.setRule('tenant', 'metrics', { enabled: false, roles: [], people: ['bob'] }, 'admin');
+    expect((await alice('/metrics')).status).toBe(404);
+    await asked();
 });
 
 it('answers a page without metrics as it always has, for plugins built before those', async () => {

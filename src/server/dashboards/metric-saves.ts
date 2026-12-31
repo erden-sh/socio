@@ -9,15 +9,21 @@
  * version it was saved over and no other. An id is never in a definition, in
  * an answer or in a request.
  */
-import { checkDashboardDefinition, DASHBOARD_LIMITS, withoutSchemaRef } from '@socio/shared/dashboards/definition';
+import {
+    checkDashboardDefinition,
+    DASHBOARD_LIMITS,
+    withoutSchemaRef,
+    type DashboardDefinition,
+} from '@socio/shared/dashboards/definition';
 import { expandMetricDashboard, planColumns, type ExpandedDashboard } from '@socio/shared/dashboards/metric-expand';
 import {
     checkMetricDashboard,
+    metricQueries,
     metricUseProblems,
     type DashboardMetric,
     type MetricDashboard,
 } from '@socio/shared/dashboards/metric-refs';
-import { uniqueProblems } from '@socio/shared/dashboards/resolve';
+import { blockSource, uniqueProblems } from '@socio/shared/dashboards/resolve';
 import { coded, type SpecProblem } from '@socio/shared/dataset-query/spec';
 
 import type { DataReader } from '../dataspace/contract.js';
@@ -31,7 +37,7 @@ export interface DashboardMetrics extends Pick<
     MetricUsesShape,
     'used' | 'unrecorded' | 'newerParts' | 'kept' | 'publishWith' | 'publishProblems'
 > {
-    /** Whether a person has the `metrics` flag. Without it a reference is refused like any field there isn't. */
+    /** Whether a person has the `metrics` flag. Without it a reference they write is refused like any field there isn't. */
     on(userId: string): boolean;
 }
 
@@ -189,27 +195,50 @@ export const metricsOnPage = ({ used }: Pick<DashboardMetrics, 'used'>): Pick<Da
     used: (reader, uses) => used(reader, uses, 'data'),
 });
 
+/** A page's definition over metrics; `stopped`: the problems of its queries over them, which stop only their own blocks. */
+export type MetricPage =
+    | (Extract<MetricSave, { ok: true }> & { stopped: SpecProblem[] })
+    | Extract<MetricSave, { ok: false }>;
+
 /**
  * `input`, which uses metrics, as a plugin's page has it: written once for
- * everyone who opens the page, so a metric one of them can't use is no problem
- * of the definition, and nothing says whether there is one. What needs its
- * definition is left unchecked; the rest is held to what a save holds it to.
- * One that is archived goes on, as where it was saved.
+ * everyone who opens the page, so what a metric is, or whether there is one, is
+ * no problem of the definition. It is refused for what is wrong with it whatever
+ * its metrics are; what only a metric they can use says stops the blocks over it
+ * (`stopped`). One they can't use is told as one that isn't there, and one that is
+ * archived goes on, as where it was saved.
  */
 export async function checkMetricPage(
     metrics: Pick<DashboardMetrics, 'used'>,
     reader: DataReader,
     input: unknown,
-): Promise<MetricSave> {
+): Promise<MetricPage> {
     const form = checkMetricDashboard(input);
     if (!form.ok) {
         return form;
     }
     const def = withoutSchemaRef(form.definition);
+    const own = pageOver(def, new Map()).problems;
+    if (own.length) {
+        return { ok: false, problems: own };
+    }
     const uses = Object.entries(def.metrics).map(([metric, { version }]) => ({ metric, version }));
     const found = (await metricsOnPage(metrics).used(reader, uses, 'data')).flatMap((is) => (is ? [is] : []));
-    const known = new Map(found.map(({ standing, metric }) => [standing.metric, metric]));
-    const all = new Map(uses.map((use) => [use.metric, known.get(use.metric) ?? standIn(use)]));
+    const { problems, expanded } = pageOver(def, new Map(found.map((is) => [is.standing.metric, is.metric])));
+    const { page, stopped } = pageProblems(def, problems);
+    return page.length
+        ? { ok: false, problems: page }
+        : { ok: true, definition: def, metrics: pinsOf(found), expanded, stopped: [...stopped.values()] };
+}
+
+/** `def` with the metrics in `known`, and its problems; those that need another metric's definition are left out. */
+function pageOver(def: MetricDashboard, known: ReadonlyMap<string, DashboardMetric>) {
+    const all = new Map(
+        Object.entries(def.metrics).map(([metric, { version }]) => [
+            metric,
+            known.get(metric) ?? standIn({ metric, version }),
+        ]),
+    );
     const expanded = expandMetricDashboard(def, all);
     const shown = expandMetricDashboard(def, known);
     const whole = checkDashboardDefinition(expanded.definition);
@@ -234,9 +263,34 @@ export async function checkMetricPage(
         ...metricUseProblems(def, known),
         ...authored(expanded, [...wrong, ...columnProblems(expanded.definition, columns)]),
     ];
-    return problems.length
-        ? { ok: false, problems }
-        : { ok: true, definition: def, metrics: pinsOf(found), expanded: shown };
+    return { problems, expanded: shown };
+}
+
+/**
+ * A page's problems by whose they are: `stopped`, of a query over metrics, by the name its run
+ * has (`MetricReading.runs`), the first of each; `page`, all others.
+ */
+export function pageProblems(def: MetricDashboard, problems: readonly SpecProblem[]) {
+    const over = new Set(
+        metricQueries(def.blocks).map(({ block, path }) => (path.includes('detail', 2) ? `${block}.detail` : block)),
+    );
+    const page: SpecProblem[] = [];
+    const stopped = new Map<string, SpecProblem>();
+    for (const problem of problems) {
+        const [, block = '', inside = ''] = /^\$\.blocks\.(\w+)(.*)/.exec(problem.path) ?? [];
+        const detail = `${block}.detail`;
+        const name =
+            inside.startsWith('.detail') && over.has(detail)
+                ? detail
+                : // One that shows another block's figures stops with that one.
+                  blockSource(def as unknown as DashboardDefinition, block)?.block;
+        if (name === undefined || !over.has(name)) {
+            page.push(problem);
+        } else if (!stopped.has(name)) {
+            stopped.set(name, problem);
+        }
+    }
+    return { page, stopped };
 }
 
 const UNKNOWN_TABLE = { dataset: 'unknown', table: 'unknown' };

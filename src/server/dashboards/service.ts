@@ -159,6 +159,7 @@ import {
     sameMetrics,
     savedMetrics,
     metricsOnPage,
+    pageProblems,
     type GoesLive,
     type SaveOver,
     type DashboardMetrics,
@@ -2065,8 +2066,10 @@ export class Dashboards {
      * A plugin's page (step 15) passes `how`: only some blocks, the
      * cache unless it asks for a fresh read, and `unreadable: 'blocks'`: a
      * source it can't read isn't a problem, its blocks answer `no_access`.
-     * Metrics are held to what a save holds them to. On a plugin's page one the
-     * person can't use is no problem either: its blocks answer `no_access`.
+     * Metrics are held to what a save holds them to, and are for who has them. A
+     * plugin's page shows a metric's figures to whoever reads its data, as a saved
+     * dashboard does. One they can't use, or that a block can't show, is no
+     * problem of the page: only the blocks over it say so.
      */
     async preview(
         who: string | DataReader,
@@ -2122,22 +2125,28 @@ export class Dashboards {
      * the figures are there.
      */
     private async unsaved(who: string | DataReader, input: unknown, onPage: boolean) {
-        const has = this.hasMetrics(readerOf(who).userId);
-        const written = has ? withoutEmptyMetrics(input) : input;
-        if (!has || !usesMetrics(written)) {
+        /** A page's figures are for whoever reads their data, as a saved dashboard's; trying one's own needs metrics. */
+        const has = () => (onPage ? !!this.ports.metrics : this.hasMetrics(readerOf(who).userId));
+        const written = has() ? withoutEmptyMetrics(input) : input;
+        if (!has() || !usesMetrics(written)) {
             return { def: this.inline(who, written, onPage), metrics: undefined, after: undefined };
         }
-        const saved = onPage ? await this.validPage(who, written) : await this.runnableParts(who, written);
+        const page = onPage ? await this.validPage(who, written) : undefined;
+        const saved = page ?? (await this.runnableParts(who, written));
         const read = async () => {
             const { def, metrics, used } = await this.readable(who, saved, onPage);
             if (!def) {
                 throw invalid([{ path: '$', message: 'This definition can’t be read.' }]);
             }
-            return { def, metrics, used };
+            // One they may not read says only that.
+            const runs = [...(metrics ?? [])].map(
+                ([name, run]) => [name, 'status' in run ? run : (page?.stopped.get(name) ?? run)] as const,
+            );
+            return { def, metrics: metrics && new Map(runs), used };
         };
         const after = async () => {
             const now = await read();
-            if (!this.hasMetrics(readerOf(who).userId)) {
+            if (!has()) {
                 // Refused as it is from then on.
                 this.inline(who, input, onPage);
                 throw notFound();
@@ -2147,22 +2156,31 @@ export class Dashboards {
         return { ...(await read()), after };
     }
 
-    /** A plugin page's definition over metrics (`checkMetricPage`), its fields checked where they can be read. */
+    /**
+     * A plugin page's definition over metrics (`checkMetricPage`), its fields checked where they can be
+     * read, and what answers its queries over metrics that can't run (`stopped`), by their runs' names.
+     */
     private async validPage(who: string | DataReader, input: unknown) {
         const checked = await checkMetricPage(this.ports.metrics!, readerOf(who), input);
-        const problems = checked.ok
-            ? authored(
-                  checked.expanded,
-                  this.liveProblems(who, checked.expanded.definition, {
-                      tolerateUnreadable: true,
-                      plans: checked.expanded.plans,
-                  }),
-              )
-            : checked.problems;
-        if (!checked.ok || problems.length) {
-            throw invalid(problems);
+        if (!checked.ok) {
+            throw invalid(checked.problems);
         }
-        return checked;
+        const { definition, plans } = checked.expanded;
+        const live = this.liveProblems(who, definition, { tolerateUnreadable: true, plans });
+        const { page, stopped } = pageProblems(checked.definition, [
+            ...checked.stopped,
+            ...authored(checked.expanded, live),
+        ]);
+        if (page.length) {
+            throw invalid(page);
+        }
+        // What is wrong may say how a metric is worked out, which is for who has metrics.
+        const told = this.hasMetrics(readerOf(who).userId);
+        const answers = [...stopped].map(([name, { message }]): [string, NotRun] => [
+            name,
+            { status: 'error', code: DASHBOARD_RUN_CODES.specProblems, ...(told ? { message } : {}) },
+        ]);
+        return { ...checked, stopped: new Map(answers) };
     }
 
     /**
