@@ -132,6 +132,7 @@
     "expect_changes_invalid": "A batch statement’s expectChanges isn’t a whole number of 0 or more. Seen by socios and developers. Keep expectChanges as it is.",
     "export_busy": "Someone exports a dataset while as many as allowed are waiting. Trying again later works.",
     "export_failed": "The process that makes an export’s file stopped or met an error.",
+    "export_gone": "An export’s file was fetched already, was canceled, or waited too long. Seen when a download link is opened a second time.",
     "export_no_space": "The server’s disk has too little room for an export’s files.",
     "export_timeout": "An export ran past its time limit, ten minutes.",
     "field_settings_too_large": "A table field’s settings sent from the Fields panel were larger than 128 KB. Rarely seen.",
