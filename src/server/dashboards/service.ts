@@ -205,7 +205,12 @@ export class DashboardError extends Error {
 /** How far a client's clock, or another server's, may be ahead. */
 const CLOCKS_MS = 60_000;
 
-const notFound = () => new DashboardError('There is no such dashboard.', 404, DASHBOARD_ROUTE_CODES.notFound);
+const notFound = () =>
+    new DashboardError(
+        'This dashboard isn’t available. It may have been deleted, or it isn’t shared with you.',
+        404,
+        DASHBOARD_ROUTE_CODES.notFound,
+    );
 const forbidden = (message: string) => new DashboardError(message, 403, DASHBOARD_ROUTE_CODES.forbidden);
 const invalid = (problems: SpecProblem[]) =>
     new DashboardError('This dashboard has problems.', 400, DASHBOARD_ROUTE_CODES.invalid, { problems });

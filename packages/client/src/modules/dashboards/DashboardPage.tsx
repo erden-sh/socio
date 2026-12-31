@@ -37,7 +37,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
 import { api, ApiError } from '../../lib/api';
-import { postWrite } from '../../lib/change-channel';
+import { postWrite, useLiveTopic } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
 import { forgetOnSignOut } from '../../shell/auth-channel';
 import { useCrumbTitle } from '../../shell/crumb-title';
@@ -55,6 +55,7 @@ import { FailingChecks } from './FailingChecks';
 import { ago } from './format';
 import { KeptLine } from './KeptLine';
 import { listPrefsSession, noteOpened } from './list-prefs';
+import { LoadFailed } from './LoadFailed';
 import { NewerPartsLine } from './NewerPartsLine';
 import { NewerVersions } from './NewerVersions';
 import { ParamBar } from './ParamBar';
@@ -111,6 +112,9 @@ const lostAccess = (error: unknown) => error instanceof ApiError && [401, 403, 4
 
 /** Quick changes of the date range ask only for the last. */
 const RANGE_WAIT_MS = 300;
+
+/** How often a page in view asks whether the person may still see it: figures taken back are gone within half a minute. */
+export const STILL_SHARED_MS = 25_000;
 
 /**
  * A dashboard: its settings, then its blocks, run as the viewer. A
@@ -250,18 +254,37 @@ function OpenDashboard({ id }: { id: string }) {
         );
     }, [id, lose, nextAsk, stands]);
     useEffect(load, [load]);
-    /** A row or a metric was refused: that one may be gone, or the whole dashboard, which only reading it tells. */
+    /** Drops the page when the person may not see the dashboard any more, which only reading it tells. No other failure changes it. */
+    const checkShared = useCallback(async () => {
+        const n = nextAsk();
+        await api<DashboardResponse>(
+            `/dashboards/${encodeURIComponent(id)}`,
+            'GET',
+            undefined,
+            here.current?.signal,
+        ).catch((refused: unknown) => stands(n) && lostAccess(refused) && lose(refused));
+    }, [id, lose, nextAsk, stands]);
+    /** A row or a metric was refused: that one may be gone, or the whole dashboard. */
     const checkAccess = (error: unknown) => {
         if (lostAccess(error)) {
-            const n = nextAsk();
-            api<DashboardResponse>(
-                `/dashboards/${encodeURIComponent(id)}`,
-                'GET',
-                undefined,
-                here.current?.signal,
-            ).catch((refused: unknown) => stands(n) && lostAccess(refused) && lose(refused));
+            void checkShared();
         }
     };
+    // Nothing tells an open page that its dashboard was unshared or deleted: it asks, while it is in view.
+    const isOpen = !!loaded;
+    useEffect(() => {
+        if (!isOpen) {
+            return;
+        }
+        const timer = setInterval(() => {
+            if (document.visibilityState !== 'hidden') {
+                void checkShared();
+            }
+        }, STILL_SHARED_MS);
+        return () => clearInterval(timer);
+    }, [isOpen, checkShared]);
+    // And at once when its tab comes back. One that couldn't be loaded may be there by then.
+    useLiveTopic('dashboards', () => (isOpen ? checkShared() : loadError ? load() : undefined));
 
     const def = useMemo(() => (loaded ? readDashboardDefinition(loaded.dashboard.definition) : undefined), [loaded]);
     // The header's last crumb: the title on the page, nothing while it loads.
@@ -686,12 +709,7 @@ function OpenDashboard({ id }: { id: string }) {
     if (!loaded && loadError) {
         return (
             <WorkspacePage slot="dashboard-page" module={MODULE_IDS.dashboards} title={t('dashboards:title')}>
-                <p role="alert" className="text-sm text-destructive">
-                    {errorText(loadError, t('dashboards:page.error'))}
-                </p>
-                <Button variant="outline" className="mt-3" onClick={load}>
-                    <RefreshCw /> {t('dashboards:page.retry')}
-                </Button>
+                <LoadFailed error={loadError} fallback={t('dashboards:page.error')} onRetry={load} />
             </WorkspacePage>
         );
     }

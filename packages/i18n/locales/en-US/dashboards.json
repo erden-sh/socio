@@ -62,6 +62,7 @@
         "kept-later": "Figures from {{since}} or later. Too much was asked for at once.",
         "error": "Couldn’t load this dashboard.",
         "retry": "Try again",
+        "to-list": "Back to Dashboards",
         "run-error": "Couldn’t run this dashboard.",
         "busy": "This took too long because too much is being asked for at once.",
         "unreadable": "This dashboard was saved by a newer version of Socio and can’t open here.",

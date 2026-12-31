@@ -52,6 +52,7 @@
     "page.kept": "Line under a dashboard's title after a refresh that read none of its figures: all of them are from {{since}}, a time like \"12:37 PM\", with the date when it isn't today. A \"Try again\" button follows it.",
     "page.kept-later": "The same line when the figures were read at different times: {{since}} is the earliest.",
     "page.error": "The dashboard failed to load.",
+    "page.to-list": "Button under the message that a dashboard isn’t available (errors.dashboards, not_found): opens the list of dashboards. The same name as dashboards.title.",
     "page.retry": "Button under the message that a dashboard couldn’t load: load it again.",
     "page.run-error": "The dashboard's figures failed to load.",
     "page.busy": "Shown in a dashboard block that has no figures yet, after waiting up to 30 seconds: many people, or one large dashboard, ask for figures at the same time. The \"Try again\" button stands before it.",
