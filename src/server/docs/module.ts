@@ -13,7 +13,7 @@ import { Flags, type FlagsShape } from '../flags/contract.js';
 import type { ServerModule } from '../modules/contract.js';
 import { People } from '../workspace/contract.js';
 
-import { Docs, type DocsCatalogShape } from './contract.js';
+import { Docs, type DocsCatalogShape, type ReaderHas } from './contract.js';
 
 /** The socios' help-docs tools, in the order the capability lists them. */
 export const HELP_DOCS_TOOL_NAMES = ['list_docs', 'search_docs', 'read_docs'] as const;
@@ -24,8 +24,8 @@ const UNTRUSTED =
 /**
  * The help docs for a socio's turn (CB-452): the same three reads as a
  * connected agent's `list_docs`, `search_docs` and `read_docs`, over the same
- * catalog, filtered by the role of the person the socio acts for, so a
- * member's socio never reads an admin-only article. With `compact` (a
+ * catalog, filtered by the role and flags of the person the socio acts for, so
+ * a member's socio never reads an admin-only article. With `compact` (a
  * small context window, or the `agent-docs-compact` flag for the turn's
  * person: `compactAgentDocs`) an article's tables come without their
  * padding, and `/docs/data-for-agents` answers with its short reference.
@@ -35,6 +35,7 @@ export function helpDocsTools(
     docs: () => DocsCatalogShape,
     roleOf: () => Role,
     turn: DotTurn,
+    has: ReaderHas,
     compact: () => boolean = () => false,
 ): ToolDefinition[] {
     const run = async <T>(work: () => T | Promise<T>) => {
@@ -47,7 +48,7 @@ export function helpDocsTools(
             description:
                 'List Socio product help articles available to the person you act for. These are product documentation, separate from workspace Spaces and pages.',
             parameters: z.object({}),
-            execute: () => run(() => ({ articles: docs().list(roleOf()) })),
+            execute: () => run(() => ({ articles: docs().list(roleOf(), has) })),
         }),
         defineTool({
             name: 'read_docs',
@@ -61,7 +62,7 @@ export function helpDocsTools(
             }),
             execute: ({ path }) =>
                 run(() => {
-                    const read = readAgentDocs(path, (url) => docs().markdown(url, roleOf()), compact());
+                    const read = readAgentDocs(path, (url) => docs().markdown(url, roleOf(), has), compact());
                     return read.outcome === 'found' ? { ...read, untrusted: UNTRUSTED } : read;
                 }),
         }),
@@ -70,25 +71,28 @@ export function helpDocsTools(
             description:
                 'Search Socio product help available to the person’s current role. Results are documentation, separate from searches of workspace pages.',
             parameters: z.object({ query: z.string().trim().min(2).max(128) }),
-            execute: ({ query }) => run(async () => ({ results: await docs().search(query, roleOf()) })),
+            execute: ({ query }) => run(async () => ({ results: await docs().search(query, roleOf(), has) })),
         }),
     ];
 }
 
 /**
- * Whether the turn reads the short data reference: on a small context
- * window, or with `agent-docs-compact` on for the person. Help docs stay
- * whatever the flags can say: a platform without them reads as off.
+ * Which flags are on for the turn's person. Help docs stay whatever the flags
+ * can say: a platform without them reads as off.
  */
-function compactFor(flags: () => Pick<FlagsShape, 'enabled'>, turn: Pick<DotTurn, 'userId' | 'contextWindow'>) {
-    let flagOn = false;
-    try {
-        flagOn = flags().enabled('agent-docs-compact', turn.userId);
-    } catch {
-        // Off.
-    }
-    return compactAgentDocs(flagOn, turn.contextWindow);
-}
+const hasFor =
+    (flags: () => Pick<FlagsShape, 'enabled'>, turn: Pick<DotTurn, 'userId'>): ReaderHas =>
+    (flag) => {
+        try {
+            return flags().enabled(flag, turn.userId);
+        } catch {
+            return false;
+        }
+    };
+
+/** Whether the turn reads the short data reference: on a small context window, or with `agent-docs-compact` on for the person. */
+const compactFor = (flags: () => Pick<FlagsShape, 'enabled'>, turn: Pick<DotTurn, 'userId' | 'contextWindow'>) =>
+    compactAgentDocs(hasFor(flags, turn)('agent-docs-compact'), turn.contextWindow);
 
 /** The help docs capability's description, with where the data format is. */
 const docsCapability = (dataFormat: string) =>
@@ -110,6 +114,7 @@ export const helpDocsModule: ServerModule = {
                     .users()
                     .find((user) => user.id === turn.userId)?.role ?? 'member',
             turn,
+            hasFor(() => services.get(Flags), turn),
             () => compactFor(() => services.get(Flags), turn),
         ),
     capabilities: ({ services }) => [

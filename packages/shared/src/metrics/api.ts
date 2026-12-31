@@ -17,6 +17,7 @@
  * - `POST /metrics/:name/discard` (`discardMetricBody`): a draft thrown away (`MetricDiscarded`).
  * - `PUT /metrics/:name/newer-parts` (`keepPartsBody`): a ratio's owner stays with its parts as they are (`MetricNewerParts`).
  * - `POST /metrics/:name/newer-parts/compare`: its figures with those parts as they are and newer (`ComparePartsResponse`).
+ * - `POST /metrics/:name/newer-parts/publish` (`publishPartsBody`): a version over them, saved and published at once.
  * - `POST /metrics/:name/take-over`: an admin's, for a metric whose owner has left.
  *
  * Who: a definition is read by whoever reads its data (a ratio's, by whoever
@@ -28,7 +29,7 @@
 import { z } from 'zod';
 
 import type { MetricChoices } from '../dashboards/metric-block.js';
-import type { EmptyReason, MissingAmounts, SpecColumn, SpecRow } from '../dataset-query/result.js';
+import type { BucketCut, EmptyReason, MissingAmounts, SpecColumn, SpecRow } from '../dataset-query/result.js';
 import { DATE_BUCKETS, queryWindow, type SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
 import { ianaTimeZone } from '../time-zone.js';
@@ -151,6 +152,9 @@ export interface MetricSummary {
     /** For its owner alone: the draft waiting to be published. */
     draftVersion?: number;
     canEdit: boolean;
+    /** The person asking may take it out of use, or bring it back. */
+    canArchive?: true;
+    canRestore?: true;
     /** Its owner has left or can't read its data now, and the person asking is an admin who can: they may take it over. */
     canTakeOver?: true;
     /** For its owner alone: parts of its newest published version that were published anew since. */
@@ -295,16 +299,32 @@ export type DiscardMetricBody = z.infer<typeof discardMetricBody>;
 
 /**
  * By a ratio's part, the newer version its owner was told of and doesn't take now.
- * They are told again of one after it. `null` takes that back.
+ * They are told again of one after it. `null` takes that back. `of`: the comparison
+ * they decide by (`PartsComparison.of`); once it isn't what is so now, nothing is kept.
  */
 export const keepPartsBody = z
     .object({
         keep: z
             .record(metricPin.shape.metric, version.nullable())
             .refine((o) => Object.keys(o).length <= 2, 'A ratio has two parts.'),
+        of: z.string().max(64).optional(),
     })
     .strict();
 export type KeepPartsBody = z.infer<typeof keepPartsBody>;
+
+/**
+ * The comparison the owner decides by (`PartsComparison.of`), and by part the newer
+ * version the ratio takes. Where that comparison isn't what is so now, nothing is published.
+ */
+export const publishPartsBody = z
+    .object({
+        of: z.string().min(1).max(64),
+        take: z
+            .record(metricPin.shape.metric, version)
+            .refine((o) => [1, 2].includes(Object.keys(o).length), 'Take one or both of its parts.'),
+    })
+    .strict();
+export type PublishPartsBody = z.infer<typeof publishPartsBody>;
 
 export interface MetricNewerParts {
     schema: typeof METRICS_SCHEMA;
@@ -421,8 +441,13 @@ export interface MetricTry {
     parts: Array<{ name: string; version?: number; value: number | null; unit: AmountUnit }>;
     /** A ratio's parts that leave something out, by the versions counted: what the ratio itself leaves out. */
     partsLeaveOut?: Array<MetricPin & { leavesOut: string[] }>;
-    /** With `bucket`: the figure of every step (`metrics.too_many_steps` when they are too many), by its first day. A definition tried has none for a balance; a saved one's (`MetricFigure`) are its values at the end of each step (`sample`), and today's step its value now. */
-    series?: Array<{ from: string; value: number | null; sample?: SampleNote } & Pick<MetricTry, 'empty' | 'missing'>>;
+    /** With `bucket`: the figure of every step (`metrics.too_many_steps` when they are too many), by its first day. A definition tried has none for a balance; a saved one's (`MetricFigure`) are its values at the end of each step (`sample`), and today's step its value now. `cut`: how many of its days count, where the range or today cuts it, as on a dashboard (`SpecRow.cut`). */
+    series?: Array<
+        { from: string; value: number | null; sample?: SampleNote; cut?: BucketCut } & Pick<
+            MetricTry,
+            'empty' | 'missing'
+        >
+    >;
     /** The days counted. Null for a balance tried, or a saved one asked only for its value now: those count no days. */
     range: MetricRange | null;
     timeZone: string;

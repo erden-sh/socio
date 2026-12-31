@@ -29,12 +29,12 @@ export function docsOver(port: LatePort<DocsCatalogShape>): DocsCatalogShape {
         get digest() {
             return catalog().digest;
         },
-        screen: (url, role) => catalog().screen(url, role),
-        tree: (role) => catalog().tree(role),
-        list: (role) => catalog().list(role),
-        markdown: (url, role) => catalog().markdown(url, role),
-        llms: (full, role) => catalog().llms(full, role),
-        search: (query, role) => catalog().search(query, role),
+        screen: (url, role, has) => catalog().screen(url, role, has),
+        tree: (role, has) => catalog().tree(role, has),
+        list: (role, has) => catalog().list(role, has),
+        markdown: (url, role, has) => catalog().markdown(url, role, has),
+        llms: (full, role, has) => catalog().llms(full, role, has),
+        search: (query, role, has) => catalog().search(query, role, has),
     };
 }
 

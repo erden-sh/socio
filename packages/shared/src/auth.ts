@@ -271,6 +271,8 @@ export interface OwnedKind {
     count: number;
     /** Up to `OWNED_ITEMS_SHOWN` of them, live ones first. */
     items: OwnedItem[];
+    /** Of the data: how many are metrics they published, also those not among `items`. */
+    metrics?: number;
 }
 
 /** `GET /api/accounts/:id/assets`: empty for an account with no app user. */

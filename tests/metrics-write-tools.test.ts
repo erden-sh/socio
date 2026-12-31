@@ -159,7 +159,9 @@ it('saves a draft for the person alone, with its figure, and says who publishes 
         defaultRange: true,
         partial: true,
         ifNothingWereLeftOut: '$7.00',
-        note: expect.stringMatching(/only they can publish it.*no screen for that yet.*ask whether that is right/),
+        note: expect.stringMatching(
+            /only they can publish it, on the “Review and publish” page of a dashboard.*ask whether that is right/,
+        ),
     });
     expect(await f.read('alice', 'net_sales')).toMatchObject({ status: 'draft' });
     expect(await f.read('bob', 'net_sales')).toMatchObject({ outcome: 'not_found' });

@@ -7,13 +7,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import type { PartsComparison } from '@socio/shared/metrics/compare-parts';
 
+import { metricOwnership } from '../src/server/metrics/infra/sqlite/ownership.js';
+
 import {
     flowMetric as flow,
     metricsWorld,
     NOT_FOUND,
+    publishAsIs,
     published,
     ratioMetric as rate,
     refundsMetric as refunds,
+    stored,
     type MetricsWorld,
 } from './helpers/metrics-world.js';
 
@@ -41,11 +45,12 @@ const ROWS = [
 ];
 const SOUTH = { exclude: [{ label: 'South', when: { field: 'region', op: 'is', value: 'south' } }] };
 
-async function world() {
+async function world(owner = 'alice') {
     const f = await metricsWorld(cleanup, ROWS);
     await published(f, flow(f.sales));
     await published(f, refunds(f.sales));
-    await published(f, rate());
+    await stored(f, rate(), owner);
+    await publishAsIs(f, 'refund_rate');
     return f;
 }
 async function next(f: MetricsWorld, definition: Record<string, unknown>) {
@@ -268,4 +273,94 @@ it('leaves out a figure that can’t be read and keeps the others, but not once 
     slow.mockRestore();
     failing(429);
     await expect(compare(f)).rejects.toMatchObject({ status: 429 });
+});
+
+const use = async (f: MetricsWorld, name: string, archived: boolean) => {
+    const { revision } = (await f.repo.get(name))!;
+    await f.service.archive('alice', name, { baseRevision: revision }, archived);
+};
+/** Other words for a published version, which everybody sees at once. */
+const reword = async (f: MetricsWorld, definition: Record<string, unknown>, version = 1) => {
+    const name = String(definition.metric);
+    const { revision } = (await f.repo.get(name))!;
+    await f.service.save('alice', name, { version, baseRevision: revision, definition });
+};
+const EUR = { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } };
+/** Everything that can change under an open comparison, and what somebody who then decides by it is told. */
+it.each<[string, (f: MetricsWorld) => unknown, number]>([
+    [
+        'the ratio is published over the other part’s next version',
+        async (f) => {
+            await next(f, { ...refunds(f.sales), ...SOUTH });
+            await next(f, rate(2));
+        },
+        409,
+    ],
+    [
+        'the ratio gets other words',
+        async (f) => {
+            const definition = rate(1, { label: 'Money back' });
+            await f.service.save('alice', 'refund_rate', { version: 1, baseRevision: 2, definition });
+        },
+        409,
+    ],
+    ['the ratio is described otherwise', (f) => reword(f, rate(1, { meaning: 'What came back.' })), 409],
+    ['the part in use gets other words', (f) => reword(f, flow(f.sales, 'gross_sales', { meaning: 'Paid.' }), 1), 409],
+    [
+        'the newer version gets other words',
+        (f) => reword(f, flow(f.sales, 'gross_sales', { ...SOUTH, meaning: 'Paid.' }), 2),
+        409,
+    ],
+    ['the other part gets other words', (f) => reword(f, { ...refunds(f.sales), meaning: 'Paid back.' }), 409],
+    ['the part is taken over', (f) => f.repo.handOver('gross_sales', 'alice', 'bob', 3), 409],
+    ['the other part is taken over', (f) => f.repo.handOver('refunds', 'alice', 'bob', 3), 409],
+    ['the ratio is put out of use', (f) => use(f, 'refund_rate', true), 409],
+    ['the ratio is taken over', (f) => metricOwnership(f.db).transfer({ from: 'alice', to: 'bob' } as never), 403],
+    ['the part gets a still newer version', (f) => next(f, flow(f.sales, 'gross_sales', { exclude: [] })), 409],
+    ['the other part gets a newer version', (f) => next(f, { ...refunds(f.sales), ...SOUTH }), 409],
+    ['the part is put out of use', (f) => use(f, 'gross_sales', true), 409],
+    ['the other part is put out of use', (f) => use(f, 'refunds', true), 409],
+    ['a column holds something else', (f) => f.declare(f.sales, 'amount_cents', EUR, 1), 409],
+    ['the month turns over', () => vi.setSystemTime(Date.UTC(2026, 0, 1, 12)), 409],
+])('keeps nothing by a comparison once %s', async (_what, act, status) => {
+    const f = await world();
+    await next(f, flow(f.sales, 'gross_sales', SOUTH));
+    const { of } = (await compare(f))!;
+    await act(f);
+    const keep = f.service.keepParts('alice', 'refund_rate', { keep: { gross_sales: 2 }, of });
+    await expect(keep).rejects.toMatchObject({ status });
+    expect(await f.repo.keptParts('alice')).toEqual([]);
+});
+
+it('keeps nothing by a comparison of data its owner can’t read any more', async () => {
+    const f = await world('bob');
+    await next(f, flow(f.sales, 'gross_sales', SOUTH));
+    const { of } = (await compare(f, 'bob'))!;
+    await f.share(f.sales, false);
+    await expect(f.service.keepParts('bob', 'refund_rate', { keep: { gross_sales: 2 }, of })).rejects.toMatchObject(
+        NOT_FOUND,
+    );
+    expect(await f.repo.keptParts('bob')).toEqual([]);
+});
+
+it('goes by a comparison still where rows came since, a draft was made, or something was kept', async () => {
+    const f = await world();
+    await next(f, flow(f.sales, 'gross_sales', SOUTH));
+    const { of } = (await compare(f))!;
+    await f.share(f.sales, false);
+    await f.data.write(f.socio, f.sales, {
+        ...{ op: 'insert', table: 'payments' },
+        rows: [row('9', 'charge', 10, 'north', '2025-12-04')],
+    });
+    await f.service.save('alice', 'refund_rate', {
+        ...{ version: 1, baseRevision: 2 },
+        definition: rate(1, { denominator: { metric: 'gross_sales', version: 2 } }),
+    });
+    for (const version of [2, null]) {
+        await f.service.keepParts('alice', 'refund_rate', { keep: { gross_sales: version }, of });
+    }
+    const again = (await compare(f))!;
+    expect([again.of, again.draftVersion]).toEqual([of, 2]);
+    // The figures are of the rows there are now.
+    expect(values(again)[0]).toEqual(['', [0.0976, 0.1, 0.0995]]);
 });

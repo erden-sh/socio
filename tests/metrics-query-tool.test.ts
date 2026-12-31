@@ -134,6 +134,59 @@ it('divides a ratio’s parts over the range, and shows a percentage as one', as
     expect(await f.query(ALICE, 'gross_sales')).not.toHaveProperty('partsLeaveOut');
 });
 
+it('says how many days count in a step that the range or today cuts, of any metric but a balance alone', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2025-12-10T12:00:00Z') });
+    cleanup.push(() => vi.useRealTimers());
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    await published(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    // A Wednesday to a Monday.
+    const cut = await f.query(ALICE, 'gross_sales', { range: '2025-11-05..2025-11-24', by: 'week' });
+    expect(cut.steps.map(([from]: [string]) => from)).toEqual(['2025-11-03', '2025-11-10', '2025-11-17', '2025-11-24']);
+    expect(cut).toMatchObject({
+        partialDays: { '2025-11-03': { days: 5, of: 7 }, '2025-11-24': { days: 1, of: 7 } },
+        partialNote: expect.stringContaining('no drop'),
+    });
+    // Today is the tenth, whether the range ends then or goes on; a ratio's steps as well.
+    for (const metric of ['gross_sales', 'refund_rate']) {
+        for (const range of ['2025-11-01..2025-12-10', '2025-11-01..2025-12-31']) {
+            const { partialDays } = await f.query(ALICE, metric, { range, by: 'month' });
+            expect([metric, range, partialDays]).toEqual([metric, range, { '2025-12-01': { days: 10, of: 31 } }]);
+        }
+    }
+    // As the dashboards have it.
+    const { series } = await f.service.query('alice', 'gross_sales', {
+        range: { between: ['2025-11-05', '2025-11-30'] },
+        bucket: 'month',
+    });
+    expect(series).toEqual([expect.objectContaining({ from: '2025-11-01', cut: { days: 26, of: 30 } })]);
+    // Whole steps, days and a figure without steps say nothing.
+    for (const input of [
+        { range: NOVEMBER, by: 'month' },
+        { range: '2025-12-01..2025-12-10', by: 'day' },
+        {},
+    ] as const) {
+        const whole = await f.query(ALICE, 'gross_sales', input);
+        expect(whole).not.toHaveProperty('partialDays');
+        expect(whole).not.toHaveProperty('partialNote');
+    }
+    // A level is of one day of its step.
+    await published(f, openMetric(f.sales));
+    const level = await f.query(ALICE, 'open_orders', { range: '2025-11-05..2025-12-10', by: 'month' });
+    expect(level.steps).toHaveLength(2);
+    expect(level).not.toHaveProperty('partialDays');
+    await published(f, {
+        ...ratioMetric(),
+        metric: 'turnover',
+        numerator: { metric: 'gross_sales', version: 1 },
+        denominator: { metric: 'open_orders', version: 1 },
+        comparedBecause: 'How much of what is open was paid.',
+    });
+    const mixed = await f.query(ALICE, 'turnover', { range: '2025-11-05..2025-12-10', by: 'month' });
+    expect(mixed.partialDays).toEqual({ '2025-11-01': { days: 26, of: 30 }, '2025-12-01': { days: 10, of: 31 } });
+});
+
 it('never rounds a figure, small or large, whole or by steps', async () => {
     const f = await world();
     await published(f, flowMetric(f.sales));

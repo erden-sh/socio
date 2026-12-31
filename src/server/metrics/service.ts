@@ -37,13 +37,15 @@
  * by a new ratio, while what names a version of it still reads that version.
  * Its name stays its own, and its owner can restore it.
  */
+import { createHash } from 'node:crypto';
+
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import type { LevelSamples as KeptSamples } from '@socio/shared/dashboards/level-results';
 import { metricChoices } from '@socio/shared/dashboards/metric-block';
 import { readsOf } from '@socio/shared/dashboards/metric-refs';
 import { versionChanges } from '@socio/shared/dashboards/newer-version';
-import { addDays, containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
+import { addDays, bucketCuts, containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     coded,
@@ -67,6 +69,7 @@ import {
     type MetricChoicesResponse,
     type MetricFigure,
     type MetricNewerParts,
+    type PublishPartsBody,
     type NewerPart,
     type MetricListItem,
     type MetricListResponse,
@@ -328,6 +331,18 @@ const answeredFigure = ({ value, why, missing }: Figure) => ({
 const seriesOf = (steps: ReadonlyArray<NotedFigure & { from: string }>) =>
     steps.map(({ from, figure, note }) => ({ from, ...answeredFigure(figure), ...(note ? { sample: note } : {}) }));
 
+/** The same, each step that the range or today cuts with how many of its days count, by the dashboards' rule. */
+const withCuts = (
+    series: ReturnType<typeof seriesOf>,
+    range: MetricTry['range'],
+    bucket: DateBucket | undefined,
+    today: string,
+): NonNullable<MetricTry['series']> =>
+    series.map((step) => {
+        const [cut] = (bucket && range && bucketCuts([{ start: step.from.slice(0, 10), range }], bucket, today)) ?? [];
+        return cut ? { ...step, cut } : step;
+    });
+
 /** A figure asked for: over which days, by which steps, and when. */
 interface Asked {
     window: QueryWindow;
@@ -421,6 +436,8 @@ function pickPage(all: MetricListItem[], most: number, after?: string): Pick<Met
     };
 }
 
+/** The person themselves, not an agent, a socio or a plugin of theirs. */
+const isPerson = (reader: DataReader) => reader.kind === 'user' && !reader.agent && reader.plugin === undefined;
 export class Metrics implements MetricUsesShape {
     private now: () => number;
     private validations = new RateLimits(METRIC_API_LIMITS.validationsPerMinute, 60_000);
@@ -867,6 +884,11 @@ export class Metrics implements MetricUsesShape {
             ...(draft ? { draftVersion: draft.version } : {}),
             ...(newerParts.length ? { newerParts } : {}),
             canEdit: owner && metric.archivedAt === null,
+            ...(owner && isPerson(reader)
+                ? metric.archivedAt === null
+                    ? { canArchive: true as const }
+                    : { canRestore: true as const }
+                : {}),
             ...(!owner && (await this.mayTakeOver(access, metric.name)) ? { canTakeOver: true as const } : {}),
         };
     }
@@ -1210,6 +1232,11 @@ export class Metrics implements MetricUsesShape {
             Pick<MetricFigure, 'sample'>
     > {
         const top = await counted(first);
+        const today = todayIn(how.timeZone ?? this.ports.workspaceTimeZone(), how.at);
+        // A balance is of one day of its step: no days of it are missing.
+        const ofDays = [first, second].some((one) => one && one.definition.kind !== 'balance');
+        const cutBy = (series: ReturnType<typeof seriesOf>, range: MetricTry['range']) =>
+            ofDays ? withCuts(series, range, how.bucket, today) : series;
         if (!second) {
             const { whole, note, unchecked, parts, steps, range } = top;
             return {
@@ -1217,7 +1244,7 @@ export class Metrics implements MetricUsesShape {
                 ...(note ? { sample: note } : {}),
                 ...unchecked,
                 parts,
-                ...(steps ? { series: seriesOf(steps) } : {}),
+                ...(steps ? { series: cutBy(seriesOf(steps), range) } : {}),
                 range,
             };
         }
@@ -1227,6 +1254,7 @@ export class Metrics implements MetricUsesShape {
         const below = new Map(bottom.steps?.map((step) => [step.from, step]));
         const none: NotedFigure = { figure: { value: null, why: 'no_rows' } };
         const note = noteOfBoth(top.note, bottom.note);
+        const range = top.range ?? bottom.range;
         return {
             ...answeredFigure(over(top.whole, bottom.whole)),
             ...(note ? { sample: note } : {}),
@@ -1248,16 +1276,19 @@ export class Metrics implements MetricUsesShape {
             ],
             ...(top.steps && bottom.steps
                 ? {
-                      series: seriesOf(
-                          top.steps.map(({ from, figure, note: mine }) => {
-                              const under = below.get(from) ?? none;
-                              const note = noteOfBoth(mine, under.note);
-                              return { from, figure: over(figure, under.figure), ...(note ? { note } : {}) };
-                          }),
+                      series: cutBy(
+                          seriesOf(
+                              top.steps.map(({ from, figure, note: mine }) => {
+                                  const under = below.get(from) ?? none;
+                                  const note = noteOfBoth(mine, under.note);
+                                  return { from, figure: over(figure, under.figure), ...(note ? { note } : {}) };
+                              }),
+                          ),
+                          range,
                       ),
                   }
                 : {}),
-            range: top.range ?? bottom.range,
+            range,
         };
     }
 
@@ -1724,12 +1755,15 @@ export class Metrics implements MetricUsesShape {
      * newer versions. What names no such version of a part changes nothing. Taking one back always
      * works, also while nothing is told of it. The metric itself doesn't change.
      */
-    async keepParts(userId: string, name: string, { keep }: KeepPartsBody): Promise<MetricNewerParts> {
+    async keepParts(userId: string, name: string, { keep, of }: KeepPartsBody): Promise<MetricNewerParts> {
         await this.owned(userId, name);
         await this.ports.repo.together(async () => {
             const access = this.access(userId);
             if ((await access.find(name))?.ownerUserId !== userId) {
                 return;
+            }
+            if (of !== undefined && (await this.partsNow(userId, name, this.now()))?.told.of !== of) {
+                throw await this.conflict(access.reader, name);
             }
             const told = new Map((await this.partsSince(access, name)).map(({ metric, newer }) => [metric, newer]));
             const kept = Object.entries(keep).filter(
@@ -1781,6 +1815,71 @@ export class Metrics implements MetricUsesShape {
                 throw await this.conflict(readerOf(userId), name);
             }
         }
+    }
+
+    /**
+     * `POST /metrics/:name/newer-parts/publish`: the ratio over the parts its
+     * owner compared, saved and published in one unit of work. Erden's check, which
+     * takes seconds, runs before it, over what is then written: where the ratio, a
+     * version taken or anything checked isn't what it was, nothing is.
+     */
+    async publishParts(userId: string, name: string, body: PublishPartsBody): Promise<MetricResponse> {
+        await this.owned(userId, name);
+        const writer = writerOf(userId);
+        const reader = readerOf(userId);
+        const first = await this.overParts(userId, name, body);
+        await this.passesErden(userId, [first.going], first.parts).catch(async (error: unknown) => {
+            // What it refuses is of what they compared: where that isn't so any more, they're told that instead.
+            if (error instanceof MetricError && error.code === METRIC_ROUTE_CODES.invalid) {
+                await this.overParts(userId, name, body);
+            }
+            throw error;
+        });
+        await this.ports.repo
+            .together(async () => {
+                const now = await this.overParts(userId, name, body);
+                if (canonicalJson(now) !== canonicalJson(first)) {
+                    throw new MetricMoved('revision', name);
+                }
+                const { going, fits, revision } = now;
+                const { definition, version, unit } = going;
+                const save = this.saved(writer, definition, fits);
+                if (!(await this.ports.repo.save(name, version, save, revision))) {
+                    throw new MetricMoved('revision', name);
+                }
+                const draft = { metric: name, version, revision: revision + 1, formula: save.formula, unit };
+                await this.ports.repo.publish([draft], userId, save.savedAt);
+            })
+            .catch(async (error: unknown) => {
+                throw await this.refusalOf(reader, error);
+            });
+        return this.read(userId, name, first.going.version);
+    }
+
+    /** A ratio over newer versions of its parts, as it would be saved now; refused where they aren't those `take` names. */
+    private async overParts(userId: string, name: string, { of, take }: PublishPartsBody) {
+        const access = this.access(userId);
+        const metric = await access.find(name);
+        const current = metric?.versions.find(isPublished);
+        const before = definitionOf(current);
+        const newer = (await this.partsSince(access, name)).filter((part) => Object.hasOwn(take, part.metric));
+        const same =
+            newer.length === Object.keys(take).length && newer.every((part) => take[part.metric] === part.newer);
+        if (!metric || !before || !same || (await this.partsNow(userId, name, this.now()))?.told.of !== of) {
+            throw await this.conflict(access.reader, name);
+        }
+        const { revision } = metric;
+        const saved = await this.toSave(writerOf(userId), name, {
+            ...{ version: current!.version, baseRevision: revision },
+            definition: withParts(before, newer),
+        });
+        const { version, definition, unit, parts: ids } = saved;
+        const parts: VersionedMetric[] = [];
+        for (const pin of [definition.numerator!, definition.denominator!]) {
+            const part = (await this.pinned(access, pin))!.version;
+            parts.push({ definition: definitionOf(part)!, version: pin.version, unit: part.unit });
+        }
+        return { revision, going: { definition, version, unit }, fits: { unit, parts: ids }, parts };
     }
 
     /** What a ratio's owner is told of its newer parts now, but for the figures; how each way is read; and the state of all that. */
@@ -1837,11 +1936,24 @@ export class Metrics implements MetricUsesShape {
         }
         const today = todayIn(this.ports.workspaceTimeZone(), at);
         const draft = metric!.versions.find((v) => !isPublished(v));
+        const periods = COMPARED_PERIODS.map((period) => ({ period, ...windowRange(period, today) }));
+        const compared = { metric: name, label: def.label, version: current.version, ways, periods };
+        // Every version it is made of, by its last save, and whose it is: also what the page doesn't show of them.
+        const madeOf = [[metric!.ownerUserId, current.id, current.revision]];
+        for (const pin of [def.numerator!, def.denominator!]) {
+            const { ownerUserId, versions } = (await access.find(pin.metric))!;
+            const newest = newer.find((part) => part.metric === pin.metric)?.newer;
+            for (const { version, id, revision } of versions) {
+                if (version === pin.version || version === newest) {
+                    madeOf.push([ownerUserId, id, revision]);
+                }
+            }
+        }
+        const of = canonicalJson({ ...compared, parts: parts.map(({ kept: _, ...part }) => part), madeOf });
         return {
             told: {
-                ...{ metric: name, label: def.label, version: current.version, parts, ways, at },
+                ...{ ...compared, parts, at, of: createHash('sha256').update(of).digest('base64url') },
                 ...(draft ? { draftVersion: draft.version } : {}),
-                periods: COMPARED_PERIODS.map((period) => ({ period, ...windowRange(period, today) })),
             } satisfies PartsComparison,
             reads,
             state: await this.stateOf(userId, reads.flat()),
@@ -2247,12 +2359,7 @@ export class Metrics implements MetricUsesShape {
      */
     private async mayTakeOver(access: Access, name: string): Promise<'left' | 'unreadable' | undefined> {
         const { reader } = access;
-        if (
-            reader.kind !== 'user' ||
-            reader.agent ||
-            reader.plugin !== undefined ||
-            !this.ports.isAdmin(reader.userId)
-        ) {
+        if (!isPerson(reader) || !this.ports.isAdmin(reader.userId)) {
             return undefined;
         }
         const metric = await access.find(name);

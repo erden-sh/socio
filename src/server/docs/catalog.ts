@@ -16,15 +16,26 @@ import { unified } from 'unified';
 import { parseDocument } from 'yaml';
 
 import type { DocsPage, DocsScreen, DocsTree } from '@socio/shared/docs';
+import type { FlagKey } from '@socio/shared/flags';
+import { NAMED_GUIDES } from '@socio/shared/named-guides';
 import type { Role } from '@socio/shared/types';
 
-import { AUDIENCES, type DocsAudience as Audience, type DocsCatalogShape, type DocsFile } from './contract.js';
+import {
+    AUDIENCES,
+    type DocsAudience as Audience,
+    type DocsCatalogShape,
+    type DocsFile,
+    type ReaderHas,
+} from './contract.js';
+import { FLAGGED_GUIDES } from './flagged.js';
 
 interface Page extends DocsPage {
     audience: Audience;
     markdown: string;
     text: string;
     links: string[];
+    /** The paths of its links to other sites, any of which may be this one's own address. */
+    away: string[];
 }
 const rank = { user: 0, admin: 1, operate: 2 };
 // Admins read the guides to running Socio too (CB-390: no operator role).
@@ -113,6 +124,7 @@ async function compile(file: DocsFile): Promise<Page> {
         );
     }
     const links: string[] = [];
+    const away: string[] = [];
     const pipeline = unified()
         .use(remarkParse)
         .use(remarkGfm)
@@ -133,6 +145,9 @@ async function compile(file: DocsFile): Promise<Page> {
                     );
                     if (node.url.startsWith('/docs')) {
                         links.push(node.url.split(/[?#]/)[0]);
+                    } else if (node.url.startsWith('https://')) {
+                        insist(URL.canParse(node.url), 'only HTTPS or local links allowed');
+                        away.push(new URL(node.url).pathname.replace(/(?:\.md|\/)$/, ''));
                     }
                 }
             });
@@ -160,21 +175,41 @@ async function compile(file: DocsFile): Promise<Page> {
         markdown: file.markdown,
         text: toText(body),
         links,
+        away,
     };
 }
 
 /** Separate server-only indexes and trees: inaccessible content is never serialized. */
-export async function buildDocsCatalog(files: DocsFile[]): Promise<DocsCatalogShape> {
+export async function buildDocsCatalog(
+    files: DocsFile[],
+    flagged: Readonly<Record<string, FlagKey>> = {},
+): Promise<DocsCatalogShape> {
     const pages = await Promise.all(files.map(compile));
     insist(new Set(pages.map((p) => p.url)).size === pages.length, 'duplicate page URL');
+    const flagOf = new Map(Object.entries(flagged));
+    for (const url of flagOf.keys()) {
+        insist(
+            pages.some((p) => p.url === url),
+            'a flag for a missing page',
+        );
+        insist(!NAMED_GUIDES.includes(url), 'a flag for a page the app names itself');
+    }
     for (const page of pages) {
         for (const link of page.links) {
             const target = pages.find((p) => p.url === link);
             insist(target && rank[target.audience] <= rank[page.audience], 'missing or restricted cross-audience link');
         }
+        for (const link of [...page.links, ...page.away]) {
+            const needs = flagOf.get(link);
+            insist(!needs || flagOf.get(page.url) === needs, 'link to a page that needs a flag this one does not');
+        }
     }
-    const views = [0, 1, 2].map((access) => {
-        const allowed = pages.filter((p) => rank[p.audience] <= access);
+    const flags = [...new Set(flagOf.values())].sort();
+    const viewOf = (access: number, on: readonly FlagKey[]) => {
+        const allowed = pages.filter((p) => {
+            const needs = flagOf.get(p.url);
+            return rank[p.audience] <= access && (!needs || on.includes(needs));
+        });
         const children: DocsTree['children'] = [];
         for (const audience of AUDIENCES.filter((a) => rank[a] <= access)) {
             const own = allowed.filter((p) => p.audience === audience);
@@ -212,13 +247,23 @@ export async function buildDocsCatalog(files: DocsFile[]): Promise<DocsCatalogSh
             tree: { name: 'Socio help', children },
             search,
         };
-    });
+    };
+    /** By what a reader may see: each is made the first time someone sees that. */
+    const views = new Map<string, ReturnType<typeof viewOf>>();
     let activeSearches = 0;
-    const forRole = (role?: Role) => views[level(role)];
+    const forReader = (role?: Role, has?: ReaderHas) => {
+        const on = flags.filter((flag) => has?.(flag));
+        const key = [level(role), ...on].join(' ');
+        const view = views.get(key) ?? viewOf(level(role), on);
+        views.set(key, view);
+        return view;
+    };
+    forReader();
+    forReader('admin');
     return {
         digest: createHash('sha256').update(JSON.stringify(files)).digest('hex'),
-        screen(url: string, role?: Role): DocsScreen | null {
-            const view = forRole(role),
+        screen(url: string, role?: Role, has?: ReaderHas): DocsScreen | null {
+            const view = forReader(role, has),
                 page = view.pages.get(url);
             if (!page) {
                 return null;
@@ -235,21 +280,21 @@ export async function buildDocsCatalog(files: DocsFile[]): Promise<DocsCatalogSh
             };
         },
         /** The viewer's navigation alone, for a page that isn't theirs to open. */
-        tree(role?: Role): DocsTree {
-            return forRole(role).tree;
+        tree(role?: Role, has?: ReaderHas): DocsTree {
+            return forReader(role, has).tree;
         },
-        list(role?: Role) {
-            return [...forRole(role).pages.values()].map(({ url, title, description }) => ({
+        list(role?: Role, has?: ReaderHas) {
+            return [...forReader(role, has).pages.values()].map(({ url, title, description }) => ({
                 url,
                 title,
                 description,
             }));
         },
-        markdown(url: string, role?: Role) {
-            return forRole(role).pages.get(url)?.markdown ?? null;
+        markdown(url: string, role?: Role, has?: ReaderHas) {
+            return forReader(role, has).pages.get(url)?.markdown ?? null;
         },
-        llms(full: boolean, role?: Role) {
-            const visible = [...forRole(role).pages.values()];
+        llms(full: boolean, role?: Role, has?: ReaderHas) {
+            const visible = [...forReader(role, has).pages.values()];
             return (
                 '# Socio documentation\n\n' +
                 visible
@@ -261,14 +306,14 @@ export async function buildDocsCatalog(files: DocsFile[]): Promise<DocsCatalogSh
                     .join('\n')
             );
         },
-        async search(query: string, role?: Role) {
+        async search(query: string, role?: Role, has?: ReaderHas) {
             if (!query.trim()) {
                 return [];
             }
             insist(query.length <= 128 && activeSearches < 8, 'search limit');
             activeSearches++;
             try {
-                return (await forRole(role).search.search(query, { limit: 20 })).slice(0, 20);
+                return (await forReader(role, has).search.search(query, { limit: 20 })).slice(0, 20);
             } finally {
                 activeSearches--;
             }
@@ -280,5 +325,5 @@ export type DocsCatalog = Awaited<ReturnType<typeof buildDocsCatalog>>;
 let startup: Promise<DocsCatalog> | undefined;
 /** Shared process catalog, compiled once before serving; identity is never cached here. */
 export function getDocsCatalog() {
-    return (startup ??= readDocs().then(buildDocsCatalog));
+    return (startup ??= readDocs().then((files) => buildDocsCatalog(files, FLAGGED_GUIDES)));
 }

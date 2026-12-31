@@ -219,6 +219,10 @@
         "label": "Dashboards · Add a block",
         "where": "The sheet that opens from a dashboard's page to add a block to it: the list of metrics to pick from, each with its figure, and how to show the one picked."
     },
+    "dashboards.metrics": {
+        "label": "Dashboards · Metrics",
+        "where": "A metric's own page: its figure, what it means, whose it is, and archiving, restoring or taking it over."
+    },
     "dashboards.newer": {
         "label": "Dashboards · Newer versions",
         "where": "The page that puts the figures of a dashboard's metrics beside those of their newer versions, says what changed, and moves the dashboard to them."
