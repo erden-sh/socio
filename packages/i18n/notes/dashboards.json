@@ -512,7 +512,7 @@
     "review.changed-how": "Under a metric with the badge review.changed, when its name, meaning and unit are as before and only its calculation isn't. The button explain.how shows it.",
     "review.ready": "For screen readers, after “Check again” on the review page: the Publish button works now.",
     "review.figure.now": "Small, under a metric's figure on the page to look over before publishing, in place of its dates: how much there is now, such as open orders.",
-    "review.figure.dates": "Small, under a metric's figure there. {{dates}}: which days in words, such as “Last 90 days”. {{days}}: those days, such as “Oct 3 – Dec 31, 2026”.",
+    "review.figure.dates": "Small, under a metric's figure there. {{dates}}: which days in words, such as “the last 90 days”. {{days}}: those days, such as “Oct 3 – Dec 31, 2026”.",
     "review.figure.error": "In place of a metric's figure there. A button to try again follows.",
     "review.figure.again": "For screen readers, the name of that button. {{label}}: the metric.",
     "review.nightly": "There, under a metric that counts how much there is, such as open orders, and that goes live with the dashboard.",

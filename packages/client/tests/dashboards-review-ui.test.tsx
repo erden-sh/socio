@@ -5,6 +5,8 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { DashboardResponse, DashboardReview, ReviewedMetric } from '@socio/shared/dashboards/api';
+import type { MetricFigure } from '@socio/shared/metrics/api';
+import type { MetricUnit } from '@socio/shared/metrics/units';
 import type { WorkspaceState } from '@socio/shared/types';
 
 import { PublishReview } from '../src/modules/dashboards/PublishReview';
@@ -20,7 +22,7 @@ const shell = {
     workspace: {
         user: { id: 'u-ada', name: 'Ada', role: 'admin' },
         flags: { on: ['dashboards'] },
-        spaces: [{ id: 's1', name: 'Sales' }],
+        spaces: [{ id: 's1', name: 'Sales', access: 'editor' }],
         dots: [],
     } as unknown as WorkspaceState,
 } as unknown as Shell;
@@ -75,25 +77,34 @@ const dashboard = (more: object = {}): DashboardResponse =>
         state: null,
     }) as unknown as DashboardResponse;
 
+const figure = (value: number | null, unit: MetricUnit, more: Partial<MetricFigure> = {}, revision?: number) => ({
+    ...{ schema: 1, value, timeZone: 'UTC', at: 1, range: { from: '2026-10-03', to: '2026-12-31' } },
+    ...{ metric: { unit, revision }, ...more },
+});
+
 let host: HTMLDivElement;
 let root: Root;
 let sent: unknown[];
 let explained: unknown[];
+let figured: unknown[];
 let server: {
     review: () => unknown;
     dashboard: () => unknown;
     publish: () => Response | Promise<Response>;
     explains?: number;
+    figures: (metric: string) => unknown;
 };
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     sent = [];
     explained = [];
+    figured = [];
     server = {
         review: () => reviewed(),
         dashboard: () => dashboard(),
         publish: () => Response.json(dashboard({ status: 'published', version: 4 })),
+        figures: () => figure(0.05, { unit: 'percent' }),
     };
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
@@ -105,6 +116,17 @@ beforeEach(() => {
         if (pathname.endsWith('/explain')) {
             explained.push(JSON.parse(init!.body as string));
             return Response.json({ schema: 1, version: server.explains ?? 3, answer: { status: 'no_access' } });
+        }
+        const [, asked] = /^\/api\/metrics\/(\w+)\/query$/.exec(pathname) ?? [];
+        if (asked) {
+            const body = JSON.parse(init!.body as string) as object;
+            figured.push({ metric: asked, ...body });
+            const answer = server.figures(asked);
+            return answer instanceof Response ? answer : Response.json(answer);
+        }
+        if (pathname.endsWith('/share')) {
+            sent.push(JSON.parse(init!.body as string));
+            return Response.json(server.dashboard());
         }
         const answer = pathname.endsWith('/review')
             ? await server.review()
@@ -181,6 +203,86 @@ it('shows the checks, what goes live and that it stays, what is live, and who wi
     expect(text('review-audience')).toContain('may also see the choices in its menus');
     // Only what some block shows has a figure to explain.
     expect(document.querySelectorAll('[aria-label^="How "]')).toHaveLength(1);
+});
+
+it('shows each metric’s figure, its dates or that it is now, and what matters of it', async () => {
+    const level = said('waiting', 'Orders waiting', { draft: true, level: true, saved: 4, unit: { unit: 'count' } });
+    const value = said('order_value', 'Order value', { draft: true, saved: 2, unit: net.unit! });
+    server.review = () => reviewed({ metrics: [value, level] });
+    server.figures = (metric) =>
+        metric === 'waiting'
+            ? figure(21, { unit: 'count' }, { range: null }, 4)
+            : figure(850_000, net.unit!, { missing: [{ metric: 'order_value', measure: 'ordered', rows: 9 }] }, 2);
+    await open();
+    await until(() => document.querySelectorAll('[data-slot="review-figure"]').length === 2, 'the figures');
+    const of = (metric: string) => document.querySelector(`[data-metric="${metric}"]`)!.textContent!;
+    expect(of('order_value')).toContain('$8,500');
+    expect(of('order_value')).toMatch(/For the last 90 days, Oct 3\s–\sDec 31, 2026/);
+    expect(of('order_value')).toContain('9 rows have no amount, so they aren’t counted.');
+    expect(of('order_value')).toContain('US dollars, collected');
+    expect(of('order_value')).not.toContain('every night');
+    expect(of('waiting')).toMatch(/21Now/);
+    expect(of('waiting')).toContain('recorded every night from the day you publish');
+    // Its figure says that it is a count.
+    expect(of('waiting')).not.toContain('Unit');
+    expect(figured).toEqual([
+        { metric: 'order_value', version: 1, range: { last_n: { count: 90, unit: 'day' } } },
+        { metric: 'waiting', version: 1 },
+    ]);
+});
+
+it('reads the review again when a metric was saved since, before it shows a figure of that', async () => {
+    let now = said('order_value', 'Order value', { draft: true, saved: 2, unit: net.unit! });
+    server.review = () => reviewed({ review: `of ${now.saved}`, metrics: [now] });
+    server.figures = () => {
+        now = { ...now, saved: 3, meaning: 'Without samples.', revision: 'r2' };
+        return figure(700_000, net.unit!, {}, 3);
+    };
+    await open();
+    await until(() => text('review-new').includes('$7,000'), 'the figure');
+    expect(text('review-new')).toContain('Without samples.');
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('Something changed since you opened');
+    expect(figured).toHaveLength(2);
+});
+
+it('says when a figure couldn’t load, and asks for that one again', async () => {
+    server.review = () => reviewed({ metrics: [rate] });
+    server.figures = () => new Response('{}', { status: 500 });
+    await open();
+    await until(() => text('review-new').includes('Couldn’t load the figure.'), 'the error');
+    server.figures = () => figure(0.05, { unit: 'percent' });
+    await act(async () =>
+        document.querySelector<HTMLButtonElement>('[aria-label="Load the figure of Refund rate again"]')!.click(),
+    );
+    await until(() => text('review-new').includes('5%'), 'the figure');
+    expect(button('Publish')?.disabled).toBe(false);
+});
+
+it('lets them share a dashboard in no Space right there, and then says who will see it, marking nothing', async () => {
+    const alone = { spaceId: null, audience: { schema: 1, people: 1, withoutData: 0 } } as const;
+    server.review = () => reviewed(alone);
+    server.dashboard = () => dashboard({ spaceId: null, canShare: true });
+    await open();
+    await until(() => text('review-audience').includes('Only you will see it.'), 'nobody');
+    expect(text('review-audience')).toContain('see it only once you publish it');
+    await act(async () => button('Share to a Space…')!.click());
+    await until(() => !!part('dashboard-share'), 'the dialog');
+    expect(part('dashboard-share')!.textContent).toContain('It’s a draft, so people in Sales see it only once');
+    // From here on it is in the Space.
+    server.dashboard = () => dashboard({ version: 4 });
+    const audience = { schema: 1, people: 3, admins: 1, withoutData: 0 } as const;
+    server.review = () => reviewed({ version: 4, review: 'in Sales', audience });
+    await act(async () => [...part('dashboard-share')!.querySelectorAll('button')].at(-1)!.click());
+    await until(() => text('review-audience').includes('2 other people in Sales will see it.'), 'who');
+    expect(text('review-audience')).toContain('1 of them is an admin who isn’t in the Space. Admins see every Space.');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Changed');
+    expect(button('Share to a Space…')).toBeUndefined();
+    await publish();
+    expect(sent).toEqual([
+        { baseVersion: 3, spaceId: 's1' },
+        { baseVersion: 4, review: 'in Sales' },
+    ]);
 });
 
 it('says nothing of metrics on a dashboard without any', async () => {

@@ -52,6 +52,8 @@ async function fixture(rows: Json[] = []) {
     const f = await metricsWorld(cleanup, rows);
     /** Who may change what is in the Space. */
     const editors = new Set(['alice', 'bob']);
+    /** Who reads the Space only as an admin. */
+    const asAdmin = new Set<string>();
     /** Whether the server has metrics, and who doesn't. */
     const flag = { on: true, without: [] as string[] };
     /** What happens once a dashboard's checks passed, before it goes live. */
@@ -59,7 +61,12 @@ async function fixture(rows: Json[] = []) {
     const store = new SqliteDashboards(sqliteData(f.db));
     const service: Dashboards = new Dashboards({
         repo: store,
-        spaces: { spaces: () => [], readsSpace: () => true, editsSpace: (userId) => editors.has(userId) },
+        spaces: {
+            spaces: () => [],
+            readsSpace: () => true,
+            readsSpaceAsAdmin: (userId) => asAdmin.has(userId),
+            editsSpace: (userId) => editors.has(userId),
+        },
         specs: f.specs,
         metrics: {
             on: (userId) => flag.on && !flag.without.includes(userId),
@@ -78,7 +85,7 @@ async function fixture(rows: Json[] = []) {
     f.draftDashboards.of = (...asked) => service.draftsOver(...asked);
     /** What the server keeps beside a dashboard. */
     const ids = () => f.db.prepare('SELECT metric, version, versionId FROM dashboard_metrics ORDER BY metric').all();
-    return { ...f, dashboards: service, store, flag, editors, ids, meanwhile };
+    return { ...f, dashboards: service, store, flag, editors, asAdmin, ids, meanwhile };
 }
 type World = Awaited<ReturnType<typeof fixture>>;
 
@@ -1304,6 +1311,24 @@ describe('where others see it', () => {
             return { f, draft, id, review, publish, statuses };
         };
         const all = (status: string) => [status, status, status];
+
+        it('says which of them are levels, and the save looked at to its owner alone', async () => {
+            const f = await fixture();
+            await published(f, flow(f.sales));
+            await make(f, { ...flow(f.sales, 'open'), kind: 'balance', time: undefined });
+            const both = dashboard(
+                { a: tiles(month, 'gross_sales'), b: tiles({ metric: 'open' }, 'open') },
+                { metrics: { gross_sales: { version: 1 }, open: { version: 1 } } },
+            );
+            const { id } = (await create(f, both)).dashboard;
+            const said = async (who = 'alice') =>
+                Object.fromEntries((await f.dashboards.review(who, id)).metrics!.map((one) => [one.metric, one]));
+            const { gross_sales, open } = await said();
+            const saved = async (name: string) => (await f.service.read('alice', name)).metric.revision;
+            expect(open).toMatchObject({ draft: true, level: true, saved: await saved('open') });
+            expect(gross_sales).toMatchObject({ saved: await saved('gross_sales') });
+            expect(gross_sales).not.toHaveProperty('level');
+        });
 
         it('shows what goes live, then publishes it all together, once', async () => {
             const { f, id, review, publish, statuses } = await drafted();
@@ -2681,6 +2706,17 @@ describe('who sees one', () => {
         expect(await ask(both)).toEqual(counted(2, 1));
         await f.share(f.sales, false);
         expect(await ask(sales())).toEqual(counted(2, 1));
+    });
+
+    it('says how many of the others see it only as admins, never that the person does', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        const saved = await create(f, sales());
+        goLive(f, saved);
+        const ask = (who: string) => f.dashboards.audience(who, saved.dashboard.id);
+        f.asAdmin.add('bob');
+        expect(await ask('alice')).toEqual({ ...counted(2, 0), admins: 1 });
+        expect(await ask('bob')).toEqual(counted(2, 0));
     });
 
     it('counts those without metrics too, who see it all the same', async () => {

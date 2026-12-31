@@ -505,7 +505,11 @@ function Metric({
     return (
         <li data-metric={metric.metric} className="grid gap-2 border-t pt-4 first:border-t-0 first:pt-0">
             <div className="flex items-start justify-between gap-3 max-[700px]:flex-col max-[700px]:gap-0">
-                <Words of={metric} changed={changed} />
+                <div className="grid min-w-0 gap-2">
+                    <Words of={metric} changed={changed} />
+                    {/* Its unit is told to who reads its data. */}
+                    {metric.unit && <ReviewFigure metric={metric} onStale={onStale} />}
+                </div>
                 {how && (
                     <Button
                         variant="link"
@@ -517,8 +521,6 @@ function Metric({
                     </Button>
                 )}
             </div>
-            {/* Its unit is told to who reads its data. */}
-            {metric.unit && <ReviewFigure metric={metric} onStale={onStale} />}
             {metric.draft && metric.level && <p>{t('dashboards:review.nightly')}</p>}
             {metric.newer !== undefined && (
                 <p className="text-muted-foreground">
@@ -527,7 +529,7 @@ function Metric({
                 </p>
             )}
             {metric.parts && (
-                <ul className="grid gap-3 border-l-2 pl-3">
+                <ul className="mt-1 grid gap-3 border-l-2 pl-3">
                     {metric.parts.map((part) => (
                         // A part is its place: both may be one metric.
                         <li key={part.divides ? 'by' : 'of'}>

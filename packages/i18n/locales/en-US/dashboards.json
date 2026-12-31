@@ -628,7 +628,7 @@
         "ready": "Nothing stops it any more. You can publish.",
         "figure": {
             "now": "Now",
-            "dates": "{{dates}} ({{days}})",
+            "dates": "For {{dates}}, {{days}}",
             "error": "Couldn’t load the figure.",
             "again": "Load the figure of {{label}} again"
         },
