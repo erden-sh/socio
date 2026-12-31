@@ -40,8 +40,10 @@ export function DatasetExport({
     useEffect(() => {
         const open = new AbortController();
         page.current = open;
+        // Another dataset or table: its own export, not the one before.
+        setMaking(false);
         return () => open.abort();
-    }, []);
+    }, [datasetId, table]);
 
     const run = async () => {
         const { signal } = page.current!;

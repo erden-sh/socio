@@ -17,7 +17,7 @@ import { text } from 'node:stream/consumers';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { copyDataset } from '../src/server/dataspace/dataset-copy.js';
+import { copyDataset, makeExport, NoSpace } from '../src/server/dataspace/dataset-copy.js';
 import { DatasetExports, type ExportsOptions } from '../src/server/dataspace/exports.js';
 
 import { exported } from './support/exported.js';
@@ -41,6 +41,9 @@ function dataset(dir: string, mode: 'DELETE' | 'WAL') {
     db.close();
     return path;
 }
+/** The numbers from 1 to `n`, as a table. */
+const numbers = (n: number) =>
+    `(WITH RECURSIVE up(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM up WHERE value < ${n}) SELECT value FROM up)`;
 const rowsOf = (path: string) => {
     const db = new DatabaseSync(path, { readOnly: true });
     try {
@@ -77,37 +80,56 @@ describe('a copy of a dataset', () => {
         expect(rowsOf(path)).toEqual(['Ada', 'Bob', 'Alice']);
     });
 
-    it('asks the file each time how it is written, and keeps a write out only while it copies', async () => {
+    it('keeps writes out while it copies, only then, and asks the file each time how it is written', async () => {
         const dir = folder();
         const path = dataset(dir, 'DELETE');
-        copyDataset(path, join(dir, 'before'));
-        expect(rowsOf(join(dir, 'before'))).toEqual(['Ada']);
-        // Another process writes meanwhile, over and over: each copy is whole, at some moment of it.
-        const writer = spawn(process.execPath, [
-            '--no-warnings',
-            '-e',
-            `const db = new (require('node:sqlite').DatabaseSync)(${JSON.stringify(path)});
-             db.exec('PRAGMA busy_timeout=5000');
-             for (let i = 2; i < 402; i += 2) db.exec("BEGIN IMMEDIATE; INSERT INTO orders VALUES (" + i + ", 'Bob'), (" + (i + 1) + ", 'Bob'); COMMIT");`,
-        ]);
-        const over = new Promise((resolve) => writer.once('exit', resolve));
-        for (let n = 0; n < 20; n++) {
-            copyDataset(path, join(dir, `copy${n}`));
-            const db = new DatabaseSync(join(dir, `copy${n}`), { readOnly: true });
-            expect(db.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' });
-            // Its writes come in twos.
-            expect(Number(db.prepare('SELECT count(*) AS n FROM orders').get()!.n) % 2).toBe(1);
-            db.close();
+        const db = new DatabaseSync(path);
+        // Large enough that a copy takes many of the writer's changes.
+        db.exec(`CREATE TABLE pad (x); INSERT INTO pad SELECT zeroblob(4000) FROM ${numbers(10_000)};
+                 CREATE TABLE last (n INTEGER); INSERT INTO last VALUES (0); CREATE TABLE first (n INTEGER);`);
+        db.exec('ALTER TABLE orders ADD COLUMN n INTEGER; UPDATE orders SET n = 0');
+        db.close();
+        // Another process changes a row at the start of the file and one at its end together, over and over.
+        const writer = spawn(
+            process.execPath,
+            [
+                '--no-warnings',
+                '-e',
+                `const db = new (require('node:sqlite').DatabaseSync)(${JSON.stringify(path)});
+                 db.exec('PRAGMA busy_timeout=5000; PRAGMA synchronous=OFF');
+                 let n = 0;
+                 const write = () => { n++; db.exec('BEGIN IMMEDIATE; UPDATE orders SET n = ' + n + '; UPDATE last SET n = ' + n + '; COMMIT'); };
+                 setInterval(() => { for (let i = 0; i < 20; i++) write(); process.send(n); }, 0);`,
+            ],
+            { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+        );
+        cleanup.push(() => writer.kill('SIGKILL'));
+        const wrote = () => new Promise<number>((resolve) => writer.once('message', (n) => resolve(Number(n))));
+        let before = 0;
+        for (let i = 0; i < 8; i++) {
+            // It writes, before each copy and after the one before.
+            await wrote();
+            copyDataset(path, join(dir, `copy${i}`));
+            const copy = new DatabaseSync(join(dir, `copy${i}`), { readOnly: true });
+            const { a, b } = copy.prepare('SELECT (SELECT n FROM orders) AS a, (SELECT n FROM last) AS b').get()!;
+            expect(copy.prepare('PRAGMA quick_check').get()).toEqual({ quick_check: 'ok' });
+            copy.close();
+            expect(a).toBe(b);
+            expect(Number(a)).toBeGreaterThan(before);
+            before = Number(a);
         }
-        expect(await over).toBe(0);
-        expect(rowsOf(path)).toHaveLength(401);
+        const over = new Promise((resolve) => writer.once('exit', resolve));
+        writer.kill('SIGTERM');
+        await over;
 
         // Another server changes how it is written, and has rows beside it.
         const server = new DatabaseSync(path);
         cleanup.push(() => server.close());
-        server.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO orders VALUES (1000, 'Alice')");
+        server.exec(
+            "PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; INSERT INTO orders VALUES (1000, 'Alice', 0)",
+        );
         copyDataset(path, join(dir, 'after'));
-        expect(rowsOf(join(dir, 'after'))).toHaveLength(402);
+        expect(rowsOf(join(dir, 'after'))).toEqual(['Ada', 'Alice']);
     });
 });
 
@@ -208,9 +230,30 @@ describe('exports, one after another', () => {
         expect(await text(file.take().body)).toBe('id,who\r\n1,Ada\r\n');
     }, 20_000);
 
-    it('needs room on the disk for its files', async () => {
-        const f = slow({ freeBytes: () => 64 * 1024 * 1024 });
+    it('needs room on the disk for its files, with what is only beside the dataset, and looks as it writes', async () => {
+        const MB = 1024 * 1024;
+        const f = slow({ freeBytes: () => 64 * MB + 100_000 });
+        const server = new DatabaseSync(f.path);
+        cleanup.push(() => server.close());
+        f.go();
+        await (await f.ask('t')).discard();
+        server.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE more (x, y);');
+        server.exec(`INSERT INTO more SELECT 1.0 / value, 2.0 / value FROM ${numbers(100_000)}`);
         await expect(f.ask('t')).rejects.toMatchObject({ status: 503, ...code('export_no_space') });
+
+        // As text, decimals are longer than their table.
+        const files = { copy: join(f.dir, 'copy'), target: join(f.dir, 'file') };
+        const job = { source: f.path, ...files, reserve: 10 * MB };
+        const used = () =>
+            Object.values(files).reduce((sum, file) => sum + (existsSync(file) ? statSync(file).size : 0), 0);
+        const disk = (bytes: number) => () => bytes - used();
+        for (const format of ['csv', 'sqlite'] as const) {
+            expect(() => makeExport({ ...job, format, table: 'more' }, undefined, disk(14 * MB))).toThrow(NoSpace);
+            expect(used()).toBeLessThanOrEqual(4 * MB);
+            Object.values(files).forEach((file) => rmSync(file, { force: true }));
+            makeExport({ ...job, format, table: 'more' }, undefined, disk(40 * MB));
+            Object.values(files).forEach((file) => rmSync(file, { force: true }));
+        }
     });
 
     it('removes what a server that died left, without another export, and not another server’s own', async () => {

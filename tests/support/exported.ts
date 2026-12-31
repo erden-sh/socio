@@ -7,7 +7,7 @@ import { type ExportFormat, makeExport } from '../../src/server/dataspace/datase
 export function exported(source: string, format: ExportFormat, table?: string): Buffer {
     const files = { copy: `${source}.${randomUUID()}`, target: `${source}.${randomUUID()}` };
     try {
-        makeExport({ source, ...files, format, table });
+        makeExport({ source, ...files, format, table, reserve: 0 });
         return readFileSync(files.target);
     } finally {
         Object.values(files).forEach((file) => rmSync(file, { force: true }));

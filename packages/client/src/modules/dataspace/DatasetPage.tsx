@@ -493,7 +493,12 @@ export function DatasetPage({
                         </CardDescription>
                         {table && !selectedAnalytical && (
                             <CardAction>
-                                <DatasetExport key={table} datasetId={dataset.id} table={table} size="sm">
+                                <DatasetExport
+                                    key={`${dataset.id} ${table}`}
+                                    datasetId={dataset.id}
+                                    table={table}
+                                    size="sm"
+                                >
                                     {t('dataspace.dataset:tables.export-csv')}
                                 </DatasetExport>
                             </CardAction>

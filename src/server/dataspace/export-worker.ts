@@ -7,7 +7,7 @@ import { setPriority } from 'node:os';
 
 import { sqliteFailureOf } from '@socio/data/sqlite-errors';
 
-import { type ExportJob, makeExport } from './dataset-copy.js';
+import { type ExportJob, makeExport, NoSpace } from './dataset-copy.js';
 
 process.on('disconnect', () => process.exit());
 /** What people wait for on the server goes first, once nobody waits for the dataset itself. */
@@ -24,7 +24,13 @@ process.once('message', (job: ExportJob) => {
         process.send!({ ok: true });
     } catch (error) {
         // SQLite's busy: a write had the dataset for as long as the copy may wait.
-        const busy = ((sqliteFailureOf(error)?.errcode ?? 0) & 0xff) === 5;
-        process.send!({ ok: false, busy, error: String(error instanceof Error ? error.message : error).slice(0, 300) });
+        const code = (sqliteFailureOf(error)?.errcode ?? 0) & 0xff;
+        const full = error instanceof NoSpace || code === 13 || (error as { code?: unknown }).code === 'ENOSPC';
+        process.send!({
+            ok: false,
+            busy: code === 5,
+            full,
+            error: String(error instanceof Error ? error.message : error).slice(0, 300),
+        });
     }
 });

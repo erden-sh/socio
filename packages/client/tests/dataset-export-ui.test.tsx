@@ -65,6 +65,19 @@ it('tells why it can’t, saves nothing, and can be tried again', async () => {
     expect(files.saveFile).not.toHaveBeenCalled();
 });
 
+it('ends the export when the same button comes to stand for another dataset', async () => {
+    await press();
+    const other = <DatasetExport datasetId="d 2" table="orders" children="Export CSV" />;
+    await act(async () => root.render(other));
+    expect(asked[0]!.signal.aborted).toBe(true);
+    await act(async () => asked[0]!.fail(new Error('aborted')));
+    expect(button().textContent).toContain('Export CSV');
+    await press();
+    expect(asked[1]!.url).toBe('/api/data/datasets/d%202/export.csv?table=orders');
+    expect(button().textContent).toContain('Preparing the file…');
+    expect(toast.error).not.toHaveBeenCalled();
+});
+
 it('ends the export when its page is left', async () => {
     await press();
     await act(async () => root.render(null));
