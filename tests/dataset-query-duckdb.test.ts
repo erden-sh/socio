@@ -1148,6 +1148,15 @@ it('sorts by people’s names as SQLite does, looked up in one table however man
                 const { rows } = (await runner.run('u_ana', { spec: { source, sort: [sort] } })) as SpecResult;
                 orders.push(rows.map(({ values }) => values.payer));
             }
+            // Only the first rows, as those opened from a dashboard's figure are asked for.
+            const first = (await runner.run(
+                'u_ana',
+                { spec: { source, sort: [{ field: 'payer', dir: 'asc' }] } },
+                ...['dashboard' as const, 'person' as const, undefined, undefined, undefined, undefined, undefined],
+                { listed: 4 },
+            )) as SpecResult;
+            expect(first.rows.map(({ values }) => values.payer)).toEqual(orders[0]!.slice(0, 4));
+            expect(first).toMatchObject({ truncated: true, listedOf: payers.length });
             answers.push(orders);
             if (engine === 'duckdb') {
                 expect(statement).not.toContain('WHEN $');
@@ -1160,3 +1169,31 @@ it('sorts by people’s names as SQLite does, looked up in one table however man
     expect(answers[0]![0]!.slice(-2)).toEqual(expect.arrayContaining(['', null]));
     expect(answers[1]).toEqual(answers[0]);
 }, 60_000);
+
+it('sorts by two people of a row, whatever its columns are called', async () => {
+    const people = [
+        { id: 'u_1', name: 'Ben' },
+        { id: 'u_2', name: 'Ada' },
+    ];
+    const names = ['v', 'c_v', 'c_p0'];
+    const table = {
+        name: 'visits',
+        columns: names.map((name) => ({ name, type: 'TEXT' as const })),
+        rows: [
+            { v: 'u_1', c_v: 'u_1', c_p0: 'a' },
+            { v: 'u_2', c_v: 'u_1', c_p0: 'b' },
+            { v: 'u_1', c_v: 'u_2', c_p0: 'c' },
+        ],
+        settings: ['v', 'c_v'].map((column) => ({ column, kind: 'person' as const })),
+    };
+    const f = await specFixture([table], { now: () => NOW }, {}, { engine: 'duckdb' });
+    try {
+        const runner = new SpecRunner({ ...f.sources, specPeople: () => people });
+        const sort = ['v', 'c_v'].map((field) => ({ field, dir: 'asc' as const }));
+        const spec = { source: { dataset: f.dataset.id, table: 'visits' }, sort };
+        const { rows } = (await runner.run('u_ana', { spec })) as SpecResult;
+        expect(rows.map(({ values }) => values.c_p0)).toEqual(['b', 'c', 'a']);
+    } finally {
+        f.close();
+    }
+});

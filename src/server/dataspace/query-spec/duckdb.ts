@@ -267,12 +267,14 @@ export const DUCKDB: Dialect = {
         return `CASE WHEN strlen(${text}) = length(${text}) THEN lower(${text}) ELSE ${DUCKDB.lowerOnce(text)} END`;
     },
     lowerOnce: (c) => `translate(${c}, ${UPPER}, ${LOWER})`,
-    nameOf(id, people, bind) {
-        // A table of them, one bound text, which each row is matched to at once: going through a CASE of 2,000
-        // names takes 20 s over 3 million rows, this under 3. The first of two with one id counts, as in a CASE.
+    nameOf(id, people, bind, join) {
+        // A table of them, one bound text, joined to the rows as they are read: a CASE of 2,000 names goes through
+        // them all for each row, and a subquery holds every column of every row. The first of two with one id
+        // counts, as in a CASE.
         const names = new Map([...people].reverse().map((p) => [wellFormed(p.id), wellFormed(p.name)]));
-        const table = `SELECT unnest(from_json(${bind(JSON.stringify([...names]))}, '[["VARCHAR"]]')) AS v`;
-        return `coalesce((SELECT p.v[2] FROM (${table}) AS p WHERE p.v[1] = ${id}), ${id})`;
+        const table = `SELECT unnest(from_json(${bind(JSON.stringify([...names]))}, '[["VARCHAR"]]')) AS c_v`;
+        const n = join((i) => `LEFT JOIN (${table}) AS c_p${i} ON c_p${i}.c_v[1] = ${id}`);
+        return `coalesce(c_p${n}.c_v[2], ${id})`;
     },
     binary: (c) => c,
     endsWith: (low, p) => `suffix(${low}, ${p})`,
