@@ -63,6 +63,64 @@ it('changes a project only at the revision the change started from', async () =>
     expect(await repo.change('nothing', 1, { name: 'x' }, 'alice', 2)).toBe(false);
 });
 
+it('keeps the last check of a project, never an older save’s or one that couldn’t finish in its place', async () => {
+    const { db, repo } = store();
+    await repo.insert(project('other'), 'bob', 1);
+    await repo.insert(project(), 'alice', 10);
+    await repo.change('p1', 1, { files: { 'a.ttl': 'a2' } }, 'ada', 20);
+    const problem = { path: '$.files', code: 'check_failed', message: 'No.', params: {} };
+    const keep = (revision: number, status: 'passed' | 'failed' | 'unfinished', checkedAt: number) =>
+        repo.keepCheck('p1', {
+            revision,
+            status,
+            checkedAt,
+            problems: status === 'failed' ? [problem] : [],
+            notes: [],
+        });
+    const kept = async () => (await repo.lastChecks()).get('p1');
+    expect(await repo.lastChecks()).toEqual(new Map());
+    await keep(1, 'passed', 30);
+    expect(await kept()).toEqual({ revision: 1, savedAt: 10, checkedAt: 30, status: 'passed', problems: 0 });
+    // A later save that couldn't be checked to the end is still the last one checked.
+    await keep(2, 'unfinished', 40);
+    expect(await kept()).toMatchObject({ revision: 2, savedAt: 20, status: 'unfinished' });
+    await keep(2, 'failed', 50);
+    expect(await kept()).toMatchObject({ checkedAt: 50, status: 'failed', problems: 1 });
+    await keep(2, 'unfinished', 60);
+    await keep(1, 'passed', 70);
+    expect(await kept()).toMatchObject({ revision: 2, checkedAt: 50, status: 'failed' });
+    expect(await repo.checkOf('p1', 2)).toMatchObject({ savedAt: 20, checkedAt: 50, problems: [problem], notes: [] });
+    expect(await repo.checkOf('p1', 1)).toBeUndefined();
+    expect(await repo.lastChecks('other')).toEqual(new Map());
+    // A version that doesn't know the table saves as ever, and the check stays what it was: of the save before.
+    await repo.change('p1', 2, { name: 'Goods' }, 'ada', 80);
+    expect(await kept()).toMatchObject({ revision: 2 });
+    expect({ ...db.prepare('SELECT count(*) AS n FROM erden_project_checks').get() }).toEqual({ n: 1 });
+});
+
+it('keeps a check that ends while something else is being written, whatever comes of that', async () => {
+    const { data, repo } = store();
+    await repo.insert(project(), 'alice', 1);
+    let stop = () => {};
+    let begun = () => {};
+    const open = new Promise<void>((resolve) => (begun = resolve));
+    const other = data.uow.run(
+        async () => {
+            begun();
+            await new Promise<void>((_, reject) => (stop = () => reject(new Error('stop'))));
+        },
+        { label: 'other' },
+    );
+    await open;
+    const kept = repo.keepCheck('p1', { revision: 1, status: 'passed', checkedAt: 2, problems: [], notes: [] });
+    // Time to join the other one, if it would.
+    await new Promise((resolve) => setImmediate(resolve));
+    stop();
+    await expect(other).rejects.toThrow('stop');
+    await kept;
+    expect(await repo.checkOf('p1', 1)).toMatchObject({ status: 'passed', checkedAt: 2 });
+});
+
 it('leaves nothing of a save that fails', async () => {
     const { data, repo } = store();
     await repo.insert(project(), 'alice', 1);

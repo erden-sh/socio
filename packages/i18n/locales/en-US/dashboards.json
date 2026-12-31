@@ -203,6 +203,13 @@
         "save": "Not saved. This dashboard is published, so these checks must pass first, with its default settings. The published version hasn’t changed.",
         "share": "Not shared. This dashboard is published, so these checks must pass first, with its default settings."
     },
+    "newer": {
+        "one": "{{metric}} has a newer definition.",
+        "several_one": "{{count, number}} metric has a newer definition.",
+        "several_other": "{{count, number}} metrics have newer definitions.",
+        "since": "Version {{version, number}} has been published since.",
+        "compare": "Compare"
+    },
     "unrecorded": {
         "one": {
             "read": "{{metric}} is up to date, but its nightly history stopped on {{day}}.",

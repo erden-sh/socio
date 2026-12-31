@@ -24,7 +24,7 @@ import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { FirstWord } from './AddWord';
-import { CheckResult, NoCheck, useCheck } from './CheckResult';
+import { CheckResult, EarlierCheck, NoCheck, useCheck } from './CheckResult';
 import { ProjectEditor } from './ProjectEditor';
 import { ProjectWords } from './ProjectWords';
 import { bringBack } from './save-project';
@@ -103,6 +103,7 @@ export function ProjectPage({ id }: { id: string }) {
     const known = now?.project;
     const { project, error } = now?.save === save ? now : {};
     useCrumbTitle(id, known?.name ?? '');
+    const result = project && check.of(project);
     const onWriting = (writing: boolean) => {
         setHeld(writing ? { save, shown: now } : undefined);
         if (!writing) {
@@ -198,7 +199,7 @@ export function ProjectPage({ id }: { id: string }) {
                         <Button
                             variant="outline"
                             disabled={check.busy}
-                            onClick={() => void check.run(project.revision)}
+                            onClick={() => void check.run(project).then(again)}
                         >
                             {t('erden:check.check')}
                         </Button>
@@ -266,10 +267,15 @@ export function ProjectPage({ id }: { id: string }) {
                             </p>
                         )}
                         <NoCheck project={project} />
-                        <CheckResult
-                            asked={project && check.of(project.revision)}
-                            toLine={(name, at) => to({ file: name, line: String(at) })}
-                        />
+                        <CheckResult asked={result} toLine={(name, at) => to({ file: name, line: String(at) })} />
+                        {(!result || (!!result.error && !result.answer)) &&
+                            project?.lastCheck &&
+                            project.revision === project.latestRevision && (
+                                <EarlierCheck
+                                    check={project.lastCheck}
+                                    toSave={to({ save: String(project.lastCheck.revision) })}
+                                />
+                            )}
                         {!project ? (
                             <Skeleton className="h-72" />
                         ) : !file && editable ? (

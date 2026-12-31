@@ -12,7 +12,7 @@ import {
     noFigureText,
     recordedPartText,
     recordedTexts,
-    recordedZoneText,
+    recordedZoneTexts,
     sameFigure,
 } from '@socio/shared/dashboards/explain-words';
 import { tileRecorded } from '@socio/shared/dashboards/recorded-notes';
@@ -383,7 +383,6 @@ export function explainView(
     const value = figureOf(result.value);
     const text = figureText(result.value, unitColumn(unit));
     const { range, asOf } = result;
-    const zone = recordedZoneText(result);
     const changed = answer?.status === 'ready' && answer.changed;
     const why = changed ? changedText(result, text ?? '', sameFigure(shown?.cell, result.value, unit)) : undefined;
     return {
@@ -396,7 +395,7 @@ export function explainView(
             ...(asOf ? [explain('as-of', { day: formatMoment(asOf) })] : []),
             ...(why ? [why] : []),
             ...recordedTexts(result),
-            ...(zone ? [zone] : []),
+            ...recordedZoneTexts(result),
             ...(value === null ? lackingTexts(result) : []),
         ],
         state: 'done',

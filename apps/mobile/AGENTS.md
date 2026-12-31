@@ -1121,7 +1121,9 @@ fake server and a real `cache.db` (`node:sqlite`):
   with pictures and a calendar too: Maestro's `dataset-views-board.yaml` and `dataset-views-layouts.yaml`).
 - **Dashboards** (CB-452; viewed, never made or edited, on the phone; `dashboard-source.ts`, `dashboard-reader.ts`,
   `dashboard-copies.ts`, `dashboard-decisions.ts`). Behind the workspace's `dashboards` flag (`dashboardsOn`): off, More has no
-  Dashboards row and every route answers 404 `flags.unavailable`. The list (`GET /api/dashboards`) groups
+  Dashboards row, every route answers 404 `flags.unavailable`, a link or an open screen says the page isn't
+  available (`WithDashboards`) and a kept screen opens Home (`dropKeptOff`); both ask for the list once
+  (`askForDashboards`), so the server's refusal takes the copies. The list (`GET /api/dashboards`) groups
   the person's own first, drafts marked, then each Space's (`dashboardGroups`). A dashboard reads
   through a `DashboardReader`: the stored copy at once, then the definition with its ETag (a 304 keeps
   the copy), then a run, unless one ran in the last `RUN_REUSE_MS` with the same settings, so focus

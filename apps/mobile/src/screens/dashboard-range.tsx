@@ -7,6 +7,7 @@ import { useSay } from '../i18n/use-t';
 import { webDashboards } from '../i18n/words';
 import type { RangeView } from '../shell/dashboards';
 import { AppSymbol, Button, Text } from '../ui';
+import { usePillIcon } from '../ui/pill';
 
 import { FromTo } from './dashboard-window';
 
@@ -18,6 +19,7 @@ import { FromTo } from './dashboard-window';
 export function RangeButton({ range, onPress }: { range: RangeView; onPress: () => void }) {
     const say = useSay();
     const name = say(range.value);
+    const [calendar, chevron] = [usePillIcon(16), usePillIcon(14)];
     return (
         <View className="gap-1">
             <Pressable
@@ -29,7 +31,7 @@ export function RangeButton({ range, onPress }: { range: RangeView; onPress: () 
                 onPress={onPress}
                 className="min-h-11 flex-row items-center gap-2 self-start rounded-lg border border-border bg-card px-3 py-2 active:opacity-70"
             >
-                <AppSymbol name="calendar" size={16} color="muted-foreground" />
+                <AppSymbol name="calendar" size={calendar} color="muted-foreground" />
                 <View className="shrink flex-row flex-wrap items-center gap-x-2">
                     <Text variant="subheadline" weight="medium">
                         {name}
@@ -40,7 +42,7 @@ export function RangeButton({ range, onPress }: { range: RangeView; onPress: () 
                         </Text>
                     )}
                 </View>
-                <AppSymbol name="chevron-down" size={14} color="muted-foreground" />
+                <AppSymbol name="chevron-down" size={chevron} color="muted-foreground" />
             </Pressable>
             {range.still === null ? null : (
                 <Text variant="footnote" tone="muted" accessibilityLiveRegion="polite" testID="dashboard-range-still">
