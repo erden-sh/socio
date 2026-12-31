@@ -362,7 +362,10 @@ it('says nothing of the dates of a check over data the person can’t read', asy
             checks: salesRun.checks.map((check) => ({ ...check, status: 'unknown', reasonCode: 'no_access' })),
         });
     await choose('Last 90 days');
-    await until(() => list().includes('You don’t have access to the data this check reads.'), 'the reason');
+    await until(
+        () => list().includes('The data this check reads is no longer available, or you don’t have access to it.'),
+        'the reason',
+    );
     expect(list()).not.toContain('Covers');
 });
 

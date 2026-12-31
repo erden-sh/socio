@@ -50,7 +50,7 @@
     "run.rate-limited": "Shown when the person asked for figures too many times in a minute; they should wait before trying again.",
     "run.too-many-buckets": "Shown in a chart on a dashboard when the chosen period has too many points to draw; a shorter period fixes it.",
     "block.loading": "Shown in a block of a dashboard while its figures are being calculated.",
-    "block.no-access": "In a block of a dashboard, under its title, in place of its figures: the person isn't allowed to read the data they come from.",
+    "block.no-access": "In a block of a dashboard, under its title, in place of its figures: the data they come from was deleted, or the person isn't allowed to read it. It must not say which, or that there is such data.",
     "block.empty": "Shown in a chart or table of a dashboard when there are no figures in the chosen period.",
     "block.from": "Short note under a block of a dashboard that still shows earlier figures: when they were read. {{time}} is a time like \"12:37 PM\", with the date when it isn't today. The line under the dashboard's title says why.",
     "block.line-from": "Short note under a row of number tiles on a dashboard whose figures are new, but whose small trend lines (a little line chart under each figure) still show earlier ones: when those were read. {{time}} is a time like \"12:37 PM\", with the date when it isn't today.",

@@ -1071,7 +1071,7 @@ function dataTools(tool: ToolRegistrar, data: AgentDataReads, reader: Parameters
     tool(
         'preview_dashboard',
         {
-            description: `Run a dashboard as the person you act for and summarize each block (status, row count, totals, a few rows) and each check (pass, fail or unknown, with its figures). Not the rendered page. Give a saved dashboard's id, or an unsaved definition to try before you save it: it is checked first (problems with JSON paths), run fresh, and saved nowhere. A block over data they can't read says no_access. ${DATA_UNTRUSTED_NOTE}`,
+            description: `Run a dashboard as the person you act for and summarize each block (status, row count, totals, a few rows) and each check (pass, fail or unknown, with its figures). Not the rendered page. Give a saved dashboard's id, or an unsaved definition to try before you save it: it is checked first (problems with JSON paths), run fresh, and saved nowhere. A block whose data is no longer available, or that they can't read, says no_access. ${DATA_UNTRUSTED_NOTE}`,
             inputSchema: {
                 id: sourceId.optional().describe('A saved dashboard’s id. Give this or definition.'),
                 definition: jsonObject

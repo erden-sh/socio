@@ -183,7 +183,7 @@ it('gives someone without access the name, meaning, owner and version alone, bef
     const state = shows({ net: hidden }, null);
     const said = [
         ...['Refund rate'],
-        'You don’t have access to the data behind this figure, so the figure and its formula aren’t shown. Ada defined it; ask them about access.',
+        'The data behind this figure is no longer available, or you don’t have access to it, so the figure and its formula aren’t shown. Ada defined it.',
         ...['What Refund rate means.', 'Defined by: Ada', 'Version: 2'],
         ...['Refunds', 'Money given back.', 'Defined by: Ada', 'Version: 1'],
         ...['Divided by Payments', 'Money received.', 'Defined by: Bob', 'Version: 3'],
@@ -201,7 +201,7 @@ it('gives someone without access the name, meaning, owner and version alone, bef
     const lost = shows(net, { totals: { net: 1 } });
     expect(read(lost, 'net', ready({ status: 'no_access', source: 'd1' }), {})).toEqual([
         'Net sales',
-        'You don’t have access to the data behind this figure, so the figure and its formula aren’t shown.',
+        'The data behind this figure is no longer available, or you don’t have access to it, so the figure and its formula aren’t shown.',
         ...['What Net sales means.', 'Version: 2'],
     ]);
 });

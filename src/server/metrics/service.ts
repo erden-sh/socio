@@ -1290,7 +1290,7 @@ export class Metrics implements MetricUsesShape {
         }
         if (!(await this.sees(access, metric, shown))) {
             throw new MetricError(
-                'You can see what this metric means, but you can’t read the data it counts.',
+                'You can see what this metric means, but the data it counts is no longer available, or you don’t have access to it.',
                 403,
                 METRIC_ROUTE_CODES.noData,
             );
