@@ -42,6 +42,7 @@ import { RateLimits } from '@socio/foundation/http/rate-limits';
 import type { LevelSamples as KeptSamples } from '@socio/shared/dashboards/level-results';
 import { metricChoices } from '@socio/shared/dashboards/metric-block';
 import { readsOf } from '@socio/shared/dashboards/metric-refs';
+import { versionChanges } from '@socio/shared/dashboards/newer-version';
 import { addDays, containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
@@ -86,6 +87,13 @@ import {
     type TryMetricBody,
     type UnrecordedMetric,
 } from '@socio/shared/metrics/api';
+import {
+    COMPARED_PERIODS,
+    type ComparedNewerPart,
+    type ComparePartsResponse,
+    type PartsComparison,
+    type PartsFigure,
+} from '@socio/shared/metrics/compare-parts';
 import {
     canonicalJson,
     checkMetricDefinition,
@@ -184,7 +192,14 @@ export interface MetricsPorts {
     /** Specs checked, run and described against live tables as a reader (`DataSpecs`). */
     specs: Pick<
         DataSpecsShape,
-        'validate' | 'declaredFields' | 'fieldKinds' | 'sources' | 'readsDataset' | 'activePeople' | 'run'
+        | 'validate'
+        | 'declaredFields'
+        | 'fieldKinds'
+        | 'sources'
+        | 'readsDataset'
+        | 'activePeople'
+        | 'run'
+        | 'dataVersion'
     >;
     /** The version ids published dashboards use, which stay recorded. */
     pinnedVersions: () => Promise<string[]>;
@@ -256,6 +271,15 @@ function keptParts(base: StoredMetricVersion, def: MetricDefinition): Partial<Me
     }
     return kept;
 }
+/** A ratio with these parts at their newer version, on whichever side has an older one. */
+const withParts = (def: MetricDefinition, take: readonly NewerPart[]): MetricDefinition => {
+    const pinned = (side: 'numerator' | 'denominator') => {
+        const pin = def[side]!;
+        const newer = take.find(({ metric }) => metric === pin.metric)?.newer ?? 0;
+        return { ...pin, version: Math.max(pin.version, newer) };
+    };
+    return { ...def, numerator: pinned('numerator'), denominator: pinned('denominator') };
+};
 /** A ratio's part, in the unit it was saved with. */
 const resolvedPart = ({
     definition,
@@ -1178,11 +1202,12 @@ export class Metrics implements MetricUsesShape {
         reader: DataReader,
         [first, second]: [Reading] | [Reading, Reading],
         how: Asked,
+        counted = (read: Reading) => this.counted(reader, read, how),
     ): Promise<
         Pick<MetricTry, 'value' | 'empty' | 'missing' | 'amountsUnchecked' | 'parts' | 'series' | 'range'> &
             Pick<MetricFigure, 'sample'>
     > {
-        const top = await this.counted(reader, first, how);
+        const top = await counted(first);
         if (!second) {
             const { whole, note, unchecked, parts, steps, range } = top;
             return {
@@ -1194,7 +1219,7 @@ export class Metrics implements MetricUsesShape {
                 range,
             };
         }
-        const bottom = await this.counted(reader, second, how);
+        const bottom = await counted(second);
         const over = (a: Figure, b: Figure) =>
             dividedFigure(a, b, first.definition.kind as Exclude<MetricKind, 'ratio'>);
         const below = new Map(bottom.steps?.map((step) => [step.from, step]));
@@ -1697,10 +1722,7 @@ export class Metrics implements MetricUsesShape {
      * works, also while nothing is told of it. The metric itself doesn't change.
      */
     async keepParts(userId: string, name: string, { keep }: KeepPartsBody): Promise<MetricNewerParts> {
-        if ((await this.ports.repo.get(name))?.ownerUserId !== userId) {
-            // Refused as any change of it: not theirs, or not there.
-            await this.editable(readerOf(userId), name);
-        }
+        await this.owned(userId, name);
         await this.ports.repo.together(async () => {
             const access = this.access(userId);
             if ((await access.find(name))?.ownerUserId !== userId) {
@@ -1715,6 +1737,180 @@ export class Metrics implements MetricUsesShape {
             }
         });
         return { schema: METRICS_SCHEMA, newerParts: await this.partsSince(this.access(userId), name) };
+    }
+
+    /** Refuses anyone but a metric's owner as a change of it does: it isn't theirs, or it isn't there. */
+    private async owned(userId: string, name: string) {
+        if ((await this.ports.repo.get(name))?.ownerUserId !== userId) {
+            await this.editable(readerOf(userId), name);
+        }
+    }
+
+    /**
+     * `POST /metrics/:name/newer-parts/compare`. What it says and what its figures
+     * are of are looked at again once those are read: where either isn't what it was, all of it is read once more.
+     */
+    async compareParts(userId: string, name: string, signal?: AbortSignal): Promise<ComparePartsResponse> {
+        await this.owned(userId, name);
+        this.countCheck(readerOf(userId));
+        const at = this.now();
+        for (let again = false; ; again = true) {
+            const is = await this.partsNow(userId, name, at);
+            const figures = is && (await this.partsFigures(userId, is, at, signal));
+            const after = is && (await this.partsNow(userId, name, at));
+            if (!figures || !after) {
+                return { schema: METRICS_SCHEMA, comparison: null };
+            }
+            const same = canonicalJson(is.told) === canonicalJson(after.told);
+            const steady = is.state !== undefined && is.state === after.state;
+            if (same && (steady || again)) {
+                const { ways, ...told } = after.told;
+                return {
+                    schema: METRICS_SCHEMA,
+                    comparison: {
+                        ...told,
+                        ways: ways.map((way, i) => ({ ...way, ...(figures[i] ? { figures: figures[i] } : {}) })),
+                        ...(steady ? {} : { unsteady: true as const }),
+                    },
+                };
+            }
+            if (again) {
+                throw await this.conflict(readerOf(userId), name);
+            }
+        }
+    }
+
+    /** What a ratio's owner is told of its newer parts now, but for the figures; how each way is read; and the state of all that. */
+    private async partsNow(userId: string, name: string, at: number) {
+        const access = this.access(userId);
+        const { reader } = access;
+        const newer = await this.partsSince(access, name);
+        const metric = await access.find(name);
+        const current = metric?.versions.find(isPublished);
+        const def = definitionOf(current);
+        if (!newer.length || !current || !def) {
+            return undefined;
+        }
+        const names = new Map(this.ports.specs.sources(reader).map((source) => [source.id, source.name]));
+        const parts: ComparedNewerPart[] = [];
+        for (const part of newer) {
+            const its = (await access.find(part.metric))!;
+            const [from, to] = [part.version, part.newer].map((n) =>
+                its.versions.find(({ version }) => version === n)!,
+            );
+            const [was, is] = [definitionOf(from), definitionOf(to)];
+            const told = was && is && (await this.sees(access, its, from!));
+            parts.push({
+                ...part,
+                ...(told
+                    ? {
+                          changes: versionChanges(
+                              { definition: was, version: part.version, unit: from!.unit },
+                              { definition: is, version: part.newer, unit: to!.unit },
+                              (id) => names.get(id) ?? id,
+                          ),
+                      }
+                    : {}),
+            });
+        }
+        const each = newer.map((part) => [part]);
+        const ways: PartsComparison['ways'] = [];
+        const reads: Array<[Reading] | [Reading, Reading] | undefined> = [];
+        for (const take of [[], ...each, ...(newer.length > 1 ? [newer] : [])]) {
+            const way = withParts(def, take);
+            const { problems, unit } = take.length
+                ? await this.check(reader, way, { of: name, publishing: new Set() })
+                : {
+                      problems: [],
+                      unit:
+                          (await this.sees(access, metric!, current)) && !(await this.unitChange(access, current))
+                              ? current.unit
+                              : undefined,
+                  };
+            ways.push({ take: take.map((part) => part.metric), problems, ...(unit ? { unit } : {}) });
+            reads.push(unit && (await this.reading(access, way)));
+        }
+        const today = todayIn(this.ports.workspaceTimeZone(), at);
+        const draft = metric!.versions.find((v) => !isPublished(v));
+        return {
+            told: {
+                ...{ metric: name, label: def.label, version: current.version, parts, ways, at },
+                ...(draft ? { draftVersion: draft.version } : {}),
+                periods: COMPARED_PERIODS.map((period) => ({ period, ...windowRange(period, today) })),
+            } satisfies PartsComparison,
+            reads,
+            state: await this.stateOf(userId, reads.flat()),
+        };
+    }
+
+    /** What tells the data and the recorded nights behind these from any other time; nothing once some can't be read. */
+    private async stateOf(userId: string, reads: ReadonlyArray<Reading | undefined>) {
+        const states = new Set<string>();
+        try {
+            for (const read of reads) {
+                const { dataset } = (read?.definition.source ?? {}) as { dataset?: string };
+                if (dataset !== undefined) {
+                    states.add(this.ports.specs.dataVersion(userId, dataset));
+                }
+                if (read?.definition.kind === 'balance' && read.versionId) {
+                    const { taken } = await this.ports.samples.span({ versionId: read.versionId, split: '' });
+                    states.add(`${read.versionId} ${taken ?? ''}`);
+                }
+            }
+        } catch (error) {
+            if (error instanceof DataError) {
+                return undefined;
+            }
+            throw error;
+        }
+        return JSON.stringify([...states]);
+    }
+
+    /** Each way's figures, period by period: what two ways divide alike is read once. */
+    private async partsFigures(
+        userId: string,
+        { told, reads }: NonNullable<Awaited<ReturnType<Metrics['partsNow']>>>,
+        at: number,
+        signal?: AbortSignal,
+    ): Promise<Array<PartsFigure[] | undefined>> {
+        const reader = readerOf(userId);
+        const today = todayIn(this.ports.workspaceTimeZone(), at);
+        const figures = reads.map((read) => read && ([] as PartsFigure[]));
+        for (const { period, from, to } of told.periods) {
+            const read = new Map<string, Promise<Counted>>();
+            await Promise.all(
+                reads.map(async (way, i) => {
+                    if (!way) {
+                        return;
+                    }
+                    const isNow = containsDay({ from, to }, today);
+                    const past = hasLevel(way) && !isNow ? { past: today } : {};
+                    const how: Asked = { at, window: period, ...past, ...(signal ? { signal } : {}) };
+                    const figure = await this.figures(reader, way, how, (part) => {
+                        const key = `${pinKey(part.pin!)} ${how.past ?? ''}`;
+                        const counted = read.get(key) ?? this.counted(reader, part, how);
+                        read.set(key, counted);
+                        return counted;
+                    }).then(
+                        ({ value, empty, sample }): PartsFigure => ({
+                            value,
+                            ...(empty ? { empty } : {}),
+                            ...(sample ? { sample } : {}),
+                            ...(hasLevel(way) && isNow ? { asOf: today } : {}),
+                        }),
+                        (error: unknown): PartsFigure => {
+                            // One that takes too long leaves the others; too many reads a minute doesn't.
+                            if (signal?.aborted || !(error instanceof DataError) || error.status === 429) {
+                                throw error;
+                            }
+                            return { failed: true };
+                        },
+                    );
+                    figures[i]!.push(figure);
+                }),
+            );
+        }
+        return figures;
     }
 
     /** `MetricUsesShape.kept`. */
