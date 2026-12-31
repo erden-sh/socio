@@ -208,7 +208,7 @@ it('shows each metric’s figure, its dates or that it is now, and what matters 
     const of = (metric: string) => document.querySelector(`[data-metric="${metric}"]`)!.textContent!;
     expect(of('order_value')).toContain('$8,500');
     // Once, above them all.
-    expect(text('review-new').match(/Figures for the last 90 days, Oct 3\s–\sDec 31, 2026/g)).toHaveLength(1);
+    expect(document.body.textContent!.match(/Figures for the last 90 days, Oct 3\s–\sDec 31, 2026/g)).toHaveLength(1);
     expect(of('order_value')).not.toContain('90 days');
     expect(of('order_value')).toContain('9 rows have no amount, so they aren’t counted.');
     expect(of('order_value')).toContain('Collected');

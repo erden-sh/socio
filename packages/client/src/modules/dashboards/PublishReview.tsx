@@ -255,22 +255,19 @@ function Review({ id }: { id: string }) {
     const def = readDashboardDefinition(dashboard.definition);
     const menus = !!def?.parameters?.some(({ kind }) => kind === 'choice');
     const list = (ones: readonly ReviewedMetric[]) => (
-        <>
-            <FigureDates of={ones} />
-            <ul className="grid gap-4">
-                {ones.map((one) => (
-                    <Metric
-                        key={one.metric}
-                        dashboardId={id}
-                        metric={one}
-                        brief={live.includes(one)}
-                        was={was(one)}
-                        onStale={load}
-                        onAgain={() => void again()}
-                    />
-                ))}
-            </ul>
-        </>
+        <ul className="grid gap-4">
+            {ones.map((one) => (
+                <Metric
+                    key={one.metric}
+                    dashboardId={id}
+                    metric={one}
+                    brief={live.includes(one)}
+                    was={was(one)}
+                    onStale={load}
+                    onAgain={() => void again()}
+                />
+            ))}
+        </ul>
     );
     return (
         <WorkspacePage
@@ -336,6 +333,7 @@ function Review({ id }: { id: string }) {
                         )}
                     </div>
                 )}
+                <FigureDates of={metrics} />
                 {fresh.length > 0 && (
                     <Section slot="review-new" title={t('dashboards:review.new')}>
                         {list(fresh)}
