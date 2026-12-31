@@ -82,7 +82,7 @@ it('gives the format when there is no definition, with examples that pass', asyn
         expect(rules).toContain(`${basis} (${said})`);
     }
     expect(rules).toContain('If the table has several and the person didn’t say which, ask');
-    expect(rules).toContain('which way is good. Ask if it isn’t plain');
+    expect(rules).toContain('which way is good. Without it, a change has no color. Ask if it isn’t plain');
     expect(checkMetricDefinition({ schema: 1, ...flow, better: 'none' }).problems).toEqual([]);
 });
 
