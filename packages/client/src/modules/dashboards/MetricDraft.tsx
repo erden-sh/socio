@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { useRangeWords } from '@socio/plugin-ui/blocks';
@@ -47,11 +47,21 @@ function WordedMetricDraft({ metric, uses, busy, onChange, onStale }: MetricDraf
     const [read, setRead] = useState<{ of: Metric; comparison?: DraftComparison | null }>();
     const [asking, setAsking] = useState<{ what: DraftChange; of: string }>();
     const now = read?.of === metric ? read : undefined;
+    /** The metric's revision when there was no draft to compare, though it says there is one. */
+    const none = useRef<number>(undefined);
     useEffect(() => {
         const ended = new AbortController();
         const at = `/metrics/${encodeURIComponent(metric.metric)}/draft/compare`;
         api<CompareDraftResponse>(at, 'POST', undefined, ended.signal).then(
-            ({ comparison }) => !ended.signal.aborted && setRead({ of: metric, comparison }),
+            ({ comparison }) => {
+                if (ended.signal.aborted) {
+                    return;
+                }
+                // Told of none twice at one revision, reading the metric again wouldn't tell more.
+                const again = comparison === null && none.current === metric.revision;
+                none.current = comparison === null ? metric.revision : undefined;
+                setRead(again ? { of: metric } : { of: metric, comparison });
+            },
             () => !ended.signal.aborted && setRead({ of: metric }),
         );
         return () => ended.abort();

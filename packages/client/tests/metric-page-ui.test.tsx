@@ -451,6 +451,19 @@ it('leaves the page of one never published once it is discarded', async () => {
     await until(() => router.state.location.pathname === '/dashboards/metrics', 'the list');
 });
 
+it('reads the metric again once when there is no draft any more, and not for ever', async () => {
+    const reads = () => sent.filter((one) => one.at === 'GET /api/metrics/net').length;
+    server['GET /api/metrics/net'] = () => whole(waiting);
+    server['POST /api/metrics/net/draft/compare'] = () => ({ schema: 1, comparison: null });
+    await show('/metrics/net', 'Couldn’t load the draft.');
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(reads()).toBe(2);
+    // Discarded elsewhere, it is gone from the page.
+    server['GET /api/metrics/net'] = () => whole({ ...mine, revision: 6 });
+    await click('Try again');
+    await until(() => !host.querySelector('[data-slot="metric-draft"]'), 'the page without a draft');
+});
+
 it('restores one that was archived before it was ever published', async () => {
     const first = { status: 'draft', version: 1, draftVersion: 1 } as const;
     let now: MetricSummary = { ...archived, ...first };
