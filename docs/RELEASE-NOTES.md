@@ -35,6 +35,8 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **A dashboard over a table can be saved with "compare".** `"compare": "previous"` in a block's query puts each figure beside the one before: for a month so far, as many days of the month before; for the last 90 days, the 90 days before those. `"previous_year"` takes the same dates a year earlier. Until now such a block could only be previewed. Dashboards that name their comparison windows stay as they are.
 
+- **A socio compares a month so far with as many days of the month before.** Asked for "this month against last month," it used to put the first ten days beside a whole month, which looks like a drop. The guides for agents and the editor's help now say how to compare the same number of days; the whole month is still there for whoever asks for it. No existing dashboard changes.
+
 ### Upgrading
 
 - Once someone has saved a dashboard with "compare" over a table, don't go back further than v0.81.0. That release opens and runs such a dashboard, but refuses to save or publish it until "compare" is taken out. No migration, and no settings to add or change.

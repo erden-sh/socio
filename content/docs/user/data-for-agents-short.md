@@ -51,10 +51,10 @@ Check with `validate_dashboard`, look with `preview_dashboard`, then save with `
                     "source": "orders",
                     "time": { "field": "paid_on" },
                     "window": "this_month",
-                    "windows": ["previous_month"],
+                    "compare": "previous",
                     "measures": [{ "name": "net", "op": "sum", "field": "net" }]
                 },
-                "tiles": [{ "measure": "net", "label": "Net sales", "comparison": "net:previous_month" }]
+                "tiles": [{ "measure": "net", "label": "Net sales", "comparison": "net:previous" }]
             },
             "per_month": {
                 "type": "bar",
@@ -74,7 +74,7 @@ Check with `validate_dashboard`, look with `preview_dashboard`, then save with `
 }
 ```
 
-`range` is the date range over the whole dashboard: start with one when the data has dates, in exactly this shape. Blocks with `"window": { "$param": "range" }` follow it; one with a comparison (`windows`) keeps its own dates. "Give this dashboard a date range": read `/docs/data-for-agents/examples/date-range` first.
+`range` is the date range over the whole dashboard: start with one when the data has dates, in exactly this shape. Blocks with `"window": { "$param": "range" }` follow it; one with `windows` keeps its own dates. "Give this dashboard a date range": read `/docs/data-for-agents/examples/date-range` first.
 
 ## Change a dashboard
 
@@ -112,9 +112,9 @@ The answer has `version` 2. A `dashboards.conflict` answer means someone saved f
 
 ## Rules
 
-**Query spec.** JSON, never SQL. `source`: `{ dataset, table }` (in a dashboard, a name from `sources`). `measures`: `{ name, op, field? }`, `op` one of `count`, `count_distinct`, `sum`, `avg`, `min`, `max`, or `{ name, expr: { div: ["a", "b"] } }`. `groupBy`: up to 3 `{ field }`. `time`: `{ field, bucket? }` (`day` to `year`). `window` needs `time`: `this_month`, `previous_month`, `ytd`, `previous_year`, `trailing_12_months`; `windows` adds `<measure>:<window>` columns. `filter`: `{ field, op, value }` or `{ all: [...] }`, `{ any: [...] }`; the field's `kind` decides the operators. `sort`: `[{ field, dir }]`. No `limit`: sort `desc` for a top list.
+**Query spec.** JSON, never SQL. `source`: `{ dataset, table }` (in a dashboard, a name from `sources`). `measures`: `{ name, op, field? }`, `op` one of `count`, `count_distinct`, `sum`, `avg`, `min`, `max`, or `{ name, expr: { div: ["a", "b"] } }`. `groupBy`: up to 3 `{ field }`. `time`: `{ field, bucket? }` (`day` to `year`). `window` needs `time`: `this_month`, `previous_month`, `ytd`, `previous_year`, `trailing_12_months`; `windows` adds `<measure>:<window>` columns, each all of the period it names. In a dashboard's block, `compare` (`previous` or `previous_year`) adds `<measure>:previous`: of a month that isn't over, only as many days of the one before. Use it for `this_month` and `ytd`, unless the person asks for the whole month. `filter`: `{ field, op, value }` or `{ all: [...] }`, `{ any: [...] }`; the field's `kind` decides the operators. `sort`: `[{ field, dir }]`. No `limit`: sort `desc` for a top list.
 
-**Definition.** `schema` 1, `title`, `sources`, `layout`, `blocks`. Every block in `layout.rows` once, at most 4 a row. Block types: `tiles`, `bar`, `line`, `table`, `text`, `callout`, `notes`. A chart needs a time bucket; its `series` and a tile's `measure` name a measure or `<measure>:<window>`. At most 40 blocks and 10 sources.
+**Definition.** `schema` 1, `title`, `sources`, `layout`, `blocks`. Every block in `layout.rows` once, at most 4 a row. Block types: `tiles`, `bar`, `line`, `table`, `text`, `callout`, `notes`. A chart needs a time bucket; its `series` and a tile's `measure` name a measure, `<measure>:<window>` or `<measure>:previous`. At most 40 blocks and 10 sources.
 
 **Problems.** `{ ok: false, problems }` lists each problem with its path: fix them all, then check again.
 
