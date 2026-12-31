@@ -1,0 +1,44 @@
+import { Info } from 'lucide-react';
+
+import { useTranslation } from '@socio/i18n/react';
+import type { FigureMeaning } from '@socio/shared/dashboards/api';
+
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+
+/** A figure as its block calls it, and what it means. */
+export type SaidMeaning = FigureMeaning & { label: string };
+
+/**
+ * Says what a card's figures mean and who defined them, in a small box over the card. It stands where
+ * `ExplainButton` does, for people who aren't shown how a figure is worked out.
+ */
+export function MeaningButton({ label, meanings }: { label: string; meanings: readonly SaidMeaning[] }) {
+    const { t } = useTranslation(['blocks']);
+    const name = t('blocks:meaning.name', { label });
+    return (
+        <Popover>
+            <PopoverTrigger asChild>
+                <button type="button" className="block-explain" aria-label={name} title={t('blocks:meaning.title')}>
+                    <Info aria-hidden="true" />
+                </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" aria-label={name} className="grid w-72 max-w-[calc(100vw-2rem)] gap-3 text-sm">
+                {meanings.map((said) => (
+                    <div
+                        key={`${said.label} ${said.meaning}`}
+                        data-slot="figure-meaning"
+                        className="grid gap-1 wrap-anywhere"
+                    >
+                        <p className="font-medium">{said.label}</p>
+                        <p>{said.meaning}</p>
+                        {said.owner && (
+                            <p className="text-xs text-muted-foreground">
+                                {t('blocks:meaning.owner', { name: said.owner })}
+                            </p>
+                        )}
+                    </div>
+                ))}
+            </PopoverContent>
+        </Popover>
+    );
+}

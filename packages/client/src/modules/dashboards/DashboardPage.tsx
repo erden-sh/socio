@@ -877,6 +877,7 @@ function OpenDashboard({ id }: { id: string }) {
                 dates={!!range}
                 dateless={datelessBlocks(def, dashboard)}
                 canEdit={dashboard.canEdit}
+                {...(dashboard.notes?.meanings ? { meanings: dashboard.notes.meanings } : {})}
                 {...(dashboard.metrics ? { explain: { metrics: dashboard.metrics, open: setAsked } } : {})}
             />
             {dashboard.canEdit && metrics && (
