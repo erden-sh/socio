@@ -69,7 +69,7 @@ let detail: () => unknown;
 /** What publishing or sharing answers. */
 let send: () => Response | Promise<Response>;
 /** What there is to look at before publishing; else as the dashboard answers. */
-let review: (() => Response) | undefined;
+let review: (() => Response | Promise<Response>) | undefined;
 let asked: number;
 /** The page's own question, as its timer asks it. */
 let tick: (() => void) | undefined;
@@ -774,4 +774,71 @@ it('keeps a review that is there again when an older publish says there is no da
     const since = asked;
     await act(async () => answer(withdrawn()));
     expect([asked, /88,321/.test(reviewed())]).toEqual([since + 1, true]);
+});
+
+/** Its review with a second metric whose figure couldn't be worked out, which "Try again" reads anew. */
+const retried = (more: Parameters<typeof looked>[0] = {}) =>
+    looked(more)
+        .json()
+        .then((one: typeof REVIEW) =>
+            Response.json({
+                ...one,
+                metrics: [
+                    ...one.metrics,
+                    { ...net, metric: 'fees', label: 'Fees', revision: 'r1', unit: usd, figure: { failed: true } },
+                ],
+            }),
+        );
+const publishing = async () => {
+    let answer!: (value: Response) => void;
+    send = () => new Promise((resolve) => (answer = resolve));
+    clickOn('Publish');
+    await until(() => !!answer, 'the publish');
+    return (value: Response) => act(async () => answer(value));
+};
+const openRetried = async () => {
+    await openReview();
+    review = () => retried();
+    act(() => root.render(null));
+    render(<PublishReview id="db1" />);
+    await until(() => /Try again/.test(reviewed()), 'the review with one that failed');
+};
+
+it('doesn’t bring back the review a publish was asked from when that is stopped', async () => {
+    await openRetried();
+    const answer = await publishing();
+    review = () => retried({ figure: false });
+    dashboard = () => readable(false);
+    clickOn('Try again');
+    await until(() => !/88,321/.test(reviewed()) && /77,123/.test(reviewed()), 'the review without the figure');
+    await act(async () => tick!());
+    const words = vi.spyOn(toast, 'error');
+    await answer(stops());
+    expect(reviewed()).not.toMatch(/88,321/);
+    // The rest stays, and that nothing was published is said.
+    expect(reviewed()).toMatch(/77,123/);
+    expect(words).toHaveBeenCalledOnce();
+});
+
+it('takes figures off as soon as reading the review again hears that they are gone, not when it is done', async () => {
+    await openRetried();
+    dashboard = () => readable(false);
+    let reviews = 0;
+    // The first is from just before; the next takes its time.
+    review = () => (reviews++ ? new Promise<Response>(() => undefined) : retried());
+    clickOn('Try again');
+    await until(() => reviews === 2, 'the next one');
+    expect(reviewed()).not.toMatch(/88,321/);
+});
+
+it('brings nothing back after reading the review again found the dashboard gone', async () => {
+    await openRetried();
+    const answer = await publishing();
+    review = withdrawn;
+    dashboard = withdrawn;
+    clickOn('Try again');
+    await saysGone();
+    await answer(stops());
+    await saysGone();
+    expect(reviewed()).not.toMatch(/88,321|77,123/);
 });

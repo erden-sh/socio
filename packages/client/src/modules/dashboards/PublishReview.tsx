@@ -37,7 +37,7 @@ import { PublishAudience } from './PublishAudience';
 import { ReviewFigure } from './ReviewFigure';
 import { send } from './send';
 import { ShareDashboard } from './ShareDashboard';
-import { lostAccess, useAccessOrder, useStillShared, type AccessOrder } from './still-shared';
+import { lostAccess, useAccessOrder, useStillShared } from './still-shared';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -55,24 +55,6 @@ const figuresOf = ({ checks, metrics = [] }: DashboardReview): FiguresShown => (
     checks,
     metrics: metrics.filter(({ unit, figure }) => unit || figure).map(({ metric }) => metric),
 });
-
-/** The review and the dashboard it is of: read again when someone saved it in between, or its data was taken back. */
-async function readBoth(path: string, access: AccessOrder): Promise<Loaded> {
-    for (let tries = 0; ; tries++) {
-        const n = access.next();
-        const review = await api<DashboardReview>(`${path}/review`);
-        const then = access.next();
-        const { dashboard } = await api<DashboardResponse>(path);
-        access.heard(then, dashboard, {});
-        const isOfIt = dashboard.version === review.version || dashboard.status === 'published';
-        if (isOfIt && !access.isOutdated(n, figuresOf(review))) {
-            return { review, dashboard };
-        }
-        if (tries === 2) {
-            throw new ApiError('Saved again and again.', 409, DASHBOARD_ROUTE_CODES.conflict);
-        }
-    }
-}
 
 /**
  * What a person looks over before a dashboard goes live: its checks, the
@@ -94,6 +76,13 @@ function Review({ id }: { id: string }) {
     const navigate = useNavigate();
     const path = `/dashboards/${encodeURIComponent(id)}`;
     const [loaded, setLoaded] = useState<Loaded>();
+    /** The same, known at once: an answer may come before the page is drawn. */
+    const onPage = useRef<Loaded>(undefined);
+    /** The one way anything of a review comes on the page or leaves it. What comes was held against the newest answer about access. */
+    const put = useCallback((next: Loaded | undefined) => {
+        onPage.current = next;
+        setLoaded(next);
+    }, []);
     /** What they had looked at last, when it isn't what the page shows any more. */
     const [before, setBefore] = useState<DashboardReview>();
     const [error, setError] = useState<unknown>();
@@ -110,14 +99,76 @@ function Review({ id }: { id: string }) {
     const shared = useRef<DashboardSummary>(undefined);
     /** The order of everything asked for, and what the newest answer allows. */
     const access = useAccessOrder();
-    const load = useCallback(async () => {
-        const n = ++latest.current;
-        const asked = access.next();
+    /** The page is left: what is still being read is for nobody. */
+    const leave = useCallback(() => void latest.current++, []);
+    /** Takes every figure off the page. Whatever is still out brings none back. */
+    const clear = useCallback(() => {
+        access.clear();
+        leave();
+        put(undefined);
+        setBefore(undefined);
+        setFound([]);
+        setRefused(undefined);
+        setBusy(false);
+    }, [access, leave, put]);
+    const { hear, refusal } = useStillShared(path, access, {
+        state: loaded ? 'open' : error ? 'failed' : 'loading',
+        shows: () => (onPage.current ? figuresOf(onPage.current.review) : {}),
+        load: () => reload.current(),
+        clear,
+        lose: (refused) => {
+            clear();
+            setError(refused);
+        },
+    });
+    /**
+     * Reads the review and the dashboard it is of, once more when someone saved it in between or its data was taken
+     * back. What it hears about access counts even when a later reading took its place: only its review doesn't.
+     */
+    const load = useCallback(async (): Promise<void> => {
+        const mine = ++latest.current;
+        let n = access.next();
         try {
-            const { review, dashboard } = await readBoth(path, access);
-            if (n !== latest.current) {
-                return;
+            for (let tries = 0; ; tries++) {
+                const asked = n;
+                const review = await api<DashboardReview>(`${path}/review`);
+                // Only who may see the dashboard is answered.
+                access.allow(asked);
+                n = access.next();
+                const { dashboard } = await api<DashboardResponse>(path);
+                if (hear(n, dashboard)) {
+                    return await reload.current();
+                }
+                if (mine !== latest.current) {
+                    return;
+                }
+                const isOfIt = dashboard.version === review.version || dashboard.status === 'published';
+                if (isOfIt && !access.isOutdated(asked, figuresOf(review))) {
+                    return arrived({ review, dashboard });
+                }
+                if (tries === 2) {
+                    throw new ApiError('Saved again and again.', 409, DASHBOARD_ROUTE_CODES.conflict);
+                }
+                n = access.next();
             }
+        } catch (failure) {
+            const isLost = lostAccess(failure) && !access.isCleared(n);
+            if (isLost && (mine !== latest.current || access.isDoubtful(n))) {
+                // Something asked for later was or will be answered: that decides, and until then nothing shows.
+                clear();
+                return await reload.current();
+            }
+            if (isLost) {
+                return await refusal(n, failure);
+            }
+            if (mine === latest.current) {
+                // What was there may not be how it is any more: only the error, until it loads.
+                put(undefined);
+                setError(failure);
+            }
+        }
+
+        function arrived({ review, dashboard }: Loaded) {
             setError(undefined);
             // Whatever made it load again: what isn't as they saw it is marked, but for the Space they just chose.
             // Sharing is one step from the version they looked over: anything else in it would be a step more.
@@ -133,46 +184,15 @@ function Review({ id }: { id: string }) {
                 setRefused((why) => why ?? 'newer');
             }
             shown.current = review;
-            setLoaded({ review, dashboard });
+            put({ review, dashboard });
             // Published already, here or by someone else: there is nothing left to look over.
             if (dashboard.status === 'published') {
                 void navigate(path, { replace: true });
             }
-        } catch (failure) {
-            if (n === latest.current && lostAccess(failure) && access.isDoubtful(asked)) {
-                // It may be from before the dashboard was shared again.
-                await reload.current?.();
-            } else if (n === latest.current) {
-                // What was there may not be how it is any more: only the error, until it loads.
-                setLoaded(undefined);
-                setError(failure);
-            }
         }
-    }, [access, path, navigate]);
+    }, [access, clear, hear, navigate, path, put, refusal]);
     const reload = useRef(load);
     reload.current = load;
-    /** The page is left: what is still being read is for nobody. */
-    const leave = useCallback(() => void latest.current++, []);
-    /** Takes every figure off the page. */
-    const clear = useCallback(() => {
-        access.clear();
-        leave();
-        setLoaded(undefined);
-        setBefore(undefined);
-        setFound([]);
-        setRefused(undefined);
-        setBusy(false);
-    }, [access, leave]);
-    const { refusal } = useStillShared(path, access, {
-        state: loaded ? 'open' : error ? 'failed' : 'loading',
-        shows: () => (loaded ? figuresOf(loaded.review) : {}),
-        load,
-        clear,
-        lose: (refused) => {
-            clear();
-            setError(refused);
-        },
-    });
     /** Whether the person went somewhere else: a publish that ends after that doesn't take them back. */
     const left = useRef(false);
     useEffect(() => {
@@ -239,7 +259,10 @@ function Review({ id }: { id: string }) {
             await refusal(n, answer.error);
             return;
         }
-        if (access.isCleared(n)) {
+        const now = onPage.current;
+        // Cleared since, or nothing on the page because it couldn't be read again: only that nothing was published.
+        if (access.isCleared(n) || !now) {
+            setBusy(false);
             toast.error(
                 answer.checks
                     ? t('dashboards:failing.publish-unread')
@@ -264,11 +287,10 @@ function Review({ id }: { id: string }) {
             await load();
         } else if (answer.checks) {
             // As they were when it was refused, not run once more: they say why.
-            const now = new Map(answer.checks.map((check) => [check.name, check]));
-            setLoaded({
-                dashboard,
-                review: { ...review, checks: review.checks.map((check) => now.get(check.name) ?? check) },
-            });
+            // Nothing but them: the rest of the page may have been read anew since.
+            const why = new Map(answer.checks.map((check) => [check.name, check]));
+            const checks = now.review.checks.map((check) => why.get(check.name) ?? check);
+            put({ ...now, review: { ...now.review, checks } });
             setRefused('checks');
         } else if (answer.problems) {
             setFound(answer.problems);

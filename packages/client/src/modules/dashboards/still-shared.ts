@@ -63,10 +63,11 @@ export function useAccessOrder() {
             },
             /** Keeps what a dashboard asked for at `n` says, unless a newer answer has: tells whether any of `figures` has to go. */
             heard: (n: number, dashboard: Dashboard, figures: FiguresShown) => {
-                if (isDoubtful(n)) {
+                allow(n);
+                // A run or a review answered meanwhile says only that they may see the dashboard, not whose data.
+                if (n < newest.current.n) {
                     return false;
                 }
-                allow(n);
                 newest.current = { n, dashboard };
                 return isUnread(figures);
             },
@@ -107,11 +108,20 @@ export function useStillShared(
             } catch (refused) {
                 return refusal(n, refused);
             }
-            // Of its data, some may have been taken back alone: the page has what is left worked out anew.
-            if (!access.isCleared(n) && access.heard(n, dashboard, latest.current.shows())) {
-                latest.current.clear();
+            if (hear(n, dashboard)) {
                 void latest.current.load();
             }
+        };
+        /**
+         * The dashboard as answered at `n`, whoever asked: whether figures had to go. Of its data, some may have been
+         * taken back alone: whoever asked has what is left worked out anew.
+         */
+        const hear = (n: number, dashboard: Dashboard): boolean => {
+            const isGone = !access.isCleared(n) && access.heard(n, dashboard, latest.current.shows());
+            if (isGone) {
+                latest.current.clear();
+            }
+            return isGone;
         };
         /** Of anything asked for at `n`: the page goes when the person may not see the dashboard any more. No other failure changes it. */
         const refusal = async (n: number, refused: unknown): Promise<void> => {
@@ -127,7 +137,7 @@ export function useStillShared(
                 void latest.current.refresh?.();
             }
         };
-        return { ask, refusal };
+        return { ask, hear, refusal };
     }, [access, path]);
     const isOpen = page.state === 'open';
     useEffect(() => {
