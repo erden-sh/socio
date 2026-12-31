@@ -18,10 +18,10 @@ declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
 }
 
-const shellWith = (on: string[]) =>
+const shellWith = (on: string[], me = 'u-ada') =>
     ({
         workspace: {
-            user: { id: 'u-ada', name: 'Ada', role: 'member' },
+            user: { id: me, name: 'Ada', role: 'member' },
             ...{ flags: { on }, spaces: [], dots: [] },
         } as unknown as WorkspaceState,
     }) as unknown as Shell;
@@ -33,7 +33,7 @@ const way = (take: string[], values: Array<number | null>, more: Partial<PartsWa
 const refunds: NewerPart = { metric: 'refunds', version: 1, newer: 2, label: 'Refunds' };
 const orders: NewerPart = { metric: 'orders', version: 3, newer: 4, label: 'Orders' };
 const comparisonOf = (more: Partial<PartsComparison> = {}): PartsComparison => ({
-    ...{ metric: 'refund_rate', label: 'Refund rate', version: 2, at: 1 },
+    ...{ of: 'first', metric: 'refund_rate', label: 'Refund rate', version: 2, at: 1 },
     parts: [{ ...orders, changes: [{ what: 'leaves_out', added: ['Test orders'], removed: [], changed: [] }] }],
     periods: [
         { period: 'this_month', from: '2025-12-01', to: '2025-12-15' },
@@ -75,17 +75,21 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-const open = async (on = ['dashboards', 'metrics']) => {
-    const router = createMemoryRouter(
-        [
-            { path: '/metrics/:id/newer-parts', element: <NewerPartsRoute /> },
-            { path: '/dashboards', element: <p>Dashboards</p> },
-        ],
-        { initialEntries: ['/metrics/refund_rate/newer-parts'] },
-    );
+let router: ReturnType<typeof createMemoryRouter>;
+const open = async (on = ['dashboards', 'metrics'], me?: string) => {
+    // The same page, where only who looks at it is another.
+    router = me
+        ? router
+        : createMemoryRouter(
+              [
+                  { path: '/metrics/:id/newer-parts', element: <NewerPartsRoute /> },
+                  { path: '/dashboards', element: <p>Dashboards</p> },
+              ],
+              { initialEntries: ['/metrics/refund_rate/newer-parts'] },
+          );
     await act(async () =>
         root.render(
-            <ShellContext value={shellWith(on)}>
+            <ShellContext value={shellWith(on, me)}>
                 <RouterProvider router={router} />
             </ShellContext>,
         ),
@@ -188,27 +192,31 @@ it('keeps each part’s answer apart, whichever comes first, and one press of a 
     await press('Keep version 1 of Refunds');
     answers.PUT = second.answer;
     await press('Keep version 3 of Orders');
-    expect(sent.slice(1).map(({ body }) => body)).toEqual([{ keep: { refunds: 2 } }, { keep: { orders: 4 } }]);
+    expect(sent.slice(1).map(({ body }) => body)).toEqual([
+        { keep: { refunds: 2 }, of: 'first' },
+        { keep: { orders: 4 }, of: 'first' },
+    ]);
     // Until each is answered it can't be pressed again, so an Undo never overtakes a Keep.
     const [mine, other] = [button('Keep version 1 of Refunds'), button('Keep version 3 of Orders')];
     expect([mine.disabled, other.disabled]).toEqual([true, true]);
     const kept = (part: NewerPart) => ({ ...part, kept: true });
-    await second.give({ version: 2, newerParts: [kept(refunds), kept(orders)] });
+    await second.give({ newerParts: [kept(refunds), kept(orders)] });
     expect([mine.disabled, other.disabled]).toEqual([true, false]);
     expect(button('Keep version 1 of Refunds')).toBeTruthy();
-    answers.PUT = () => ({ version: 2, newerParts: [kept(refunds), orders] });
+    answers.PUT = () => ({ newerParts: [kept(refunds), orders] });
     await press('Tell me about Orders again');
     expect(button('Keep version 3 of Orders')).toBeTruthy();
-    expect(sent.at(-1)!.body).toEqual({ keep: { orders: null } });
+    expect(sent.at(-1)!.body).toEqual({ keep: { orders: null }, of: 'first' });
     // It says of Orders what was when it was asked: only what it says of Refunds counts.
-    await first.give({ version: 2, newerParts: [kept(refunds), kept(orders)] });
+    await first.give({ newerParts: [kept(refunds), kept(orders)] });
     expect(button('Tell me about Refunds again').disabled).toBe(false);
     expect(button('Keep version 3 of Orders')).toBeTruthy();
 });
 
 it('says that it couldn’t keep a version only while the page is there', async () => {
     const error = vi.spyOn(toast, 'error').mockReturnValue(1);
-    answers = { POST: () => ({ comparison: comparisonOf() }) };
+    const down = () => Response.json({ error: 'No.' }, { status: 500 });
+    answers = { POST: () => ({ comparison: comparisonOf() }), PUT: down };
     await open();
     await press('Keep version 3 of Orders');
     expect(error).toHaveBeenCalledOnce();
@@ -218,42 +226,91 @@ it('says that it couldn’t keep a version only while the page is there', async 
     await press('Keep version 3 of Orders');
     act(() => root.unmount());
     root = createRoot(host);
-    await late.give(Response.json({ error: 'No.' }, { status: 500 }));
+    await late.give(down());
     expect(error).toHaveBeenCalledOnce();
     error.mockRestore();
 });
 
-it('compares again when something newer still came out, or the data moved', async () => {
-    answers = { POST: () => ({ comparison: comparisonOf({ unsteady: true }) }) };
+const refusal = (code: string, status: number) => () => Response.json({ error: `Refused: ${code}.`, code }, { status });
+const NOW = 'Something changed since you opened this page. This is how it is now.';
+
+it('saves nothing by a comparison that isn’t so any more, and shows what is', async () => {
+    answers = { POST: () => ({ comparison: comparisonOf({ unsteady: true }) }), PUT: refusal('metrics.conflict', 409) };
     await open();
     expect(rows()[1]).toEqual(['10%', '15%', '–']);
-    const later = { ...orders, newer: 5 };
-    answers = {
-        POST: () => ({ comparison: comparisonOf({ parts: [later] }) }),
-        PUT: () => ({ version: 2, newerParts: [later] }),
-    };
+    const orders5 = { ...orders, newer: 5 };
+    answers.POST = () => ({ comparison: comparisonOf({ of: 'second', parts: [orders5] }) });
     await press('Keep version 3 of Orders');
+    expect(host.querySelector('[role=alert]')!.textContent).toBe(`Nothing was saved. ${NOW}`);
     expect(host.textContent).toContain('The newest is version 5.');
-    // The ratio itself was published over another version of the part, whose newest is the same.
-    const since = { ...later, version: 4 };
-    answers = {
-        POST: () => ({ comparison: comparisonOf({ version: 3, parts: [since] }) }),
-        PUT: () => ({ version: 3, newerParts: [since] }),
-    };
+    // It is said until they press again, which goes with what they see by then.
+    answers.PUT = () => ({ newerParts: [{ ...orders5, kept: true }] });
     await press('Keep version 3 of Orders');
-    expect(host.textContent).toContain('Refund rate uses version 4. The newest is version 5.');
-    // Or over the other part, which has no newer version: nothing told of this one says so, but the ratio's version does.
-    const ways = [way([], [0.3, 0.3, 0.3]), way(['orders'], [0.4, 0.4, 0.4])];
-    answers = {
-        POST: () => ({ comparison: comparisonOf({ version: 4, parts: [since], ways }) }),
-        PUT: () => ({ version: 4, newerParts: [since] }),
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    expect(sent.at(-1)!.body).toEqual({ keep: { orders: 5 }, of: 'second' });
+    // Nothing left to compare.
+    answers = { POST: () => ({ comparison: null }), PUT: refusal('metrics.conflict', 409) };
+    await press('Tell me about Orders again');
+    expect(host.textContent).toContain(
+        `Nothing was saved. ${NOW}None of this ratio’s parts has a newer version to compare now.`,
+    );
+});
+
+it.each([
+    ['somebody else’s by now', refusal('metrics.forbidden', 403)],
+    ['out of their sight by now', refusal('metrics.not_found', 404)],
+])('takes away the figures of a ratio that is %s', async (_what, refused) => {
+    answers = { POST: () => ({ comparison: comparisonOf() }) };
+    await open();
+    answers = { POST: refused, PUT: refused };
+    await press('Keep version 3 of Orders');
+    expect(host.querySelector('table')).toBeNull();
+    expect(host.textContent).toContain(`Nothing was saved. ${NOW}Refused: metrics.`);
+});
+
+it('looks again when they come back to the tab, and says so only when more than the figures changed', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+    const comeBack = async () => {
+        window.dispatchEvent(new Event('blur'));
+        now.mockReturnValue(Date.now() + 60_000);
+        await act(async () => window.dispatchEvent(new Event('focus')));
     };
-    await press('Keep version 4 of Orders');
-    expect(rows()[1]).toEqual(['30%', '40%', '+10 pts']);
-    answers.POST = () => ({ comparison: null });
-    answers.PUT = () => ({ version: 5, newerParts: [] });
-    await press('Keep version 4 of Orders');
-    expect(host.textContent).toContain('This ratio already uses the newest versions');
+    answers = { POST: () => ({ comparison: comparisonOf() }) };
+    await open();
+    answers.POST = () => ({
+        comparison: comparisonOf({ ways: [way([], [0.1, 0.1, 0.1]), way(['orders'], [0.1, 0.2, 0.08])] }),
+    });
+    await comeBack();
+    expect([rows()[1], host.querySelector('[role=alert]')]).toEqual([['10%', '20%', '+10 pts'], null]);
+    // A line that is down for a moment takes nothing away.
+    answers.POST = refusal('inference.down', 503);
+    await comeBack();
+    expect(rows()[1]).toEqual(['10%', '20%', '+10 pts']);
+    // Pressed while it looks: what it finds is of before.
+    const late = held();
+    answers.POST = late.answer;
+    await comeBack();
+    answers.PUT = () => ({ newerParts: [{ ...orders, kept: true }] });
+    await press('Keep version 3 of Orders');
+    await late.give({ comparison: comparisonOf() });
+    expect(button('Tell me about Orders again')).toBeTruthy();
+    answers.POST = () => ({ comparison: comparisonOf({ of: 'second', parts: [{ ...orders, newer: 5 }] }) });
+    await comeBack();
+    expect(host.querySelector('[role=alert]')!.textContent).toBe(NOW);
+    expect(host.textContent).toContain('The newest is version 5.');
+    answers.POST = refusal('metrics.forbidden', 403);
+    await comeBack();
+    expect(host.querySelector('table')).toBeNull();
+    now.mockRestore();
+});
+
+it('is another page for another person, signed in meanwhile', async () => {
+    answers = { POST: () => ({ comparison: comparisonOf() }) };
+    await open();
+    answers.POST = refusal('metrics.forbidden', 403);
+    await open(undefined, 'u-bob');
+    expect(host.querySelector('table')).toBeNull();
+    expect(host.textContent).toContain('Refused: metrics.forbidden.');
 });
 
 it('says so to anyone but the owner, and isn’t there without metrics', async () => {

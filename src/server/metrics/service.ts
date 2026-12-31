@@ -37,6 +37,8 @@
  * by a new ratio, while what names a version of it still reads that version.
  * Its name stays its own, and its owner can restore it.
  */
+import { createHash } from 'node:crypto';
+
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import type { LevelSamples as KeptSamples } from '@socio/shared/dashboards/level-results';
@@ -1724,12 +1726,15 @@ export class Metrics implements MetricUsesShape {
      * newer versions. What names no such version of a part changes nothing. Taking one back always
      * works, also while nothing is told of it. The metric itself doesn't change.
      */
-    async keepParts(userId: string, name: string, { keep }: KeepPartsBody): Promise<MetricNewerParts> {
+    async keepParts(userId: string, name: string, { keep, of }: KeepPartsBody): Promise<MetricNewerParts> {
         await this.owned(userId, name);
         await this.ports.repo.together(async () => {
             const access = this.access(userId);
             if ((await access.find(name))?.ownerUserId !== userId) {
                 return;
+            }
+            if (of !== undefined && (await this.partsNow(userId, name, this.now()))?.told.of !== of) {
+                throw await this.conflict(access.reader, name);
             }
             const told = new Map((await this.partsSince(access, name)).map(({ metric, newer }) => [metric, newer]));
             const kept = Object.entries(keep).filter(
@@ -1739,10 +1744,7 @@ export class Metrics implements MetricUsesShape {
                 await this.ports.repo.keepParts(name, userId, kept);
             }
         });
-        const access = this.access(userId);
-        const newerParts = await this.partsSince(access, name);
-        const current = (await access.find(name))?.versions.find(isPublished);
-        return { schema: METRICS_SCHEMA, ...(current ? { version: current.version } : {}), newerParts };
+        return { schema: METRICS_SCHEMA, newerParts: await this.partsSince(this.access(userId), name) };
     }
 
     /** Refuses anyone but a metric's owner as a change of it does: it isn't theirs, or it isn't there. */
@@ -1840,11 +1842,13 @@ export class Metrics implements MetricUsesShape {
         }
         const today = todayIn(this.ports.workspaceTimeZone(), at);
         const draft = metric!.versions.find((v) => !isPublished(v));
+        const periods = COMPARED_PERIODS.map((period) => ({ period, ...windowRange(period, today) }));
+        const compared = { metric: name, label: def.label, version: current.version, ways, periods };
+        const of = canonicalJson({ ...compared, parts: parts.map(({ kept: _, ...part }) => part) });
         return {
             told: {
-                ...{ metric: name, label: def.label, version: current.version, parts, ways, at },
+                ...{ ...compared, parts, at, of: createHash('sha256').update(of).digest('base64url') },
                 ...(draft ? { draftVersion: draft.version } : {}),
-                periods: COMPARED_PERIODS.map((period) => ({ period, ...windowRange(period, today) })),
             } satisfies PartsComparison,
             reads,
             state: await this.stateOf(userId, reads.flat()),
