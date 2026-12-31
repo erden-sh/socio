@@ -164,23 +164,29 @@ function Problems({ all, toLine }: { all: readonly SpecProblem[]; toLine: (file:
             <ul className="grid gap-1.5">
                 {all.map((problem, i) => {
                     const { file, line, value, propertyName: property } = problem.params ?? {};
+                    const place = typeof file === 'string' && typeof line === 'number' && (
+                        <Link
+                            to={toLine(file, line)}
+                            preventScrollReset
+                            className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                        >
+                            {t('erden:check.place', { file, line })}
+                        </Link>
+                    );
                     return (
                         // oxlint-disable-next-line react/no-array-index-key -- an answer never changes
                         <li key={i} className="wrap-anywhere">
-                            {say(problem)}
-                            {value !== undefined &&
-                                ` ${property === undefined ? t('erden:check.found', { value }) : t('erden:check.value', { property, value })}`}
-                            {typeof file === 'string' && typeof line === 'number' && (
-                                <>
-                                    {' '}
-                                    <Link
-                                        to={toLine(file, line)}
-                                        preventScrollReset
-                                        className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                                    >
-                                        {t('erden:check.place', { file, line })}
-                                    </Link>
-                                </>
+                            {say(problem)}{' '}
+                            {value === undefined ? (
+                                place
+                            ) : (
+                                // Apart from the rule, whose own words may end without a period.
+                                <p>
+                                    {property === undefined
+                                        ? t('erden:check.found', { value })
+                                        : t('erden:check.value', { property, value })}{' '}
+                                    {place}
+                                </p>
                             )}
                         </li>
                     );

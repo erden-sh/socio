@@ -397,7 +397,7 @@ interface Report {
 const text = (key: 'about' | 'path' | 'rule', value: unknown) =>
     typeof value === 'string' ? { [key]: value.slice(0, 500) } : {};
 /** The most of a value that is shown, and that is looked for in the files. */
-const [SHOWN, SOUGHT] = [200, 4000];
+const [SHOWN, SOUGHT] = [200, 20_000];
 const ESCAPES: Record<string, string> = { t: '\t', b: '\b', n: '\n', r: '\r', f: '\f' };
 /** The value Erden found, unless that is the very thing the problem is about. */
 function valueOf(value: unknown, focus: unknown): Pick<ErdenProblem, 'value'> {

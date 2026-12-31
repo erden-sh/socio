@@ -554,7 +554,14 @@ it('shows the value that breaks a rule, with the property where there is one', a
     finds = { status: 'failed', problems };
     await show('/erden/p1');
     await press('Check');
-    expect([...host.querySelectorAll('[data-slot="erden-check"] li')].map((line) => line.textContent)).toEqual([
+    const rows = [...host.querySelectorAll('[data-slot="erden-check"] li')];
+    // What was found is on a line of its own.
+    expect(rows.map((row) => row.querySelector('p')?.textContent)).toEqual([
+        'Its “price” is “120”. b.ttl, line 1',
+        'Found: “corner”. b.ttl, line 1',
+        undefined,
+    ]);
+    expect(rows.map((row) => row.textContent)).toEqual([
         '“pen” breaks a rule: At most 100. Its “price” is “120”. b.ttl, line 1',
         '“pen” breaks a rule: At most 100. Found: “corner”. b.ttl, line 1',
         '“pen” breaks a rule: At most 100. b.ttl, line 1',

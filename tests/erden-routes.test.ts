@@ -302,9 +302,11 @@ it.runIf(process.platform === 'linux')(
         const w = await world();
         const head = `@prefix : <https://example.com/words#> . @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> . @prefix sh: <http://www.w3.org/ns/shacl#> .\n`;
+        // A paragraph, with a line break where it still shows.
+        const LONG = `First line,\nthen "more" ${'and more '.repeat(100)}.`;
         const property = 'a owl:DatatypeProperty ; rdfs:domain :Product ; rdfs:range rdfs:Literal .';
         const words = `${head}:Product a owl:Class . :Shop a owl:Class .
-:price ${property}
+:price ${property} :note ${property}
 :netPrice rdfs:subPropertyOf :price ; ${property}
 :soldAt a owl:ObjectProperty ; rdfs:domain :Product ; rdfs:range :Shop .
 :corner a :Shop .
@@ -317,9 +319,12 @@ it.runIf(process.platform === 'linux')(
     :soldAt
         :corner .
 :cap a :Product .
+:mug a :Product ; :price 2 ;
+    :note """${LONG}""" .
 `;
         const rules = `${head}:Priced a sh:NodeShape ; sh:targetClass :Product ;
     sh:property [ sh:path :price ; sh:maxInclusive 100 ; sh:message "At most 100." ] ;
+    sh:property [ sh:path :note ; sh:maxLength 20 ; sh:message "A few words." ] ;
     sh:property [ sh:path :price ; sh:minCount 1 ; sh:message "Has a price." ] ;
     sh:property [ sh:path :soldAt ; sh:in ( :market ) ; sh:message "Sold at the market." ] ;
     sh:property [ sh:path [ sh:inversePath :soldAt ] ; sh:maxCount 0 ; sh:message "Sells nothing." ] .
@@ -346,6 +351,8 @@ it.runIf(process.platform === 'linux')(
             ['cup', 'Sold at the market.', 'soldAt', 'corner', 'words.ttl', 15],
             // The file says it of a narrower property: Erden's line isn't there, so it leads to the thing.
             ['ink', 'At most 100.', 'price', '130', 'words.ttl', 10],
+            // Its beginning, and the way to all of it.
+            ['mug', 'A few words.', 'note', `${LONG.slice(0, 200)}…`, 'words.ttl', 18],
             ['pen', 'At most 100.', 'price', '120', 'words.ttl', 9],
         ]);
     },
