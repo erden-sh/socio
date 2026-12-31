@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 
 import { expect, it, vi } from 'vitest';
 
+import { missingLines } from '@socio/shared/dashboards/missing-lines';
+import { missingAmounts } from '@socio/shared/dashboards/recorded-notes';
 import { canonicalJson } from '@socio/shared/metrics/definition';
 
 import { missingQuestions } from '../src/server/dashboards/missing-questions.js';
@@ -129,4 +131,41 @@ it('goes to who doesn’t have metrics too, without which part of a ratio it is'
     const answer = { status: 'ok', result: { columns: [column], rows: [], totalsMissing: { rate: [lacks] } } };
     const told = withoutWorkings(answer as never) as unknown as typeof answer;
     expect(told.result.totalsMissing.rate).toEqual([{ metric: 'part_1', measure: 'amount_2', rows: 9, question: 'q' }]);
+});
+
+it('says both counts of a ratio of two versions of one metric, to who doesn’t have metrics too', () => {
+    const lacks = [1, 2].map((rows, part) => ({
+        ...{ metric: 'net', measure: 'total', rows, question: `q${part}` },
+        ...(part ? { part: 1 as const } : {}),
+    }));
+    const column = { name: 'rate', measure: 'rate', kind: 'percent', role: 'measure' };
+    const answer = { status: 'ok', result: { columns: [column], rows: [], totalsMissing: { rate: lacks } } };
+    const told = withoutWorkings(answer as never) as unknown as typeof answer;
+    const says = ({ result }: typeof answer) =>
+        missingAmounts(result as never, new Map([['rate', 'Rate']]), () => true);
+    expect(says(answer).map(({ values }) => values)).toEqual([{ count: 1 }, { count: 2 }]);
+    expect(says(told)).toEqual(says(answer));
+    expect(JSON.stringify(told)).not.toMatch(/net|total"/);
+});
+
+it('says the same rows once, though one of the figures reads their amount twice', () => {
+    const lack = (metric: string, measure: string) => ({ metric, measure, rows: 3, question: 'q' });
+    const block = (name: string, lacks: object[]) => ({
+        columns: [{ name, measure: name, kind: 'money', role: 'measure' }],
+        ...{ rows: [], totals: { [name]: 5 }, totalsMissing: { [name]: lacks } },
+    });
+    const tile = (measure: string, label: string) => ({ type: 'tiles', tiles: [{ measure, label }] });
+    const lines = missingLines(
+        { blocks: { a: tile('spread', 'Spread'), b: tile('sales', 'Sales') } } as never,
+        ['a', 'b'],
+        {
+            a: block('spread', [lack('spread', 'highest'), lack('spread', 'lowest')]),
+            b: block('sales', [lack('sales', 'total')]),
+        } as never,
+    );
+    expect(lines.own).toEqual({});
+    expect(lines.shared.a).toHaveLength(1);
+    // One number, since they are the same rows; and both amounts are asked for when the rows are opened.
+    expect(lines.shared.a![0]!.text.values).toEqual({ count: 3, others: ['Spread', 'Sales'] });
+    expect(lines.shared.a![0]!.parts).toEqual({ spread: { 0: ['highest', 'lowest'] } });
 });
