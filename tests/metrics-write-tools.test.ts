@@ -6,7 +6,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { METRIC_FORMAT, METRIC_UNTRUSTED } from '@socio/shared/metrics/agent-tools';
-import { checkMetricDefinition } from '@socio/shared/metrics/definition';
+import { checkMetricDefinition, MONEY_BASES } from '@socio/shared/metrics/definition';
 
 import type { DataWriter } from '../src/server/dataspace/contract.js';
 import { metricReads } from '../src/server/metrics/agent-read.js';
@@ -73,6 +73,12 @@ it('gives the format when there is no definition, with examples that pass', asyn
         denominator: { ...ratio.denominator, version: 1 },
     };
     expect(checkMetricDefinition({ schema: 1, ...ratio, ...pinned }).problems).toEqual([]);
+    // A person is asked about each kind of money, and about the date, in words they know.
+    const rules = METRIC_FORMAT.rules.join('\n');
+    for (const basis of MONEY_BASES) {
+        expect(rules).toMatch(new RegExp(`\\b${basis} \\([a-z ,]+\\)`));
+    }
+    expect(rules).toContain('If the table has several and the person didn’t say which, ask');
 });
 
 it('shows a try’s figure, its parts, some rows, and what the exclusions change, and saves nothing', async () => {
@@ -154,13 +160,14 @@ it('saves a draft for the person alone, with its figure, and says who publishes 
         status: 'draft',
         meaning: 'Payments minus refunds.',
         basis: 'collected',
+        datedBy: 'paid_on',
         leavesOut: ['Test orders'],
         shown: '$7.00',
         defaultRange: true,
         partial: true,
         ifNothingWereLeftOut: '$7.00',
         note: expect.stringMatching(
-            /only they can publish it, on the “Review and publish” page of a dashboard.*ask whether that is right/,
+            /only they can publish it, on the metric’s own page or with a dashboard.*by which date.*ask whether that is right/,
         ),
     });
     expect(await f.read('alice', 'net_sales')).toMatchObject({ status: 'draft' });
