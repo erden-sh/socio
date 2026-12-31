@@ -77,9 +77,12 @@ beforeEach(() => {
     root = createRoot(host);
 });
 afterEach(() => {
+    const shown = document.body.textContent;
     act(() => root.unmount());
     document.body.innerHTML = '';
     vi.unstubAllGlobals();
+    // No text is left with a value nobody filled in.
+    expect(shown).not.toContain('{{');
 });
 
 const text = () => document.body.textContent ?? '';
@@ -236,6 +239,11 @@ it('shows it as it is now when someone changed it, and why it can’t come back'
     await until(() => text().includes('Nothing was changed:'), 'the reason');
     expect(text()).toContain('Net sales, renamed counts the same as the metric “other”');
     expect(button('Restore')!.disabled).toBe(false);
+    // One they can't see isn't named.
+    const hidden = { code: 'same_formula_hidden', path: '$', message: 'x', metric: 'net' };
+    server['POST /api/metrics/net/restore'] = () => refuse(400, 'metrics.invalid', { problems: [hidden] });
+    await click('Restore');
+    await until(() => text().includes('Net sales, renamed counts the same as another published metric'), 'the reason');
 });
 
 it('never shows a draft’s figure beside another definition, or in another unit', async () => {
