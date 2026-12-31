@@ -10,17 +10,9 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { backupUserData } from '@socio/data/backup';
 
 import { copyDataset } from '../src/server/dataspace/dataset-copy.js';
-import { DatasetDoors } from '../src/server/dataspace/doors.js';
 import { DatasetEngine } from '../src/server/dataspace/engine.js';
 import { QueryRunner } from '../src/server/dataspace/query-runner.js';
-import {
-    type JournalMode,
-    LOCK_MS,
-    WAL_LIMITS,
-    walBytes,
-    WalKeeper,
-    type WalLimits,
-} from '../src/server/dataspace/wal.js';
+import { type JournalMode, LOCK_MS, WAL_LIMITS, walBytes, type WalLimits } from '../src/server/dataspace/wal.js';
 
 /*
  * Datasets in WAL mode (analytics-85): writes beside reads, and every place
@@ -360,7 +352,7 @@ it('puts a switch off for a long job or someone else in the file, and pauses lon
     add(2);
 });
 
-it('never gives a file with two names a -wal, and brings one in before a second name is made', () => {
+it('never gives a file with two names a -wal, and takes it out of WAL before a second name is made', async () => {
     const { engine, path, want, add } = setup({ rows: 1, mode: 'delete' });
     const second = `${path}.second`;
     linkSync(path, second);
@@ -370,16 +362,27 @@ it('never gives a file with two names a -wal, and brings one in before a second 
     rmSync(second);
     add(3);
     expect(modeOf(path)).toBe('wal');
-    const read = reading(path);
-    add(4);
-    expect(() => engine.whileLocked(path, () => linkSync(path, second), 50)).toThrow(
+    // Refused at once, however small the -wal: another process has to do it.
+    expect(() => engine.whileLocked(path, () => linkSync(path, second))).toThrow(
         expect.objectContaining({ code: 'dataspace.dataset_busy' }) as Error,
     );
     expect(existsSync(second)).toBe(false);
+    const read = reading(path);
+    add(4);
+    await expect(engine.wal.single(path, AbortSignal.timeout(300))).rejects.toMatchObject({
+        code: 'dataspace.dataset_busy',
+    });
     read();
-    engine.whileLocked(path, () => linkSync(path, second));
-    expect(engine.rowCount(second, 'orders')).toBe(4);
+    const letGo = await engine.wal.single(path);
+    // Kept out meanwhile, whatever is written.
+    add(5);
     expect(modeOf(path)).toBe('delete');
+    engine.whileLocked(path, () => linkSync(path, second));
+    expect(engine.rowCount(second, 'orders')).toBe(5);
+    rmSync(second);
+    letGo();
+    add(6);
+    expect(modeOf(path)).toBe('wal');
 });
 
 const insert = (id: number, bytes = 50_000) => [
@@ -425,9 +428,10 @@ it.each(['batch', 'compaction'] as const)(
     },
 );
 
-it('never brings a large -wal in on its own thread: not when it stops, moves the file or leaves WAL', async () => {
+it('never brings a -wal in on its own thread: not when it stops, moves the file or leaves WAL', async () => {
     const { path, engine, want, add, count } = setup({ limits: { softBytes: 100_000 } });
-    never();
+    const { checkpoint } = QueryRunner.prototype;
+    const none = never();
     add(1, 1, 'x'.repeat(300_000));
     const large = walBytes(path);
     expect(large).toBeGreaterThan(300_000);
@@ -435,20 +439,107 @@ it('never brings a large -wal in on its own thread: not when it stops, moves the
     expect(() => engine.whileLocked(path, move, 50)).toThrow(
         expect.objectContaining({ code: 'dataspace.dataset_busy' }) as Error,
     );
-    expect(move).not.toHaveBeenCalled();
     want.mode = 'delete';
     add(2);
-    expect(walBytes(path)).toBeGreaterThanOrEqual(large);
     engine.stop();
     add(3);
     expect(walBytes(path)).toBeGreaterThanOrEqual(large);
+    expect(move).not.toHaveBeenCalled();
     expect(await count()).toBe(3);
     // Another process first, then this one.
-    vi.restoreAllMocks();
-    await engine.wal.shrink(path);
-    engine.whileLocked(path, move);
+    none.mockImplementation(checkpoint);
+    const runner = new QueryRunner();
+    cleanup.push(() => runner.close());
+    const later = new DatasetEngine(runner, undefined, () => 'wal');
+    const letGo = await later.wal.single(path);
+    later.whileLocked(path, move);
+    letGo();
     expect(move).toHaveBeenCalledOnce();
     expect(modeOf(path)).toBe('delete');
+});
+
+it('leaves WAL only in another process, though a large batch comes just before', async () => {
+    const { path, engine, want, add, count } = setup({ rows: 1 });
+    const exec = vi.spyOn(DatabaseSync.prototype, 'exec');
+    const left = () => exec.mock.calls.filter(([sql]) => /journal_mode *= *DELETE/i.test(sql));
+    // Someone's connection stays, so its closing brings nothing in: 6 MB that no size looked at before knew of.
+    const others: DatabaseSync[] = [];
+    const large = (id: number) => {
+        const other = new DatabaseSync(path);
+        other.exec(
+            `PRAGMA wal_autocheckpoint=0; INSERT INTO orders (id, note) VALUES (${id}, '${'x'.repeat(6_000_000)}')`,
+        );
+        others.push(other);
+    };
+    const { checkpoint } = QueryRunner.prototype;
+    const none = vi
+        .spyOn(QueryRunner.prototype, 'checkpoint')
+        .mockImplementation(async () => ({ left: Infinity, single: false }));
+    // A move: the batch commits after the size was looked at and before the lock is held.
+    const { prepare } = DatabaseSync.prototype;
+    const once = vi.spyOn(DatabaseSync.prototype, 'prepare').mockImplementation(function (this: DatabaseSync, sql) {
+        if (sql === 'PRAGMA journal_mode' && !others.length) {
+            large(100);
+        }
+        return prepare.call(this, sql);
+    });
+    expect(() => engine.whileLocked(path, () => undefined)).toThrow(
+        expect.objectContaining({ code: 'dataspace.dataset_busy' }) as Error,
+    );
+    expect(others).toHaveLength(1);
+    others.pop()!.close();
+    once.mockRestore();
+    // A write, and a switch, once the setting is the other one.
+    want.mode = 'delete';
+    large(101);
+    add(2);
+    await pause(50);
+    expect(left()).toEqual([]);
+    expect(modeOf(path)).toBe('wal');
+    others.pop()!.close();
+    none.mockImplementation(checkpoint);
+    expect(await engine.wal.leave(path)).toBe('switched');
+    expect(left()).toEqual([]);
+    expect(await count()).toBe(4);
+});
+
+it.each(['leave', 'single'] as const)('ends %s at its limit, though another dataset has the turn', async (how) => {
+    const { path, engine } = setup({ rows: 1 });
+    const { checkpoint } = QueryRunner.prototype;
+    let release = () => {};
+    let running = 0;
+    let most = 0;
+    const spy = vi.spyOn(QueryRunner.prototype, 'checkpoint').mockImplementation(async function (
+        this: QueryRunner,
+        ...args
+    ) {
+        most = Math.max(most, ++running);
+        await new Promise<void>((resolve) => (release = resolve));
+        const result = await checkpoint.apply(this, args);
+        running--;
+        return result;
+    });
+    const second = `${path}.second.sqlite`;
+    engine.create(second);
+    engine.createTable(second, { table: 'orders', columns: [{ name: 'id', type: 'INTEGER' }] }, ROOM, BY);
+    const first = engine.wal.leave(second);
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledOnce());
+    const from = performance.now();
+    const ended = engine.wal[how](path, AbortSignal.timeout(100));
+    await (how === 'leave'
+        ? expect(ended).resolves.toBe('inUse')
+        : expect(ended).rejects.toMatchObject({ code: 'dataspace.dataset_busy' }));
+    expect(performance.now() - from).toBeLessThan(1_500);
+    // It never starts now, and the next one still waits for the first.
+    const third = engine.wal.leave(path);
+    await pause(50);
+    expect(spy).toHaveBeenCalledOnce();
+    release();
+    expect(await first).toBe('switched');
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(2));
+    release();
+    expect(await third).toBe('switched');
+    expect(most).toBe(1);
 });
 
 it('leaves WAL when it is told to, whatever the setting', async () => {
@@ -459,7 +550,7 @@ it('leaves WAL when it is told to, whatever the setting', async () => {
     // While someone has the whole file it can't be told: another try, not an error.
     const other = new DatabaseSync(path);
     other.exec('BEGIN EXCLUSIVE');
-    expect(await engine.wal.leave(path)).toBe('inUse');
+    expect(await engine.wal.leave(path, AbortSignal.timeout(100))).toBe('inUse');
     other.close();
 });
 
@@ -483,7 +574,7 @@ it('stops bringing a -wal in when its dataset is deleted, and never makes the fi
     await checkpoint.mock.results[0]!.value.catch(() => undefined);
     const runner = new QueryRunner();
     cleanup.push(() => runner.close());
-    await runner.checkpoint({ path, waitMs: 0 }, 20_000, new AbortController().signal);
+    await runner.checkpoint({ path, waitMs: 0, restBytes: 0 }, 20_000, new AbortController().signal);
     expect(existsSync(path)).toBe(false);
 });
 
@@ -506,8 +597,9 @@ it('does one such job at a time on the server, and none while a process holds th
         ...args
     ) {
         most = Math.max(most, ++under);
-        await run.apply(this, args);
+        const result = await run.apply(this, args);
         under--;
+        return result;
     });
     const letGo = await runner.doors.hold(path);
     const other = new DatabaseSync(path);
@@ -518,7 +610,7 @@ it('does one such job at a time on the server, and none while a process holds th
     expect(checkpoint).not.toHaveBeenCalled();
     expect(() => add(1)).toThrow(expect.objectContaining({ code: 'dataspace.dataset_busy' }) as Error);
     letGo();
-    await Promise.all([engine.wal.shrink(path), engine.wal.leave(path), engine.wal.leave(path)]);
+    await Promise.all([engine.wal.leave(path), engine.wal.leave(path), engine.wal.leave(path)]);
     await vi.waitFor(() => expect(modeOf(path)).toBe('delete'), 25_000);
     expect(most).toBe(1);
 });
@@ -561,28 +653,27 @@ it('with the setting off, asks SQLite for nothing it didn’t before a write has
     expect(existsSync(`${path}-wal`)).toBe(false);
 }, 60_000);
 
-it('makes reads wait at the firm bound only for what is left to do', async () => {
-    const { path, add } = setup({ limits: { softBytes: 100_000 } });
-    never();
-    add(1, 1, 'x'.repeat(300_000));
-    const doors = new DatasetDoors();
-    const alone = vi.spyOn(doors, 'alone');
-    const calls: number[] = [];
-    const keeper = new WalKeeper(
-        doors,
-        async () => {
-            // The first one runs beside reads; while they wait, the next only starts the -wal afresh.
-            calls.push(alone.mock.calls.length);
-            if (alone.mock.calls.length) {
-                const db = new DatabaseSync(path);
-                db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
-                db.close();
-            }
-        },
-        { ...WAL_LIMITS, softBytes: 100_000, firmBytes: 200_000 },
+it('shuts the door only once little is left: not while a read holds the pages back', async () => {
+    const limits = { softBytes: 100_000, firmBytes: 200_000, restBytes: 50_000, pauseMs: 20 };
+    const { path, runner, add } = setup({ rows: 1, limits });
+    const alone = vi.spyOn(runner.doors, 'alone');
+    const checkpoint = vi.spyOn(QueryRunner.prototype, 'checkpoint');
+    const read = reading(path);
+    add(2, 1, 'x'.repeat(1_000_000));
+    await vi.waitFor(() => expect(checkpoint.mock.results.length).toBeGreaterThan(2), 25_000);
+    // It says how much: all of it, as the read began before.
+    expect((await (checkpoint.mock.results[0]!.value as Promise<{ left: number }>)).left).toBeGreaterThan(1_000_000);
+    expect(alone).not.toHaveBeenCalled();
+    // One that began later holds back nothing, but the -wal can't be started afresh: now the door is shut for that.
+    const late = reading(path);
+    read();
+    await vi.waitFor(() => expect(alone).toHaveBeenCalled(), 25_000);
+    const before = await Promise.all(
+        checkpoint.mock.results
+            .filter((_, i) => checkpoint.mock.invocationCallOrder[i]! < alone.mock.invocationCallOrder[0]!)
+            .map(({ value }) => value as Promise<{ left: number }>),
     );
-    keeper.tend(path);
+    expect(before.at(-1)!.left).toBeLessThanOrEqual(50_000);
+    late();
     await vi.waitFor(() => expect(walBytes(path)).toBe(0), 25_000);
-    expect(calls).toEqual([0, 1]);
-    keeper.stop();
 });

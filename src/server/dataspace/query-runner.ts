@@ -22,6 +22,7 @@ import {
     READABLE_FUNCTIONS,
     READABLE_SYSTEM,
 } from './sql.js';
+import type { CheckpointJob, CheckpointResult } from './wal.js';
 
 export interface QueryJob {
     path: string;
@@ -312,7 +313,7 @@ const vacuum = (job) => {
     const after = measure(db);
     // In WAL mode the new file is in the -wal so far: brought in here, unless someone reads. Not by
     // waiting for them, which would keep everybody from writing: then the server sees to it later.
-    db.exec('PRAGMA busy_timeout=0; PRAGMA wal_checkpoint(TRUNCATE)');
+    db.exec('PRAGMA busy_timeout=0; PRAGMA wal_checkpoint(PASSIVE); PRAGMA wal_checkpoint(TRUNCATE)');
     process.send({ ok: true, sizes: { sizeBytes: after.sizeBytes, historyBytes: after.historyBytes } });
   } catch (error) {
     process.send({ ok: false, error: String(error && error.message ? error.message : error).slice(0, 300) });
@@ -320,21 +321,42 @@ const vacuum = (job) => {
     try { db && db.close(); } catch {}
   }
 };
-// Brings a dataset's -wal in (wal.ts): first beside reads and writes, then, to start it afresh, for a
-// moment with no write, waiting up to waitMs for the reads that still use it.
+// Brings a dataset's -wal in (wal.ts, CheckpointJob): first beside reads and writes. Then, once no more than
+// restBytes is left, its last step, during which nobody writes: it starts the -wal afresh, waiting up to
+// waitMs for the reads that still use it, or takes the file out of WAL, which needs everybody out. It says
+// how much is left. It never closes the file, which could bring in the rest at the wrong moment: it is ended.
 const checkpoint = (job) => {
-  let db;
+  let left = null;
+  let single = false;
   try {
-    db = writable(job.path);
+    const db = writable(job.path);
     db.enableDefensive(true);
-    db.exec('PRAGMA busy_timeout=0; PRAGMA wal_checkpoint(PASSIVE)');
-    db.exec('PRAGMA busy_timeout=' + job.waitMs + '; PRAGMA wal_checkpoint(TRUNCATE)');
+    const frame = db.prepare('PRAGMA page_size').get().page_size + 24;
+    const until = performance.now() + job.waitMs;
+    const bring = (how, waitMs) => {
+      db.exec('PRAGMA busy_timeout=' + waitMs);
+      const { busy: someone, log, checkpointed } = db.prepare('PRAGMA wal_checkpoint(' + how + ')').get();
+      // Below 0: another one is at it, or the file isn't in WAL mode.
+      left = log < 0 ? (someone ? null : 0) : (log - checkpointed) * frame;
+      return left !== null && left <= job.restBytes;
+    };
+    if (!job.leave) {
+      if (bring('PASSIVE', 0)) bring('TRUNCATE', job.waitMs);
+    } else {
+      for (;;) {
+        try {
+          if (bring('PASSIVE', 0)) single = db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode === 'delete';
+        } catch (error) {
+          if (!busy(error)) throw error;
+        }
+        if (single || performance.now() >= until) break;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+      }
+    }
   } catch {
-    // Someone was in the way: the caller looks at the size and tries again.
-  } finally {
-    try { db && db.close(); } catch {}
+    // Someone was in the way: the caller tries again.
   }
-  process.send({ ok: true });
+  process.send({ left, single });
 };
 // A read batch (CB-474): its SELECTs in one read transaction, so every one
 // reads the same snapshot (the file's shared lock, held to the end: a
@@ -1022,9 +1044,10 @@ export class QueryRunner {
      * decides when), in a new process beside the slots: queries never hold it
      * up. Killed at any point, it leaves the dataset whole.
      */
-    async checkpoint(job: { path: string; waitMs: number }, timeoutMs: number, signal: AbortSignal): Promise<void> {
+    async checkpoint(job: CheckpointJob, timeoutMs: number, signal: AbortSignal): Promise<CheckpointResult> {
+        let result: CheckpointResult = { left: Infinity, single: false };
         if (this.closed || signal.aborted) {
-            return;
+            return result;
         }
         const child = this.spawn();
         this.busy.add(child);
@@ -1041,9 +1064,13 @@ export class QueryRunner {
             child.once('exit', end);
             // One that never started has no exit.
             child.once('error', () => child.pid === undefined && end());
-            child.once('message', kill);
+            child.once('message', ({ left, single }: { left: number | null; single: boolean }) => {
+                result = { left: left ?? Infinity, single };
+                kill();
+            });
             child.send({ kind: 'checkpoint', ...job }, () => undefined);
         });
+        return result;
     }
     close() {
         this.closed = true;

@@ -108,7 +108,7 @@ import {
     journalModeOf,
     LOCK_MS,
     type SwitchResult,
-    switchJournal,
+    enterWal,
     walBytes,
     WalKeeper,
     type WalLimits,
@@ -594,7 +594,7 @@ export class DatasetEngine {
         this.held = runner.doors;
         this.wal = new WalKeeper(
             runner.doors,
-            (path, waitMs, signal) => runner.checkpoint({ path, waitMs }, CHECKPOINT_TIMEOUT_MS, signal),
+            (job, signal) => runner.checkpoint(job, CHECKPOINT_TIMEOUT_MS, signal),
             walLimits,
         );
     }
@@ -623,18 +623,13 @@ export class DatasetEngine {
     }
     /**
      * Runs `work` while the dataset is one file that nobody else writes
-     * (`whileOneFile`): to move it (CB-451). Busy while its `-wal` is large:
-     * this thread doesn't bring it in, another process does (`WalKeeper.shrink`).
+     * (`whileOneFile`): to move it (CB-451). Busy at once while it is in WAL
+     * mode: `WalKeeper.single` takes it out first, and keeps it out.
      */
     whileLocked<T>(path: string, work: () => T, busyMs = 5000): T {
         this.existing(path);
-        if (this.wal.large(path)) {
-            this.wal.tend(path);
-            throw datasetBusy();
-        }
-        this.wal.release(path);
         try {
-            return whileOneFile(path, work, busyMs);
+            return whileOneFile(path, work, busyMs, (db) => this.wal.close(db, path));
         } finally {
             if (!existsSync(path)) {
                 this.wal.forget(path);
@@ -806,10 +801,12 @@ export class DatasetEngine {
     private inJournal(db: DatabaseSync, path: string, until: number) {
         const want = this.journal();
         let mode = journalModeOf(db);
-        if (mode !== want) {
-            if (!this.wal.large(path)) {
+        // Not while someone needs it in one file (`WalKeeper.single`).
+        if (mode !== want && !this.wal.keptOut(path)) {
+            // Out of WAL only in another process: that brings the `-wal` in.
+            if (want === 'wal') {
                 db.exec('ROLLBACK');
-                mode = switchJournal(db, path, want);
+                mode = enterWal(db, path);
                 // What is left of its one wait.
                 db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(until - performance.now()))}`);
                 db.exec('BEGIN IMMEDIATE');

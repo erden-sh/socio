@@ -52,8 +52,8 @@ export interface DataTransferHost {
     store(driver: StorageDriver): Pick<ObjectStore, 'get' | 'put' | 'head' | 'delete'>;
     key(driver: StorageDriver, userId: string, fileId: string): string;
     datasetPath(row: { id: string; ownerUserId: string }): string;
-    /** Has what is only in a dataset's `-wal` brought in, off this thread, before `whileOneFile`. */
-    shrink(path: string): Promise<void>;
+    /** Has a dataset in one file, off this thread, and keeps it so until let go: before `whileOneFile` (`WalKeeper.single`). */
+    single(path: string, signal: AbortSignal): Promise<() => void>;
     /** Runs `work` while a dataset is one file that nobody else writes (`DatasetEngine.whileLocked`). */
     whileOneFile(path: string, work: () => void, waitMs: number): void;
     /** Opens a file's sealed bytes for `from` and seals them for `to`; throws when they can't be opened. */
@@ -62,6 +62,8 @@ export interface DataTransferHost {
     hold(userId: string): Promise<() => void>;
 }
 
+/** How long all of someone's datasets together may take to be in one file each. */
+const SINGLE_MS = 30_000;
 const DATASET_SUFFIXES = ['', '-journal', '-wal', '-shm'];
 const fingerprint = (row: TransferFileRow) => `${row.id}:${row.storage}:${row.sealKey}:${row.storedSize}`;
 
@@ -150,8 +152,10 @@ export async function prepareDataTransfer(
                 );
             }
         }
+        // One limit for all of them.
+        const soon = AbortSignal.timeout(SINGLE_MS);
         for (const id of transferDatasetIds(host.db, from)) {
-            await host.shrink(host.datasetPath({ id, ownerUserId: from }));
+            releases.push(await host.single(host.datasetPath({ id, ownerUserId: from }), soon));
         }
     } catch (error) {
         await removeCopies();

@@ -10,7 +10,7 @@ import { DatasetEngine } from '../src/server/dataspace/engine.js';
 import { finishHeldMove, holdMove } from '../src/server/dataspace/moves.js';
 import { QueryRunner } from '../src/server/dataspace/query-runner.js';
 import { finishMove, holdSource, SourceKeepsChanging } from '../src/server/dataspace/table-move.js';
-import { switchJournal } from '../src/server/dataspace/wal.js';
+import { enterWal } from '../src/server/dataspace/wal.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(() => {
@@ -159,7 +159,11 @@ describe.each(['delete', 'wal'] as const)('tables leaving a dataset in %s mode',
             if (!times++) {
                 const db = new DatabaseSync(f.source);
                 // Out of WAL it can't while the move is in the file: then it stays as it is.
-                expect(switchJournal(db, f.source, mode === 'wal' ? 'delete' : 'wal')).toBe('wal');
+                if (mode === 'wal') {
+                    expect(() => db.exec('PRAGMA journal_mode=DELETE')).toThrow('locked');
+                } else {
+                    expect(enterWal(db, f.source)).toBe('wal');
+                }
                 db.exec('UPDATE orders SET amount=9');
                 db.close();
             }

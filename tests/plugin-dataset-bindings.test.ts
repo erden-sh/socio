@@ -884,7 +884,12 @@ describe('moving a dataset’s file under its write lock (CB-451)', () => {
             (await data.query({ kind: 'user', userId }, id, 'SELECT id FROM t ORDER BY id')).rows;
         const moved = data.datasetPath({ id, ownerUserId: 'bob' });
 
+        const { timeout } = AbortSignal;
+        const limit = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => timeout.call(AbortSignal, 500));
         await expect(transfer()).rejects.toMatchObject({ status: 503, code: 'dataspace.dataset_busy' });
+        // One limit for the whole move, whatever it moves.
+        expect(limit).toHaveBeenCalledOnce();
+        limit.mockRestore();
         expect(existsSync(moved)).toBe(false);
         expect(await rows('alice')).toEqual([['newest'], ['old']]);
 
@@ -901,7 +906,7 @@ describe('moving a dataset’s file under its write lock (CB-451)', () => {
         expect(['', '-wal', '-shm'].filter((suffix) => existsSync(`${path}${suffix}`))).toEqual([]);
     });
 
-    it('moves a plugin’s dataset to the workspace as one file, at the next run when someone reads it', async () => {
+    it('moves a plugin’s dataset to the workspace as one file, as soon as nobody reads it', async () => {
         const f = await world();
         await f.platform.plugins.install('datasync');
         const { api, body } = await token(f, 'datasync');
@@ -916,15 +921,14 @@ describe('moving a dataset’s file under its write lock (CB-451)', () => {
         f.workspace.db.prepare("UPDATE data_datasets SET ownerUserId='plugin:datasync' WHERE id=?").run(id);
         const end = newestRowBeside(old, "INSERT INTO charges(id) VALUES ('newest')");
 
-        const whileLocked = data.engine.whileLocked.bind(data.engine);
-        vi.spyOn(data.engine, 'whileLocked').mockImplementation((path, work) => whileLocked(path, work, 50));
-        const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        // In WAL: another process takes it out first, and then it moves with no other run.
         expect(data.adoptPluginOwnedDatasets().moved).toBe(0);
-        expect(warned.mock.calls.flat().join()).toContain('in use right now');
+        await new Promise((resolve) => setTimeout(resolve, 300));
         expect([existsSync(old), existsSync(moved)]).toEqual([true, false]);
 
         end();
-        expect(data.adoptPluginOwnedDatasets().moved).toBe(1);
+        await vi.waitFor(() => expect(existsSync(moved)).toBe(true), 25_000);
+        expect(data.adoptPluginOwnedDatasets().moved).toBe(0);
         expect(['', '-wal', '-shm'].map((suffix) => existsSync(`${moved}${suffix}`))).toEqual([true, false, false]);
         const read = await api('/data/datasets/stripe/query', 'POST', { sql: 'SELECT id FROM charges' });
         expect((read.body as unknown as QueryResult).rows).toEqual([['newest']]);

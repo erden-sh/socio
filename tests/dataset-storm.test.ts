@@ -17,6 +17,10 @@ import { type JournalMode, WAL_LIMITS } from '../src/server/dataspace/wal.js';
  * these three each found a fault that no other test had. Here they run for a
  * moment. `pnpm run storm:datasets` runs each for a minute, on a quiet
  * machine, with bounds on time too; DATASET_STORM_SEED picks one.
+ *
+ * To see whether it catches a fault, break the code on purpose, but only once
+ * it passes with nothing broken: a run that fails by itself seems to catch
+ * everything, and that hid two gaps here.
  */
 
 const LONG = Number(process.env.DATASET_STORM_MS ?? 0);
@@ -114,10 +118,15 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                 leave();
             };
         });
-        vi.spyOn(DatasetDoors.prototype, 'alone').mockImplementation(async function (this: DatasetDoors, path, work) {
+        vi.spyOn(DatasetDoors.prototype, 'alone').mockImplementation(async function (
+            this: DatasetDoors,
+            path,
+            work,
+            stop,
+        ) {
             let mine = false;
             try {
-                return await alone.call(this, path, (signal) => {
+                const watched = (signal: AbortSignal) => {
                     if (!mine) {
                         if (having.has(path) || inside.get(path)) {
                             wrong.push('two had a dataset for themselves, or a job was still inside');
@@ -127,7 +136,8 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                         having.add(path);
                     }
                     return work(signal);
-                });
+                };
+                return await alone.call(this, path, watched, stop);
             } finally {
                 if (mine) {
                     having.delete(path);
@@ -142,7 +152,7 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
             if (++bringing > 1) {
                 wrong.push('two checkpoints at once');
             }
-            await checkpoint.apply(this, args).finally(() => bringing--);
+            return checkpoint.apply(this, args).finally(() => bringing--);
         });
 
         const outsider = spawn(process.execPath, ['--no-warnings', '-e', OUTSIDER], {
@@ -190,6 +200,7 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
         const live = [make(), make(), make()];
         const paths = new Set<string>();
 
+        const moved: Record<string, number> = {};
         const did: Record<string, number> = {};
         const ended: Record<string, number> = {};
         /** On the server's thread, by the journal the file had: one that was just moved has today's until it is switched. */
@@ -272,6 +283,25 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
             const options = { writer: 'a', allowDelete: false, timeoutMs: TIMEOUT_MS };
             return engine.batch(path, [[{ sql, params: [] }]], ROOM, options);
         };
+        const move = async (known: Known) => {
+            const { path } = known;
+            const from = modeOf(path);
+            const letGo = await engine.wal.single(path);
+            try {
+                // Moved by another one meanwhile, or deleted.
+                if (known.path === path && !known.gone) {
+                    here('rename', path, () => {
+                        const to = join(dir, `d${made++}.sqlite`);
+                        engine.whileLocked(path, () => renameSync(path, to), 50);
+                        paths.add(path);
+                        known.path = to;
+                        moved[from] = (moved[from] ?? 0) + 1;
+                    });
+                }
+            } finally {
+                letGo();
+            }
+        };
         const remove = (known: Known) => {
             engine.remove(known.path);
             paths.add(known.path);
@@ -347,12 +377,7 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                     }),
                 );
             } else if (dice < 96) {
-                here('move', path, () => {
-                    const to = join(dir, `d${made++}.sqlite`);
-                    engine.whileLocked(path, () => renameSync(path, to), 50);
-                    paths.add(path);
-                    known.path = to;
-                });
+                start(there('move', 60_000, () => move(known)));
             } else if (dice < 97) {
                 here('delete', path, () => {
                     remove(known);
@@ -451,7 +476,7 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                 expect(Object.values(db.prepare('PRAGMA integrity_check').get()!)).toEqual(['ok']);
                 db.close();
             }
-            const summary = JSON.stringify({ setting, seed, did, ended, shut, brought, slowest, longest });
+            const summary = JSON.stringify({ setting, seed, did, ended, moved, shut, brought, slowest, longest });
             if (LONG) {
                 process.stderr.write(`${summary}\n`);
             }
@@ -465,6 +490,7 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                 expect({ shut, brought }).toEqual({ shut: 0, brought: 0 });
             } else {
                 expect(LONG < 30_000 ? 1 : brought).toBeGreaterThan(0);
+                expect(LONG < 30_000 ? 1 : (moved['wal'] ?? 0), summary).toBeGreaterThan(0);
             }
             if (LONG) {
                 // The server answers again within a quarter of a second. In today's mode a write may wait 2 s for
