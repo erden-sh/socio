@@ -7,7 +7,8 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 
-import { DatasetEngine, DatasetFileMissingError } from '../src/server/dataspace/engine.js';
+import { DatasetFileMissingError } from '../src/server/dataspace/doors.js';
+import { DatasetEngine } from '../src/server/dataspace/engine.js';
 import { QueryRunner } from '../src/server/dataspace/query-runner.js';
 import { singleQuery } from '../src/server/dataspace/sql.js';
 
