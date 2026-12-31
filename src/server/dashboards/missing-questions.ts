@@ -9,7 +9,11 @@ import { windowRange, type DateRange } from '@socio/shared/dataset-query/dates';
 import type { BaseMeasure, QuerySpec } from '@socio/shared/dataset-query/spec';
 import { canonicalJson } from '@socio/shared/metrics/definition';
 
-/** It goes to readers too, who aren't told what a figure is made of: without this nobody can check a guess. */
+/**
+ * It goes to readers too, who aren't told what a figure is made of. It shows none of that, and nobody can check a
+ * guess: the key is made when the server starts, and is never stored or sent. After a restart the same rows have
+ * another text, and a page says it twice until it is refreshed.
+ */
 const KEY = randomBytes(32);
 
 /**

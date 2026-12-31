@@ -1,5 +1,9 @@
 /** What tells the rows one figure lacks amounts for from another's (`MissingAmounts.question`). */
-import { expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+
+import { expect, it, vi } from 'vitest';
+
+import { canonicalJson } from '@socio/shared/metrics/definition';
 
 import { missingQuestions } from '../src/server/dashboards/missing-questions.js';
 import { withoutWorkings } from '../src/server/dashboards/told.js';
@@ -78,6 +82,39 @@ it('is nobody else’s where the data changed while it was read', () => {
     ];
     expect(one.total).toMatch(/./);
     expect(two.total).not.toBe(one.total);
+});
+
+it('shows nothing of what it is made of, and can’t be made again by who guesses that', async () => {
+    const filter = { field: 'secret_column', op: 'is', value: 'secret value' };
+    const { total } = asked({ filter });
+    // Of one length, whatever is in it.
+    expect([total, asked().total]).toEqual([1, 2].map(() => expect.stringMatching(/^[0-9a-f]{32}$/)));
+    const parts = {
+        source: { dataset: 'd', table: 'payments' },
+        field: 'cents',
+        filter,
+        days: {
+            by: 'paid_on',
+            range: { from: '2026-12-04', to: '2026-12-10' },
+            ...{ today: TODAY, zone: 'UTC' },
+        },
+        state: 'v1',
+    };
+    // Every part guessed right, and even the code itself in another process: its key is the server's own.
+    expect(createHash('sha256').update(canonicalJson(parts)).digest('hex').slice(0, 32)).not.toBe(total);
+    vi.resetModules();
+    const other = await import('../src/server/dashboards/missing-questions.js');
+    const elsewhere = other.missingQuestions(
+        { amounts: { total: 'amounts_1' } },
+        {
+            ...{ source: parts.source, measures: [measure('total')], filter },
+            ...{ time: { field: 'paid_on' }, window: { between: ['2026-12-04', '2026-12-10'] }, timeZone: 'UTC' },
+        } as never,
+        TODAY,
+        'v1',
+    );
+    expect(elsewhere.total).toMatch(/^[0-9a-f]{32}$/);
+    expect(elsewhere.total).not.toBe(total);
 });
 
 it('goes to who doesn’t have metrics too, without which part of a ratio it is', () => {
