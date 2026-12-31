@@ -150,7 +150,7 @@
     "callout.tone": "Hidden word for screen readers at the start of a callout band, standing for its icon: a note, a warning, or a success.",
     "notes.summary": "Folded section at the bottom of a dashboard that explains where its figures come from and how they are counted.",
     "tile.points": "A tile's change for a figure that is itself a percent, in percentage points (\"2.1 pts\" when occupancy went from 73.9% to 71.8%). {{value}} is the number of points; the arrow beside it gives the direction.",
-    "checks.reason_no_access": "Why a data check couldn’t run: the person has no access to some of the data it reads.",
+    "checks.reason_no_access": "Why a data check couldn’t run: some of the data it reads was deleted, or the person isn't allowed to read it. It must not say which.",
     "checks.reason_source_unavailable": "Why a data check couldn’t run: it reads a plugin’s data, which this version can’t read yet.",
     "checks.reason_rate_limited": "Why a data check couldn’t run: this person ran more queries in the last minute than allowed.",
     "checks.reason_busy": "Why a data check couldn’t run: the server has too many figures to read right now, for everyone together.",

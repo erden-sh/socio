@@ -989,7 +989,9 @@ it('answers no_access for a source the viewer can’t read, and leaves its check
         ['sums_match', 'unknown'],
         ['every_kind', 'unknown'],
     ]);
-    expect(run.checks[0]!.reason).toBe('You don’t have access to the data this check reads.');
+    expect(run.checks[0]!.reason).toBe(
+        'The data this check reads is no longer available, or you don’t have access to it.',
+    );
     expect(JSON.stringify(run)).not.toContain('payments');
     const detail = await json<Detail>(f.bob(`/dashboards/${id}/detail`, 'POST', { block: 'by_kind', row: '["card"]' }));
     expect(detail.answer).toEqual({ status: 'no_access', source: 'By kind' });
@@ -1395,7 +1397,7 @@ it('says nothing of the side of a check someone reads when they can’t read the
         expect(check).toEqual({
             ...{ name: check.name, label: check.label, at: expect.any(Number) },
             ...{ status: 'unknown', left: null, right: null },
-            reason: 'You don’t have access to the data this check reads.',
+            reason: 'The data this check reads is no longer available, or you don’t have access to it.',
             reasonCode: 'no_access',
             reasonParams: { source: check.label },
         });

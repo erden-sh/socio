@@ -9,7 +9,7 @@
     "dates": "Under a metric's figure: what days it is for. {{dates}} is one of the dashboards:dates.* texts, {{days}} its first and last day: \"For the last 90 days, Oct 2 – Dec 30, 2026\".",
     "version": "On a metric's page, with the day right after it: \"Version 2, published Nov 12, 2026\".",
     "draft-waiting": "On a metric's page, for its owner: a newer version that isn't published yet.",
-    "no-data": "On the page of a metric the person only knows from a dashboard, in place of its figure.",
+    "no-data": "On the page of a metric the person only knows from a dashboard, in place of its figure: the data was deleted, or the person isn't allowed to read it. It must not say which.",
     "list.subtitle": "Under the title of the list of all metrics.",
     "list.which": "For screen readers: name of the two buttons list.in-use and list.archived.",
     "list.in-use": "Button over the list of metrics: shows those that aren't archived.",

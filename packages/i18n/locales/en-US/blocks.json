@@ -190,7 +190,7 @@
         "status_fail": "Failed:",
         "status_unknown": "Can’t run:",
         "cant-run": "This check couldn’t run.",
-        "reason_no_access": "You don’t have access to the data this check reads.",
+        "reason_no_access": "The data this check reads is no longer available, or you don’t have access to it.",
         "reason_source_unavailable": "Plugin data sources aren’t available yet.",
         "reason_rate_limited": "Too many queries just now. Wait a minute, then try again.",
         "reason_busy": "Too much is being asked for at once. Try again in a moment.",

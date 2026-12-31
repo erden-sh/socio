@@ -26,7 +26,7 @@
     "more_one": "{{count, number}} more figure on this dashboard isn’t compared here.",
     "more_other": "{{count, number}} more figures on this dashboard aren’t compared here.",
     "changes": "What changed in version {{version, number}}",
-    "changes-hidden": "You don’t have access to the data behind version {{version, number}}, so what changed isn’t shown.",
+    "changes-hidden": "The data behind version {{version, number}} is no longer available, or you don’t have access to it, so what changed isn’t shown.",
     "ratio": "{{ratio}} still uses version {{version, number}} of {{label}}.",
     "move": "Move to version {{version, number}}",
     "move-of": "Move {{label}} to version {{version, number}}",

@@ -240,7 +240,10 @@ it('reads the metric again when its figure is refused, as they may not read its 
     await show('/metrics/net', 'Couldn’t work out its figure.');
     server['GET /api/metrics/net'] = () => ({ schema: 1, outline });
     await click('Try again');
-    await until(() => text().includes('You don’t have access to its data'), 'what they may still see');
+    await until(
+        () => text().includes('Its data is no longer available, or you don’t have access to it'),
+        'what they may still see',
+    );
     expect(button('Archive…')).toBeUndefined();
 });
 
@@ -286,7 +289,7 @@ it('says whom to ask about someone else’s, with nothing to press', async () =>
 
 it('tells who can’t read its data only what it means and whose it is', async () => {
     server['GET /api/metrics/net'] = () => ({ schema: 1, outline });
-    await show('/metrics/net', 'You don’t have access to its data');
+    await show('/metrics/net', 'Its data is no longer available, or you don’t have access to it');
     await until(() => text().includes('Owned by Bob'), 'its owner');
     expect(text()).toContain('Payments minus refunds.');
     expect(posted('POST /api/metrics/net/query')).toEqual([]);
