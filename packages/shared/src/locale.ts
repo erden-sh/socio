@@ -166,3 +166,18 @@ export function daysText(from: string, to: string): string {
     const first = from.slice(0, 4) === to.slice(0, 4) ? dayMonth : daysFormat;
     return `${first.format(start)}\u2009–\u2009${daysFormat.format(end)}`;
 }
+
+const shortMonth = dateTimeFormat({ month: 'short', timeZone: 'UTC' });
+const monthYear = dateTimeFormat({ month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+/** The quarter that starts on a calendar date (`2026-04-01`), by its months: "Apr – Jun 2026", or without the year. */
+export function quarterText(from: string, year: boolean): string {
+    const start = Date.parse(`${from.slice(0, 10)}T00:00:00Z`);
+    const end = new Date(start).setUTCMonth(new Date(start).getUTCMonth() + 2);
+    const format = year ? monthYear : shortMonth;
+    if (typeof format.formatRange === 'function') {
+        // oxlint-disable-next-line socio/hermes -- checked for above
+        return format.formatRange(start, end);
+    }
+    return `${shortMonth.format(start)}\u2009–\u2009${format.format(end)}`;
+}
