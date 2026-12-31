@@ -178,6 +178,13 @@ it('says nothing of metrics without them, and nothing at all without dashboards'
     await askDelete();
     await settled();
     expect(told()).toEqual(['These lose their figures', 'Dashboards: A', 'Dashboards you can’t see may use it too.']);
+    expect(document.body.textContent).not.toMatch(/metric/i);
+    act(() => root.render(null));
+    await open(null, 'fails', ['dashboards']);
+    await askDelete();
+    await settled();
+    expect(told()).toEqual(['Couldn’t check which dashboards use it.', 'Dashboards you can’t see may use it too.']);
+    expect(document.body.textContent).not.toMatch(/metric/i);
     act(() => root.render(null));
     asked = [];
     await open(null, 'fails', []);
