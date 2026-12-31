@@ -129,6 +129,18 @@ it('lists the metrics without waiting for a figure, and asks only for those on t
     expect(button('Show more')).toBeDefined();
 });
 
+it('says of a draft saved again meanwhile what its figure counts', async () => {
+    const draft: MetricSummary = { ...mine, status: 'draft', version: 1, meaning: 'Counted in cents.' };
+    const unit = { unit: 'money', basis: 'collected', currency: 'USD', minorUnits: false } as const;
+    server['GET /api/metrics'] = () => ({ schema: 1, metrics: [draft] });
+    server['POST /api/metrics/net/query'] = () => ({
+        ...{ metric: { ...draft, unit, meaning: 'Counted in dollars.' }, value: 100, range: null, at: 1 },
+    });
+    await show('/dashboards/metrics', '$100');
+    expect(text()).toContain('Counted in dollars.');
+    expect(text()).not.toContain('Counted in cents.');
+});
+
 it('shows the archived ones apart, at an address of their own', async () => {
     server['GET /api/metrics'] = (query) => ({ schema: 1, metrics: query.has('archived') ? [] : [mine] });
     const router = await show('/dashboards/metrics', 'Net sales');

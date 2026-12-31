@@ -140,18 +140,20 @@ export function MetricsPage() {
     );
 }
 
-function MetricRow({ metric, reads }: { metric: MetricListItem; reads: FigureReads }) {
+function MetricRow({ metric: listed, reads }: { metric: MetricListItem; reads: FigureReads }) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards.add', 'dashboards']);
     const me = useShell().workspace.user.id;
-    const { row, figure } = useListedFigure(reads, metric, metric.version, METRIC_RANGE, undefined);
+    const { row, figure } = useListedFigure(reads, listed, listed.version, METRIC_RANGE, undefined);
     const answer = typeof figure === 'object' ? figure : undefined;
+    // A draft may have been saved again since it was listed: its figure comes with its words.
+    const metric = answer?.metric ?? listed;
     const changed = figure === 'unit-changed';
     const basis = metric.unit.unit === 'money' ? metric.unit.basis : undefined;
     const notes = [
         changed &&
             t(metric.ownerUserId === me ? 'dashboards.add:row.unit-changed-own' : 'dashboards.add:row.unit-changed'),
         answer?.value === null && t(`dashboards:explain.empty.${answer.empty ?? 'unknown'}`),
-        metric.canTakeOver && t('dashboards.metrics:list.no-owner'),
+        listed.canTakeOver && t('dashboards.metrics:list.no-owner'),
         metric.status === 'published' &&
             metric.draftVersion !== undefined &&
             t('dashboards.metrics:draft-waiting', { version: metric.draftVersion }),
