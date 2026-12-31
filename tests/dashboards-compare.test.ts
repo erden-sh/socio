@@ -1,11 +1,11 @@
 /**
  * `"compare"` in a query over a table: each figure beside that of the period
- * before or a year earlier, by the rules a metric is compared by. It runs, and
- * isn't saved yet.
+ * before or a year earlier, by the rules a metric is compared by.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import type { UnsavedRunResponse } from '@socio/shared/dashboards/api';
 import { checkDashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
@@ -717,7 +717,7 @@ describe('only the first groups', () => {
     });
 });
 
-it('says what a comparison needs, and is refused by a save', async () => {
+it('says what a comparison needs', async () => {
     const f = await fixture();
     const problems = (block: Json) =>
         (checkDashboardDefinition(f.definition({ one: block })).problems as Array<{ path: string; code?: string }>).map(
@@ -740,19 +740,35 @@ it('says what a comparison needs, and is refused by a save', async () => {
     };
     expect(problems(rows)).toEqual(['detail.query.compare compare_detail']);
 
-    const definition = f.definition({ one: f.chart({ ...plain, compare: 'previous' }) });
-    const refused = (await f.dashboards.create('alice', { definition }).then(
-        () => ({}),
-        (error: unknown) => error,
-    )) as { extra?: { problems: Array<{ path: string; code: string }> } };
-    expect(refused.extra?.problems.map(({ path, code }) => [path, code])).toEqual([
-        ['$.blocks.one.query.compare', 'compare_not_saved'],
-    ]);
     // A column that isn't one of its two is still a mistake.
     const wrong = f.definition({
         one: f.chart({ ...plain, compare: 'previous' }, { comparison: { column: 'sum:previous_year', label: 'B' } }),
     });
     await expect(f.dashboards.preview('alice', wrong)).rejects.toMatchObject({ code: 'dashboards.invalid' });
+});
+
+it('is saved, published and edited, and runs from there as it does unsaved', async () => {
+    const f = await fixture();
+    const { time, ...rest } = f.plain('month');
+    const whole = { ...rest, time: { field: (time as { field: string }).field }, compare: 'previous' };
+    const tile = { measure: 'sum', label: 'Sales', comparison: 'sum:previous', showPrevious: true };
+    const written = f.definition({
+        total: { type: 'tiles', title: 'Sales', query: whole, tiles: [tile] },
+        regions: byRegion({ ...whole, groupBy: [{ field: 'region' }], totals: true }),
+        months: f.chart({ ...whole, time }, { comparison: { column: 'sum:previous', label: 'Before' } }),
+    });
+    const { dashboard } = await f.dashboards.create('alice', { definition: written });
+    const { id } = dashboard;
+    /** Its three answers, but for when each was read. */
+    const answers = (run: Pick<UnsavedRunResponse, 'blocks'>) =>
+        ['total', 'regions', 'months'].map((name) => ({ ...resultOf(run as UnsavedRunResponse, name), at: 0 }));
+    const unsaved = answers(await f.dashboards.preview('alice', written));
+    const saved = async () => answers(await f.dashboards.run('alice', id, { fresh: true } as never));
+    expect(await saved()).toEqual(unsaved);
+    const { version } = (await f.dashboards.publish('alice', id)).dashboard;
+    const edited = { ...written, title: 'Sales, compared' };
+    await f.dashboards.update('alice', id, { baseVersion: version, definition: edited } as never);
+    expect(await saved()).toEqual(unsaved);
 });
 
 type SpecPair = readonly [Json & { compare: string }, Json];

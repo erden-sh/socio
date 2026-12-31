@@ -739,7 +739,7 @@ const NOT_SAVED: readonly unknown[] = NAMED_WINDOWS.filter(
 );
 
 /**
- * The windows, steps and comparisons of a valid definition that are run but not saved yet: the release before, which a
+ * The windows, steps and limits of a valid definition that are run but not saved yet: the release before, which a
  * rollback brings back, couldn't read the dashboard. They can be saved once every release we can
  * go back to reads them.
  */
@@ -767,9 +767,6 @@ export function notSavedYet({
             } else if (key === 'bucket' && value === AUTO_STEP) {
                 const message = 'A dashboard can\'t be saved with "auto" steps yet: name a step, such as "month".';
                 problems.push(coded(specPath(at), 'auto_step_not_saved', message));
-            } else if (key === 'compare' && typeof value === 'string' && Object.hasOwn(node, 'source')) {
-                const message = 'A dashboard can\'t be saved with "compare" over a table yet: use a comparison window.';
-                problems.push(coded(specPath(at), 'compare_not_saved', message));
             } else if (key === 'limit' && ['source', 'metric', 'metrics'].some((one) => Object.hasOwn(node, one))) {
                 // Also waits for the phone app. On a dashboard without metrics, 0.2.23 and older write the row of all
                 // the others as "—", as they do a group without a value; and until an app says "20 of 137 shown", a
