@@ -957,6 +957,7 @@ export class DataSpace implements DataSpaceShape {
         } catch {
             // The connection may be gone already: the counts stay in the rows.
         }
+        this.engine.stop();
         this.runner.close();
         void this.analytics.close();
     }
@@ -1949,10 +1950,13 @@ export class DataSpace implements DataSpaceShape {
                 // A dataset with no file moves its row only (the health check reports it).
                 const move = () => {
                     mkdirSync(dirname(target), { recursive: true });
-                    for (const suffix of ['', '-journal', '-wal', '-shm']) {
-                        if (existsSync(`${source}${suffix}`)) {
-                            renameSync(`${source}${suffix}`, `${target}${suffix}`);
+                    // The dataset is one file now (`whileOneFile`); a `-wal` left at the
+                    // target by an earlier one must not come to belong to it.
+                    if (existsSync(source)) {
+                        for (const suffix of ['-journal', '-wal', '-shm']) {
+                            rmSync(`${target}${suffix}`, { force: true });
                         }
+                        renameSync(source, target);
                     }
                     if (existsSync(partsDir(source))) {
                         renameSync(partsDir(source), partsDir(target));
@@ -6613,6 +6617,7 @@ export class DataSpace implements DataSpaceShape {
                 store: (driver) => this.store(driver),
                 key: (driver, userId, fileId) => this.key(driver, userId, fileId),
                 datasetPath: (row) => this.datasetPath(row),
+                whileOneFile: (path, work, waitMs) => this.engine.whileLocked(path, work, waitMs),
                 hold: (userId) => this.hold(userId),
                 reseal: (sealed, from, to, fileId) => {
                     const plain = this.box.openBytes(sealed, `${from}/${fileId}`);

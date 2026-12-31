@@ -44,7 +44,6 @@ import {
     transferFileRows,
     type TransferFileRow,
 } from './infra/sqlite/ownership.js';
-import { whileOneFile } from './one-file.js';
 
 /** What the move needs of `DataSpace`. */
 export interface DataTransferHost {
@@ -53,6 +52,8 @@ export interface DataTransferHost {
     store(driver: StorageDriver): Pick<ObjectStore, 'get' | 'put' | 'head' | 'delete'>;
     key(driver: StorageDriver, userId: string, fileId: string): string;
     datasetPath(row: { id: string; ownerUserId: string }): string;
+    /** Runs `work` while a dataset is one file that nobody else writes (`DatasetEngine.whileLocked`). */
+    whileOneFile(path: string, work: () => void, waitMs: number): void;
     /** Opens a file's sealed bytes for `from` and seals them for `to`; throws when they can't be opened. */
     reseal(sealed: Uint8Array, from: string, to: string, fileId: string): { bytes: Uint8Array; sealKey: string };
     /** Takes a person's file lock; resolves with its release once held. */
@@ -181,7 +182,7 @@ export async function prepareDataTransfer(
                 // One file that nobody writes, so the link holds the whole
                 // dataset (CB-451 review). A write waiting for the lock lands
                 // in the same inode, which both names share.
-                whileOneFile(
+                host.whileOneFile(
                     source,
                     () => {
                         try {

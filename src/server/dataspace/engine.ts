@@ -103,6 +103,17 @@ import {
     type BackfillCursor,
     type ChangesPage,
 } from './stamps.js';
+import {
+    DatasetJobs,
+    type JournalMode,
+    journalModeOf,
+    LOCK_MS,
+    type SwitchResult,
+    switchJournal,
+    walBytes,
+    WalKeeper,
+    type WalLimits,
+} from './wal.js';
 
 const PAGE_SIZE = 4096;
 /** A cell as a view answer carries it: a blob never leaves the server. */
@@ -230,6 +241,9 @@ const unmeasured = (): WriteOptions => ({ maintenance: true });
 export const STAMP_BACKFILL_CHUNK = 500;
 /** Rows a table's count reads at most before the job stops counting it (and estimates it). */
 export const STAMP_COUNT_CAP = 1_000_000;
+/** How long another process may take to bring a dataset's `-wal` in, its wait for a slot included. */
+const CHECKPOINT_TIMEOUT_MS = 60_000;
+
 /** A safety margin for the start check: new pages a stamped file takes, per byte of the file in use. */
 const STAMP_SPACE_FACTOR = 3;
 /** Free space the backfill leaves: it stops with `stamps_no_space` below it. */
@@ -579,8 +593,9 @@ export class DatasetFileMissingError extends DataError {
  * `max_page_count` as the size cap, so SQLite itself refuses to grow the
  * file past its quota. Every statement is generated here from validated
  * names, with values bound. Queries (`query`) run in the QueryRunner's
- * processes on read-only connections. Files use the rollback journal, so a
- * dataset is always a single file (exports and backups copy one file).
+ * processes on read-only connections. A dataset's newest rows may be in a
+ * `-wal` beside its file (`wal.ts`): copy it with SQLite, or move it with
+ * `whileLocked`, never the file by itself.
  */
 export class DatasetEngine {
     /**
@@ -590,7 +605,41 @@ export class DatasetEngine {
     constructor(
         private runner: QueryRunner,
         private readonly stampCountCap = STAMP_COUNT_CAP,
-    ) {}
+        /** The journal datasets are to use, asked at each write (`switchJournal`). */
+        private readonly journal: () => JournalMode = () => 'delete',
+        walLimits?: WalLimits,
+    ) {
+        this.wal = new WalKeeper(
+            (path, waitMs) => this.runner.checkpoint({ path, waitMs }, CHECKPOINT_TIMEOUT_MS),
+            this.jobs,
+            walLimits,
+        );
+    }
+    private readonly wal: WalKeeper;
+    private readonly jobs = new DatasetJobs();
+    /** Told how a try to switch a dataset's journal ended (`DataSpace` logs it). */
+    onSwitch?: (path: string, to: JournalMode, result: SwitchResult) => void;
+    /** Switches a dataset someone was in at its last write (`DatasetJobs.soon`). */
+    private async switchSoon(path: string) {
+        const result = await this.jobs.soon(path, () => this.switched(path));
+        if (result) {
+            this.onSwitch?.(path, this.journal(), result);
+        }
+    }
+    /** Whether a dataset's file has the journal it is to have; switches it if nobody is in it now. */
+    private switched(path: string) {
+        if (!existsSync(path)) {
+            return true;
+        }
+        this.wal.release(path);
+        const db = new DatabaseSync(path, { allowExtension: false });
+        try {
+            db.exec(`PRAGMA busy_timeout=${LOCK_MS}`);
+            return switchJournal(db, path, this.journal()) === this.journal();
+        } finally {
+            db.close();
+        }
+    }
     /** The disk space free where a file lives, in bytes (replaced by a test). */
     /** Called after each stamp backfill batch with the free space it was admitted on (a test's probe). */
     onStampBatch?: (margin: number) => void;
@@ -612,6 +661,7 @@ export class DatasetEngine {
     /** Runs `work` while the dataset is one file that nobody else writes (`whileOneFile`): to move it (CB-451). */
     whileLocked<T>(path: string, work: () => T, busyMs = 5000): T {
         this.existing(path);
+        this.wal.release(path);
         return whileOneFile(path, work, busyMs);
     }
     /**
@@ -624,9 +674,10 @@ export class DatasetEngine {
             throw new DatasetFileMissingError(path);
         }
     }
+    /** The bytes a dataset takes on the disk, its `-wal` too. */
     size(path: string) {
         try {
-            return statSync(path).size;
+            return statSync(path).size + walBytes(path);
         } catch {
             return 0;
         }
@@ -642,6 +693,7 @@ export class DatasetEngine {
         for (const suffix of ['', '-journal', '-wal', '-shm']) {
             rmSync(`${path}${suffix}`, { force: true });
         }
+        this.wal.release(path);
         // Its analytical parts (CB-369) go with it.
         rmSync(partsDir(path), { recursive: true, force: true });
     }
@@ -662,7 +714,18 @@ export class DatasetEngine {
         try {
             db.enableDefensive(true);
             const as = guardWrites(db);
-            db.exec('PRAGMA busy_timeout=2000; PRAGMA trusted_schema=OFF;');
+            // Its commit never brings a `-wal` in: closing does (`WalKeeper`).
+            const wait = `PRAGMA busy_timeout=${this.wal.emptying(path) ? 0 : 2000};`;
+            db.exec(wait);
+            const journal = this.journal();
+            if (journalModeOf(db) !== journal) {
+                if (switchJournal(db, path, journal) === journal) {
+                    this.onSwitch?.(path, journal, 'switched');
+                } else {
+                    void this.switchSoon(path).catch(() => undefined);
+                }
+            }
+            db.exec(`${wait} PRAGMA trusted_schema=OFF; PRAGMA wal_autocheckpoint=0;`);
             db.exec('BEGIN IMMEDIATE');
             try {
                 const installed = this.ensureHistory(db);
@@ -749,7 +812,7 @@ export class DatasetEngine {
         } catch (error) {
             friendly(error);
         } finally {
-            db.close();
+            this.wal.close(db, path);
         }
     }
     /** Gives a file from before row history its history (once: `user_version`). */
@@ -910,6 +973,8 @@ export class DatasetEngine {
         });
         try {
             db.enableDefensive(true);
+            // In WAL mode a read waits only while the last one out of the file closes it.
+            db.exec(`PRAGMA busy_timeout=${LOCK_MS}`);
             return work(db);
         } catch (error) {
             friendly(error);
@@ -1840,10 +1905,12 @@ export class DatasetEngine {
      */
     async vacuum(path: string, timeoutMs: number): Promise<DatasetSizes> {
         this.write(path, 2 ** 40, () => undefined, unmeasured());
-        return this.runner.vacuum({ path }, timeoutMs, () => {
-            this.recover(path);
-            return false;
-        });
+        return this.jobs.run(path, timeoutMs, () =>
+            this.runner.vacuum({ path }, timeoutMs, () => {
+                this.recover(path);
+                return false;
+            }),
+        );
     }
     /**
      * Declares a secondary index on a table (CB-355): its columns must be
@@ -2310,22 +2377,24 @@ export class DatasetEngine {
         // History and stamps first; the batch takes its own stamp.
         this.write(path, 2 ** 40, () => undefined, unmeasured());
         const marker = randomUUID();
-        return this.runner.batch(
-            {
-                path,
-                statements: statements.map((runs, index) => {
-                    const expectChanges = options.expectChanges?.[index];
-                    return expectChanges === undefined ? { runs } : { runs, expectChanges };
-                }),
-                writer: options.writer,
-                maxBytes,
-                allowDelete: options.allowDelete,
-                marker,
-                returningMaxRows: options.returning?.maxRows ?? DEFAULT_DATA_LIMITS.queryMaxRows,
-                returningMaxBytes: options.returning?.maxBytes ?? DEFAULT_DATA_LIMITS.queryMaxBytes,
-            },
-            options.timeoutMs,
-            () => this.recover(path, marker),
+        return this.jobs.run(path, options.timeoutMs, () =>
+            this.runner.batch(
+                {
+                    path,
+                    statements: statements.map((runs, index) => {
+                        const expectChanges = options.expectChanges?.[index];
+                        return expectChanges === undefined ? { runs } : { runs, expectChanges };
+                    }),
+                    writer: options.writer,
+                    maxBytes,
+                    allowDelete: options.allowDelete,
+                    marker,
+                    returningMaxRows: options.returning?.maxRows ?? DEFAULT_DATA_LIMITS.queryMaxRows,
+                    returningMaxBytes: options.returning?.maxBytes ?? DEFAULT_DATA_LIMITS.queryMaxBytes,
+                },
+                options.timeoutMs,
+                () => this.recover(path, marker),
+            ),
         );
     }
     /**
@@ -2342,8 +2411,21 @@ export class DatasetEngine {
                 !!marker && !!db.prepare(`SELECT 1 FROM ${WRITES_TABLE} WHERE actor=? LIMIT 1`).get(`batch:${marker}`)
             );
         } finally {
-            db.close();
+            this.wal.close(db, path);
         }
+    }
+    /** Brings a dataset out of WAL mode; `inUse` when someone stayed in it for too long (`DatasetJobs.alone`). */
+    async leaveWal(path: string): Promise<'single' | 'switched' | 'inUse'> {
+        const single = this.read(path, (db) => journalModeOf(db) !== 'wal');
+        if (single) {
+            return 'single';
+        }
+        const result = this.switched(path) ? 'switched' : await this.jobs.alone(path, () => this.switched(path));
+        return result === 'switched' ? result : 'inUse';
+    }
+    /** Ends the engine's own background work (`WalKeeper`). */
+    stop() {
+        this.wal.stop();
     }
     async query(
         path: string,
@@ -2353,16 +2435,18 @@ export class DatasetEngine {
     ): Promise<QueryResult> {
         const statement = singleQuery(sql);
         this.existing(path);
-        return this.runner.run(
-            {
-                path,
-                sql: statement,
-                params: params.map((value) => (typeof value === 'boolean' ? +value : value)),
-                maxRows: caps.maxRows,
-                maxBytes: caps.maxBytes,
-            },
-            caps.timeoutMs,
-            caps.signal,
+        return this.jobs.run(path, caps.timeoutMs, () =>
+            this.runner.run(
+                {
+                    path,
+                    sql: statement,
+                    params: params.map((value) => (typeof value === 'boolean' ? +value : value)),
+                    maxRows: caps.maxRows,
+                    maxBytes: caps.maxBytes,
+                },
+                caps.timeoutMs,
+                caps.signal,
+            ),
         );
     }
     /**
@@ -2400,17 +2484,19 @@ export class DatasetEngine {
             }
         });
         this.existing(path);
-        return this.runner.readBatch(
-            {
-                path,
-                statements: checked,
-                maxRows: caps.maxRows,
-                maxBytes: caps.maxBytes,
-                maxTotalBytes: caps.maxTotalBytes,
-            },
-            caps.timeoutMs,
-            caps.totalTimeoutMs,
-            caps.signal,
+        return this.jobs.run(path, caps.timeoutMs, () =>
+            this.runner.readBatch(
+                {
+                    path,
+                    statements: checked,
+                    maxRows: caps.maxRows,
+                    maxBytes: caps.maxBytes,
+                    maxTotalBytes: caps.maxTotalBytes,
+                },
+                caps.timeoutMs,
+                caps.totalTimeoutMs,
+                caps.signal,
+            ),
         );
     }
     /**

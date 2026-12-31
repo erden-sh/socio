@@ -294,12 +294,30 @@ const vacuum = (job) => {
     db.exec('PRAGMA busy_timeout=5000; PRAGMA trusted_schema=OFF;');
     db.exec('VACUUM');
     const after = measure(db);
+    // In WAL mode the new file is in the -wal so far: brought in here, unless someone reads.
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     process.send({ ok: true, sizes: { sizeBytes: after.sizeBytes, historyBytes: after.historyBytes } });
   } catch (error) {
     process.send({ ok: false, error: String(error && error.message ? error.message : error).slice(0, 300) });
   } finally {
     try { db && db.close(); } catch {}
   }
+};
+// Brings a dataset's -wal in (wal.ts): first beside reads and writes, then, to start it afresh, for a
+// moment with no write, waiting up to waitMs for the reads that still use it.
+const checkpoint = (job) => {
+  let db;
+  try {
+    db = new DatabaseSync(job.path, { allowExtension: false });
+    db.enableDefensive(true);
+    db.exec('PRAGMA busy_timeout=0; PRAGMA wal_checkpoint(PASSIVE)');
+    db.exec('PRAGMA busy_timeout=' + job.waitMs + '; PRAGMA wal_checkpoint(TRUNCATE)');
+  } catch {
+    // Someone was in the way: the caller looks at the size and tries again.
+  } finally {
+    try { db && db.close(); } catch {}
+  }
+  process.send({ ok: true });
 };
 // A read batch (CB-474): its SELECTs in one read transaction, so every one
 // reads the same snapshot (the file's shared lock, held to the end: a
@@ -339,6 +357,7 @@ const readBatch = (job) => {
 process.on('message', (job) => {
   if (job.kind === 'batch') return batch(job);
   if (job.kind === 'vacuum') return vacuum(job);
+  if (job.kind === 'checkpoint') return checkpoint(job);
   if (job.kind === 'readBatch') return readBatch(job);
   const started = performance.now();
   let db;
@@ -935,6 +954,25 @@ export class QueryRunner {
                 ),
             );
             child.send({ kind: 'vacuum', ...job });
+        });
+    }
+    /** Brings a dataset's `-wal` in, in a process of its own; settled when that process is gone (`WalKeeper`). */
+    async checkpoint(job: { path: string; waitMs: number }, timeoutMs: number): Promise<void> {
+        const deadline = performance.now() + timeoutMs;
+        if (!this.tryReserve()) {
+            await this.admit(deadline, undefined, () => datasetBusy());
+        }
+        const child = this.dispatch(undefined, true);
+        await new Promise<void>((resolve) => {
+            const timer = setTimeout(() => child.kill('SIGKILL'), Math.max(1, deadline - performance.now()));
+            child.once('exit', () => {
+                clearTimeout(timer);
+                this.busy.delete(child);
+                this.release();
+                resolve();
+            });
+            child.once('message', () => child.kill('SIGKILL'));
+            child.send({ kind: 'checkpoint', ...job });
         });
     }
     close() {
