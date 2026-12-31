@@ -286,7 +286,10 @@ it('keeps a version for the person, and tries a failed comparison again', async 
     await click('Tell me about Net sales again');
     await until(() => !text().includes(kept), 'the way back');
     expect(button('Keep version 2 of Net sales')).toBeDefined();
-    expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 3 } }, { keep: { net: null } }]);
+    expect(posted('PUT /db1/newer')).toEqual([
+        { keep: { net: 3 }, version: server.version },
+        { keep: { net: null }, version: server.version },
+    ]);
 });
 
 it('keeps two versions pressed at once', async () => {
@@ -303,7 +306,10 @@ it('keeps two versions pressed at once', async () => {
     await until(() => text().split('You’re keeping version 2.').length === 3, 'both kept');
     // Neither moves with a save any more.
     expect(host.querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
-    expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 3 } }, { keep: { orders: 3 } }]);
+    expect(posted('PUT /db1/newer')).toEqual([
+        { keep: { net: 3 }, version: server.version },
+        { keep: { orders: 3 }, version: server.version },
+    ]);
 });
 
 it('starts over when the dashboard is saved, or a metric published, while the last figures are read', async () => {
@@ -326,7 +332,7 @@ it('starts over when the dashboard is saved, or a metric published, while the la
     expect(text()).toContain('Net sales, saved');
     expect(posted('POST /db1/newer/compare')).toHaveLength(3);
     await click('Keep version 2 of Net sales, saved');
-    expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 4 } }]);
+    expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 4 }, version: server.version }]);
 });
 
 it('says what is there now when a newer version came before they kept theirs', async () => {
@@ -340,7 +346,7 @@ it('says what is there now when a newer version came before they kept theirs', a
     await click('Keep version 2 of Net sales');
     await until(() => text().includes('What changed in version 4'), 'the newer one');
     // They keep it over the one they saw, not over this one.
-    expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 3 } }]);
+    expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 3 }, version: server.version }]);
     expect(text()).not.toContain('You’re keeping');
     expect(button('Keep version 2 of Net sales')).toBeDefined();
 });
@@ -437,7 +443,10 @@ it('goes by the last press where the answer to one before it comes later', async
     await until(() => !text().includes('You’re keeping'), 'taken back');
     await late();
     expect(text()).not.toContain('You’re keeping');
-    expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 3 } }, { keep: { net: null } }]);
+    expect(posted('PUT /db1/newer')).toEqual([
+        { keep: { net: 3 }, version: 7 },
+        { keep: { net: null }, version: server.version },
+    ]);
 });
 
 it('drops a late second try once the page started over by itself', async () => {

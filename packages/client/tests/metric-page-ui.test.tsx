@@ -312,6 +312,14 @@ it('isn’t there without metrics, and says where it is', async () => {
     const context = { params: { id: 'net' }, t: getI18n().t, title: { key: 'net', title: 'Net sales' } };
     expect(metricHandle.crumb!(context as unknown as CrumbContext)).toEqual([
         { label: 'Dashboards', to: '/dashboards' },
+        { label: 'Metrics', to: '/dashboards/metrics' },
         { label: 'Net sales' },
     ]);
+});
+
+it('is as absent as it was while its data is deleted, though its owner is told more', async () => {
+    const dataGone = { metric: 'net', ownerUserId: 'u-ada', revision: 6, version: 3, status: 'published' };
+    server['GET /api/metrics/net'] = () => ({ schema: 1, dataGone });
+    await show('/metrics/net', 'Couldn’t load this metric.');
+    expect(button('Archive')).toBeUndefined();
 });

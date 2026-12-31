@@ -8,7 +8,7 @@
     "drawn_too_long_ago": "Dashboards: on a page left open for more than a week, a person asked how a figure is worked out, or opened a table's row. It can only be answered for figures loaded since then.",
     "figure_changed": "Dashboards: shown in place of a block whose number was defined over amounts in one unit (such as US dollars) that are now recorded as another; the person who defined the number has to confirm it.",
     "too_many_to_sort": "Dashboards: shown in place of a table or chart that lists, for example, the largest customers first, when it has more rows than are read at once: the largest might be missing.",
-    "figure_gone": "Dashboards: shown in place of a block when the number it shows was deleted by the person who defined it.",
+    "figure_gone": "Dashboards: shown in place of a block when the metric it shows (a number defined once for the workspace, such as net sales) was deleted by its owner or an admin.",
     "forbidden": "Dashboards: a person tried to change, publish or delete a dashboard they can only view, or to add one to a Space they can't edit.",
     "in_another_space": "Dashboards: a person tried to share a dashboard to a Space (a shared area of the workspace) while it is in another one, usually from a page opened before it moved.",
     "invalid": "Dashboards: a saved dashboard definition has problems; each problem is listed beside it (in English, with where it is).",

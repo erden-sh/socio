@@ -83,6 +83,25 @@ describe('its lines', () => {
         expect(rangeView({ definition: read([]), run, params: {}, asked: null }, NOW)).toBeNull();
     });
 
+    it('say no dates of a level, whether the server says so of the block or only of its metrics', () => {
+        const level = JSON.parse(JSON.stringify(definition)) as { blocks: Record<string, { query: object }> };
+        const { window: _, ...query } = level.blocks.by_region!.query as { window?: unknown };
+        level.blocks.by_region!.query = query;
+        const said = (more: object) =>
+            dashboardBlocks({
+                definition: level as never,
+                run,
+                failed: null,
+                open: {},
+                details: {},
+                now: NOW,
+                ...more,
+            }).find(({ name }) => name === 'by_region')!.dates;
+        expect(said({})).not.toBeNull();
+        expect(said({ notes: { dateless: ['by_region'] } })).toBeNull();
+        expect(said({ metrics: { names: {}, blocks: { by_region: ['stock'] } } })).toBeNull();
+    });
+
     it('say the dates of blocks, quoted figures and checks that cover others', () => {
         const said = Object.fromEntries(views(definition).map((view) => [view.name, view.dates && en(view.dates)]));
         expect(said).toMatchObject({
