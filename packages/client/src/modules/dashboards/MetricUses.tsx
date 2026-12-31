@@ -13,6 +13,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 /** How many are shown before the person asks for all. */
 const FIRST = 8;
+/** How many the question before archiving names. */
+const NAMED = 3;
 
 export interface MetricUses {
     /** Those the person can open; absent while they are asked for, or when that failed. */
@@ -62,12 +64,7 @@ export function MetricUsesList({ uses, version }: { uses: MetricUses; version: n
         <section className="grid justify-items-start gap-2 border-t pt-4" data-slot="metric-uses">
             <h2 className="font-semibold">{t('dashboards.metrics:uses.title')}</h2>
             {failed ? (
-                <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
-                    <p>{t('dashboards.metrics:uses.error')}</p>
-                    <Button variant="outline" size="sm" className="max-[700px]:min-h-11" onClick={retry}>
-                        {t('dashboards:page.retry')}
-                    </Button>
-                </div>
+                <UsesFailed retry={retry} />
             ) : !shown ? (
                 <Skeleton aria-hidden="true" className="h-11 w-72 max-w-full" />
             ) : !shown.length ? (
@@ -107,5 +104,43 @@ export function MetricUsesList({ uses, version }: { uses: MetricUses; version: n
             {/* Always, so it doesn't tell whether there are any. */}
             <p className="text-sm text-muted-foreground">{t('dashboards.metrics:uses.hidden')}</p>
         </section>
+    );
+}
+
+function UsesFailed({ retry }: Pick<MetricUses, 'retry'>) {
+    const { t } = useTranslation(['dashboards.metrics', 'dashboards']);
+    return (
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+            <p>{t('dashboards.metrics:uses.error')}</p>
+            <Button variant="outline" size="sm" className="max-[700px]:min-h-11" onClick={retry}>
+                {t('dashboards:page.retry')}
+            </Button>
+        </div>
+    );
+}
+
+/** The first few by name, for the question before archiving; or that they aren't known. */
+export function MetricUsesNamed({ uses: { dashboards, failed, retry } }: { uses: MetricUses }) {
+    const { t } = useTranslation(['dashboards.metrics']);
+    const others = (dashboards?.length ?? 0) - NAMED;
+    return (
+        <div className="grid gap-1 text-sm [overflow-wrap:anywhere]" aria-busy={!dashboards && !failed}>
+            <p className="font-medium">{t('dashboards.metrics:uses.title')}</p>
+            {failed ? (
+                <UsesFailed retry={retry} />
+            ) : !dashboards ? (
+                <Skeleton aria-hidden="true" className="h-5 w-40" />
+            ) : !dashboards.length ? (
+                <p>{t('dashboards.metrics:uses.none')}</p>
+            ) : (
+                <ul className="grid list-disc gap-1 pl-5">
+                    {dashboards.slice(0, NAMED).map(({ id, title }) => (
+                        <li key={id}>{title}</li>
+                    ))}
+                </ul>
+            )}
+            {others > 0 && <p>{t('dashboards.metrics:archive.more', { count: others })}</p>}
+            <p className="text-muted-foreground">{t('dashboards.metrics:uses.hidden')}</p>
+        </div>
     );
 }

@@ -25,7 +25,7 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { usePeopleNames } from '../dataspace/views/people';
 
-import { MetricUsesList, useMetricUses, type MetricUses } from './MetricUses';
+import { MetricUsesList, MetricUsesNamed, useMetricUses, type MetricUses } from './MetricUses';
 import { send } from './send';
 import { Problems } from './ShowMetric';
 
@@ -36,9 +36,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 /** The days a metric's figure is for where no dashboard says others. */
 export const METRIC_RANGE: QueryWindow = { last_n: { count: 90, unit: 'day' } };
-
-/** How many dashboards the question before archiving names. */
-const NAMED = 3;
 
 type Metric = MetricResponse['metric'];
 type Refusal = { error: unknown; problems?: readonly SpecProblem[] };
@@ -164,9 +161,6 @@ function Whole({
     const [refused, setRefused] = useState<Refusal>();
     const basis = metric.unit.unit === 'money' ? metric.unit.basis : undefined;
     const shown = versions.find(({ version }) => version === metric.version);
-    const using = uses.dashboards ?? [];
-    const others = using.length - NAMED;
-    const named = using.slice(0, NAMED);
     /** Whether the page is still open: who left it meanwhile is told in a message instead. */
     const here = useRef(true);
     useEffect(() => {
@@ -278,22 +272,8 @@ function Whole({
                     variant="default"
                     onClose={() => setAsking(false)}
                     onConfirm={() => change('archive')}
-                    field={
-                        <div className="grid gap-1 text-sm [overflow-wrap:anywhere]">
-                            {!!named.length && (
-                                <>
-                                    <p className="font-medium">{t('dashboards.metrics:uses.title')}</p>
-                                    <ul className="grid list-disc gap-1 pl-5">
-                                        {named.map(({ id, title }) => (
-                                            <li key={id}>{title}</li>
-                                        ))}
-                                    </ul>
-                                </>
-                            )}
-                            {others > 0 && <p>{t('dashboards.metrics:archive.more', { count: others })}</p>}
-                            <p className="text-muted-foreground">{t('dashboards.metrics:uses.hidden')}</p>
-                        </div>
-                    }
+                    disabled={!uses.dashboards && !uses.failed}
+                    field={<MetricUsesNamed uses={uses} />}
                 >
                     {t('dashboards.metrics:archive.line')}
                     {metric.kind === 'balance' && ` ${t('dashboards.metrics:archive.balance')}`}

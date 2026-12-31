@@ -228,15 +228,50 @@ it('says to someone without its data what it says of a metric that isn’t there
     }
 });
 
+/** A dashboard with a figure of a metric's newest published version, as `by` may make it now. */
+const boardOver = async (by: Call, metric: string, title: string) => {
+    const { choices } = await json<MetricChoicesResponse>(by(`/metrics/${metric}/choices`));
+    const words = { range: 'Dates', time: 'Time', share: 'Share', overTime: String, splitBy: String };
+    const empty: WrittenDashboard = { schema: 1, title, sources: {}, layout: { rows: [] }, blocks: {} };
+    const made = addMetricBlock(empty, choices, 'figure', words, { timeZone: 'UTC' });
+    return (made as Extract<typeof made, { ok: true }>).definition;
+};
+
+it('names each dashboard the person can open, whichever version of the metric it shows', async () => {
+    const w = await world({ metrics: true, dashboards: true });
+    const at = '/metrics/gross_sales';
+    await w.publish(flow(w.id));
+    const bobs = await json<DashboardResponse>(
+        w.bob('/dashboards', 'POST', { definition: await boardOver(w.bob, 'gross_sales', 'Bob’s draft') }),
+        201,
+    );
+    await json(w.alice(at, 'PUT', { version: 1, baseRevision: 2, definition: { ...flow(w.id), exclude: [] } }));
+    await json(w.alice(`${at}/publish`, 'POST', { version: 2, baseRevision: 3 }));
+    const definition = await boardOver(w.alice, 'gross_sales', 'For everyone');
+    const { dashboard } = await json<DashboardResponse>(
+        w.alice('/dashboards', 'POST', { spaceId: w.spaceId, definition }),
+        201,
+    );
+    const { review } = await json<DashboardReview>(w.alice(`/dashboards/${dashboard.id}/review`));
+    await json(w.alice(`/dashboards/${dashboard.id}/publish`, 'POST', { review }));
+    // He knows version 2 from that one alone, and still has his own over version 1.
+    await w.share(w.id, null);
+    expect(await json(w.bob(at))).toMatchObject({ outline: { version: 2 } });
+    expect((await json<MetricDashboardsResponse>(w.bob(`${at}/dashboards`))).dashboards).toEqual([
+        { id: bobs.dashboard.id, title: 'Bob’s draft', status: 'draft', version: 1 },
+        { id: dashboard.id, title: 'For everyone', status: 'published', spaceId: w.spaceId, version: 2 },
+    ]);
+    // Alice isn't told of his.
+    expect(
+        (await json<MetricDashboardsResponse>(w.alice(`${at}/dashboards`))).dashboards.map(({ title }) => title),
+    ).toEqual(['For everyone']);
+});
+
 it('says what a metric means only while a published dashboard they can open shows it', async () => {
     const w = await world({ metrics: true, dashboards: true });
     await w.publish(flow(w.id, 'severance_pay', { label: 'Severance pay' }));
-    const { choices } = await json<MetricChoicesResponse>(w.alice('/metrics/severance_pay/choices'));
+    const definition = await boardOver(w.alice, 'severance_pay', 'Costs');
     await w.share(w.id, null);
-    const words = { range: 'Dates', time: 'Time', share: 'Share', overTime: String, splitBy: String };
-    const empty: WrittenDashboard = { schema: 1, title: 'Costs', sources: {}, layout: { rows: [] }, blocks: {} };
-    const made = addMetricBlock(empty, choices, 'figure', words, { timeZone: 'UTC' });
-    const { definition } = made as Extract<typeof made, { ok: true }>;
     const { dashboard } = await json<DashboardResponse>(
         w.alice('/dashboards', 'POST', { spaceId: w.spaceId, definition }),
         201,

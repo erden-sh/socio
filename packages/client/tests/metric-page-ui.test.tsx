@@ -194,6 +194,25 @@ it('names the dashboards that use it, on the page and before archiving', async (
     expect(text()).toContain('Dashboards you can’t see may use it too.');
 });
 
+it('says before archiving that its dashboards aren’t known yet, or couldn’t load', async () => {
+    let answer!: (response: Response) => void;
+    server['GET /api/metrics/net/dashboards'] = () => new Promise((resolve) => (answer = resolve));
+    await show('/metrics/net', '$105,829');
+    await click('Archive…');
+    const asked = () => document.querySelector('[data-slot="metric-archive"]')!;
+    const pressed = (name: string) => [...asked().querySelectorAll('button')].find((one) => one.textContent === name)!;
+    expect(asked().querySelector('[aria-busy="true"]')).not.toBeNull();
+    expect(pressed('Archive').disabled).toBe(true);
+    await act(async () => answer(refuse(500, 'x')));
+    await until(() => asked().textContent!.includes('Couldn’t load them.'), 'that it failed');
+    expect(pressed('Archive').disabled).toBe(false);
+    const costs = { id: 'd1', title: 'Costs', status: 'published', spaceId: 's1', version: 3 };
+    server['GET /api/metrics/net/dashboards'] = () => ({ schema: 1, dashboards: [costs] });
+    await act(async () => pressed('Try again').click());
+    await until(() => asked().querySelector('li')?.textContent === 'Costs', 'the dashboard');
+    server['GET /api/metrics/net/dashboards'] = () => ({ schema: 1, dashboards: [] });
+});
+
 it('says when its dashboards couldn’t load, and asks again', async () => {
     server['GET /api/metrics/net'] = () => ({ schema: 1, outline });
     server['GET /api/metrics/net/dashboards'] = () => refuse(500, 'x');

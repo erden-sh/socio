@@ -757,8 +757,10 @@ export class Metrics implements MetricUsesShape {
     /** The dashboards the reader can open that use the metric, each with the version it shows. */
     async dashboards(who: string | DataReader, name: string): Promise<MetricDashboardsResponse> {
         const access = this.access(who);
-        const metric = await this.visible(access, name);
-        const versions = new Map(metric.versions.flatMap(({ id, version }) => (id === null ? [] : [[id, version]])));
+        await this.visible(access, name);
+        // Over any version: one the reader doesn't see otherwise is no secret on a dashboard they open.
+        const stored = (await access.find(name))?.versions ?? [];
+        const versions = new Map(stored.flatMap(({ id, version }) => (id === null ? [] : [[id, version]])));
         const using = (await this.ports.dashboardsUsing?.(access.reader, [...versions.keys()])) ?? [];
         return {
             schema: METRICS_SCHEMA,
