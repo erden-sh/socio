@@ -14,7 +14,7 @@
     "invalid": "This dashboard has problems.",
     "no_detail": "This table’s rows have no detail to open.",
     "no_metric": "This block doesn’t show that figure any more. Refresh the dashboard.",
-    "not_found": "There is no such dashboard.",
+    "not_found": "This dashboard isn’t available. It may have been deleted, or it isn’t shared with you.",
     "query_failed": "This block’s figures couldn’t be read. Try again in a moment.",
     "reload_to_edit": "Copy your changes, reload this page, then make them again: this page is too old to edit this dashboard.",
     "row_not_found": "That row isn’t in this table any more. Refresh the dashboard.",
