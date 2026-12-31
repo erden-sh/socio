@@ -5,6 +5,8 @@ import { useTranslation } from '@socio/i18n/react';
 import type { FigureMeaning } from '@socio/shared/dashboards/api';
 import { formatDayOf } from '@socio/shared/dashboards/blocks';
 
+import { KindOfMoney } from './KindOfMoney';
+
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 /** A figure as its block calls it, and what it means. */
@@ -42,6 +44,7 @@ export function MeaningButton({ label, meanings }: { label: string; meanings: re
                         >
                             <p className="font-medium">{said.label}</p>
                             <p>{said.meaning}</p>
+                            {said.basis && <KindOfMoney basis={said.basis} />}
                             {said.recounted && (
                                 <p>
                                     {said.recounted.by

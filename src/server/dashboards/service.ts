@@ -296,6 +296,7 @@ function notesOf(
         const by = recounted?.changedBy ? personName(recounted.changedBy) : undefined;
         return {
             meaning: metric.definition.meaning,
+            ...(metric.unit.unit === 'money' ? { basis: metric.unit.basis } : {}),
             ...(owner ? { owner } : {}),
             ...(recounted ? { recounted: { at: recounted.changedAt, ...(by ? { by } : {}) } } : {}),
         };

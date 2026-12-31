@@ -523,7 +523,19 @@ export function mergeMetricResults(
                 const { metric, unit } = of;
                 const adds = 'read' in of && addsUp(plan.reads[of.read]!);
                 const own = { ...figureColumn(metric, unit), ...(adds ? { adds: true as const } : {}) };
-                return compare ? [own, { ...own, name: `${metric}:${compare}`, window: label! }] : [own];
+                const reads = 'read' in of ? [of.read] : [of.numerator, of.denominator];
+                const ofDay = reads.some((read) => plan.reads[read]!.kind === 'balance');
+                return compare
+                    ? [
+                          own,
+                          {
+                              ...own,
+                              name: `${metric}:${compare}`,
+                              window: label!,
+                              ...(ofDay ? { ofDay: true as const } : {}),
+                          },
+                      ]
+                    : [own];
             }),
         ],
         rows: merged(({ rows }) => rows, dims, plan.sort),

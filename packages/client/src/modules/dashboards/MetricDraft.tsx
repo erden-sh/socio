@@ -12,7 +12,6 @@ import type { CompareDraftResponse, DraftComparison, DraftSide } from '@socio/sh
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
-import { Basis } from './Basis';
 import { useDifference } from './difference';
 import { useMetricExplain } from './metric-explain';
 import { METRIC_RANGE } from './metric-range';
@@ -285,10 +284,7 @@ function Figures({
                         <dt className={published ? 'text-muted-foreground' : 'sr-only'}>
                             {published ? t('dashboards.newer:version', { version: side.version }) : draft.label}
                         </dt>
-                        <dd className="flex flex-wrap items-center gap-3 text-2xl font-semibold tabular-nums">
-                            {textOf(side)}
-                            {!published && side.unit && <Basis unit={side.unit} />}
-                        </dd>
+                        <dd className="text-2xl font-semibold tabular-nums">{textOf(side)}</dd>
                     </div>
                 ))}
                 {published && !unsteady && (
