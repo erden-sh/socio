@@ -60,7 +60,9 @@ From then on, everyone who can read the metric's data can use it, on other dashb
 
 ## When a definition changes
 
-A published definition isn't edited. A change makes a new **version**, which only the metric's owner can publish. Ask a socio or your agent for the change, then publish it with a draft dashboard, as you would a new metric. Taking a newer version into a ratio needs neither: its owner does that on its own page, as described below.
+A published definition isn't edited. A change makes a new **version**, which only the metric's owner can publish. Ask a socio or your agent for the change. The new version is a draft until you publish it on the metric's own page, or with a draft dashboard, as you would a new metric. Taking a newer version into a ratio needs neither: its owner does that on a page of its own, as described below.
+
+On the metric's page, its owner sees the draft beside the published version: both figures, and what changed. **Publish…** makes it the current version, and **Discard…** throws it away. There is no **Publish…** for a metric that was never published, or if you can't read the data behind the published version. The page can't show you then what you would publish, so publish it with a dashboard. To find the page, see [See all metrics](#see-all-metrics).
 
 Dashboards stay on the version they use, so no figure changes without someone deciding it. If you can edit such a dashboard, a line at the top says that the metric has a newer definition. Choose **Compare** there to see:
 
@@ -76,6 +78,26 @@ A ratio, such as refund rate, divides one metric by another and keeps the versio
 
 For everyone who can edit a dashboard, its **Compare** page also says which version a ratio still uses.
 
+## See all metrics
+
+On the web, open **Dashboards** and choose **Metrics**. The list shows every metric whose data you can read, with its figure for the last 90 days. For a metric that says how much there is at one time, such as open orders, it shows how much there is now.
+
+Choose a metric to open its page: its figure, what it means, who owns it and which version is published.
+
+## Archive a metric you no longer need
+
+The metric's owner opens its page and chooses **Archive…**. From then on:
+
+- Nobody can add it to a dashboard or a ratio.
+- Dashboards that use it still show it.
+- If its figure is recorded each night, that goes on only while a published dashboard or ratio uses it. Nights without a record stay empty.
+
+Archived metrics are in the list under **Archived**. To bring one back, its owner opens it and chooses **Restore**. If another metric counts the same by then, it can't be restored. The page names the other one if you have access to it.
+
+## When a metric's owner has left
+
+Only its owner can change, publish or archive a metric. If the owner has left, or can't read its data any more, a workspace admin who can read that data sees **Take over** on the metric's page. The metric is then theirs, with any draft the former owner left. Its figures and dashboards stay as they are.
+
 ## On your phone
 
-Socio Mobile shows dashboards with metrics and explains their figures. Adding blocks, comparing versions and publishing a new metric are done on the web.
+Socio Mobile shows dashboards with metrics and explains their figures. Adding blocks, comparing versions, publishing a new metric and archiving one are done on the web.
