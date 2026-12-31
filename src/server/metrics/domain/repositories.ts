@@ -103,10 +103,14 @@ export interface MetricRepository {
     wordings(name: string, version: number, from: number, limit: number): Promise<StoredWording[]>;
     /** Whether a name is used, in any case. */
     taken(name: string): Promise<boolean>;
-    /** The live metrics but `except` whose published version now, or draft, has this formula. */
+    /**
+     * The live metrics but `except` whose published version now, or draft, has this formula. A ratio's names
+     * its `parts`, which others may be called since: one over other versions doesn't count the same.
+     */
     withFormula(
         formula: string,
         except: string,
+        parts?: MetricParts | null,
     ): Promise<Array<{ metric: string; version: number; published: boolean }>>;
     /**
      * A new metric with its version 1, a draft. Nothing is written when its

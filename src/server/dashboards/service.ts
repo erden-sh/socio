@@ -625,6 +625,11 @@ export class Dashboards {
         );
     }
 
+    /** Which newer versions of a metric people chose not to be told of, dropped as it is removed (`MetricDashboardsShape`). */
+    forgetMetric(metric: string) {
+        return this.ports.repo.forgetKept(metric);
+    }
+
     /** The titles of the dashboards the person sees that read the column, themselves or through a metric, by title. */
     async using(userId: string, at: { dataset: string; table: string; column: string }) {
         const reader = readerOf(userId);
@@ -2228,7 +2233,11 @@ export class Dashboards {
         }
         const { metric, version } = used.standing;
         // Someone may have saved it since it was read.
-        const saves = await this.ports.repo.metricVersions(id, metric, at);
+        const saves = (await this.ports.repo.metricVersions(id, metric, at)).map(({ savedAt, uses }) => ({
+            savedAt,
+            // Before the metric was made, its name was another's.
+            uses: savedAt < used.madeAt ? null : uses,
+        }));
         const before = saves.findIndex(({ uses }) => uses !== version);
         const moved = before > 0 && saves.slice(before).some(({ uses }) => uses !== null && uses !== version);
         return moved ? todayIn(zone, saves[before - 1]!.savedAt) : undefined;

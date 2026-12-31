@@ -230,6 +230,8 @@ export interface MetricsPorts {
     onDashboard?: (reader: DataReader, use: MetricPin & { versionId: string }) => Promise<boolean>;
     /** The draft dashboards the reader sees that use one of these versions (`MetricDashboardsShape.drafts`). */
     draftDashboards?: MetricDashboardsShape['drafts'];
+    /** What dashboards keep of a metric by its name, dropped with it (`MetricDashboardsShape.forget`). */
+    forgetOnDashboards?: MetricDashboardsShape['forget'];
     /** Erden's check before drafts go live, for whom it is `on`. */
     erden?: Pick<ErdenChecksShape, 'metrics'> & { on: (userId: string) => boolean };
     now?: () => number;
@@ -1066,12 +1068,15 @@ export class Metrics implements MetricUsesShape {
                     : coded('$.metric', 'metric_renamed', 'A metric keeps its name: what uses it names it.'),
             );
         }
-        const fits =
+        const fits: Checked =
             def.kind === 'ratio'
                 ? await this.checkRatio(access, def, how)
                 : liveProblems(this.ports.specs, reader, def);
         problems.push(...fits.problems);
-        const same = how.wording || how.trying ? undefined : await this.sameFormula(access, def, how.of ?? def.metric);
+        const same =
+            how.wording || how.trying
+                ? undefined
+                : await this.sameFormula(access, def, how.of ?? def.metric, fits.parts);
         if (same) {
             problems.push(this.formulaTaken(same));
         }
@@ -1088,8 +1093,8 @@ export class Metrics implements MetricUsesShape {
     }
 
     /** A live metric the reader sees that counts the same; one they can't see is never named. */
-    private async sameFormula(access: Access, def: MetricDefinition, except: string) {
-        for (const same of await this.ports.repo.withFormula(formulaKey(def), except)) {
+    private async sameFormula(access: Access, def: MetricDefinition, except: string, parts?: MetricParts) {
+        for (const same of await this.ports.repo.withFormula(formulaKey(def), except, parts)) {
             const metric = await access.find(same.metric);
             const version = metric?.versions.find((v) => v.version === same.version);
             if (version && (await this.sees(access, metric!, version))) {
@@ -1789,6 +1794,7 @@ export class Metrics implements MetricUsesShape {
                     ...(reads && (await this.unitChange(access, version)) ? { unitChanged: true as const } : {}),
                     // By its own data: the version meant may be over some they don't read.
                     ...(await this.newerThan(access, found)),
+                    madeAt: found.metric.createdAt,
                 };
             }),
         );
@@ -2405,6 +2411,7 @@ export class Metrics implements MetricUsesShape {
             if (!(await this.ports.repo.remove(name, baseRevision, userId))) {
                 throw await this.conflict(reader, name);
             }
+            await this.ports.forgetOnDashboards?.(name);
             this.ports.audit({
                 actor: userId,
                 action: 'delete',

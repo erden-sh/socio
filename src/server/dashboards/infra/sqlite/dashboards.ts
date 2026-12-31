@@ -344,6 +344,17 @@ export class SqliteDashboards implements DashboardRepository {
         return row?.keptFrom ?? {};
     }
 
+    forgetKept(metric: string) {
+        return this.write('forget a removed metric', async () => {
+            const path = `$."${metric}"`;
+            await this.db
+                .update(dashboardState)
+                .set({ keptFrom: sql`json_remove(${dashboardState.keptFrom}, ${path})` })
+                .where(sql`json_extract(${dashboardState.keptFrom}, ${path}) IS NOT NULL`)
+                .run();
+        });
+    }
+
     keepFrom(id: string, userId: string, versions: Readonly<Record<string, number | null>>, at: number) {
         return this.write('keep a dashboard’s metric versions', async () => {
             const before = await this.keptFrom(id, userId);

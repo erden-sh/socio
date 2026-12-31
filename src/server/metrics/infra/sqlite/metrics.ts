@@ -14,6 +14,7 @@ import {
     max,
     ne,
     notExists,
+    or,
     sql,
 } from 'drizzle-orm';
 
@@ -22,6 +23,7 @@ import { canonicalJson } from '@socio/shared/metrics/definition';
 
 import {
     MetricMoved,
+    type MetricParts,
     type MetricPublish,
     type MetricRepository,
     type MetricSave,
@@ -146,7 +148,8 @@ export class SqliteMetrics implements MetricRepository {
         return !!(await this.db.select({ name: m.name }).from(m).where(eq(m.name, name)).get());
     }
 
-    async withFormula(formula: string, except: string) {
+    async withFormula(formula: string, except: string, parts?: MetricParts | null) {
+        const over = (side: keyof MetricParts) => sql`json_extract(${r.parts}, ${`$.${side}`}) = ${parts?.[side]}`;
         const published = this.db
             .select({ version: max(v.version) })
             .from(v)
@@ -163,6 +166,9 @@ export class SqliteMetrics implements MetricRepository {
             .where(
                 and(
                     eq(r.formula, formula),
+                    parts?.numerator && parts.denominator
+                        ? sql`(${r.parts} IS NULL OR (${over('numerator')} AND ${over('denominator')}))`
+                        : undefined,
                     ne(m.name, except),
                     isNull(m.archivedAt),
                     newest,
@@ -230,8 +236,8 @@ export class SqliteMetrics implements MetricRepository {
     }
 
     /** Another published metric with this formula, whose version now it is. */
-    private async holder(formula: string, except: string) {
-        return (await this.withFormula(formula, except)).find((same) => same.published)?.metric;
+    private async holder({ formula, parts }: Pick<MetricSave, 'formula' | 'parts'>, except: string) {
+        return (await this.withFormula(formula, except, parts)).find((same) => same.published)?.metric;
     }
 
     /** The live metric one revision on; false when it isn't at `baseRevision`. */
@@ -303,7 +309,7 @@ export class SqliteMetrics implements MetricRepository {
                     throw new MetricMoved('revision', metric);
                 }
                 // Another draft may share it: whichever is published first has the formula.
-                const other = await this.holder(formula, metric);
+                const other = await this.holder({ formula, parts: saved.parts }, metric);
                 if (other !== undefined) {
                     throw new MetricMoved('formula', metric, other);
                 }
@@ -370,7 +376,10 @@ export class SqliteMetrics implements MetricRepository {
             }
             await this.db.delete(metricSamples).where(inArray(metricSamples.versionId, ids)).run();
             await this.db.delete(metricLostAccess).where(inArray(metricLostAccess.versionId, ids)).run();
-            await this.db.delete(metricKeptParts).where(eq(kept.metric, name)).run();
+            await this.db
+                .delete(metricKeptParts)
+                .where(or(eq(kept.metric, name), eq(kept.part, name)))
+                .run();
             await this.db.delete(metricRevisions).where(eq(r.metric, name)).run();
             await this.db.delete(metricVersions).where(eq(v.metric, name)).run();
             const before = await this.db
@@ -485,7 +494,7 @@ export class SqliteMetrics implements MetricRepository {
                 .run();
             if (Number(changes) > 0 && !archived) {
                 const current = (await this.get(name))?.versions.find((version) => version.publishedAt !== null);
-                const other = current && (await this.holder(current.formula, name));
+                const other = current && (await this.holder(current, name));
                 if (other !== undefined) {
                     throw new MetricMoved('formula', name, other);
                 }
