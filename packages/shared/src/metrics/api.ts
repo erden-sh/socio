@@ -324,6 +324,20 @@ export interface MetricDashboard {
     title: string;
 }
 
+/** One the person can open, and the version of the metric it shows. */
+export interface MetricDashboardUse extends MetricDashboard {
+    status: 'draft' | 'published';
+    /** The Space it is in; absent for one that is its owner's alone. */
+    spaceId?: string;
+    version: number;
+}
+
+/** `GET /metrics/:name/dashboards`, by title: never that there are others the person can't open. */
+export interface MetricDashboardsResponse {
+    schema: typeof METRICS_SCHEMA;
+    dashboards: MetricDashboardUse[];
+}
+
 export interface MetricDiscarded {
     schema: typeof METRICS_SCHEMA;
     discarded: MetricPin;

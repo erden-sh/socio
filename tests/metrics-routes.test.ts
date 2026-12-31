@@ -13,6 +13,7 @@ import { addMetricBlock, type WrittenDashboard } from '@socio/shared/dashboards/
 import {
     METRIC_API_LIMITS,
     type MetricChoicesResponse,
+    type MetricDashboardsResponse,
     type MetricListResponse,
     type MetricResponse,
 } from '@socio/shared/metrics/api';
@@ -76,6 +77,7 @@ const everyRoute = (id: string) => {
         ['/metrics/try', 'POST', { definition }],
         [at, 'GET'],
         [`${at}/choices`, 'GET'],
+        [`${at}/dashboards`, 'GET'],
         [`${at}/query`, 'POST', {}],
         [at, 'PUT', { version: 1, baseRevision: 3, definition }],
         [`${at}/publish`, 'POST', { version: 2, baseRevision: 3 }],
@@ -200,6 +202,7 @@ it('says to someone without its data what it says of a metric that isn’t there
         'POST /metrics/try': '200 ok',
         'GET /metrics/gross_sales': '200 ok',
         'GET /metrics/gross_sales/choices': '200 ok',
+        'GET /metrics/gross_sales/dashboards': '200 ok',
         'POST /metrics/gross_sales/query': '200 ok',
         'PUT /metrics/gross_sales': '403 metrics.forbidden',
         // Not even that there is a draft to publish.
@@ -236,6 +239,8 @@ it('says what a metric means only while a published dashboard they can open show
         201,
     );
     const at = `/dashboards/${dashboard.id}`;
+    const shows = async (as: Call) =>
+        (await json<MetricDashboardsResponse>(as('/metrics/severance_pay/dashboards'))).dashboards;
     const move = async (to: 'draft' | 'unshare') => {
         const { version: baseVersion } = (await json<DashboardResponse>(w.alice(at))).dashboard;
         await json(w.alice(`${at}/${to}`, 'POST', { baseVersion }));
@@ -262,6 +267,15 @@ it('says what a metric means only while a published dashboard they can open show
         schema: 1,
         outline: { metric: 'severance_pay', version: 1, label, meaning, ownerUserId: 'alice' },
     });
+    // And which dashboards that is: never that Alice has another, which he can't open.
+    const own = { ...definition, title: 'Another of hers' };
+    const { dashboard: hers } = await json<DashboardResponse>(w.alice('/dashboards', 'POST', { definition: own }), 201);
+    const shared = { id: dashboard.id, title: 'Costs', status: 'published', spaceId: w.spaceId, version: 1 };
+    expect(await shows(w.bob)).toEqual([shared]);
+    expect(await shows(w.alice)).toEqual([
+        { id: hers.id, title: 'Another of hers', status: 'draft', version: 1 },
+        shared,
+    ]);
     await move('draft');
     expect(await told()).toBe(404);
     await publish();

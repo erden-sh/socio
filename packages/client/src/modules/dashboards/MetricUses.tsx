@@ -1,0 +1,109 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+
+import { useTranslation } from '@socio/i18n/react';
+import type { MetricDashboardsResponse, MetricDashboardUse } from '@socio/shared/metrics/api';
+
+import { api } from '../../lib/api';
+import { useShell } from '../../shell/shell-context';
+
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+
+/** How many are shown before the person asks for all. */
+const FIRST = 8;
+
+export interface MetricUses {
+    /** Those the person can open; absent while they are asked for, or when that failed. */
+    dashboards?: MetricDashboardUse[];
+    failed: boolean;
+    retry: () => void;
+}
+
+/**
+ * The dashboards the person can open that use a metric. They belong to one
+ * `answer` about it, as its figure does: another answer asks again.
+ */
+export function useMetricUses(metric: string, answer: object | undefined): MetricUses {
+    const [read, setRead] = useState<{ of: object; dashboards?: MetricDashboardUse[] }>();
+    const [tries, setTries] = useState(0);
+    useEffect(() => {
+        if (!answer) {
+            return;
+        }
+        const ended = new AbortController();
+        const at = `/metrics/${encodeURIComponent(metric)}/dashboards`;
+        api<MetricDashboardsResponse>(at, 'GET', undefined, ended.signal).then(
+            ({ dashboards }) => !ended.signal.aborted && setRead({ of: answer, dashboards }),
+            () => !ended.signal.aborted && setRead({ of: answer }),
+        );
+        return () => ended.abort();
+    }, [metric, answer, tries]);
+    const now = read?.of === answer ? read : undefined;
+    return {
+        ...(now?.dashboards ? { dashboards: now.dashboards } : {}),
+        failed: !!now && !now.dashboards,
+        retry: () => {
+            setRead(undefined);
+            setTries((n) => n + 1);
+        },
+    };
+}
+
+/** "Dashboards that use it", by title: each with where it is, and which version it shows where that isn't `version`. */
+export function MetricUsesList({ uses, version }: { uses: MetricUses; version: number }) {
+    const { t } = useTranslation(['dashboards.metrics', 'dashboards']);
+    const { spaces } = useShell().workspace;
+    const [all, setAll] = useState(false);
+    const { dashboards, failed, retry } = uses;
+    const shown = all ? dashboards : dashboards?.slice(0, FIRST);
+    return (
+        <section className="grid justify-items-start gap-2 border-t pt-4" data-slot="metric-uses">
+            <h2 className="font-semibold">{t('dashboards.metrics:uses.title')}</h2>
+            {failed ? (
+                <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+                    <p>{t('dashboards.metrics:uses.error')}</p>
+                    <Button variant="outline" size="sm" className="max-[700px]:min-h-11" onClick={retry}>
+                        {t('dashboards:page.retry')}
+                    </Button>
+                </div>
+            ) : !shown ? (
+                <Skeleton aria-hidden="true" className="h-11 w-72 max-w-full" />
+            ) : !shown.length ? (
+                <p className="text-sm text-muted-foreground">{t('dashboards.metrics:uses.none')}</p>
+            ) : (
+                <ul className="w-full divide-y">
+                    {shown.map((one) => (
+                        <li key={one.id}>
+                            <Link
+                                to={`/dashboards/${one.id}`}
+                                className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 py-2 text-sm outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                                <span className="font-medium">{one.title}</span>
+                                {one.status === 'draft' && (
+                                    <Badge variant="outline">{t('dashboards:list.draft')}</Badge>
+                                )}
+                                <span className="text-muted-foreground">
+                                    {one.spaceId === undefined
+                                        ? t('dashboards:list.personal')
+                                        : spaces.find(({ id }) => id === one.spaceId)?.name}
+                                </span>
+                                {one.version !== version && (
+                                    <span className="text-muted-foreground">
+                                        {t('dashboards.metrics:uses.version', { version: one.version })}
+                                    </span>
+                                )}
+                            </Link>
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {dashboards && shown && shown.length < dashboards.length && (
+                <Button variant="outline" size="sm" className="max-[700px]:min-h-11" onClick={() => setAll(true)}>
+                    {t('dashboards.metrics:uses.all', { count: dashboards.length })}
+                </Button>
+            )}
+        </section>
+    );
+}

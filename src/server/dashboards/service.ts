@@ -614,13 +614,27 @@ export class Dashboards {
 
     /** The draft dashboards a reader sees that use one of these versions of metrics (`MetricDashboardsShape`). */
     async draftsOver(who: string | DataReader, versionIds: readonly string[]) {
+        const using = await this.savedOver(who, versionIds);
+        return using.filter(({ status }) => status === 'draft').map(({ id, title }) => ({ id, title }));
+    }
+
+    /** The dashboards a reader sees that use one of these versions of metrics, and which (`MetricDashboardsShape`). */
+    async savedOver(who: string | DataReader, versionIds: readonly string[]) {
         const reader = readerOf(who);
         if (!this.hasMetrics(reader.userId)) {
             return [];
         }
-        const using = (await Promise.all(versionIds.map((id) => this.ports.repo.savedOver(id)))).flat();
-        const drafts = using.filter((d) => d.status === 'draft' && this.sees(reader, d));
-        return [...new Map(drafts.map(({ id, title }) => [id, { id, title }])).values()].sort(
+        const using = await Promise.all(
+            versionIds.map(async (versionId) =>
+                (await this.ports.repo.savedOver(versionId))
+                    .filter((d) => this.sees(reader, d))
+                    .map(({ id, title, status, spaceId }) => ({
+                        ...{ id, title, status, versionId },
+                        ...(spaceId === null ? {} : { spaceId }),
+                    })),
+            ),
+        );
+        return [...new Map(using.flat().map((d) => [d.id, d])).values()].sort(
             (a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id),
         );
     }

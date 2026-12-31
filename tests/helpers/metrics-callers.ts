@@ -47,6 +47,7 @@ export async function expectMetricCaller(
         'archive',
         'takeOver',
         'versionId',
+        'dashboards',
         'used',
         'unrecorded',
         'newerParts',

@@ -7,7 +7,7 @@ import { formatFigure } from '@socio/shared/dashboards/blocks';
 import { unitColumn } from '@socio/shared/dashboards/explain-lines';
 import { datesText } from '@socio/shared/dashboards/range-lines';
 import type { QueryWindow, SpecProblem } from '@socio/shared/dataset-query/spec';
-import { dateTimeFormat, daysText } from '@socio/shared/locale';
+import { dateTimeFormat, daysText, listFormat } from '@socio/shared/locale';
 import {
     METRIC_ROUTE_CODES,
     type MetricFigure,
@@ -25,6 +25,7 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { usePeopleNames } from '../dataspace/views/people';
 
+import { MetricUsesList, useMetricUses, type MetricUses } from './MetricUses';
 import { send } from './send';
 import { Problems } from './ShowMetric';
 
@@ -35,6 +36,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 /** The days a metric's figure is for where no dashboard says others. */
 export const METRIC_RANGE: QueryWindow = { last_n: { count: 90, unit: 'day' } };
+
+/** How many dashboards the question before archiving names. */
+const NAMED = 3;
+const lists = listFormat();
+const listed = (names: string[]) => lists.format(names);
 
 type Metric = MetricResponse['metric'];
 type Refusal = { error: unknown; problems?: readonly SpecProblem[] };
@@ -79,6 +85,7 @@ export function MetricPage({ name }: { name: string }) {
 
     const words = found && ('outline' in found ? found.outline : found.metric);
     useCrumbTitle(name, words?.label ?? '');
+    const uses = useMetricUses(name, found);
     return (
         <WorkspacePage
             slot="metric-page"
@@ -104,11 +111,13 @@ export function MetricPage({ name }: { name: string }) {
                 <div className="grid gap-4 [overflow-wrap:anywhere]">
                     <p className="rounded-xl border bg-muted/50 px-4 py-3 text-sm">{t('dashboards.metrics:no-data')}</p>
                     <p>{found.outline.meaning}</p>
+                    <MetricUsesList uses={uses} version={found.outline.version} />
                 </div>
             ) : (
                 <Whole
                     metric={found.metric}
                     versions={found.versions}
+                    uses={uses}
                     onChanged={(answer) => {
                         // What a read before it still brings is older.
                         reading.current?.abort();
@@ -136,11 +145,13 @@ function Owner({ metric }: { metric: Pick<MetricWords, 'ownerUserId'> }) {
 function Whole({
     metric,
     versions,
+    uses,
     onChanged,
     onStale,
 }: {
     metric: Metric;
     versions: MetricResponse['versions'];
+    uses: MetricUses;
     onChanged: (answer: MetricResponse) => void;
     /** It isn't any more what the page shows. */
     onStale: () => void;
@@ -155,6 +166,13 @@ function Whole({
     const [refused, setRefused] = useState<Refusal>();
     const basis = metric.unit.unit === 'money' ? metric.unit.basis : undefined;
     const shown = versions.find(({ version }) => version === metric.version);
+    const using = uses.dashboards ?? [];
+    const others = using.length - NAMED;
+    /** The dashboards the question before archiving names. */
+    const named = [
+        ...using.slice(0, NAMED).map(({ title }) => title),
+        ...(others > 0 ? [t('dashboards.metrics:archive.more', { count: others })] : []),
+    ];
     /** Whether the page is still open: who left it meanwhile is told in a message instead. */
     const here = useRef(true);
     useEffect(() => {
@@ -248,6 +266,7 @@ function Whole({
                     <p>{t('dashboards.metrics:owner.ask', { name: owner })}</p>
                 )}
             </div>
+            <MetricUsesList uses={uses} version={metric.version} />
             {metric.canArchive && (
                 <div className="border-t pt-4">
                     <Button variant="outline" className="max-[700px]:min-h-11" onClick={() => setAsking(true)}>
@@ -265,6 +284,7 @@ function Whole({
                     onConfirm={() => change('archive')}
                 >
                     {t('dashboards.metrics:archive.line')}
+                    {!!named.length && ` ${t('dashboards.metrics:archive.uses', { dashboards: listed(named) })}`}
                     {metric.kind === 'balance' && ` ${t('dashboards.metrics:archive.balance')}`}
                 </ConfirmDelete>
             )}

@@ -65,6 +65,7 @@ import {
     type DiscardMetricBody,
     type KeepPartsBody,
     type ListMetricsQuery,
+    type MetricDashboardsResponse,
     type MetricDiscarded,
     type MetricChoicesResponse,
     type MetricFigure,
@@ -227,6 +228,8 @@ export interface MetricsPorts {
     onDashboard?: (reader: DataReader, use: MetricPin & { versionId: string }) => Promise<boolean>;
     /** The draft dashboards the reader sees that use one of these versions (`MetricDashboardsShape.drafts`). */
     draftDashboards?: MetricDashboardsShape['drafts'];
+    /** The dashboards the reader sees that use one of these versions (`MetricDashboardsShape.using`). */
+    dashboardsUsing?: MetricDashboardsShape['using'];
     /** Erden's check before drafts go live, for whom it is `on`. */
     erden?: Pick<ErdenChecksShape, 'metrics'> & { on: (userId: string) => boolean };
     now?: () => number;
@@ -748,6 +751,18 @@ export class Metrics implements MetricUsesShape {
         }
         // Not what a ratio divides: that is how it is worked out, and may be metrics the reader never sees.
         return { schema: METRICS_SCHEMA, outline: wordsOf(metric, shown) };
+    }
+
+    /** The dashboards the reader can open that use the metric, each with the version it shows. */
+    async dashboards(who: string | DataReader, name: string): Promise<MetricDashboardsResponse> {
+        const access = this.access(who);
+        const metric = await this.visible(access, name);
+        const versions = new Map(metric.versions.flatMap(({ id, version }) => (id === null ? [] : [[id, version]])));
+        const using = (await this.ports.dashboardsUsing?.(access.reader, [...versions.keys()])) ?? [];
+        return {
+            schema: METRICS_SCHEMA,
+            dashboards: using.map(({ versionId, ...use }) => ({ ...use, version: versions.get(versionId)! })),
+        };
     }
 
     /** A metric with the versions the reader reads, described by `version` or the newest published one, else the draft. */

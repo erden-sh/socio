@@ -57,6 +57,7 @@ beforeEach(() => {
             ...{ metric: mine, value: 10_582_900, at: 1, timeZone: 'UTC' },
             range: { from: '2026-10-02', to: '2026-12-30' },
         }),
+        'GET /api/metrics/net/dashboards': () => ({ schema: 1, dashboards: [] }),
         'POST /api/people/lookup': () => ({
             schema: 1,
             users: { 'u-bob': { name: 'Bob', avatar: null, active: true } },
@@ -99,7 +100,12 @@ const show = async (at: string, shows: string) => {
         ],
         { initialEntries: [at] },
     );
-    const workspace = { user: { id: 'u-ada' }, spaces: [], dots: [], flags: { on: flags } };
+    const workspace = {
+        user: { id: 'u-ada' },
+        spaces: [{ id: 's1', name: 'Sales team' }],
+        dots: [],
+        flags: { on: flags },
+    };
     act(() =>
         root.render(
             <ShellContext.Provider value={{ workspace: workspace as unknown as WorkspaceState } as unknown as Shell}>
@@ -150,8 +156,46 @@ it('archives it once the person agrees, and restores it', async () => {
     expect(posted('POST /api/metrics/net/restore')).toEqual([{ baseRevision: 6 }]);
 });
 
+it('names the dashboards that use it, on the page and before archiving', async () => {
+    const use = (id: number, more: object = {}) => ({
+        ...{ id: `d${id}`, title: `Dashboard ${id}`, status: 'published', spaceId: 's1', version: 3 },
+        ...more,
+    });
+    const own = use(1, { status: 'draft', spaceId: undefined, version: 2 });
+    let using = [own, ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((id) => use(id))];
+    server['GET /api/metrics/net/dashboards'] = () => ({ schema: 1, dashboards: using });
+    server['POST /api/metrics/net/archive'] = () => {
+        using = [];
+        return whole(archived);
+    };
+    await show('/metrics/net', 'Dashboard 8');
+    const rows = () => [...host.querySelectorAll('[data-slot="metric-uses"] li')].map((row) => row.textContent);
+    expect(rows().slice(0, 2)).toEqual(['Dashboard 1DraftPersonalShows version 2', 'Dashboard 2Sales team']);
+    expect(host.querySelector('a[href="/dashboards/d2"]')).not.toBeNull();
+    expect(rows()).toHaveLength(8);
+    await click('Show all 10');
+    expect(rows()).toHaveLength(10);
+    await click('Archive…');
+    expect(text()).toContain('In use on Dashboard 1, Dashboard 2, Dashboard 3, and 7 more.');
+    await click('Archive');
+    // Asked for again with the next answer, as its figure is.
+    await until(() => text().includes('None that you can open.'), 'that there are none');
+});
+
+it('says when its dashboards couldn’t load, and asks again', async () => {
+    server['GET /api/metrics/net'] = () => ({ schema: 1, outline });
+    server['GET /api/metrics/net/dashboards'] = () => refuse(500, 'x');
+    await show('/metrics/net', 'Couldn’t load them.');
+    server['GET /api/metrics/net/dashboards'] = () => ({
+        ...{ schema: 1, dashboards: [{ id: 'd1', title: 'Costs', status: 'published', spaceId: 's1', version: 3 }] },
+    });
+    await click('Try again');
+    await until(() => text().includes('Costs'), 'the dashboard they know it from');
+});
+
 it('says what archiving means for a level, whose figure is of now', async () => {
     server['GET /api/metrics/open'] = () => whole(open);
+    server['GET /api/metrics/open/dashboards'] = () => ({ schema: 1, dashboards: [] });
     server['POST /api/metrics/open/query'] = () => ({
         metric: open,
         value: 4_197_000,
