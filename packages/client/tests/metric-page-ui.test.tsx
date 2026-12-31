@@ -191,8 +191,8 @@ it('names the dashboards that use it, on the page and before archiving', async (
     await click('Archive');
     // Asked for again with the next answer, as its figure is.
     await until(() => text().includes('None that you can open.'), 'that there are none');
-    // Said just the same with none, so that it tells nothing.
-    expect(text()).toContain('Dashboards you can’t see may use it too.');
+    // The page leaves it to that question.
+    expect(text()).not.toContain('Dashboards you can’t see');
 });
 
 it('says before archiving that its dashboards aren’t known yet, or couldn’t load', async () => {
@@ -358,8 +358,14 @@ it('puts a draft beside what is published, and publishes it by what was looked a
     await show('/metrics/net', 'Version 4 is a draft');
     await until(() => text().includes('Test orders'), 'what it changes');
     const panel = () => host.querySelector('[data-slot="metric-draft"]')!.textContent;
-    expect(panel()).toContain('Version 3$100Version 4$90Difference−$10');
-    expect(panel()).toMatch(/For the last 90 days, Oct 2\s–\sDec 30, 2026/);
+    // What is published stands above, of the same answer, with the dates of both.
+    expect(panel()).toContain('Version 4$90Difference−$10');
+    expect(panel()).not.toContain('$100');
+    expect(panel()).not.toContain('For the last 90 days');
+    const above = host.querySelector('[data-slot="metric-figure"]')!.textContent;
+    expect(above).toContain('$100Collected');
+    expect(above).toMatch(/For the last 90 days, Oct 2\s–\sDec 30, 2026/);
+    expect(posted('POST /api/metrics/net/query')).toEqual([]);
     const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
     expect(violations.map(({ id }) => id)).toEqual([]);
     await click('Publish…');
@@ -440,6 +446,15 @@ it('names the dashboards that lose a draft before it is discarded, and the metri
     told.mockRestore();
 });
 
+it('asks for the published figure by itself when the draft couldn’t be compared', async () => {
+    server['GET /api/metrics/net'] = () => whole(waiting);
+    server['POST /api/metrics/net/query'] = () => ({ metric: waiting, value: 10_000, range: null, at: 77 });
+    server['POST /api/metrics/net/draft/compare'] = () => refuse(500, 'x');
+    await show('/metrics/net', '$100');
+    expect(host.querySelector('[data-slot="metric-draft"] [role="alert"]')).not.toBeNull();
+    expect(posted('POST /api/metrics/net/query')).toHaveLength(1);
+});
+
 it('says what stays of one whose published version its owner can’t read', async () => {
     const hidden: MetricSummary = { ...mine, status: 'draft', version: 4, draftVersion: 4, unseenVersion: 3 };
     server['GET /api/metrics/net'] = () => whole(hidden);
@@ -452,9 +467,10 @@ it('says what stays of one whose published version its owner can’t read', asyn
     // They haven't seen what publishing it would change.
     expect(button('Publish…')).toBeUndefined();
     expect(text()).toContain('It’s published together with a dashboard that uses it.');
-    // Others may use what is published, and it can be archived.
-    expect(text()).toContain('Dashboards you can’t see');
-    expect(button('Archive…')).toBeDefined();
+    // Others may use what is published, which is said before it is archived.
+    await click('Archive…');
+    expect(document.querySelector('[data-slot="metric-archive"]')!.textContent).toContain('Dashboards you can’t see');
+    await click('Cancel');
     await click('Discard…');
     await until(() => text().includes('Version 3 stays as it is.'), 'the question');
     expect(text()).not.toContain('all of it goes');
@@ -548,7 +564,6 @@ const panel = () => document.querySelector('[data-slot="explain-panel"]');
 it('says how its figure is worked out in the panel dashboards have, and how a draft’s is', async () => {
     const at = 'POST /api/dashboards/metrics/net/explain';
     server['GET /api/metrics/net'] = () => whole(waiting);
-    server['POST /api/metrics/net/query'] = () => ({ metric: waiting, value: 10_000, range: null, at: 77 });
     server['POST /api/metrics/net/draft/compare'] = () => comparing(waiting, 9_000, beside);
     server[at] = () => explaining(5, 10_000);
     server[`${at}/rows`] = () => ({ schema: 1, version: 5, answer: { ...noRows, timeZone: 'UTC', at: 1 } });
@@ -560,11 +575,11 @@ it('says how its figure is worked out in the panel dashboards have, and how a dr
     await until(() => !!panel()?.textContent.includes('Shop data, table transactions'), 'where it reads');
     expect(panel()!.textContent).toContain('Test orders');
     expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesCollectedVersion 3');
-    // The figure on the page, as of when that was read, so nothing says that it changed.
-    expect(posted(at)).toEqual([{ version: 3, at: 77 }]);
+    // The figure on the page, as of when both were read, so nothing says that it changed.
+    expect(posted(at)).toEqual([{ version: 3, at: 88 }]);
     expect(panel()!.textContent).not.toContain('This is now');
     await until(() => posted(`${at}/rows`).length === 1, 'its rows');
-    expect(posted(`${at}/rows`)).toEqual([{ version: 3, at: 77, read: 0 }]);
+    expect(posted(`${at}/rows`)).toEqual([{ version: 3, at: 88, read: 0 }]);
     await click('Close');
     await until(() => !panel(), 'it closed');
     server[at] = () => explaining(5, 9_000);
@@ -680,6 +695,25 @@ it('lets an admin take over one nobody can change', async () => {
     expect(button('Take over')).toBeUndefined();
 });
 
+it('leads a ratio’s owner to its figures over newer parts, unless they keep the ones it has', async () => {
+    const part = { metric: 'refunds', version: 1, label: 'Refunds', newer: 2 };
+    server['GET /api/metrics/net'] = () => whole({ ...mine, newerParts: [part] });
+    await show('/metrics/net', 'Net sales uses Refunds, which has a newer definition.');
+    expect(host.querySelector('a[href="/metrics/net/newer-parts"]')).not.toBeNull();
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    server['GET /api/metrics/net'] = () => whole({ ...mine, newerParts: [{ ...part, kept: true }] });
+    await show('/metrics/net', 'Version 3, published');
+    expect(text()).not.toContain('newer definition');
+    await act(async () => root.unmount());
+    // The draft right below moves to one of them already: only the other is named.
+    root = createRoot(host);
+    const sales = { metric: 'gross_sales', version: 1, label: 'Sales', newer: 3 };
+    server['GET /api/metrics/net'] = () => whole({ ...waiting, newerParts: [{ ...part, drafted: true }, sales] });
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(waiting, 9_000, beside);
+    await show('/metrics/net', 'Net sales uses Sales, which has a newer definition.');
+});
+
 it('says whom to ask about someone else’s, with nothing to press', async () => {
     server['GET /api/metrics/net'] = () => whole(net);
     // Its revision is its owner's alone.
@@ -731,7 +765,7 @@ describe('its versions', () => {
     const left = (name: string) => [{ what: 'leaves_out', added: [name], removed: [], changed: [] }];
     const list = () => host.querySelector('[data-slot="metric-versions"]');
 
-    it('says when each came out, by whom, and what changed since any older one', async () => {
+    it('says when each came out, by whom, and what changed since the one before', async () => {
         const draft = { version: 4, status: 'draft', savedAt: 9, savedBy: 'u-ada' };
         server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions: [draft, out(3), out(2, 'u-bob'), out(1)] });
         let asked: unknown[] = [];
@@ -754,7 +788,7 @@ describe('its versions', () => {
         expect(what.map((one) => one.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
         await act(async () => what[1]!.click());
         await until(() => text().includes('1 to 2'), 'what changed before');
-        expect(list()!.textContent).toMatch(/Compared with.*Since version 1/);
+        expect(list()!.querySelector('[role="combobox"]')).toBeNull();
         expect(asked).toEqual([
             { from: 2, to: 3 },
             { from: 1, to: 2 },

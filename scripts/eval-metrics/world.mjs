@@ -59,6 +59,13 @@ export function evalWorld(today) {
         ordered_on: on(i, i % 5 ? 1 : 2),
         paid_on: i % 6 === 0 ? null : on(i + 9, i % 3 ? 1 : 2),
     }));
+    // Reserved in one month and picked up in the next, too: here nobody says which date counts.
+    const rentals = rows(100, (i) => ({
+        city: ['Easton', 'Weston'][i % 2],
+        bikes: 1 + (i % 4),
+        reserved_on: on(i, i % 4 ? 1 : 2),
+        picked_up_on: i % 9 === 0 ? null : on(i + 3, i % 3 ? 1 : 2),
+    }));
     const members = rows(40, (i) => ({ plan: ['Basic', 'Plus'][i % 2], joined_on: on(i, i % 3 ? 1 : 2) }));
     // A refund is a positive amount with a kind of its own.
     const tickets_sold = rows(130, (i) => ({
@@ -101,6 +108,12 @@ export function evalWorld(today) {
                 columns: [text('carrier'), whole('units'), date('ordered_on'), date('shipped_on')],
                 rows: shipments,
                 units: { units: { kind: 'number', settings: {} } },
+            },
+            'Acme rentals': {
+                table: 'rentals',
+                columns: [text('city'), whole('bikes'), date('reserved_on'), date('picked_up_on')],
+                rows: rentals,
+                units: { bikes: { kind: 'number', settings: {} } },
             },
             'Acme parcels': {
                 table: 'parcels',
@@ -203,6 +216,10 @@ export function evalWorld(today) {
             unitsShipped: sum(
                 shipments.filter((row) => inMonth(row.shipped_on)),
                 (row) => row.units,
+            ),
+            bikesPickedUp: sum(
+                rentals.filter((row) => inMonth(row.picked_up_on)),
+                (row) => row.bikes,
             ),
             returnRate: sentLastMonth.filter((row) => row.returned).length / sentLastMonth.length,
             openTicketsNow: tickets.filter((row) => row.status !== 'closed').length,

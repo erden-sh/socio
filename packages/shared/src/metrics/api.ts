@@ -186,6 +186,8 @@ export interface NewerPart extends MetricPin {
     newer: number;
     /** They chose not to be told of it (`keepPartsBody`): of one after it they are. */
     kept?: true;
+    /** Of a metric itself (`MetricSummary`): its draft doesn't use the older version any more. */
+    drafted?: true;
 }
 
 /** Since when a level is recorded; nothing when it never was. It says nothing of the data itself. */

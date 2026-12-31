@@ -34,6 +34,7 @@ import { useInlinedOrOnDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
+import { AboutMetric } from './AboutMetric';
 import { useReaderWords } from './block-error';
 import { explainAt, isRowGone, isTooLongAgo, type ExplainedOn, type FigureAsked } from './explain-asked';
 import { ExplainQuery } from './ExplainQuery';
@@ -347,6 +348,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 )}
             </div>
             {words?.meaning && <p>{words.meaning}</p>}
+            {words && 'dashboardId' in on && <AboutMetric metric={metric} label={words.label} />}
             {response?.metric?.since && (
                 <p className="explain-quiet">
                     {t('dashboards:explain.since', {

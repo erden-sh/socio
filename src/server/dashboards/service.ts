@@ -159,7 +159,14 @@ import {
 } from './domain/repositories.js';
 import { explainedQuery, explainedRows, explainedWords, explainFigure, readsBehind } from './explain.js';
 import { lockedControls, lockedForm, withoutControls, withoutValues, type LockedForm } from './locked.js';
-import { readMetrics, type MetricReading, type MetricRun, type MetricRuns, type NotRun } from './metric-reads.js';
+import {
+    outOfReach,
+    readMetrics,
+    type MetricReading,
+    type MetricRun,
+    type MetricRuns,
+    type NotRun,
+} from './metric-reads.js';
 import {
     authored,
     checkMetricPage,
@@ -342,8 +349,6 @@ const noDetail = (block: string) =>
     new DashboardError(`"${block}" has no detail for its rows.`, 400, DASHBOARD_ROUTE_CODES.noDetail, { block });
 const rowNotFound = (block: string) =>
     new DashboardError('That row isn’t in this table any more.', 404, DASHBOARD_ROUTE_CODES.rowNotFound, { block });
-/** A metric a plugin's page can't use, there or not: a source out of its reach, by the name the page gave it. */
-const outOfReach = ([name]: readonly string[]): NotRun => ({ status: 'no_access', source: name! });
 /** A row's answer; refused when the row isn't there or opens to nothing. */
 function openedRow(answer: BlockAnswer | 'row_not_found' | 'no_detail', block: string): BlockAnswer {
     if (answer === 'row_not_found') {
@@ -1058,25 +1063,33 @@ export class Dashboards {
         who: string | DataReader,
         definition: unknown,
         saved: readonly SavedMetric[] = [],
-        onPage = false,
+        /** A plugin's page, or a dashboard to someone who can't change it: neither is told that a metric is gone. */
+        to?: 'page' | 'reader',
     ) {
         const { metrics } = this.ports;
         if (!metrics || !usesMetrics(definition)) {
             return undefined;
         }
         const reader = readerOf(who);
-        return onPage
-            ? readMetrics(metricsOnPage(metrics), reader, { definition, metrics: saved }, outOfReach)
-            : readMetrics(metrics, reader, { definition, metrics: saved });
+        return readMetrics(
+            to === 'page' ? metricsOnPage(metrics) : metrics,
+            reader,
+            { definition, metrics: saved },
+            to && outOfReach,
+        );
+    }
+
+    private readerOnly(who: string | DataReader, d: StoredDashboard) {
+        return this.summary(who, d).canEdit ? undefined : ('reader' as const);
     }
 
     /** A stored definition as this server draws it, its metrics filled in, and what those answer; without `def`, it can't be read. */
     private async readable(
         who: string | DataReader,
         { definition, metrics }: Pick<StoredDashboard, 'definition' | 'metrics'>,
-        onPage = false,
+        to?: 'page' | 'reader',
     ) {
-        const reading = await this.reading(who, definition, metrics, onPage);
+        const reading = await this.reading(who, definition, metrics, to);
         return {
             def: readDashboardDefinition(reading?.expanded.definition ?? definition),
             metrics: reading?.runs,
@@ -2126,7 +2139,7 @@ export class Dashboards {
         body: { params?: Record<string, unknown> | undefined } & { at?: number | undefined },
     ) {
         const d = await this.visible(who, id);
-        const { def, metrics, used } = await this.readable(who, d);
+        const { def, metrics, used } = await this.readable(who, d, this.readerOnly(who, d));
         if (!def) {
             throw notFound();
         }
@@ -2134,7 +2147,7 @@ export class Dashboards {
         const values = resolveParams(def, state?.params, body.params);
         const moment = this.momentOf(body);
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: moment.at };
-        const again = () => this.readable(who, d);
+        const again = () => this.readable(who, d, this.readerOnly(who, d));
         return { d, def, metrics: steppedPlans(def, metrics, values, ctx), used, values, ctx, moment, again };
     }
 
@@ -2221,7 +2234,9 @@ export class Dashboards {
             params: withoutValues(values, await this.withheld(who, d)),
             timeZone: dashboardTimeZone(def, ctx),
             windows: NAMED_WINDOWS,
-            blocks: metrics ? this.stillShown(who, def, blocks, await this.afterReads(who, d), dated) : blocks,
+            blocks: metrics
+                ? this.stillShown(who, def, blocks, await this.afterReads(who, d, this.readerOnly(who, d)), dated)
+                : blocks,
             checks,
             ...this.draftsOf(who, used),
             at,
@@ -2235,8 +2250,9 @@ export class Dashboards {
     private async afterReads(
         who: string | DataReader,
         d: Pick<StoredDashboard, 'definition' | 'metrics'>,
+        to?: 'reader',
     ): Promise<MetricRuns | undefined> {
-        const { metrics } = await this.readable(who, d);
+        const { metrics } = await this.readable(who, d, to);
         return metrics;
     }
 
@@ -2403,7 +2419,7 @@ export class Dashboards {
         const page = onPage ? await this.validPage(who, written) : undefined;
         const saved = page ?? (await this.runnableParts(who, written));
         const read = async () => {
-            const { def, metrics, used } = await this.readable(who, saved, onPage);
+            const { def, metrics, used } = await this.readable(who, saved, onPage ? 'page' : undefined);
             if (!def) {
                 throw invalid([{ path: '$', message: 'This definition can’t be read.' }]);
             }
@@ -2769,7 +2785,14 @@ export class Dashboards {
         const { d, def, metrics, values, ctx, moment } = await this.runnable(who, id, body);
         const answer = await this.rowDetail(who, def, values, ctx, body, moment, metrics, signal);
         const found = metrics
-            ? this.rowStillShown(who, def, body.block, answer, await this.afterReads(who, d), dated)
+            ? this.rowStillShown(
+                  who,
+                  def,
+                  body.block,
+                  answer,
+                  await this.afterReads(who, d, this.readerOnly(who, d)),
+                  dated,
+              )
             : openedRow(answer, body.block);
         return { schema: DASHBOARDS_SCHEMA, version: d.version, answer: found };
     }

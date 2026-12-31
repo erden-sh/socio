@@ -99,6 +99,8 @@
     "parts.use": "Checkbox on a part's card: the ratio's next version uses this version of the part.",
     "parts.use-of": "The same checkbox, for screen readers. {{label}} is the part's name.",
     "parts.draft": "Above the cards, when someone already saved a next version of the ratio without publishing it: nothing can be published here until that one is gone.",
+    "parts.draft-first": "After parts.draft, a link to the ratio's own page, where that can be done.",
+    "parts.back": "Link under parts.nothing.",
     "parts.choose": "Above the button, before any checkbox is ticked.",
     "parts.chosen": "Above the button that publishes the ratio, what it will use. {{parts}}: one or two of changed.part-of, such as \"version 2 of Sales\". parts.stays and parts.last-month may follow on the same line.",
     "parts.stays": "After parts.chosen: the ratio's other part, which wasn't chosen. {{label}} is its name.",

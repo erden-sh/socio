@@ -252,3 +252,33 @@ it('tells the owner on every dashboard that shows the ratio, also one they can o
     expect(await info('alice')).toEqual({ canEdit: false, newer: undefined, newerParts: undefined });
     expect(await info('bob')).toEqual({ canEdit: true, newer: { version: 2 }, newerParts: undefined });
 });
+
+it('says which of them the owner’s draft has already, and tells the others as before', async () => {
+    const f = await world();
+    await next(f, flow(f.sales, 'gross_sales', leaving('north')));
+    await next(f, { ...refunds(f.sales), ...leaving('north') });
+    /** Alice's draft of the ratio, over these versions of its parts. */
+    const draft = async (refundsAt: number, salesAt: number) => {
+        const { revision: baseRevision, versions } = (await f.repo.get('refund_rate'))!;
+        const definition = {
+            ...rate(),
+            numerator: { metric: 'refunds', version: refundsAt },
+            denominator: { metric: 'gross_sales', version: salesAt },
+        };
+        await f.service.save('alice', 'refund_rate', { version: versions[0]!.version, baseRevision, definition });
+    };
+    const drafted = async () => (await told(f, 'alice'))!.map((part) => [part.metric, part.newer, !!part.drafted]);
+    await draft(2, 1);
+    expect(await drafted()).toEqual([
+        ['refunds', 2, true],
+        ['gross_sales', 2, false],
+    ]);
+    await draft(2, 2);
+    expect((await drafted()).map(([, , is]) => is)).toEqual([true, true]);
+    // One after the draft's is news again.
+    await next(f, flow(f.sales, 'gross_sales', leaving('south')));
+    expect(await drafted()).toEqual([
+        ['refunds', 2, true],
+        ['gross_sales', 3, false],
+    ]);
+});
