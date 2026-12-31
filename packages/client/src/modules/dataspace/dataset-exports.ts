@@ -15,12 +15,16 @@ let visit = new AbortController();
 onOwnerChange(() => {
     visit.abort();
     visit = new AbortController();
+    going.clear();
+    changed();
 });
 
 /** How often it asks how an export goes. */
 const ASK_MS = 1_000;
 /** Answers that may fail to come, one after another, before it gives up: a connection that drops for a moment. */
 const LOST = 5;
+/** How often it asks whether the browser has fetched the file, which it may want to ask its person first. */
+const FETCHING = 60;
 
 const keyOf = (datasetId: string, table?: string) => JSON.stringify([datasetId, table]);
 /** How this tab's export of a dataset, or of one of its tables as CSV, goes; undefined when there is none. */
@@ -29,15 +33,18 @@ export function onExports(listener: () => void) {
     listeners.add(listener);
     return () => void listeners.delete(listener);
 }
+function changed() {
+    for (const listener of listeners) {
+        listener();
+    }
+}
 function tell(key: string, state?: State) {
     if (state) {
         going.set(key, state);
     } else {
         going.delete(key);
     }
-    for (const listener of listeners) {
-        listener();
-    }
+    changed();
 }
 
 const pause = (ms: number, signal: AbortSignal) =>
@@ -76,9 +83,21 @@ export async function startExport(datasetId: string, table: string | undefined, 
             `/data/datasets/${encodeURIComponent(datasetId)}/exports`,
             'POST',
             table === undefined ? { format: 'sqlite' } : { format: 'csv', table },
+            signal,
         );
-        for (let lost = 0; one.state !== 'ready' && !signal.aborted;) {
-            tell(key, one.state);
+        let asked = 0;
+        // Until the file is on its way: a download that is refused tells this page nothing, only the server does.
+        for (let lost = 0; one.state !== 'taken' && !signal.aborted;) {
+            tell(key, one.state === 'waiting' ? 'waiting' : 'making');
+            if (one.state === 'ready' && ++asked === 1) {
+                const link = document.createElement('a');
+                link.href = `/api/data/exports/${one.id}/file`;
+                link.download = '';
+                link.click();
+            } else if (asked > FETCHING) {
+                cancel();
+                throw new Error('The browser never fetched the file.');
+            }
             await pause(ASK_MS, signal);
             if (signal.aborted) {
                 break;
@@ -94,18 +113,16 @@ export async function startExport(datasetId: string, table: string | undefined, 
         }
         if (signal.aborted) {
             cancel();
-            return;
         }
-        const link = document.createElement('a');
-        link.href = `/api/data/exports/${one.id}/file`;
-        link.download = '';
-        link.click();
     } catch (error) {
         if (!signal.aborted) {
             failed(error);
         }
     } finally {
         window.removeEventListener('pagehide', cancel);
-        tell(key);
+        // After a change of person it is no longer this one's to say.
+        if (!signal.aborted) {
+            tell(key);
+        }
     }
 }

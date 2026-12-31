@@ -24,7 +24,7 @@ let downloads: string[];
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     vi.useFakeTimers();
-    [calls, downloads, answers] = [[], [], ['ready']];
+    [calls, downloads, answers] = [[], [], ['ready', 'taken']];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
         // As the server does (edge.ts): a write without it is refused.
         if (init.method && init.method !== 'GET') {
@@ -48,6 +48,7 @@ beforeEach(() => {
     vi.spyOn(toast, 'error').mockReturnValue('');
     host = document.body.appendChild(document.createElement('div'));
     root = createRoot(host);
+    act(() => setOwner('alice'));
     act(() => root.render(page));
 });
 afterEach(() => {
@@ -63,7 +64,7 @@ const press = () => act(async () => button().click());
 const later = () => act(() => vi.advanceTimersByTimeAsync(1_000));
 
 it('says that it waits, then that the file is prepared, then downloads it once', async () => {
-    answers = ['waiting', 'waiting', 'making', 'ready'];
+    answers = ['waiting', 'waiting', 'making', 'ready', 'taken'];
     await press();
     expect(button().textContent).toContain('Waiting for other exports…');
     expect(host.querySelector('[role="status"]')!.textContent).toBe('Waiting for other exports…');
@@ -76,6 +77,10 @@ it('says that it waits, then that the file is prepared, then downloads it once',
     expect(downloads).toEqual([]);
     await later();
     expect(downloads).toEqual(['/api/data/exports/e1/file']);
+    // Until the server says that the browser has it.
+    expect(button().textContent).toContain('Preparing the file…');
+    await later();
+    expect(downloads).toHaveLength(1);
     expect(button().textContent).toContain('Export CSV');
     expect(button().getAttribute('aria-disabled')).toBe('false');
     expect(calls.filter((call) => call.startsWith('POST'))).toEqual([
@@ -101,13 +106,14 @@ it('says why it can’t, and can be tried again', async () => {
 });
 
 it('goes on after a connection that drops for a moment, and gives up when it stays away', async () => {
-    answers = ['making', 'offline', 'offline', 'ready'];
+    answers = ['making', 'offline', 'offline', 'ready', 'taken'];
     await press();
     await later();
     await later();
     expect(button().textContent).toContain('Preparing the file…');
     await later();
     expect(downloads).toHaveLength(1);
+    await later();
     answers = ['making', 'offline'];
     await press();
     for (let n = 0; n < 5; n++) {
@@ -134,10 +140,11 @@ it('goes on while its person looks at something else in Socio, says so when they
     );
     expect(button().textContent).toContain('Export CSV');
     await act(async () => root.render(null));
-    answers = ['ready'];
+    answers = ['ready', 'taken'];
     await later();
     expect(downloads).toEqual(['/api/data/exports/e1/file']);
     expect(calls.some((call) => call.startsWith('DELETE'))).toBe(false);
+    await later();
 
     // A failure is told wherever they are.
     await act(async () => root.render(page));
@@ -160,5 +167,46 @@ it('ends with the tab, and when somebody else signs in', async () => {
     await later();
     expect(calls).toHaveLength(1);
     expect(downloads).toEqual([]);
+    expect(toast.error).not.toHaveBeenCalled();
+});
+
+it('tells why the browser’s download was refused, or that it never came', async () => {
+    answers = [
+        'ready',
+        Response.json({ error: 'Not yours any more.', code: 'dataspace.dataset_not_found' }, { status: 404 }),
+    ];
+    await press();
+    expect(downloads).toHaveLength(1);
+    expect(button().textContent).toContain('Preparing the file…');
+    await later();
+    expect(toast.error).toHaveBeenLastCalledWith('Not yours any more.');
+    expect(button().textContent).toContain('Export CSV');
+
+    // Nobody fetches it, such as a database that stays busy: asked for once, then given up.
+    answers = ['ready'];
+    await press();
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(downloads).toHaveLength(2);
+    expect(toast.error).toHaveBeenLastCalledWith('Couldn’t export it.');
+    expect(calls.at(-1)).toBe('DELETE /api/data/exports/e1');
+    expect(button().textContent).toContain('Export CSV');
+});
+
+it('is free for the next person while the first one’s request still hangs', async () => {
+    const answer = vi.mocked(fetch);
+    let late!: (response: Response) => void;
+    vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => (late = resolve)));
+    await press();
+    expect(button().textContent).toContain('Preparing the file…');
+    await act(async () => setOwner('bob'));
+    expect(button().textContent).toContain('Export CSV');
+    vi.stubGlobal('fetch', answer);
+    answers = ['making'];
+    await press();
+    expect(button().textContent).toContain('Preparing the file…');
+    // The old answer comes after all: it is ended, and the new one goes on.
+    await act(async () => late(Response.json({ id: 'old', state: 'making' })));
+    expect(calls.at(-1)).toBe('DELETE /api/data/exports/old');
+    expect(button().textContent).toContain('Preparing the file…');
     expect(toast.error).not.toHaveBeenCalled();
 });

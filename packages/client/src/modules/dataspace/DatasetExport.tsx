@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { useTranslation } from '@socio/i18n/react';
 
 import { useErrorText } from '../../i18n/error-text';
+import { ApiError } from '../../lib/api';
 
 import { exportState, onExports, startExport } from './dataset-exports';
 
@@ -35,7 +36,11 @@ export function DatasetExport({
         () => exportState(datasetId, table),
         () => undefined,
     );
-    const failed = (error: unknown) => void toast.error(errorText(error, t('dataspace.dataset:exporting.failed')));
+    const failed = (error: unknown) => {
+        const plain = t('dataspace.dataset:exporting.failed');
+        // The server's words are for people; the browser's, of a lost connection, aren't.
+        toast.error(error instanceof ApiError ? errorText(error, plain) : plain);
+    };
     const said =
         state && t(state === 'waiting' ? 'dataspace.dataset:exporting.waiting' : 'dataspace.dataset:exporting.making');
     return (

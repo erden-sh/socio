@@ -57,33 +57,48 @@ export class AskedExports {
         return { id, state: one.state };
     }
 
-    /** How the person's export goes, or why it failed. Asking keeps it. */
+    /**
+     * How the person's export goes, or why it failed, its file's refusal
+     * included: a browser that downloads it tells the page nothing. Asking keeps
+     * it, until its end was told.
+     */
     state(userId: string, id: string): DatasetExportState {
         const one = this.of(userId, id);
         if (one.error) {
             this.drop(id, one);
             throw one.error;
         }
-        this.keep(id, one);
+        if (one.state === 'taken') {
+            this.drop(id, one);
+        } else {
+            this.keep(id, one);
+        }
         return { id, state: one.state };
     }
 
     /**
      * Gives a finished file through `hand`, which takes it. What refuses it
      * ends it; after another failure, such as a busy database, it is still there.
+     * Either end is kept for the page to hear (`state`).
      */
     give<T>(userId: string, id: string, hand: (ask: ExportAsk, file: ExportFile) => T): T {
         const one = this.of(userId, id);
-        if (!one.file) {
+        const { file } = one;
+        if (!file) {
             throw gone();
         }
         try {
-            const given = hand(one.ask, one.file);
-            this.drop(id, one);
+            const given = hand(one.ask, file);
+            one.state = 'taken';
+            delete one.file;
+            this.keep(id, one);
             return given;
         } catch (error) {
             if (error instanceof DataError) {
-                this.drop(id, one);
+                one.error = error;
+                file.discard().catch(() => undefined);
+                delete one.file;
+                this.keep(id, one);
             }
             throw error;
         }
