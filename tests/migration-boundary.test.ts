@@ -282,7 +282,7 @@ const OPENS_WITHOUT_BOOT = new Map([
         'src/server/dataspace/dataset-copy.ts',
         'a dataset is a database of its own, which the app’s migrations don’t touch',
     ],
-    ['src/server/dataspace/transfer.ts', 'a dataset is a database of its own, which the app’s migrations don’t touch'],
+    ['src/server/dataspace/one-file.ts', 'a dataset is a database of its own, which the app’s migrations don’t touch'],
     [
         'src/server/dataspace/query-runner.ts',
         'a batch’s own process writes a dataset, a database of its own, which the app’s migrations don’t touch',

@@ -80,13 +80,14 @@ export interface DashboardRepository {
      * when it is no longer at `baseVersion`, or, with `draftOnly`, no longer
      * a draft (published since it was read). `unchanged`: the same definition
      * again, under the same conditions, which makes no version; written only
-     * so that a `$schema` an unreleased build stored goes.
+     * so that a `$schema` an unreleased build stored goes. `otherRows`: the
+     * tables whose open rows, everyone's, are forgotten with it.
      */
     save(
         id: string,
         change: Pick<StoredDashboard, 'title' | 'definition' | 'metrics' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
         baseVersion: number,
-        options?: { draftOnly?: boolean; unchanged?: boolean },
+        options?: { draftOnly?: boolean; unchanged?: boolean; otherRows?: readonly string[] },
     ): Promise<boolean>;
     /**
      * A draft published by `by` at `at` as version `baseVersion + 1` (a history
@@ -117,11 +118,14 @@ export interface DashboardRepository {
     /** The version of `metric` in each save up to the dashboard's version `until`, newest first; null where it didn't name it. */
     metricVersions(id: string, metric: string, until: number): Promise<Array<{ savedAt: number; uses: number | null }>>;
     state(id: string, userId: string): Promise<(DashboardState & { updatedAt: number }) | undefined>;
-    /** The person's state as `merge` makes it from the one before, read and written as one unit. */
+    /**
+     * The person's state as `merge` makes it from the one before, read and written as one unit.
+     * `version`: the dashboard's then, which a save may have changed since the caller read it.
+     */
     updateState(
         id: string,
         userId: string,
-        merge: (before: DashboardState | undefined) => DashboardState,
+        merge: (before: DashboardState | undefined, version: number | undefined) => DashboardState,
         at: number,
     ): Promise<DashboardState>;
     /** By metric, the newest version the person chose not to move the dashboard to. */

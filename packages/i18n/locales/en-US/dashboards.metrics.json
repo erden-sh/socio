@@ -41,6 +41,34 @@
         "all_other": "Show all {{count, number}}",
         "error": "Couldn’t load them."
     },
+    "draft": {
+        "first": "This metric is a draft",
+        "title": "Version {{version, number}} is a draft",
+        "yours": "Only you can see it.",
+        "loading": "Working out the draft’s figure…",
+        "error": "Couldn’t load the draft.",
+        "cant": "It can’t be published:",
+        "archived": "Restore the metric to publish this draft.",
+        "with-dashboard": "It’s published together with a dashboard that uses it.",
+        "publish": "Publish…",
+        "discard": "Discard…"
+    },
+    "publish": {
+        "title": "Publish version {{version, number}} of {{label}}?",
+        "line": "Everyone who can read its data can see it and use it on dashboards.",
+        "dashboards": "Dashboards keep the version they use until someone updates them.",
+        "stays": "A published version can’t be edited or deleted, but you can archive the metric.",
+        "action": "Publish"
+    },
+    "discard": {
+        "first": "Discard {{label}}?",
+        "title": "Discard version {{version, number}} of {{label}}?",
+        "all": "The metric was never published, so all of it goes. You can’t undo this.",
+        "line": "Version {{version, number}} stays as it is. You can’t undo this.",
+        "dashboards": "These dashboards use the draft. They’ll say it’s gone until you choose another version:",
+        "metrics": "These drafts of yours used it and need another one now: {{names, list}}.",
+        "action": "Discard draft"
+    },
     "archived": {
         "title": "Archived",
         "line": "Nobody can add it to a dashboard or a ratio. Dashboards that use it still show it.",
@@ -55,11 +83,15 @@
     "done": {
         "archive": "{{label}} is archived.",
         "restore": "{{label}} is restored. It can be added to dashboards again.",
-        "take-over": "{{label}} is yours now."
+        "take-over": "{{label}} is yours now.",
+        "publish": "{{label}} is published.",
+        "discard": "The draft of {{label}} is discarded."
     },
     "failed": {
         "archive": "Couldn’t archive {{label}}.",
         "restore": "Couldn’t restore {{label}}.",
-        "take-over": "Couldn’t take over {{label}}."
+        "take-over": "Couldn’t take over {{label}}.",
+        "publish": "Couldn’t publish {{label}}.",
+        "discard": "Couldn’t discard the draft of {{label}}."
     }
 }

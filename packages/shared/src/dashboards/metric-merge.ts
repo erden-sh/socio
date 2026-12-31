@@ -500,6 +500,21 @@ export function mergeMetricResults(
     );
     const zone = every.find((result) => result.recordedZone)?.recordedZone;
     const zones = [...new Set(every.flatMap((result) => result.zones ?? []))].sort();
+    /** Those of figures shown themselves, and those only a ratio uses. */
+    const early = new Map<string, NonNullable<SpecResult['recordedEarly']>[number]>();
+    for (const ofPart of [false, true]) {
+        for (const from of [results, earlier?.results ?? []]) {
+            from.forEach((result, i) => {
+                if (plan.figures.some((of) => 'read' in of && of.read === i) === ofPart) {
+                    return;
+                }
+                for (const one of result.recordedEarly ?? []) {
+                    const key = `${one.day} ${one.takenAt} ${ofPart}`;
+                    early.set(key, { ...one, ...(ofPart ? { ofPart } : {}) });
+                }
+            });
+        }
+    }
     return {
         engine: first.engine,
         columns: [
@@ -519,6 +534,7 @@ export function mergeMetricResults(
         ...(ungrouped.length ? { ungrouped: Object.fromEntries(ungrouped) } : {}),
         ...(zone ? { recordedZone: zone } : {}),
         ...(zones.some((one) => one !== (zone ?? first.timeZone)) ? { recordedIn: zones } : {}),
+        ...(early.size ? { recordedEarly: [...early.values()].sort((a, b) => a.takenAt - b.takenAt) } : {}),
         ...(every.some(({ sampled }) => sampled) ? { sampled: true as const } : {}),
         ...(unchecked.length ? { amountsUnchecked: unchecked.map(({ metric }) => metric) } : {}),
         ...(first.limited ? { limited: first.limited } : {}),

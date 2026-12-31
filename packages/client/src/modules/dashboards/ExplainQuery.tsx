@@ -9,10 +9,10 @@ import type { JsonToken } from '@socio/shared/text/json-tokens';
 import { sqlTokens } from '@socio/shared/text/sql';
 
 import { useErrorText } from '../../i18n/error-text';
-import { ApiError } from '../../lib/api';
 import { CodeLines } from '../../lib/code-lines';
 import { CopyButton } from '../chat/MessageActions';
 
+import { useReaderWords } from './block-error';
 import { useExplained, type FigureAsked } from './explain-asked';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -36,6 +36,7 @@ function NoQuery({ recorded }: { recorded: boolean }) {
 function Query({ asked, at }: { asked: FigureAsked; at: 0 | 1 }) {
     const { t } = useTranslation(['dashboards']);
     const errorText = useErrorText(['dashboards', 'dataspace']);
+    const readerWords = useReaderWords();
     const { answer, again } = useExplained<DashboardExplainQueryResponse>(asked, 'query', at);
     if (!answer) {
         return (
@@ -66,20 +67,16 @@ function Query({ asked, at }: { asked: FigureAsked; at: 0 | 1 }) {
     if ('status' in answer && answer.status === 'recorded') {
         return <NoQuery recorded />;
     }
-    const failure =
+    const said =
         'failure' in answer
-            ? answer.failure
-            : new ApiError(
-                  ('message' in answer && answer.message) || '',
-                  200,
-                  'code' in answer ? answer.code : undefined,
-              );
+            ? errorText(answer.failure, '')
+            : readerWords('code' in answer ? answer.code : undefined, 'message' in answer ? answer.message : undefined);
     return (
         <BlockState
             compact
             state={{
                 status: 'error',
-                message: errorText(failure, t('dashboards:explain.query.error')),
+                message: said || t('dashboards:explain.query.error'),
                 onRetry: again,
             }}
         />

@@ -247,9 +247,14 @@ it('spends an allowance of its own, one for all whose access it uses', async () 
     await expect(runner.run(reader, f.spec('g'), 'dashboard')).rejects.toMatchObject(limited);
 
     const budget = new QueryBudget(1, 1, 1, 5, 1);
-    budget.chargeScheduled(true);
-    expect(() => budget.chargeScheduled(true)).toThrow(expect.objectContaining(limited));
-    budget.chargeScheduled(false);
+    expect(budget.scheduledRoomIn(1_000)).toBe(0);
+    budget.chargeScheduled(true, 1_000);
+    expect(() => budget.chargeScheduled(true, 2_000)).toThrow(expect.objectContaining(limited));
+    // It says when there is room again, and then there is.
+    expect(budget.scheduledRoomIn(2_000)).toBe(59_000);
+    budget.chargeScheduled(false, 60_999);
+    expect(budget.scheduledRoomIn(61_000)).toBe(0);
+    budget.chargeScheduled(true, 61_000);
     budget.chargeAnalytical('u_ana');
 });
 
