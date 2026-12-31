@@ -12,6 +12,7 @@ import {
     rowLabel,
     rowPartial,
     shortCut,
+    stepOf,
     tableRowKey,
     type Better,
     type Bucket,
@@ -57,7 +58,9 @@ export interface TableColumn {
 }
 
 type TableResult = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'excluded' | 'truncated' | 'listedOf'> &
-    Partial<Pick<SpecResult, 'limited' | 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows' | 'today'>> &
+    Partial<
+        Pick<SpecResult, 'step' | 'limited' | 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows' | 'today'>
+    > &
     FigureReasons;
 type LabelColumn = TableColumn & { bucket?: Bucket };
 type CellOf = (
@@ -90,8 +93,15 @@ export interface DataTableProps {
     id?: string;
 }
 
-/** How a detail's row is named: a date of no known step is that day, never a longer period. */
-const asDetail = (label: LabelColumn): LabelColumn => ({ ...label, bucket: label.bucket ?? 'day' });
+/**
+ * How a detail's row is named: a date of no known step is that day, never a longer period. Only a date: a text that
+ * begins like one ("2026-12-08-001") stays as it is, and so does a time.
+ */
+const asDetail = (label: LabelColumn, result: Pick<TableResult, 'columns'>): LabelColumn => {
+    const column = columnOf(result, label.column);
+    const bucket = label.bucket ?? (column?.role === 'time' || column?.kind === 'date' ? 'day' : undefined);
+    return bucket ? { ...label, bucket } : label;
+};
 
 const NO_NOTES: RecordedNotes = { notes: [], reasons: [], oneDay: false };
 
@@ -182,7 +192,7 @@ export function DataTable(props: DataTableProps) {
                           { column, label, dated: show !== 'change' && show !== 'share' },
                           ...(show === 'change' && comparison ? [{ column: comparison, label, dated: false }] : []),
                       ]),
-                      rowName: (row) => rowLabel(source, row, detail ? asDetail(of) : of, 'period', values),
+                      rowName: (row) => rowLabel(source, row, detail ? asDetail(of, source) : of, 'period', values),
                       ...(of.bucket ? { bucket: of.bucket } : {}),
                       ...(of.label && columnOf(source, of.column)?.role === 'group' ? { split: of.label } : {}),
                       // A detail shows its rows alone.
@@ -457,7 +467,8 @@ function DetailRows({
     // The table's step isn't its rows': a week opens to days.
     const { bucket: _parents, ...column } = called;
     const dates = detail.status === 'ready' ? columnOf(detail.result, column.column) : undefined;
-    const step = dates && bucket?.(dates);
+    // The query's own, or the one the server chose for it.
+    const step = detail.status === 'ready' && dates && stepOf(detail.result, dates.name, bucket?.(dates));
     const named: LabelColumn = step ? { ...column, bucket: step } : column;
     const {
         notes: recorded,
@@ -498,7 +509,7 @@ function DetailRows({
                 >
                     <th scope="row">
                         <span className="row-label">
-                            {rowLabel(detail.result, row, asDetail(named), 'period', values)}
+                            {rowLabel(detail.result, row, asDetail(named, detail.result), 'period', values)}
                             {rowPartial(row) && <Mark tone="partial">{partialMark(shortCut(row))}</Mark>}
                             {row.unverified && <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>}
                         </span>

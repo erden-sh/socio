@@ -103,7 +103,8 @@ export function stepOf(
 
 /**
  * The step of the dates in `column` of what `query` answers, where it has one: the query's own for its time
- * column, and a grouping's own for that. None of another column's.
+ * column, and a grouping's own for that. None of another column's. `query` has its parameters' values (`filled`):
+ * a `$switch` may choose the field.
  */
 export function stepIn(query: object, column: Pick<SpecColumn, 'name' | 'role' | 'field'>): Bucket | undefined {
     const { time, groupBy = [] } = query as { time?: { bucket?: unknown }; groupBy?: readonly unknown[] };

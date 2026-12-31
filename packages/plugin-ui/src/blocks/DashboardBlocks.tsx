@@ -21,7 +21,7 @@ import {
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
 import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
-import { blockDates, checksOtherDates } from '@socio/shared/dashboards/range';
+import { blockDates, checksOtherDates, filled } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
 import { missingAmounts } from '@socio/shared/dashboards/recorded-notes';
 import { todayIn } from '@socio/shared/dataset-query/dates';
@@ -461,7 +461,8 @@ function OneBlock({
                                   loadDetail: async (row: SpecRow) =>
                                       shape(await props.loadDetail(name, row, block.label.column)),
                                   ...(detail.label ? { detailLabel: detail.label } : {}),
-                                  detailBucket: (column: SpecColumn) => stepIn(detail.query, column),
+                                  detailBucket: (column: SpecColumn) =>
+                                      stepIn(filled(props.def, detail.query, params) as object, column),
                                   expanded: props.open[name] ?? [],
                                   onExpandedChange: (keys: string[]) => props.onOpen(name, keys),
                               }

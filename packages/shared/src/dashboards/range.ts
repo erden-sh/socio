@@ -82,7 +82,7 @@ const valueOf = (def: ReadDefinition, name: string, params: ParamValues): ParamV
  * query goes through this once, whole (`queryOf`, `sideScope`), before
  * anything in it is read.
  */
-function filled(def: ReadDefinition, node: unknown, params: ParamValues): unknown {
+export function filled(def: ReadDefinition, node: unknown, params: ParamValues): unknown {
     if (Array.isArray(node)) {
         return node.map((item) => filled(def, item, params));
     }

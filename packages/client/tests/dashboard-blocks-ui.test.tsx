@@ -854,15 +854,18 @@ describe('charts', () => {
             const measure = { name: 'n', measure: 'n', kind: 'number', role: 'measure' } as const;
             const time = { name: 'time', kind: 'date', role: 'time' } as const;
             const shipped = { name: 'shipped', field: 'shipped', kind: 'date', role: 'group' } as const;
+            const choices = ['placed', 'shipped'].map((value) => ({ value, label: value }));
             const opened = async (
                 query: object,
                 columns: SpecResult['columns'],
                 values: SpecRow['values'],
                 label?: string,
+                { params = {}, step }: { params?: Record<string, string>; step?: SpecResult['step'] } = {},
             ) => {
                 const definition = {
                     ...{ schema: 1, title: 'T', sources: { s: { dataset: 'd', table: 't' } } },
                     layout: { rows: [{ blocks: ['t'] }] },
+                    parameters: [{ name: 'basis', label: 'Basis', kind: 'choice', default: 'placed', choices }],
                     blocks: {
                         t: {
                             ...{ type: 'table', title: 'T', columns: [{ column: 'n', label: 'N' }] },
@@ -880,7 +883,7 @@ describe('charts', () => {
                 };
                 const whole = result([time, measure], [{ values: { time: '2026-10-01', n: 3 } }]);
                 const run = {
-                    params: {},
+                    params,
                     timeZone: 'UTC',
                     at: 1,
                     checks: [],
@@ -888,12 +891,15 @@ describe('charts', () => {
                 };
                 const view = render(
                     <DashboardBlocks
-                        key={JSON.stringify([query, label])}
+                        key={JSON.stringify([query, label, params])}
                         def={readDashboardDefinition(definition)!}
                         run={run as never}
                         open={{ t: [tableRowKey(whole, whole.rows[0]!, 'time')] }}
                         onOpen={() => undefined}
-                        loadDetail={async () => result([...columns, measure], [{ values }])}
+                        loadDetail={async () => ({
+                            ...result([...columns, measure], [{ values }]),
+                            ...(step ? { step } : {}),
+                        })}
                     />,
                 );
                 await act(async () => undefined);
@@ -911,6 +917,28 @@ describe('charts', () => {
             // And by that date's own step.
             const months = { groupBy: [{ field: 'shipped', bucket: 'month' }] };
             expect(await opened(months, [shipped], { shipped: '2026-12-01', n: 1 })).toBe('Dec 2026');
+            // The one a choice on the page picks: the default, and another.
+            const cases = { placed: 'placed_on', shipped: 'shipped_on' };
+            const chosen = { groupBy: [{ field: { $switch: 'basis', cases }, bucket: 'month' }] };
+            const month = { placed_on: '2026-12-01', shipped_on: '2026-12-01', n: 1 };
+            for (const [name, params] of [
+                ['placed_on', {}],
+                ['shipped_on', { basis: 'shipped' }],
+            ] as const) {
+                const column = { ...shipped, name, field: name };
+                expect(await opened(chosen, [column], month, undefined, { params })).toBe('Dec 2026');
+            }
+            // The step the server chose.
+            const auto = { time: { field: 'day', bucket: 'auto' } };
+            expect(await opened(auto, [time], on, undefined, { step: 'week' })).toBe('Dec 7 – 13, 2026');
+            // Only a date is named as one: not a text that begins like it, nor a time.
+            for (const [kind, value] of [
+                ['text', '2026-12-08-001'],
+                ['datetime', '2026-12-08T10:30:00Z'],
+            ] as const) {
+                const ref = { name: 'ref', field: 'ref', kind, role: 'group' } as const;
+                expect(await opened({ groupBy: [{ field: 'ref' }] }, [ref], { ref: value, n: 1 })).toBe(value);
+            }
             // A list of rows has no step.
             const field = { ...shipped, role: 'field' } as const;
             expect(await opened({ measures: undefined }, [field], on)).toBe('Dec 8, 2026');
