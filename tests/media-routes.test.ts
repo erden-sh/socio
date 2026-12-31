@@ -14,6 +14,7 @@ import type { DataLimits } from '../src/server/dataspace/contract.js';
 
 import { PNG } from './fixtures/media.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
+import { fixedDay } from './support/fixed-day.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -81,6 +82,7 @@ async function fixture(limits?: Partial<DataLimits>) {
 const today = () => new Date().toISOString().slice(0, 10);
 
 it('stores a raw upload as a pending attachment that only its owner can read', async () => {
+    fixedDay();
     const f = await fixture();
     const alice = await f.as('alice');
     const bob = await f.as('bob');
@@ -172,6 +174,7 @@ it('refuses uploads without the custom header, too large, over quota or into ano
 });
 
 it('classifies by content and serves only raster images and plain text inline', async () => {
+    fixedDay();
     const f = await fixture();
     const alice = await f.as('alice');
     const cases = [
@@ -235,6 +238,7 @@ it('classifies by content and serves only raster images and plain text inline', 
 });
 
 it('gives the same name a free path, and plain files go to a folder', async () => {
+    fixedDay();
     const f = await fixture();
     const alice = await f.as('alice');
     const paths: string[] = [];
@@ -459,6 +463,7 @@ it('shows a socio’s screenshot only to people who can read its chat (CB-157)',
 });
 
 it('lists a folder of the user’s files, newest first, with search, kinds and paging', async () => {
+    fixedDay();
     const f = await fixture();
     const alice = await f.as('alice');
     const bob = await f.as('bob');

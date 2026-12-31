@@ -34,7 +34,6 @@ import { VIEW_READ_LIMITS } from '@socio/shared/dataset-views/contract';
 import { formatStamp, parseStamp, type KeyValue } from '@socio/shared/dataset-views/schema';
 import type { AnalyticalTableStats } from '@socio/shared/dataspace/analytics';
 import { DEFAULT_DATA_LIMITS } from '@socio/shared/dataspace/limits';
-import { csvRow } from '@socio/shared/text/csv';
 
 import {
     OLAP_FORGOTTEN,
@@ -82,6 +81,7 @@ import {
     identifier,
     oneStatement,
     singleQuery,
+    quoted,
 } from './sql.js';
 import {
     backfillBatch,
@@ -147,9 +147,6 @@ function syncDir(dir: string) {
         closeSync(fd);
     }
 }
-
-/** A name quoted for SQL; engine-made names may run past `identifier`'s 63. */
-const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 /**
  * A dataset file's bytes, split for the quota: `sizeBytes` counts (the
@@ -1028,6 +1025,10 @@ export class DatasetEngine {
     /** Its tables of both kinds, as the Data page counts them. */
     tableCount(path: string) {
         return this.read(path, (db) => this.tableNames(db).length + this.catalogNames(db).length);
+    }
+    /** Refuses a table that isn't there. */
+    checkTable(path: string, table: string) {
+        this.read(path, (db) => void this.requireTable(db, table));
     }
     private requireTable(db: DatabaseSync, table: string) {
         identifier(table, 'table name');
@@ -2668,21 +2669,6 @@ export class DatasetEngine {
             return out;
         });
     }
-    /** A table as CSV (RFC 4180; BLOBs as base64; a field, text or base64, that a spreadsheet would run as a formula starts with an apostrophe). */
-    csv(path: string, table: string): string {
-        return this.read(path, (db) => {
-            this.requireTable(db, table);
-            const statement = db.prepare(`SELECT * FROM ${identifier(table)}`);
-            statement.setReadBigInts(true);
-            statement.setReturnArrays(true);
-            // Every CSV export goes through `csvField` (formula guard, CB-451).
-            const lines = [csvRow(statement.columns().map((column) => column.name))];
-            for (const row of statement.iterate() as Iterable<unknown[]>) {
-                lines.push(csvRow(row));
-            }
-            return `${lines.join('\r\n')}\r\n`;
-        });
-    }
     /**
      * Drops tables: the platform's own step when a mini app's promotion
      * moves them into a dataset of their own, never a Dot's or token's.
@@ -2730,29 +2716,6 @@ export class DatasetEngine {
             }
         } finally {
             copy.close();
-        }
-    }
-    /**
-     * A copy for the user to take away (the SQLite export): the dataset's
-     * tables only, without the engine's history tables and triggers.
-     */
-    exportCopy(path: string, target: string) {
-        this.copy(path, target);
-        const db = new DatabaseSync(target, { allowExtension: false });
-        try {
-            const triggers = db
-                .prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name GLOB ?")
-                .all(`${TRIGGER_PREFIX}*`)
-                .map((row) => String(row.name));
-            for (const name of triggers) {
-                db.exec(`DROP TRIGGER ${quoted(name)}`);
-            }
-            for (const name of this.hiddenNames(db)) {
-                db.exec(`DROP TABLE ${quoted(name)}`);
-            }
-            db.exec('PRAGMA user_version=0; VACUUM;');
-        } finally {
-            db.close();
         }
     }
     // ── Analytical tables (CB-369) ───────────────────────────────────────

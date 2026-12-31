@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { hkdfSync, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -162,6 +162,7 @@ import type {
     Dataset,
 } from './contract.js';
 import { ANALYTICS_KILL_MS, DEFAULT_DATA_LIMITS, type DataLimits } from './contract.js';
+import type { ExportFormat } from './dataset-copy.js';
 import { datasetFileName, datasetFilePath, datasetFileType, UploadRate } from './dataset-files.js';
 import { readProblems, tablesAfter } from './domain/plugin-needs.js';
 import type {
@@ -174,6 +175,7 @@ import type {
 } from './domain/repositories.js';
 import type { DatasetSizeDays } from './domain/size-days.js';
 import { DatasetEngine, MAX_COLUMNS, batchRuns, type DatasetSizes } from './engine.js';
+import { DatasetExports, type ExportAsk, type ExportFile, type ExportsOptions } from './exports.js';
 import { sqliteDataSpaceRepositories } from './infra/sqlite/index.js';
 import { ownedDataItems } from './infra/sqlite/ownership.js';
 import { SqliteDatasetSizeDays } from './infra/sqlite/size-days.js';
@@ -388,6 +390,8 @@ export interface DataSpaceOptions {
      * stand-ins) refuses them. `makeDataSpace` passes the environment's.
      */
     analyticsMode?: 'child' | 'off';
+    /** Other limits for exports, and another process (tests). */
+    exports?: Partial<ExportsOptions>;
     /**
      * This runtime on `db` (CB-108): data tokens are kept there, so every
      * runtime on the database accepts them while this one lives. Unset: in
@@ -503,6 +507,8 @@ export class DataSpace implements DataSpaceShape {
     /** One analytical commit per owner at a time, so the budget check holds. */
     private analyticalLocks = new Map<string, Promise<unknown>>();
     private runner = new QueryRunner();
+    /** Exports people ask for, each made in a process of its own. */
+    private readonly exports: DatasetExports;
     private box: SecretBox;
     /** What each scheduled reads' entry covers, and how many are left of it. */
     private scheduled = new WeakMap<
@@ -645,6 +651,11 @@ export class DataSpace implements DataSpaceShape {
         // A deactivated person's socios' tokens open nothing (CB-528).
         this.tokens.useDeactivated((userId) => !!options.workspace.deactivated?.(userId));
         this.engine = new DatasetEngine(this.runner);
+        this.exports = new DatasetExports({
+            dir: join(options.dir, '_exports'),
+            freeBytes: (dir) => this.engine.freeBytes(dir),
+            ...options.exports,
+        });
         this.analytics = new DatasetAnalytics(options.analyticsMode ?? 'off', { log: (line) => console.log(line) });
         // Analytical tables wait, during a deploy, until every runtime knows
         // their catalog (CB-369): an older one would show it as tables.
@@ -958,6 +969,7 @@ export class DataSpace implements DataSpaceShape {
             // The connection may be gone already: the counts stay in the rows.
         }
         this.runner.close();
+        this.exports.close();
         void this.analytics.close();
     }
 
@@ -4366,31 +4378,31 @@ export class DataSpace implements DataSpaceShape {
         });
         return { ok: true, saved: { schema: DATASET_VIEWS_SCHEMA, field: current() } };
     }
-    csvFor(userId: string, id: string, table: string) {
-        const row = this.readable(userId, id);
-        const csv = this.engine.csv(this.datasetPath(row), table);
-        this.audit({ kind: 'user', userId }, 'export_csv', 'ok', {
-            datasetId: id,
-            target: table,
-        });
-        return { name: row.name, csv };
-    }
-    /** A consistent copy of the dataset file, read into memory (exports). */
-    sqliteFor(userId: string, id: string) {
-        const row = this.readable(userId, id);
-        const target = join(this.userDir(userId), 'tmp', `${randomUUID()}.sqlite`);
-        try {
-            // The dataset's tables, without the row history the engine keeps.
-            this.engine.exportCopy(this.datasetPath(row), target);
-            const bytes = readFileSync(target);
-            this.audit({ kind: 'user', userId }, 'export_sqlite', 'ok', {
-                datasetId: id,
-                target: row.name,
-            });
-            return { name: row.name, bytes };
-        } finally {
-            rmSync(target, { force: true });
+    /** What an export of a dataset the person reads needs, or of one of its tables as CSV; refuses what isn't there. */
+    exportAsk(userId: string, id: string, format: ExportFormat, table?: string): ExportAsk {
+        const path = this.datasetPath(this.readable(userId, id));
+        if (format === 'csv') {
+            this.engine.checkTable(path, table ?? '');
+            return { datasetId: id, path, format, table };
         }
+        this.engine.existing(path);
+        return { datasetId: id, path, format };
+    }
+    makeExport(ask: ExportAsk, signal?: AbortSignal) {
+        return this.exports.run(ask, signal);
+    }
+    /**
+     * Gives a finished export to its person. What they may read is looked at
+     * again: it may have changed since they asked. The file is taken last, so
+     * that a try that fails here can be made again.
+     */
+    handExport(userId: string, { datasetId, format, table }: ExportAsk, file: ExportFile) {
+        const row = this.readable(userId, datasetId);
+        this.audit({ kind: 'user', userId }, format === 'csv' ? 'export_csv' : 'export_sqlite', 'ok', {
+            datasetId,
+            target: table ?? row.name,
+        });
+        return { ...file.take(), format, name: table === undefined ? row.name : `${row.name}-${table}` };
     }
 
     // ---- what a Dot (or token) sees ----------------------------------------

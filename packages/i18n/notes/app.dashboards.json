@@ -44,6 +44,7 @@
     "run.spec-problems": "Shown in a block of a dashboard when its query no longer matches its data (for example a column was removed); it must be fixed on the website.",
     "run.table-missing": "Shown in a block of a dashboard when the data table it reads was deleted.",
     "run.timeout": "Shown in a block of a dashboard when calculating its figures took too long.",
+    "run.timeout-range": "The same as run.timeout, for a block that follows the date range chosen at the top of the dashboard.",
     "run.busy": "Shown in a block of a dashboard that has no figures yet, after waiting up to 30 seconds: many people, or one large dashboard, ask for figures at the same time.",
     "run.analytics-off": "Shown in a block of a dashboard when the data feature it reads is turned off on the server.",
     "run.rate-limited": "Shown when the person asked for figures too many times in a minute; they should wait before trying again.",
