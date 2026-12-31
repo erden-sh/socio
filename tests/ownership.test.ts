@@ -349,6 +349,8 @@ describe('transfer of ownership (CB-360)', () => {
                 .sort(),
         );
         const before = Object.fromEntries(f.transfers.assets('alice').map((kind) => [kind.kind, kind.count]));
+        // How many of the data are metrics, whichever items are shown: her published one, not the draft.
+        expect(f.transfers.assets('alice').map(({ kind, metrics }) => [kind, metrics])).toContainEqual(['data', 1]);
         expect(before).toEqual({
             apps: 1,
             schedules: 3,
