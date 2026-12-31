@@ -208,6 +208,8 @@
         "before-failed_other": "The last check, <checked/>, found {{count, number}} problems in <to>the save of <saved/></to>.",
         "before-unfinished": "The last check, <checked/>, of <to>the save of <saved/></to>, couldn’t finish.",
         "notes": "Worth a look",
+        "value": "Its “{{property}}” is “{{value}}”.",
+        "found": "Found: “{{value}}”.",
         "place": "{{file}}, line {{line, number}}"
     },
     "leave": {
