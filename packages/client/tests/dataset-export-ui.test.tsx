@@ -7,7 +7,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DatasetExportState } from '@socio/shared/data-types';
 
 import { DatasetExport } from '../src/modules/dataspace/DatasetExport';
+import { setOwner } from '../src/shell/owner';
 
+const page = (
+    <DatasetExport datasetId="d 1" table="orders">
+        Export CSV
+    </DatasetExport>
+);
 let host: HTMLElement;
 let root: Root;
 let calls: string[];
@@ -36,15 +42,10 @@ beforeEach(() => {
     vi.spyOn(toast, 'error').mockReturnValue('');
     host = document.body.appendChild(document.createElement('div'));
     root = createRoot(host);
-    act(() =>
-        root.render(
-            <DatasetExport datasetId="d 1" table="orders">
-                Export CSV
-            </DatasetExport>,
-        ),
-    );
+    act(() => root.render(page));
 });
 afterEach(() => {
+    act(() => setOwner(undefined));
     act(() => root.unmount());
     host.remove();
     vi.useRealTimers();
@@ -110,14 +111,39 @@ it('goes on after a connection that drops for a moment, and gives up when it sta
     expect(button().textContent).toContain('Export CSV');
 });
 
-it('ends the export when its page is left', async () => {
+it('goes on while its person looks at something else in Socio, says so when they are back, and is saved', async () => {
+    answers = ['making'];
+    await press();
+    await act(async () => root.render(null));
+    await later();
+    await act(async () => root.render(page));
+    expect(button().textContent).toContain('Preparing the file…');
+    await act(async () => root.render(null));
+    answers = ['ready'];
+    await later();
+    expect(downloads).toEqual(['/api/data/exports/e1/file']);
+    expect(calls.some((call) => call.startsWith('DELETE'))).toBe(false);
+
+    // A failure is told wherever they are.
+    await act(async () => root.render(page));
+    answers = ['making', Response.json({ error: 'It failed.', code: 'dataspace.export_failed' }, { status: 503 })];
+    await press();
+    await act(async () => root.render(null));
+    await later();
+    expect(toast.error).toHaveBeenLastCalledWith('It failed.');
+});
+
+it('ends with the tab, and when somebody else signs in', async () => {
     answers = ['making'];
     await press();
     window.dispatchEvent(new Event('pagehide'));
     expect(calls.at(-1)).toBe('DELETE /api/data/exports/e1');
+    calls = [];
+    await act(async () => setOwner('bob'));
+    expect(calls).toEqual(['DELETE /api/data/exports/e1']);
+    expect(button().textContent).toContain('Export CSV');
     await later();
-    await act(async () => root.render(null));
-    await later();
-    expect(calls.at(-1)).toBe('DELETE /api/data/exports/e1');
+    expect(calls).toHaveLength(1);
     expect(downloads).toEqual([]);
+    expect(toast.error).not.toHaveBeenCalled();
 });
