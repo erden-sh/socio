@@ -770,6 +770,38 @@ describe('its versions', () => {
         expect(posted(at)).toEqual([]);
     });
 
+    it('reads the page again when a version can’t be read any more, and compares what is left', async () => {
+        let versions = [out(3), out(2), out(1)];
+        server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions });
+        server[at] = () => {
+            const { from, to } = posted(at).at(-1) as { from: number; to: number };
+            return versions.some(({ version }) => version === from)
+                ? { schema: 1, from, to, changes: left(`${from} to ${to}`) }
+                : refuse(404, 'metrics.not_found');
+        };
+        await show('/metrics/net', '2 to 3');
+        const toggle = () => host.querySelector<HTMLElement>('[aria-label="What changed in version 3"]')!;
+        await act(async () => toggle().click());
+        // Version 2 is lost while the list is open.
+        versions = [out(3), out(1)];
+        await act(async () => toggle().click());
+        await until(() => text().includes('1 to 3'), 'what is left');
+        expect(list()!.textContent).not.toContain('Version 2');
+        expect(list()!.textContent).toContain('Since version 1');
+        expect(text()).not.toContain('Couldn’t compare');
+    });
+
+    it('shows five versions until someone asks for all', async () => {
+        const versions = [7, 6, 5, 4, 3, 2, 1].map((version) => out(version));
+        server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions });
+        server[at] = () => ({ schema: 1, from: 6, to: 7, changes: left('Test orders') });
+        await show('/metrics/net', 'Versions');
+        const rows = () => list()!.querySelectorAll(':scope > ul > li').length;
+        expect(rows()).toBe(5);
+        await click('Show all 7');
+        expect(rows()).toBe(7);
+    });
+
     it('says when what changed can’t be told, or couldn’t be read', async () => {
         server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions: [out(3), out(1)] });
         server[at] = () => refuse(500, 'x');

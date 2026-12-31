@@ -10,6 +10,7 @@ import { api } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
 import { usePeopleNames } from '../dataspace/views/people';
 
+import type { OnRefused } from './MetricDraft';
 import { VersionChanges } from './VersionChanges';
 
 import { Button } from '@/components/ui/button';
@@ -29,10 +30,12 @@ export function MetricVersions({
     metric,
     versions,
     answer,
+    onRefused,
 }: {
     metric: string;
     versions: readonly MetricVersion[];
     answer: object;
+    onRefused: OnRefused;
 }) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards']);
     const me = useShell().workspace.user.id;
@@ -52,7 +55,9 @@ export function MetricVersions({
             <ul className="w-full divide-y text-sm">
                 {(all ? published : published.slice(0, FIRST)).map(({ version, publishedAt, publishedBy }, i) => {
                     const older = published.slice(i + 1);
-                    const picked = chosen[version];
+                    const asked = chosen[version];
+                    // One that has left the list since isn't compared with any more.
+                    const picked = asked && !older.some((one) => one.version === asked) ? older[0]?.version : asked;
                     const from = picked === undefined && i === 0 ? older[0]?.version : (picked ?? undefined);
                     const on = publishedAt === undefined ? '' : day.format(publishedAt);
                     const name = publishedBy && names[publishedBy]?.name;
@@ -127,7 +132,7 @@ export function MetricVersions({
                                         </label>
                                     )}
                                     {from !== undefined && (
-                                        <Changed metric={metric} from={from} to={version} answer={answer} />
+                                        <Changed {...{ metric, from, answer, onRefused }} to={version} />
                                     )}
                                 </div>
                             )}
@@ -149,9 +154,10 @@ interface ChangedProps {
     from: number;
     to: number;
     answer: object;
+    onRefused: OnRefused;
 }
 
-function WordedChanged({ metric, from, to, answer }: ChangedProps) {
+function WordedChanged({ metric, from, to, answer, onRefused }: ChangedProps) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards.newer', 'dashboards']);
     const [read, setRead] = useState<{ of: object; from: number; compared?: MetricVersionsCompared }>();
     const [tries, setTries] = useState(0);
@@ -160,10 +166,15 @@ function WordedChanged({ metric, from, to, answer }: ChangedProps) {
         const at = `/metrics/${encodeURIComponent(metric)}/versions/compare`;
         api<MetricVersionsCompared>(at, 'POST', { from, to }, ended.signal).then(
             (compared) => !ended.signal.aborted && setRead({ of: answer, from, compared }),
-            () => !ended.signal.aborted && setRead({ of: answer, from }),
+            (failure: unknown) => {
+                // Not theirs to read any more: the page is read again, once, and the list with it.
+                if (!ended.signal.aborted && !onRefused(failure)) {
+                    setRead({ of: answer, from });
+                }
+            },
         );
         return () => ended.abort();
-    }, [metric, from, to, answer, tries]);
+    }, [metric, from, to, answer, onRefused, tries]);
     const now = read?.of === answer && read.from === from ? read : undefined;
     if (!now) {
         return <Skeleton aria-hidden="true" className="h-5 w-72 max-w-full" />;
