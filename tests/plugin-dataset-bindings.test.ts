@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { errorParamsOf } from '@socio/foundation/http/error-body';
 import { WORKSPACE_OWNER_ID, nonPersonOwnerId, type DataSpaceState, type QueryResult } from '@socio/shared/data-types';
@@ -22,6 +23,7 @@ import { cleanup, manifest, world } from './helpers/plugin-world.js';
 // `plugin:<id>` datasets move to the workspace at boot.
 
 afterEach(async () => {
+    vi.restoreAllMocks();
     for (const fn of cleanup.splice(0).reverse()) {
         await fn();
     }
@@ -842,6 +844,90 @@ describe('moving a dataset’s file under its write lock (CB-451)', () => {
         const read = await data.query({ kind: 'user', userId: 'bob' }, mine.id, 'SELECT id FROM t ORDER BY id');
         expect(read.rows).toEqual([['before'], ['during']]);
         expect(existsSync(moved)).toBe(true);
+    });
+
+    /** Puts a dataset in WAL mode with its newest row in the `-wal` alone; `end` ends the read that keeps it there. */
+    function newestRowBeside(path: string, sql: string) {
+        const db = new DatabaseSync(path);
+        db.exec('PRAGMA journal_mode=WAL');
+        const reader = new DatabaseSync(path, { readOnly: true });
+        reader.exec('BEGIN');
+        reader.prepare('SELECT count(*) FROM sqlite_master').get();
+        db.exec(sql);
+        db.close();
+        expect(statSync(`${path}-wal`).size).toBeGreaterThan(0);
+        return () => reader.close();
+    }
+
+    it('takes the rows a dataset keeps in its -wal along in a transfer, and refuses while someone reads it', async () => {
+        const f = await world();
+        const data = f.platform.data;
+        const { id } = data.createDataset('alice', { name: 'mine' });
+        const path = data.datasetPath({ id, ownerUserId: 'alice' });
+        await otherRuntimeWriter(path, "CREATE TABLE t(id TEXT); INSERT INTO t VALUES ('old')", 0).done;
+        const end = newestRowBeside(path, "INSERT INTO t VALUES ('newest')");
+        const db = f.workspace.db;
+        const transfer = async () => {
+            const handle = await data.prepareTransfer({ from: 'alice', to: 'bob', fromName: 'Alice', toName: 'Bob' });
+            db.exec('BEGIN');
+            try {
+                handle.commit();
+                db.exec('COMMIT');
+            } catch (error) {
+                db.exec('ROLLBACK');
+                await handle.abort();
+                throw error;
+            }
+            await handle.finish();
+        };
+        const rows = async (userId: string) =>
+            (await data.query({ kind: 'user', userId }, id, 'SELECT id FROM t ORDER BY id')).rows;
+        const moved = data.datasetPath({ id, ownerUserId: 'bob' });
+
+        await expect(transfer()).rejects.toMatchObject({ status: 503, code: 'dataspace.dataset_busy' });
+        expect(existsSync(moved)).toBe(false);
+        expect(await rows('alice')).toEqual([['newest'], ['old']]);
+
+        end();
+        // Another runtime is in the file for a moment: the move waits for it.
+        const db2 = new DatabaseSync(path);
+        db2.exec('PRAGMA journal_mode=WAL');
+        db2.close();
+        const writer = otherRuntimeWriter(path, "INSERT INTO t VALUES ('during')", 400);
+        await writer.locked;
+        await transfer();
+        await writer.done;
+        expect(await rows('bob')).toEqual([['during'], ['newest'], ['old']]);
+        expect(['', '-wal', '-shm'].filter((suffix) => existsSync(`${path}${suffix}`))).toEqual([]);
+    });
+
+    it('moves a plugin’s dataset to the workspace as one file, at the next run when someone reads it', async () => {
+        const f = await world();
+        await f.platform.plugins.install('datasync');
+        const { api, body } = await token(f, 'datasync');
+        const { id } = body.datasets.find((item) => item.name === 'stripe')!;
+        const columns = [{ name: 'id', type: 'TEXT', primaryKey: true }];
+        await api('/data/datasets/stripe/tables', 'POST', { table: 'charges', columns });
+        const data = f.platform.data;
+        const moved = data.datasetPath({ id, ownerUserId: 'ws:workspace' });
+        const old = data.datasetPath({ id, ownerUserId: 'plugin:datasync' });
+        mkdirSync(dirname(old), { recursive: true });
+        renameSync(moved, old);
+        f.workspace.db.prepare("UPDATE data_datasets SET ownerUserId='plugin:datasync' WHERE id=?").run(id);
+        const end = newestRowBeside(old, "INSERT INTO charges(id) VALUES ('newest')");
+
+        const whileLocked = data.engine.whileLocked.bind(data.engine);
+        vi.spyOn(data.engine, 'whileLocked').mockImplementation((path, work) => whileLocked(path, work, 50));
+        const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        expect(data.adoptPluginOwnedDatasets().moved).toBe(0);
+        expect(warned.mock.calls.flat().join()).toContain('in use right now');
+        expect([existsSync(old), existsSync(moved)]).toEqual([true, false]);
+
+        end();
+        expect(data.adoptPluginOwnedDatasets().moved).toBe(1);
+        expect(['', '-wal', '-shm'].map((suffix) => existsSync(`${moved}${suffix}`))).toEqual([true, false, false]);
+        const read = await api('/data/datasets/stripe/query', 'POST', { sql: 'SELECT id FROM charges' });
+        expect((read.body as unknown as QueryResult).rows).toEqual([['newest']]);
     });
 });
 

@@ -54,6 +54,7 @@ import {
     type AnalyticalTable,
     type StagedPart,
 } from './analytics/declare.js';
+import { whileOneFile } from './one-file.js';
 import type { BatchOutcome, BatchRun, QueryRunner } from './query-runner.js';
 import {
     NothingWritten,
@@ -608,29 +609,10 @@ export class DatasetEngine {
             db.close();
         }
     }
-    /**
-     * Runs `work` holding the dataset file's SQLite EXCLUSIVE lock, the lock
-     * every writer's transaction (`BEGIN IMMEDIATE`, here and in the query
-     * runner's batches, on every runtime) needs: a write in flight finishes
-     * first (up to `busyMs`, else this throws `SQLITE_BUSY`), and the next
-     * one waits until `work` is done. While it is held no transaction is
-     * open, so no journal is in use: moving the file (CB-451) or linking it
-     * (a transfer) leaves no write half done. Changes nothing in the file.
-     */
+    /** Runs `work` while the dataset is one file that nobody else writes (`whileOneFile`): to move it (CB-451). */
     whileLocked<T>(path: string, work: () => T, busyMs = 5000): T {
         this.existing(path);
-        const db = new DatabaseSync(path, { allowExtension: false });
-        try {
-            db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(busyMs))}`);
-            db.exec('BEGIN EXCLUSIVE');
-            try {
-                return work();
-            } finally {
-                db.exec('ROLLBACK');
-            }
-        } finally {
-            db.close();
-        }
+        return whileOneFile(path, work, busyMs);
     }
     /**
      * Throws `DatasetFileMissingError` when a dataset's file isn't there
