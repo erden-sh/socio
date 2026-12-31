@@ -513,9 +513,10 @@ const movedSchedule = (fromName: string) =>
     `Paused: it moved from ${fromName}, whose account is deactivated. Resume it to run it.`;
 
 /** The metrics a person published, counted with the data they move with. */
-const withMetrics = (data: OwnedList, metrics: OwnedItem[]): OwnedList => ({
+const withMetrics = (data: OwnedList, metrics: OwnedItem[]): Omit<OwnedKind, 'kind'> => ({
     count: data.count + metrics.length,
     items: ownedList([...metrics, ...data.items]).items,
+    ...(metrics.length ? { metrics: metrics.length } : {}),
 });
 
 const merge = (tallies: TransferTally[]): TransferTally => {
@@ -553,7 +554,7 @@ const summary = (kinds: AssetTransfer['kinds']) =>
  * go. Any failure before the commit leaves everything as it was.
  */
 export function assetTransfers(platform: AssetServices): PeopleAssets {
-    const owned = (userId: string): Record<AssetKind, OwnedList> => ({
+    const owned = (userId: string): Record<AssetKind, Omit<OwnedKind, 'kind'>> => ({
         apps: platform.apps.owned(userId),
         schedules: platform.schedules.owned(userId),
         socios: platform.socios.owned(userId),

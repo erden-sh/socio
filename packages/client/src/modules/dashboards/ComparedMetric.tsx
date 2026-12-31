@@ -1,12 +1,13 @@
 import { useTranslation } from '@socio/i18n/react';
 import { useNoteWords } from '@socio/plugin-ui/blocks';
 import type { BlockAnswer, DashboardMetricInfo } from '@socio/shared/dashboards/api';
-import { change, formatDays, formatFigure, tileFigure } from '@socio/shared/dashboards/blocks';
+import { formatDays, formatFigure, tileFigure } from '@socio/shared/dashboards/blocks';
 import type { ComparedFigure, VersionComparison } from '@socio/shared/dashboards/newer-version';
 import { tileRecorded } from '@socio/shared/dashboards/recorded-notes';
 
 import { useErrorText } from '../../i18n/error-text';
 
+import { useDifference } from './difference';
 import { useFilterWords, VersionChanges } from './VersionChanges';
 
 import { Button } from '@/components/ui/button';
@@ -166,6 +167,7 @@ function FigureRow({
 }) {
     const { t } = useTranslation(['dashboards.newer']);
     const note = useNoteWords('recorded');
+    const difference = useDifference();
     const said = useFilterWords();
     const only = filter && said?.(filter);
     const [old, next] = [resultOf(from), resultOf(to)];
@@ -191,15 +193,6 @@ function FigureRow({
         const said = none ?? on;
         return said ? [{ version: versions[i]!, note: note(said) }] : [];
     });
-    const [unitOld, unit] = [columnOf(old), columnOf(next)];
-    // Dollars from euros, cents from dollars, or a share from an amount, is no difference.
-    const alike =
-        unitOld?.kind === unit?.kind &&
-        unitOld?.currency === unit?.currency &&
-        !!unitOld?.minorUnits === !!unit?.minorUnits;
-    const moved = unsteady || !alike ? null : change(is, was);
-    const amount = moved && Math.abs(moved.difference);
-    const sign = !moved?.difference ? '' : moved.difference > 0 ? '+' : '−';
     return (
         <tr>
             <th scope="row">
@@ -223,13 +216,7 @@ function FigureRow({
             <td data-label={t('dashboards.newer:version', { version: versions[0] })}>{text(from, was)}</td>
             <td data-label={t('dashboards.newer:version', { version: versions[1] })}>{text(to, is)}</td>
             <td data-label={t('dashboards.newer:difference')}>
-                {amount === null
-                    ? '–'
-                    : amount === 0
-                      ? t('dashboards.newer:same')
-                      : unit?.kind === 'percent'
-                        ? t('dashboards.newer:points', { sign, value: amount * 100 })
-                        : `${sign}${formatFigure(amount, unit)}`}
+                {unsteady ? '–' : difference([was, columnOf(old)], [is, columnOf(next)])}
             </td>
         </tr>
     );

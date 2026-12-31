@@ -37,13 +37,15 @@
  * by a new ratio, while what names a version of it still reads that version.
  * Its name stays its own, and its owner can restore it.
  */
+import { createHash } from 'node:crypto';
+
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import type { LevelSamples as KeptSamples } from '@socio/shared/dashboards/level-results';
 import { metricChoices } from '@socio/shared/dashboards/metric-block';
 import { readsOf } from '@socio/shared/dashboards/metric-refs';
 import { versionChanges } from '@socio/shared/dashboards/newer-version';
-import { addDays, containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
+import { addDays, bucketCuts, containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     coded,
@@ -327,6 +329,18 @@ const answeredFigure = ({ value, why, missing }: Figure) => ({
 });
 const seriesOf = (steps: ReadonlyArray<NotedFigure & { from: string }>) =>
     steps.map(({ from, figure, note }) => ({ from, ...answeredFigure(figure), ...(note ? { sample: note } : {}) }));
+
+/** The same, each step that the range or today cuts with how many of its days count, by the dashboards' rule. */
+const withCuts = (
+    series: ReturnType<typeof seriesOf>,
+    range: MetricTry['range'],
+    bucket: DateBucket | undefined,
+    today: string,
+): NonNullable<MetricTry['series']> =>
+    series.map((step) => {
+        const [cut] = (bucket && range && bucketCuts([{ start: step.from.slice(0, 10), range }], bucket, today)) ?? [];
+        return cut ? { ...step, cut } : step;
+    });
 
 /** A figure asked for: over which days, by which steps, and when. */
 interface Asked {
@@ -1218,6 +1232,11 @@ export class Metrics implements MetricUsesShape {
             Pick<MetricFigure, 'sample'>
     > {
         const top = await counted(first);
+        const today = todayIn(how.timeZone ?? this.ports.workspaceTimeZone(), how.at);
+        // A balance is of one day of its step: no days of it are missing.
+        const ofDays = [first, second].some((one) => one && one.definition.kind !== 'balance');
+        const cutBy = (series: ReturnType<typeof seriesOf>, range: MetricTry['range']) =>
+            ofDays ? withCuts(series, range, how.bucket, today) : series;
         if (!second) {
             const { whole, note, unchecked, parts, steps, range } = top;
             return {
@@ -1225,7 +1244,7 @@ export class Metrics implements MetricUsesShape {
                 ...(note ? { sample: note } : {}),
                 ...unchecked,
                 parts,
-                ...(steps ? { series: seriesOf(steps) } : {}),
+                ...(steps ? { series: cutBy(seriesOf(steps), range) } : {}),
                 range,
             };
         }
@@ -1235,6 +1254,7 @@ export class Metrics implements MetricUsesShape {
         const below = new Map(bottom.steps?.map((step) => [step.from, step]));
         const none: NotedFigure = { figure: { value: null, why: 'no_rows' } };
         const note = noteOfBoth(top.note, bottom.note);
+        const range = top.range ?? bottom.range;
         return {
             ...answeredFigure(over(top.whole, bottom.whole)),
             ...(note ? { sample: note } : {}),
@@ -1256,16 +1276,19 @@ export class Metrics implements MetricUsesShape {
             ],
             ...(top.steps && bottom.steps
                 ? {
-                      series: seriesOf(
-                          top.steps.map(({ from, figure, note: mine }) => {
-                              const under = below.get(from) ?? none;
-                              const note = noteOfBoth(mine, under.note);
-                              return { from, figure: over(figure, under.figure), ...(note ? { note } : {}) };
-                          }),
+                      series: cutBy(
+                          seriesOf(
+                              top.steps.map(({ from, figure, note: mine }) => {
+                                  const under = below.get(from) ?? none;
+                                  const note = noteOfBoth(mine, under.note);
+                                  return { from, figure: over(figure, under.figure), ...(note ? { note } : {}) };
+                              }),
+                          ),
+                          range,
                       ),
                   }
                 : {}),
-            range: top.range ?? bottom.range,
+            range,
         };
     }
 
@@ -1732,12 +1755,15 @@ export class Metrics implements MetricUsesShape {
      * newer versions. What names no such version of a part changes nothing. Taking one back always
      * works, also while nothing is told of it. The metric itself doesn't change.
      */
-    async keepParts(userId: string, name: string, { keep }: KeepPartsBody): Promise<MetricNewerParts> {
+    async keepParts(userId: string, name: string, { keep, of }: KeepPartsBody): Promise<MetricNewerParts> {
         await this.owned(userId, name);
         await this.ports.repo.together(async () => {
             const access = this.access(userId);
             if ((await access.find(name))?.ownerUserId !== userId) {
                 return;
+            }
+            if (of !== undefined && (await this.partsNow(userId, name, this.now()))?.told.of !== of) {
+                throw await this.conflict(access.reader, name);
             }
             const told = new Map((await this.partsSince(access, name)).map(({ metric, newer }) => [metric, newer]));
             const kept = Object.entries(keep).filter(
@@ -1845,11 +1871,13 @@ export class Metrics implements MetricUsesShape {
         }
         const today = todayIn(this.ports.workspaceTimeZone(), at);
         const draft = metric!.versions.find((v) => !isPublished(v));
+        const periods = COMPARED_PERIODS.map((period) => ({ period, ...windowRange(period, today) }));
+        const compared = { metric: name, label: def.label, version: current.version, ways, periods };
+        const of = canonicalJson({ ...compared, parts: parts.map(({ kept: _, ...part }) => part) });
         return {
             told: {
-                ...{ metric: name, label: def.label, version: current.version, parts, ways, at },
+                ...{ ...compared, parts, at, of: createHash('sha256').update(of).digest('base64url') },
                 ...(draft ? { draftVersion: draft.version } : {}),
-                periods: COMPARED_PERIODS.map((period) => ({ period, ...windowRange(period, today) })),
             } satisfies PartsComparison,
             reads,
             state: await this.stateOf(userId, reads.flat()),
