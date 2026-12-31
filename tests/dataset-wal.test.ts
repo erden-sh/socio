@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { backupUserData } from '@socio/data/backup';
 
+import { copyDataset } from '../src/server/dataspace/dataset-copy.js';
 import { DatasetEngine } from '../src/server/dataspace/engine.js';
 import { QueryRunner } from '../src/server/dataspace/query-runner.js';
 import { DatasetJobs, type JournalMode, WAL_LIMITS, walBytes, type WalLimits } from '../src/server/dataspace/wal.js';
@@ -98,7 +99,7 @@ it('saves a change while someone reads, and everyone who reads after sees it', a
     expect(await count()).toBe(5);
     expect(engine.rowCount(path, 'orders')).toBe(5);
     const copy = join(root, 'export.sqlite');
-    engine.exportCopy(path, copy);
+    copyDataset(path, copy);
     expect(engine.rowCount(copy, 'orders')).toBe(5);
     read();
     // The last one out leaves one file.
