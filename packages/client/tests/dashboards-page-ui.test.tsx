@@ -236,19 +236,18 @@ it('says why a block has no figures in a reader’s words, and what the server s
     const hint = () => block().querySelector('[data-slot="block-error-hint"]')?.textContent;
     const saved = (await server.dashboard()) as DashboardResponse;
     const shows = async (code: DashboardRunCode, canEdit: boolean, message = sql) => {
-        server.dashboard = () => ({ ...saved, canEdit });
+        server.dashboard = () => ({ ...saved, dashboard: { ...saved.dashboard, canEdit } });
         server.run = () => ({
             ...salesRun,
             blocks: { ...salesRun.blocks, by_region: { status: 'error', code, message } },
         });
         act(() => root.render(null));
         render('/dashboards/db1');
-        // The page shows its last copy first, which may be the other person's.
-        await until(() => !!block()?.querySelector('[data-state="error"]') && !!hint() === canEdit, 'the refusal');
+        await until(() => !!block()?.querySelector('[data-state="error"]'), 'the refusal');
         return block().querySelector('[data-state="error"]')!.textContent!;
     };
     for (const code of ['dataspace.query_timeout', 'dataspace.analytics_query_timeout'] as const) {
-        expect(await shows(code, false)).toMatch(/It took too long to read\.( Choose a shorter date range\.)?$/);
+        expect(await shows(code, false)).toMatch(/It took too long to read\.$/);
         expect(hint()).toBeUndefined();
         expect(await shows(code, true)).toContain('It took too long to read.');
         expect(hint()).toBe(sql);
