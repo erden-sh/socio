@@ -50,6 +50,10 @@ async function next(f: MetricsWorld, definition: Record<string, unknown>) {
     await f.service.save('alice', name, { version, baseRevision: revision, definition });
     await f.service.publish('alice', name, { version: version + 1, baseRevision: revision + 1 });
 }
+const archive = async (f: MetricsWorld, name: string, archived: boolean) => {
+    const { revision } = (await f.repo.get(name))!;
+    await f.service.archive('alice', name, { baseRevision: revision }, archived);
+};
 const told = async (f: MetricsWorld, who: string | DataReader) =>
     (await f.service.read(who, 'refund_rate')).metric.newerParts;
 const keep = async (f: MetricsWorld, versions: Record<string, number | null>, who = 'alice') =>
@@ -96,14 +100,10 @@ it('says nothing of an archived part, of an archived ratio, nor of a ratio never
     await stored(f, { ...rate(), metric: 'draft_rate' });
     await next(f, flow(f.sales, 'gross_sales', leaving('north')));
     expect((await f.service.read('alice', 'draft_rate')).metric.newerParts).toBeUndefined();
-    const archive = async (name: string, archived: boolean) => {
-        const { revision } = (await f.repo.get(name))!;
-        await f.service.archive('alice', name, { baseRevision: revision }, archived);
-    };
     for (const name of ['gross_sales', 'refund_rate']) {
-        await archive(name, true);
+        await archive(f, name, true);
         expect(await told(f, 'alice'), name).toBeUndefined();
-        await archive(name, false);
+        await archive(f, name, false);
         expect(await told(f, 'alice'), name).toEqual([sales(2)]);
     }
 });
@@ -130,6 +130,26 @@ it('stays quiet about a version its owner keeps away, until a newer one or until
     await next(f, { ...refunds(f.sales), ...leaving('north') });
     await next(f, rate(2));
     expect(await told(f, 'alice')).toEqual([sales(3, { kept: true })]);
+});
+
+it('takes a "Keep" back also while nothing is told of that part', async () => {
+    const f = await world();
+    await next(f, flow(f.sales, 'gross_sales', leaving('north')));
+    await keep(f, { gross_sales: 2 });
+    await archive(f, 'refund_rate', true);
+    expect(await keep(f, { gross_sales: null })).toEqual([]);
+    await archive(f, 'refund_rate', false);
+    expect(await told(f, 'alice')).toEqual([sales(2)]);
+});
+
+it('tells of the version before one that became a ratio, which no ratio can take', async () => {
+    const f = await world();
+    await next(f, flow(f.sales, 'gross_sales', leaving('north')));
+    await published(f, flow(f.sales, 'orders', leaving('south')));
+    const parts = { numerator: { metric: 'orders', version: 1 }, denominator: { metric: 'refunds', version: 1 } };
+    await next(f, { ...rate(), ...parts, metric: 'gross_sales', label: 'Gross sales' });
+    expect((await f.repo.get('gross_sales'))!.versions[0]).toMatchObject({ version: 3, publishedBy: 'alice' });
+    expect(await told(f, 'alice')).toEqual([sales(2)]);
 });
 
 it('is kept by its owner alone, and whoever owns the ratio next is told anew', async () => {
@@ -206,6 +226,21 @@ it('tells the owner on every dashboard that shows the ratio, also one they can o
     };
     await next(f, flow(f.sales, 'gross_sales', leaving('north')));
     expect(await info('alice')).toEqual({ canEdit: true, newer: undefined, newerParts: [sales(2)] });
+    // Also where the dashboard's version wasn't a ratio yet: it is the newest one that is asked about.
+    await published(f, flow(f.sales, 'share', leaving('south')));
+    await next(f, {
+        ...rate(),
+        metric: 'share',
+        numerator: { metric: 'gross_sales', version: 1 },
+        denominator: { metric: 'refunds', version: 1 },
+    });
+    expect((await f.service.read('alice', 'share', 1)).metric).toMatchObject({ kind: 'flow', newerParts: [sales(2)] });
+    const older = { ...definition, metrics: { share: { version: 1 } } };
+    const query = { ...definition.blocks.b.query, metric: 'share' };
+    const blocks = { b: { ...definition.blocks.b, query, tiles: [{ measure: 'share' }] } };
+    const made = (await dashboards.create('alice', { definition: { ...older, blocks } } as never)).dashboard;
+    const { metrics } = await dashboards.shown('alice', made, false);
+    expect(metrics!.names.share).toMatchObject({ version: 1, newerParts: [sales(2)] });
     editable = false;
     expect(await info('alice')).toEqual({ canEdit: false, newer: undefined, newerParts: [sales(2)] });
     expect(await info('bob')).toEqual({ canEdit: true, newer: undefined, newerParts: undefined });

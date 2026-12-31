@@ -750,8 +750,8 @@ export class Dashboards {
     private async namesTo(userId: string, dashboard: DashboardResponse['dashboard'], reading: MetricReading) {
         const newer = Object.entries(newerOf(dashboard, reading));
         const kept = newer.length ? await this.ports.repo.keptFrom(dashboard.id, userId) : {};
-        const theirs = [...reading.used].flatMap(([name, { standing, metric }]) =>
-            standing.ownerUserId === userId && metric.parts ? [name] : [],
+        const theirs = [...reading.used].flatMap(([name, { standing }]) =>
+            standing.ownerUserId === userId ? [name] : [],
         );
         const parts = theirs.length ? await this.ports.metrics!.newerParts(userId, theirs) : {};
         const told = { ...reading.info.names };

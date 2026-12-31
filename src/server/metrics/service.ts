@@ -816,7 +816,8 @@ export class Metrics implements MetricUsesShape {
         const def = readMetricDefinition(shown.definition);
         const owner = reader.userId === metric.ownerUserId;
         const draft = metric.versions.find((v) => !isPublished(v));
-        const newerParts = def?.kind === 'ratio' ? await this.partsSince(access, metric.name) : [];
+        // Also beside an older version that wasn't a ratio yet.
+        const newerParts = owner ? await this.partsSince(access, metric.name) : [];
         return {
             metric: metric.name,
             label: def?.label ?? metric.name,
@@ -1623,13 +1624,14 @@ export class Metrics implements MetricUsesShape {
         );
     }
 
-    /** The newest version published since one, of those whose data the reader reads. */
+    /** The newest version published since one, of those whose data the reader reads, and that `may` be taken. */
     private async newerThan(
         access: Access,
         { metric, version }: { metric: StoredMetricWithVersions; version: StoredMetricVersion },
+        may: (version: StoredMetricVersion) => boolean = () => true,
     ) {
         const since = metric.versions
-            .filter((one) => isPublished(one) && one.version > version.version)
+            .filter((one) => isPublished(one) && one.version > version.version && may(one))
             .sort((a, b) => b.version - a.version);
         for (const one of since) {
             if (await this.sees(access, metric, one)) {
@@ -1655,13 +1657,15 @@ export class Metrics implements MetricUsesShape {
             if (!part || part.metric.archivedAt !== null || told.some((one) => one.metric === pin.metric)) {
                 continue;
             }
-            const { newer } = await this.newerThan(access, part);
-            const version = part.metric.versions.find((one) => one.version === newer);
-            const reads = dataOf(version);
-            // A ratio can't be a part of another.
-            if (newer === undefined || !version || !reads || 'parts' in reads) {
+            // A ratio can't be a part of another: a version that became one leaves those before it.
+            const { newer } = await this.newerThan(access, part, (one) => {
+                const kind = definitionOf(one)?.kind;
+                return kind !== undefined && kind !== 'ratio';
+            });
+            if (newer === undefined) {
                 continue;
             }
+            const version = part.metric.versions.find((one) => one.version === newer)!;
             const kept = ((await access.kept(name, pin.metric)) ?? 0) >= newer;
             told.push({
                 metric: pin.metric,
@@ -1689,7 +1693,8 @@ export class Metrics implements MetricUsesShape {
 
     /**
      * `PUT /metrics/:name/newer-parts`: its owner stays with the parts as they are, and isn't told again of those
-     * newer versions. What names no such version of a part changes nothing. The metric itself doesn't change.
+     * newer versions. What names no such version of a part changes nothing. Taking one back always
+     * works, also while nothing is told of it. The metric itself doesn't change.
      */
     async keepParts(userId: string, name: string, { keep }: KeepPartsBody): Promise<MetricNewerParts> {
         if ((await this.ports.repo.get(name))?.ownerUserId !== userId) {
@@ -1697,11 +1702,14 @@ export class Metrics implements MetricUsesShape {
             await this.editable(readerOf(userId), name);
         }
         await this.ports.repo.together(async () => {
-            const told = await this.partsSince(this.access(userId), name);
-            const kept = told.flatMap(({ metric, newer }): Array<[string, number | null]> => {
-                const version = Object.hasOwn(keep, metric) ? keep[metric] : undefined;
-                return version === null || (version !== undefined && version <= newer) ? [[metric, version]] : [];
-            });
+            const access = this.access(userId);
+            if ((await access.find(name))?.ownerUserId !== userId) {
+                return;
+            }
+            const told = new Map((await this.partsSince(access, name)).map(({ metric, newer }) => [metric, newer]));
+            const kept = Object.entries(keep).filter(
+                ([part, version]) => version === null || version <= (told.get(part) ?? 0),
+            );
             if (kept.length) {
                 await this.ports.repo.keepParts(name, userId, kept);
             }
