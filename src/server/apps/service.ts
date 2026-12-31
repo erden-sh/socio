@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { connect, type Socket } from 'node:net';
 import type { DatabaseSync } from 'node:sqlite';
 
+import { AppSessionLinks } from '@socio/data/app-session-links';
 import { sqliteData } from '@socio/data/open';
 import { personSeedOf } from '@socio/data/person-seed';
 import { SYSTEM, deletedWith, unstamped } from '@socio/data/soft-delete';
@@ -128,6 +129,8 @@ export class AppsService implements AppsShape {
     private codes: SqliteLaunchCodes;
     private uow: UnitOfWork;
     private repos: AppRepositories;
+    /** The Socio session each code and session was opened from. */
+    private links: AppSessionLinks;
     /** Each development app's live data token, and the owner it was issued for. */
     private tokens = new Map<string, { token: string; expiresAt: number; userId: string }>();
     private targets = new Map<string, { at: number; target: AppTarget }>();
@@ -161,6 +164,7 @@ export class AppsService implements AppsShape {
         private options: AppsServiceOptions,
     ) {
         this.codes = new SqliteLaunchCodes(db);
+        this.links = new AppSessionLinks(db);
         const data = sqliteData(db);
         this.uow = data.uow;
         this.repos = sqliteAppRepositories(data);
@@ -276,6 +280,14 @@ export class AppsService implements AppsShape {
     useRuntime(runtime: AppsRuntime) {
         this.options.runtime = runtime;
         (this.promotions as unknown as { options: { runtime: unknown } }).options.runtime = runtime;
+    }
+    /** Which Socio sessions are live: an app's session ends with the one it was opened from. */
+    useSessions(live: (sessionId: string) => boolean) {
+        this.links.useSessions(live);
+    }
+    /** One person's Socio session replaced another: the apps and plugins opened from it go on. */
+    moveSessions(from: string, to: string) {
+        return this.links.move(from, to);
     }
     /** Replaces where apps are reached (tests: a local fake upstream). */
     useTargets(resolve: (dotId: string, port: number) => Promise<AppTarget>) {
@@ -1582,9 +1594,10 @@ export class AppsService implements AppsShape {
     /**
      * A one-time code for the app's origin (60 s, single use, bound to this
      * app and user); returns the URL that redeems it once the code is
-     * stored, so any runtime can redeem it.
+     * stored, so any runtime can redeem it. `sessionId`: the Socio session
+     * it is opened from, which the app's session ends with.
      */
-    async launch(id: string, userId: string, next = '/') {
+    async launch(id: string, userId: string, next = '/', sessionId?: string) {
         const settings = this.requireEnabled();
         const app = this.get(id);
         if (!app || !this.access(userId, app)) {
@@ -1599,16 +1612,12 @@ export class AppsService implements AppsShape {
         }
         const now = Date.now();
         const code = randomBytes(24).toString('base64url');
-        await this.codes.add(
-            hash(code),
-            {
-                appId: id,
-                userId,
-                next: safeNext(next),
-                expiresAt: now + Math.min(settings.codeTtlMs, 60_000),
-            },
-            now,
-        );
+        const expiresAt = now + Math.min(settings.codeTtlMs, 60_000);
+        // The link first: no code is ever stored without it.
+        if (sessionId) {
+            await this.links.add(hash(code), sessionId, expiresAt, now);
+        }
+        await this.codes.add(hash(code), { appId: id, userId, next: safeNext(next), expiresAt }, now);
         return `${this.url(app)}/__cb/auth?code=${encodeURIComponent(code)}`;
     }
     /** Redeems a code on the app's origin: a new session's cookie value. */
@@ -1623,11 +1632,15 @@ export class AppsService implements AppsShape {
             return undefined;
         }
         const app = this.get(appId);
-        if (!app || !this.access(entry.userId, app)) {
+        const now = Date.now();
+        if (!app || !this.access(entry.userId, app) || !this.links.holds(hash(code), now, now)) {
             return undefined;
         }
         const value = randomBytes(32).toString('base64url');
-        const now = Date.now();
+        const sessionId = this.links.sessionOf(hash(code));
+        if (sessionId) {
+            await this.links.add(hash(value), sessionId, now + settings.sessionTtlMs, now);
+        }
         await this.repos.sessions.add(
             {
                 hash: hash(value),
@@ -1646,7 +1659,8 @@ export class AppsService implements AppsShape {
     }
     /**
      * The session a cookie value holds on this app's origin, if it is live,
-     * belongs to this very app and its user may still open it.
+     * belongs to this very app, its user may still open it and the Socio
+     * session it was opened from goes on.
      */
     async session(appId: string, value: string | undefined): Promise<AppSession | undefined> {
         if (!value) {
@@ -1660,7 +1674,7 @@ export class AppsService implements AppsShape {
      */
     async sessionByHash(appId: string, sessionHash: string): Promise<AppSession | undefined> {
         const row = await this.repos.sessions.byHash(sessionHash);
-        if (!row || row.appId !== appId || row.expiresAt <= Date.now()) {
+        if (!row || row.appId !== appId || row.expiresAt <= Date.now() || !this.links.holds(row.hash, row.createdAt)) {
             return undefined;
         }
         const app = this.get(appId);

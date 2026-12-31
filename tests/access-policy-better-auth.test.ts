@@ -23,6 +23,7 @@ import { schemas } from '../src/server/modules/index.js';
 
 import { FakeOidc } from './fixtures/fake-oidc.js';
 import { SoftAuthenticator } from './fixtures/soft-authenticator.js';
+import { expectSessionNamed } from './helpers/session-cookies.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
 const SECRET = 'test-session-secret-0123456789';
@@ -33,6 +34,7 @@ const PASSWORD = 'correct-horse-battery';
 class Jar {
     private cookies = new Map<string, string>();
     store(response: Response) {
+        expectSessionNamed(response);
         for (const header of response.headers.getSetCookie()) {
             const [pair] = header.split(';');
             const index = pair.indexOf('=');

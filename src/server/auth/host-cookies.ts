@@ -30,6 +30,8 @@ export class HostCookies {
         readonly secure: boolean,
         private prefix = 'cb',
         private warn: (message: string) => void = console.warn,
+        /** What `session_here` says for a session cookie's value; undefined for none. */
+        private nameSession: (value: string) => string | undefined = () => undefined,
     ) {}
 
     /** The session cookie's name in the browser. */
@@ -51,6 +53,35 @@ export class HostCookies {
     /** The session cookie's value as the browser sent it, if it did. */
     sessionValue(headers: Headers): string | undefined {
         return cookiePairs(headers.get('cookie')).find(([name]) => name === this.sessionCookie)?.[1];
+    }
+
+    /** A cookie's value (`session_token`, `session_here`) in headers that went through `incoming`. */
+    receivedValue(headers: Headers, name: string): string | undefined {
+        const received = `${this.secure ? SECURE : ''}${this.prefix}.${name}`;
+        return cookiePairs(headers.get('cookie')).find(([key]) => key === received)?.[1];
+    }
+
+    /** Whether the browser sent exactly this value for the cookie `session_here`. */
+    hasHere(headers: Headers, value: string) {
+        const name = `${this.secure ? HOST : ''}${this.prefix}.session_here`;
+        return cookiePairs(headers.get('cookie')).some(([key, sent]) => key === name && sent === value);
+    }
+
+    /**
+     * Names the browser's session beside its cookie: `value` is no credential.
+     * `SameSite=Lax`, so it comes along where the session cookie (Strict)
+     * stays behind: on a provider's return and on a link in an email.
+     */
+    hereSetCookie(value: string, maxAgeSeconds?: number): string {
+        return [
+            `${this.secure ? HOST : ''}${this.prefix}.session_here=${value}`,
+            // None, like a session cookie without "remember me": until the browser closes.
+            ...(maxAgeSeconds === undefined ? [] : [`Max-Age=${maxAgeSeconds}`]),
+            'Path=/',
+            'HttpOnly',
+            ...(this.secure ? ['Secure'] : []),
+            'SameSite=Lax',
+        ].join('; ');
     }
 
     /**
@@ -99,6 +130,22 @@ export class HostCookies {
      * and logged once per name (it would then be ignored on the way back).
      */
     outgoing(setCookies: readonly string[]): string[] {
+        const out = this.renamed(setCookies);
+        // The name beside the session cookie comes, renews and goes with it.
+        const start = `${this.sessionCookie}=`;
+        const session = out.filter((header) => header.startsWith(start)).pop();
+        if (!session) {
+            return out;
+        }
+        const age = /;\s*max-age=(\d+)/i.exec(session)?.[1];
+        if (age === '0') {
+            return [...out, this.hereSetCookie('', 0)];
+        }
+        const here = this.nameSession(session.slice(start.length).split(';')[0]!);
+        return here ? [...out, this.hereSetCookie(here, age ? Number(age) : undefined)] : out;
+    }
+
+    private renamed(setCookies: readonly string[]): string[] {
         if (!this.secure) {
             return [...setCookies];
         }
@@ -134,16 +181,14 @@ export class HostCookies {
 
     /** A response with its Set-Cookie headers renamed (see `outgoing`). */
     response(response: Response): Response {
-        if (!this.secure) {
-            return response;
-        }
         const cookies = response.headers.getSetCookie();
-        if (!cookies.length) {
+        const out = this.outgoing(cookies);
+        if (out.length === cookies.length && out.every((cookie, index) => cookie === cookies[index])) {
             return response;
         }
         const headers = new Headers(response.headers);
         headers.delete('set-cookie');
-        for (const cookie of this.outgoing(cookies)) {
+        for (const cookie of out) {
             headers.append('set-cookie', cookie);
         }
         return new Response(response.body, {
