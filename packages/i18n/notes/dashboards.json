@@ -464,6 +464,13 @@
     "explain.rows.too-many": "In place of the rows, when reading them took too long. The dates are the dashboard's.",
     "explain.rows.none": "In place of the rows: the figure has none.",
     "explain.rows.row": "Column heading for screen readers: a row's name and date.",
+    "explain.rows.date": "Heading, like explain.rows.row, over the day a row counts on, where that is one of several of the table's columns.",
+    "explain.rows.oldest-first": "After what the rows add up to: how they are sorted. For what there is at one time, such as open orders. {{by}} is the name of the table's date column they are sorted by (“Ordered on”), written by its author.",
+    "explain.rows.at-end": "After explain.rows.all-oldest or explain.rows.with-amount-add-up-oldest: the rows without an amount come after all the others, whatever their date.",
+    "explain.rows.oldest-of-amounts": "Like explain.rows.oldest-of, where some rows have no amount and none of those is listed: {{total}} is how many have one.",
+    "explain.rows.with-amount-add-up-oldest": "Like explain.rows.with-amount-add-up, where the rows are sorted by a date, the oldest first. {{by}} as in explain.rows.oldest-first. explain.rows.at-end follows.",
+    "explain.rows.all-oldest": "How many rows are listed, all there are, and how they are sorted. {{by}} as in explain.rows.oldest-first.",
+    "explain.rows.oldest-of": "Like explain.rows.first-of, where the rows are sorted by a date, the oldest first: {{count}} of {{total}} are listed. {{by}} as in explain.rows.oldest-first.",
     "explain.rows.amount": "Column heading for screen readers: what a row adds to the figure.",
     "explain.rows.no-amount": "In place of a row's amount when it is empty.",
     "explain.rows.no-amount-of": "In place of a row’s amount when it is empty and the figure is made of several: which one, such as “Charges: no amount”. {{label}} is that amount’s name.",
@@ -526,5 +533,7 @@
     "review.figure.error": "In place of a metric's figure there. A button to try again follows.",
     "review.figure.again": "For screen readers, the name of that button. {{label}}: the metric.",
     "review.nightly": "There, under a metric that counts how much there is, such as open orders, and that goes live with the dashboard.",
-    "review.share": "There, beside the button “Share to a Space…”, for a draft that is in no Space."
+    "review.share": "There, beside the button “Share to a Space…”, for a draft that is in no Space.",
+    "newer.stays-until": "newer.stays, when newer.what follows and says what the newer version does.",
+    "newer.what": "After newer.stays-until: {{changes}} is one or more of recount.now in blocks.json, as a list (\"also leaves out “Test orders”\")."
 }

@@ -42,6 +42,7 @@ import { dashboardName, DASHBOARD_LIMITS, DASHBOARDS_SCHEMA } from './definition
 import type { DashboardCheckResult } from './evaluate.js';
 import type { ExplainedFigure } from './explain.js';
 import { paramValues } from './params.js';
+import type { CountChanges } from './recount.js';
 import type { ParamValues } from './resolve.js';
 
 /**
@@ -330,9 +331,10 @@ export interface FigureMeaning {
     owner?: string;
     /**
      * The dashboard counts it as before: when another way to count it came out, and who published that, where the
-     * workspace still knows them. Only to who reads the data of that version. No version is named, nor what changed.
+     * workspace still knows them. Only to who reads the data of that version. No version is named. `changes`: what
+     * it counts otherwise, without what says how it is worked out.
      */
-    recounted?: { at: number; by?: string };
+    recounted?: { at: number; by?: string; changes?: CountChanges };
 }
 
 /**
@@ -386,21 +388,23 @@ export const unlockedSince = (
     blocks: Readonly<Record<string, BlockAnswer>>,
 ): boolean => locked.some((name) => Object.hasOwn(blocks, name) && blocks[name]!.status === 'ok');
 
-/** What a client shows figures of: a run's blocks and checks, the tables with rows opened, and a figure explained. */
+/** What a client shows figures of: a run's blocks and checks, the tables with rows opened, a figure explained, and metrics by themselves. */
 export interface FiguresShown {
     blocks?: Readonly<Record<string, BlockAnswer>> | undefined;
     checks?: ReadonlyArray<Pick<DashboardCheckResult, 'name' | 'reasonCode'>> | undefined;
     rows?: ReadonlySet<string> | undefined;
     /** Of which block, or of what its rows open to: it is there though the block may show nothing just then. */
     explained?: { block: string; detail?: boolean | undefined } | undefined;
+    /** By name: a review has their figures, of no block. */
+    metrics?: readonly string[] | undefined;
 }
 /**
  * Whether any of it is of data the person can't read (`unread`; a server from before it names the blocks in
  * `locked`). By what shows, not by what was said before: data may be taken back, shared and taken back again.
  */
 export const showsUnread = (
-    { unread, locked = [] }: Pick<DashboardResponse['dashboard'], 'locked' | 'unread'>,
-    { blocks = {}, checks = [], rows, explained }: FiguresShown,
+    { unread, locked = [], metrics: named }: Pick<DashboardResponse['dashboard'], 'locked' | 'unread' | 'metrics'>,
+    { blocks = {}, checks = [], rows, explained, metrics = [] }: FiguresShown,
 ): boolean =>
     (unread ?? locked).some(
         (name) =>
@@ -408,7 +412,12 @@ export const showsUnread = (
             checks.some((check) => `check.${check.name}` === name && check.reasonCode !== 'no_access') ||
             !!rows?.has(name.replace(/\.detail$/, '')) ||
             (!!explained && name === (explained.detail ? `${explained.block}.detail` : explained.block)),
-    );
+    ) ||
+    metrics.some((metric) => {
+        const is = named && Object.hasOwn(named.names, metric) ? named.names[metric]! : undefined;
+        // One that is gone, such as a draft that was discarded, has no figure for anyone.
+        return !!is && ('gone' in is || is.reads === false);
+    });
 
 export const createDashboardBody = z
     .object({

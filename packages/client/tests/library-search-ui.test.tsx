@@ -25,7 +25,10 @@ beforeEach(() => {
     calls = [];
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
         const url = new URL(input, 'http://app.test');
-        calls.push({ method: init?.method ?? 'GET', url });
+        // What else is in the Space is asked for at once; these tests are about the search.
+        if (url.pathname !== '/api/spaces/space/items') {
+            calls.push({ method: init?.method ?? 'GET', url });
+        }
         const q = url.searchParams.get('q');
         const fixed = q === 'invioce' && url.searchParams.get('exact') !== 'true';
         const body: PageSearchResult | null =

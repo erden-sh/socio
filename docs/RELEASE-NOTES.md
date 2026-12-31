@@ -31,11 +31,13 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Changed
 
-- **New dashboard starts with a message you can send as it is:** "I'd like a new dashboard. Ask me what it should show." Your socio then asks. It used to start a sentence that you had to finish. If you know what you want, go on typing after it.
-
 - **Dashboards: a tile says which days it is compared with.** "↑ 8.7% vs Jul 5 – Oct 2" instead of "vs previous" or "vs previous month", so it shows when a month so far stands beside a whole one. Words that a dashboard's author wrote stay, and no figure changes. Where metrics are on, "How it's worked out" names those days too, with their figure.
 
 - **A dashboard over a table can be saved with "compare".** `"compare": "previous"` in a block's query puts each figure beside the one before: for a month so far, as many days of the month before; for the last 90 days, the 90 days before those. `"previous_year"` takes the same dates a year earlier. Until now such a block could only be previewed. Dashboards that name their comparison windows stay as they are.
+
+### Fixed
+
+- **A Space's page shows its dashboards and datasets,** each as a link, beside its pages. Before, a Space that held only a dashboard and a dataset said "No pages yet" and nothing else. Everyone sees only what they may open.
 
 ### Upgrading
 

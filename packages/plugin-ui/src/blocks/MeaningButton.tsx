@@ -6,6 +6,7 @@ import type { FigureMeaning } from '@socio/shared/dashboards/api';
 import { formatDayOf } from '@socio/shared/dashboards/blocks';
 
 import { KindOfMoney } from './KindOfMoney';
+import { useRecountWords } from './recount-words';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
@@ -47,14 +48,7 @@ export function MeaningButton({ label, meanings }: { label: string; meanings: re
                             {said.basis && <KindOfMoney basis={said.basis} />}
                             {said.recounted && (
                                 <p>
-                                    {said.recounted.by
-                                        ? t('blocks:meaning.recounted', {
-                                              day: formatDayOf(said.recounted.at),
-                                              name: said.recounted.by,
-                                          })
-                                        : t('blocks:meaning.recounted-unnamed', {
-                                              day: formatDayOf(said.recounted.at),
-                                          })}
+                                    <Recounted {...said.recounted} />
                                 </p>
                             )}
                             {said.owner && (
@@ -67,5 +61,23 @@ export function MeaningButton({ label, meanings }: { label: string; meanings: re
                 </div>
             </PopoverContent>
         </Popover>
+    );
+}
+
+/** That it is counted in a new way elsewhere, what that does otherwise where there are words for it, and that this stays. */
+function Recounted({ at, by, changes }: NonNullable<FigureMeaning['recounted']>) {
+    const { t } = useTranslation(['blocks']);
+    const what = useRecountWords()(changes, 'now');
+    const day = formatDayOf(at);
+    if (what === undefined) {
+        return by ? t('blocks:meaning.recounted', { day, name: by }) : t('blocks:meaning.recounted-unnamed', { day });
+    }
+    return (
+        <>
+            {by
+                ? t('blocks:meaning.recounted-how', { day, name: by, changes: what })
+                : t('blocks:meaning.recounted-how-unnamed', { day, changes: what })}{' '}
+            {t('blocks:meaning.recounted-stays')}
+        </>
     );
 }

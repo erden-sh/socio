@@ -103,6 +103,7 @@ import {
 import type { CompareVersionsBody, CompareVersionsResponse } from '@socio/shared/dashboards/newer-version';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import { blockHasWindow } from '@socio/shared/dashboards/range';
+import { withoutParts } from '@socio/shared/dashboards/recount';
 import {
     blockSource,
     dashboardTimeZone,
@@ -120,6 +121,7 @@ import {
 import { undatedProblems } from '@socio/shared/dashboards/undated-guards';
 import { todayIn } from '@socio/shared/dataset-query/dates';
 import {
+    type BehindAsked,
     NAMED_WINDOWS,
     specPath,
     type QuerySpec,
@@ -136,6 +138,7 @@ import { canonicalJson } from '@socio/shared/metrics/definition';
 
 import {
     draftsOnly,
+    outOfTime,
     readerOf,
     writerOf,
     writerReader,
@@ -158,7 +161,7 @@ import {
     type StoredDashboardOutline,
     type StoredDashboardSummary,
 } from './domain/repositories.js';
-import { explainedQuery, explainedRows, explainedWords, explainFigure, readsBehind } from './explain.js';
+import { explainedQuery, explainedRows, explainedWords, explainFigure, readsBehind, rowsShown } from './explain.js';
 import { lockedControls, lockedForm, withoutControls, withoutValues, type LockedForm } from './locked.js';
 import {
     outOfReach,
@@ -250,6 +253,15 @@ const notFound = () =>
         404,
         DASHBOARD_ROUTE_CODES.notFound,
     );
+/**
+ * How long deciding over all of a figure's rows may take (`BehindAsked`): a third of what a run has, so that they can
+ * still be read without it.
+ */
+const DECIDE_MS = 10_000;
+/** Whether a read stopped at the time a query may take. */
+const tookTooLong = (answer: { status: string; code?: string }) =>
+    answer.status === 'error' &&
+    (answer.code === DASHBOARD_RUN_CODES.queryTimeout || answer.code === DASHBOARD_RUN_CODES.analyticsTimeout);
 const noSuchMetric = () => new DashboardError('There is no such metric.', 404, METRIC_ROUTE_CODES.notFound);
 const forbidden = (message: string) => new DashboardError(message, 403, DASHBOARD_ROUTE_CODES.forbidden);
 const invalid = (problems: SpecProblem[]) =>
@@ -298,7 +310,16 @@ function notesOf(
             meaning: metric.definition.meaning,
             ...(metric.unit.unit === 'money' ? { basis: metric.unit.basis } : {}),
             ...(owner ? { owner } : {}),
-            ...(recounted ? { recounted: { at: recounted.changedAt, ...(by ? { by } : {}) } } : {}),
+            ...(recounted
+                ? {
+                      recounted: {
+                          at: recounted.changedAt,
+                          ...(by ? { by } : {}),
+                          // The same to everyone, with metrics or without: nothing of how it is worked out.
+                          ...(recounted.changes ? { changes: withoutParts(recounted.changes) } : {}),
+                      },
+                  }
+                : {}),
         };
     };
     const meanings = Object.entries(blocks).flatMap(([block, shown]) => {
@@ -2678,7 +2699,13 @@ export class Dashboards {
                       ...explainedWords(metric.standing, metric.metric, metric.reads && answer.status !== 'no_access'),
                       ...(since ? { since } : {}),
                       ...(recounted && metric.reads && answer.status !== 'no_access'
-                          ? { recounted: { version: recounted.version, publishedAt: recounted.publishedAt } }
+                          ? {
+                                recounted: {
+                                    version: recounted.version,
+                                    publishedAt: recounted.publishedAt,
+                                    ...(recounted.changes ? { changes: recounted.changes } : {}),
+                                },
+                            }
                           : {}),
                   }
                 : null,
@@ -2734,14 +2761,22 @@ export class Dashboards {
             return answered(await settled({ status: 'recorded' as const }));
         }
         const exact = place?.exact[plan.reads.indexOf(read)];
-        const answer = await settled(
-            await this.runs.rowsBehind(who, def, read, values, ctx, asOf, { exact, lacking: body.lacking }),
-        );
+        const part = parts ? (body.read ? parts.denominator : parts.numerator) : asked.metric.metric;
+        const shown = rowsShown(this.ports.views, readerOf(who), part);
+        const behind = (more: BehindAsked, how: RunHow) =>
+            this.runs.rowsBehind(who, def, read, values, ctx, how, { exact, lacking: body.lacking, ...more });
+        const decided = async () => {
+            const answer = await this.runs.within(asOf, (within) => behind(shown.decide, within), DECIDE_MS, outOfTime);
+            // Not for someone who has left.
+            return tookTooLong(answer) && !asOf.signal?.aborted ? undefined : answer;
+        };
+        // Rather the first rows in no order it names than none.
+        const found = (Object.keys(shown.decide).length && (await decided())) || (await behind({}, asOf));
+        const answer = await settled(found);
         if (answer.status !== 'ok') {
             return answered(answer);
         }
-        const part = parts ? (body.read ? parts.denominator : parts.numerator) : asked.metric.metric;
-        return answered(explainedRows(this.ports.views, readerOf(who), part, answer.result));
+        return answered(explainedRows(this.ports.views, readerOf(who), part, answer.result, shown));
     }
 
     /**

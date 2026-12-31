@@ -222,6 +222,56 @@ it('says which dashboards count it as before, where the figures differ', async (
     ]);
 });
 
+describe('when a dashboard still counts it the earlier way', () => {
+    const line = () => host.querySelector('[data-slot="counted-earlier"]');
+    const use = { status: 'published', spaceId: 's1', version: 1, countedUntil: 1 } as const;
+    const gifts = { changes: [{ what: 'leaves_out', how: 'added', names: ['Gift cards'] }] };
+    const lists = (...dashboards: object[]) => {
+        server['GET /api/metrics/net/dashboards'] = () => ({ schema: 1, dashboards });
+    };
+
+    it('says so under the figure, with a way there', async () => {
+        lists(
+            { id: 'd0', title: 'A day', version: 3, status: 'published' },
+            { ...use, id: 'd1', title: 'Shop', changes: gifts },
+        );
+        await show('/metrics/net', '$105,829');
+        await until(line, 'the line');
+        expect(line()!.textContent).toBe('Shop still counts “Gift cards”.');
+        expect(line()!.querySelector('a')!.getAttribute('href')).toBe('/dashboards/d1');
+        expect(host.querySelector('[data-slot="metric-figure"]')!.contains(line())).toBe(true);
+    });
+
+    it('counts the others on the same version, and leaves them out when some are on another', async () => {
+        const [one, two, three] = ['One', 'Three', 'Two'].map((title) => ({
+            ...use,
+            id: title,
+            title,
+            changes: gifts,
+        }));
+        lists(one!, two!, three!);
+        await show('/metrics/net', '$105,829');
+        await until(line, 'the line');
+        expect(line()!.textContent).toBe('One still counts “Gift cards”, as do 2 more dashboards.');
+        act(() => root.render(null));
+        lists(one!, two!);
+        await show('/metrics/net', '$105,829');
+        await until(line, 'the line');
+        expect(line()!.textContent).toBe('One still counts “Gift cards”, as does 1 more dashboard.');
+        act(() => root.render(null));
+        lists(one!, { ...two!, version: 2 });
+        await show('/metrics/net', '$105,829');
+        await until(line, 'the line');
+        expect(line()!.textContent).toBe('One still counts “Gift cards”.');
+    });
+
+    it('says nothing where none does, or the server doesn’t say what', async () => {
+        lists({ ...use, id: 'd1', title: 'Shop' });
+        await show('/metrics/net', 'counted the way it was before');
+        expect(line()).toBeNull();
+    });
+});
+
 it('says before archiving that its dashboards aren’t known yet, or couldn’t load', async () => {
     let answer!: (response: Response) => void;
     server['GET /api/metrics/net/dashboards'] = () => new Promise((resolve) => (answer = resolve));

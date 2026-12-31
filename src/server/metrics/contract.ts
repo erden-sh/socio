@@ -4,6 +4,7 @@ import { Context } from 'effect';
 import type { OwnedItem, TransferParties, TransferTally } from '@socio/shared/auth';
 import type { LevelSamples } from '@socio/shared/dashboards/level-results';
 import type { DashboardMetric } from '@socio/shared/dashboards/metric-refs';
+import type { CountChanges } from '@socio/shared/dashboards/recount';
 import type { ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn } from '@socio/shared/dataset-query/result';
 import type {
@@ -53,6 +54,8 @@ export interface Recounted {
     /** When its way of counting came out, which a later one may only have worded anew, and who published that. */
     changedAt: number;
     changedBy: string | null;
+    /** What the newest one counts otherwise than the one meant; absent for who can't read that one's data. */
+    changes?: CountChanges;
 }
 
 /** A version as a dashboard shows and publishes it. */
