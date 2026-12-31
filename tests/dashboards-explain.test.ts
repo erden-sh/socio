@@ -257,9 +257,48 @@ it('names a row by the title of the view a person used last, and by its key when
     });
 });
 
+it('tells titles that are people or files apart by their names', async () => {
+    const f = await world([
+        row('p1', 'charge', 100, '2025-11-02', { region: 'alice' }),
+        row('p2', 'charge', 100, '2025-11-01', { region: 'bob' }),
+    ]);
+    await published(f, flowMetric(f.sales));
+    const id = await f.make(['gross_sales'], { metric: 'gross_sales', window: NOVEMBER });
+    await titledByRegion(f);
+    const listed = async () => (await f.rows(id, 'gross_sales', { fresh: true })) as ExplainedRows;
+    await f.declare(f.sales, 'region', { kind: 'person', settings: {} });
+    const people = await listed();
+    expect(people).toMatchObject({ title: { field: 'region', kind: 'person' } });
+    expect(people).not.toHaveProperty('also');
+    await f.share(f.sales, false);
+    const upload = async (fileName: string) =>
+        (await f.data.uploadDatasetFile('alice', f.sales, { fileName, body: async () => Buffer.from('%PDF-1.4') }))
+            .file;
+    const [one, two] = [await upload('one.pdf'), await upload('two.pdf')];
+    await f.declare(f.sales, 'region', { kind: 'file', settings: {} }, 1);
+    const store = (second: string) =>
+        f.data.write(f.socio, f.sales, {
+            ...{ op: 'upsert', table: 'payments', key: ['id'] },
+            rows: [
+                row('p1', 'charge', 100, '2025-11-02', { region: one.id }),
+                row('p2', 'charge', 100, '2025-11-01', { region: second }),
+            ],
+        });
+    await store(two.id);
+    const files = await listed();
+    expect(files).toMatchObject({ title: { kind: 'file' }, files: { [two.id]: { name: 'two.pdf' } } });
+    expect(files).not.toHaveProperty('also');
+    // One file twice: then the key tells them apart.
+    await store(one.id);
+    const same = await listed();
+    expect(same).toMatchObject({ also: { field: 'region' } });
+    expect(same).not.toHaveProperty('title');
+});
+
 it.each([
     ['a text', { name: 'order_ref', type: 'TEXT' }, (i: number) => `A-${i}`, 'text'],
     ['a number that is called one', { name: 'order_number', type: 'INTEGER' }, (i: number) => 1040 + i, 'number'],
+    ['numbers alike as amounts', { name: 'order_number', type: 'REAL' }, (i: number) => 1042 + i / 10, 'number'],
 ])('names rows of one status by the column that tells them apart: %s', async (_, column, value, kind) => {
     const f = await world();
     await f.share(f.sales, false);
@@ -275,6 +314,10 @@ it.each([
             ],
         },
     } as never);
+    if (column.type === 'REAL') {
+        const whole = { schema: 1, kind: 'number', settings: { decimals: 0 }, baseVersion: 0 } as const;
+        expect((await f.data.saveFieldSetting('alice', f.sales, 'orders', column.name, whole)).ok).toBe(true);
+    }
     const rows = [1, 2, 3].map((i) => ({ id: `row-${i}`, status: 'placed', weight: 70 + i, [column.name]: value(i) }));
     await f.data.write(f.socio, f.sales, { op: 'insert', table: 'orders', rows } as never);
     await published(f, {

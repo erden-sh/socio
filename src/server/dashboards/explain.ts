@@ -25,7 +25,7 @@ import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio
 import type { ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult } from '@socio/shared/dataset-query/result';
 import type { BaseMeasure, FilterNode } from '@socio/shared/dataset-query/spec';
-import type { FieldDisplay } from '@socio/shared/dataset-views/contract';
+import type { FieldDisplay, ViewFile, ViewUser } from '@socio/shared/dataset-views/contract';
 import { cellItems, formatCell } from '@socio/shared/dataset-views/format';
 import { resolveTitleField, visibleFields } from '@socio/shared/dataset-views/presentation';
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
@@ -171,14 +171,25 @@ export function explainedRows(
         ...{ field, label, kind, fallback, settings },
     });
     const key = fields.filter((one) => one.isKey);
+    const called = fields.find((one) => one.field === titled && !one.isKey);
+    const fileIds = called?.kind === 'file' ? rows.flatMap(({ values }) => cellItems(values[called.field])) : [];
+    const words = {
+        timeZone,
+        users: (users ?? {}) as Record<string, ViewUser>,
+        files: (fileIds.length
+            ? views!.fileNames(who, dataset, table, [...new Set(fileIds.map(String))])
+            : {}) as Record<string, ViewFile>,
+    };
     // As it is shown: an empty list, or what no client can show, names nothing.
     const textOf = (values: Record<string, SpecCell>, one: FieldDisplay) =>
-        (values[one.field] ?? null) === null ? '' : formatCell(values[one.field], one, { timeZone }).trim();
-    const called = fields.find((one) => one.field === titled && !one.isKey);
+        (values[one.field] ?? null) === null ? '' : formatCell(values[one.field], one, words).trim();
     const names = called ? rows.flatMap(({ values }) => textOf(values, called) || []) : [];
     const repeats = new Set(names).size < names.length;
+    /** A number that names a row is shown as it is, not as an amount. */
+    const nameOf = (values: Record<string, SpecCell>, one: FieldDisplay) =>
+        one.kind === 'number' ? String(values[one.field] ?? '') : textOf(values, one);
     const apart =
-        repeats && view ? tellsApart(view, fields, (one) => rows.map(({ values }) => textOf(values, one))) : undefined;
+        repeats && view ? tellsApart(view, fields, (one) => rows.map(({ values }) => nameOf(values, one))) : undefined;
     // Without a column or a key that tells them apart, a title that repeats is all there is.
     const also = repeats && (apart || key.length) ? called : undefined;
     const title = also ? apart : called;
