@@ -2335,7 +2335,11 @@ export class Metrics implements MetricUsesShape {
     async publish(userId: string, name: string, { of, ...pin }: PublishMetricBody): Promise<MetricResponse> {
         /** Refuses once what they decided by isn't so any more; without `of`, they decided by the revision alone. */
         const asCompared = async () => {
-            if (of !== undefined && (await this.draftNow(userId, name))?.told.of !== of) {
+            // Who isn't its owner is refused as without it, below.
+            if (of === undefined || (await this.ports.repo.get(name))?.ownerUserId !== userId) {
+                return;
+            }
+            if ((await this.draftNow(userId, name))?.told.of !== of) {
                 throw await this.conflict(readerOf(userId), name);
             }
         };
@@ -2402,13 +2406,16 @@ export class Metrics implements MetricUsesShape {
     private async draftNow(userId: string, name: string) {
         const access = this.access(userId);
         const { reader } = access;
-        const metric = await this.editable(reader, name);
+        // Only what they may read of it: after a takeover, a draft or a version from before may not be theirs to know.
+        const metric = await this.readable(access, name);
         const draft = metric.versions.find((v) => !isPublished(v));
         const def = definitionOf(draft);
         if (!draft || !def) {
             return undefined;
         }
-        const current = metric.versions.find(isPublished);
+        // The one that is published, though they may not read that: never an older one in its place.
+        const newest = (await access.find(name))!.versions.find(isPublished);
+        const current = metric.versions.find((v) => v.version === newest?.version);
         const before = current && (await this.sees(access, metric, current)) ? definitionOf(current) : undefined;
         const problems: SpecProblem[] =
             metric.archivedAt !== null ? [] : await this.draftProblems(userId, metric, draft);
@@ -2416,7 +2423,8 @@ export class Metrics implements MetricUsesShape {
         const { unit } = await this.check(reader, def, { trying: true, parts: over });
         const was = before && !(await this.unitChange(access, current!)) ? current!.unit : undefined;
         const names = new Map(this.ports.specs.sources(reader).map((source) => [source.id, source.name]));
-        const [mine, theirs] = [await this.divided(access, def), before && (await this.divided(access, before))];
+        const mine = await this.divided(access, def, draft.parts);
+        const theirs = before && (await this.divided(access, before, current!.parts));
         const told = {
             revision: metric.revision,
             draft: { version: draft.version, label: def.label, meaning: def.meaning, ...(unit ? { unit } : {}) },
@@ -2439,8 +2447,8 @@ export class Metrics implements MetricUsesShape {
                 metric.archivedAt,
                 draft.id,
                 draft.revision,
-                current?.id ?? null,
-                current?.revision ?? null,
+                newest?.id ?? null,
+                newest?.revision ?? null,
             ],
             ...mine.madeOf,
             ...(theirs?.madeOf ?? []),
@@ -2461,17 +2469,23 @@ export class Metrics implements MetricUsesShape {
         return problems.map(({ metric: _, ...problem }) => problem);
     }
 
-    /** A ratio's two parts as they are now, for what is said of them and for the mark; none for any other metric. */
-    private async divided(access: Access, { numerator, denominator }: MetricDefinition) {
+    /**
+     * The two parts a ratio was saved over (`saved`), as they are now, for what is said of them and for the mark; none
+     * for any other metric. One that is gone, or that the reader can't read, isn't told, whatever has its name by now.
+     */
+    private async divided(access: Access, def: MetricDefinition, saved: MetricParts | null | undefined) {
         const parts: ResolvedPart[] = [];
-        const madeOf: unknown[][] = [];
-        for (const pin of [numerator, denominator]) {
-            const part = pin && (await this.pinned(access, pin));
+        const madeOf: unknown[] = [];
+        for (const side of ['numerator', 'denominator'] as const) {
+            const pin = def[side];
+            const part = pin && (await this.pinned(access, pin, saved?.[side] ?? null));
             const definition = definitionOf(part?.version);
-            if (part && definition) {
+            if (part && definition && (await this.sees(access, part.metric, part.version))) {
                 const { id, version, revision, unit } = part.version;
                 parts.push({ definition, version, unit });
                 madeOf.push([part.metric.ownerUserId, part.metric.archivedAt, id, revision]);
+            } else {
+                madeOf.push(null);
             }
         }
         const [first, second] = parts;
