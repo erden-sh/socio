@@ -40,7 +40,13 @@ const READY_MS = 60_000;
 const LONGEST_ANSWER_MS = 180_000;
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 /** A model's settings, handed on to the server as a site has them. */
-const MODEL_SETTINGS = ['OPENAI_WIRE_API', 'MODEL_CONTEXT_WINDOW', 'MODEL_MAX_COMPLETION_TOKENS'];
+const MODEL_SETTINGS = [
+    'OPENAI_WIRE_API',
+    'MODEL_CONTEXT_WINDOW',
+    'MODEL_MAX_COMPLETION_TOKENS',
+    'MODEL_ACCEPTS_IMAGES',
+    'TITLE_MODEL_OPTIONS',
+];
 
 const freePort = () =>
     new Promise((found) => {
@@ -79,7 +85,7 @@ const answers = async (url, ended) => {
 };
 
 /** One run of the cases on a server of its own. `used` is what its finished turns sent and got, for the limit. */
-async function once({ standIn, cases, today, mostTokens, pause, slowestStart }) {
+async function once({ standIn, cases, today, mostTokens, pause, slowestStart, flags }) {
     const folder = mkdtempSync(join(tmpdir(), 'metric-eval-'));
     const running = [];
     const used = { input: 0, output: 0 };
@@ -145,7 +151,10 @@ async function once({ standIn, cases, today, mostTokens, pause, slowestStart }) 
                 PUSH_ENDPOINT_HOSTS: 'push.invalid',
                 DO_NOT_TRACK: '1',
                 SOCIO_DEPLOYMENT_KIND: 'internal',
-                FEATURE_FLAGS: 'metrics=on,dashboards=on,datasets-in-spaces=on',
+                FEATURE_FLAGS: [
+                    'metrics=on,dashboards=on,datasets-in-spaces=on',
+                    ...flags.map((flag) => `${flag}=on`),
+                ].join(','),
             },
             (line) => {
                 const turn = /^Turn: finished .* rounds=\d+ tokens_in=(\d+) tokens_out=(\d+)/.exec(line);
@@ -184,6 +193,7 @@ async function main() {
             options: {
                 'stand-in': { type: 'string' },
                 case: { type: 'string', multiple: true },
+                flag: { type: 'string', multiple: true, default: [] },
                 repeat: { type: 'string', default: '1' },
                 'most-tokens': { type: 'string', default: '3000000' },
                 'allow-host': { type: 'string' },
@@ -211,7 +221,15 @@ async function main() {
         if (![repeat, mostTokens].every((n) => Number.isInteger(n) && n > 0)) {
             throw new Error('--repeat and --most-tokens are whole numbers');
         }
-        options = { standIn, cases: values.case, repeat, mostTokens, pause: standIn ? 0 : pause, slowestStart };
+        options = {
+            standIn,
+            cases: values.case,
+            repeat,
+            mostTokens,
+            pause: standIn ? 0 : pause,
+            slowestStart,
+            flags: values.flag,
+        };
     } catch (error) {
         console.error(error.message);
         return 2;
