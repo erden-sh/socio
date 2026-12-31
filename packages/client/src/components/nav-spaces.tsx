@@ -73,25 +73,34 @@ export function useListPoll<T>(
         }
         let current = true;
         const tags = new PollTags();
+        // Answers may overtake each other: one asked for before what is shown changes nothing any more.
+        let asked = 0;
+        let shown = 0;
         const load = async () => {
+            const read = ++asked;
+            const outdated = () => !current || read < shown;
             try {
                 const answer = await apiIfChanged<unknown>(path, tags.get(path));
-                if (!current) {
+                if (outdated()) {
                     return;
                 }
+                shown = read;
                 if (answer !== UNCHANGED) {
                     setEntries(reader.current(answer.data));
                     tags.set(path, answer.tag);
                 }
                 setError('');
             } catch (e) {
-                if (current) {
-                    // No longer theirs to read: what was shown goes too.
-                    if (e instanceof ApiError && (e.status === 403 || e.status === 404)) {
-                        setEntries([]);
-                    }
-                    setError(failed);
+                if (outdated()) {
+                    return;
                 }
+                shown = read;
+                // No longer theirs to read: what was shown goes too, and with it the tag of that list.
+                if (e instanceof ApiError && (e.status === 403 || e.status === 404)) {
+                    setEntries([]);
+                    tags.set(path, null);
+                }
+                setError(failed);
             }
         };
         void load();

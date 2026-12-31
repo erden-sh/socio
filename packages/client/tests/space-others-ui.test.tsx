@@ -13,6 +13,8 @@ import { ShellContext, type Shell } from '../src/shell/shell-context';
 // What a Space's page shows besides its pages: the published dashboards and
 // the datasets the server lists for this person, and nothing about others.
 
+Element.prototype.scrollIntoView ??= () => {};
+
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
 }
@@ -47,21 +49,31 @@ let dashboards: unknown[];
 let items: unknown[];
 /** Lists that answer with an error, by their path. */
 let refused: Record<string, number>;
+/** Holds back the next answer of a path until it is let go. */
+let held: Record<string, Promise<void>>;
+let tagged: boolean;
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    [asked, dashboards, items, refused] = [[], [], [], {}];
-    vi.stubGlobal('fetch', async (input: string) => {
+    [asked, dashboards, items, refused, held, tagged] = [[], [], [], {}, {}, false];
+    vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
         const url = new URL(input, 'http://app.test');
         asked.push(url.pathname + url.search);
         const status = refused[url.pathname];
+        const body = JSON.stringify(
+            url.pathname === '/api/dashboards' ? { schema: 1, dashboards } : { schema: 1, spaceId: 's1', items },
+        );
+        const wait = held[url.pathname];
+        delete held[url.pathname];
+        await wait;
         if (status) {
             return Response.json({ error: 'No.' }, { status });
         }
-        return Response.json(
-            url.pathname === '/api/dashboards' ? { schema: 1, dashboards } : { schema: 1, spaceId: 's1', items },
-        );
+        const headers = tagged ? { ETag: body } : undefined;
+        return headers && new Headers(init.headers).get('If-None-Match') === body
+            ? new Response(null, { status: 304 })
+            : new Response(body, { headers });
     });
     host = document.createElement('div');
     document.body.append(host);
@@ -208,6 +220,54 @@ it('steps aside while someone searches the pages, and is back as it was', async 
     expect(others()[0]).toHaveLength(5);
 });
 
+it.each([
+    ['taken back', 0],
+    ['refused', 404],
+])('never brings back what was %s when an older answer comes late', async (_, status) => {
+    dashboards = [board('b1', 'Sales')];
+    items = [dataset('d1', 'Orders')];
+    await show();
+    expect(others()).toHaveLength(2);
+    // Both lists are asked for with everything still in them; the answers stay on the way.
+    let go!: () => void;
+    const late = new Promise<void>((resolve) => (go = resolve));
+    held = { '/api/dashboards': late, '/api/spaces/s1/items': late };
+    await wait(30_000);
+    [dashboards, items] = [[], []];
+    refused = status ? { '/api/dashboards': status, '/api/spaces/s1/items': status } : {};
+    await wait(30_000);
+    expect(others()).toEqual([]);
+    go();
+    await settle();
+    expect(others()).toEqual([]);
+});
+
+it('doesn’t take an older refusal for the state of things', async () => {
+    items = [dataset('d1', 'Orders')];
+    await show();
+    let go!: () => void;
+    held = { '/api/spaces/s1/items': new Promise((resolve) => (go = resolve)) };
+    refused = { '/api/spaces/s1/items': 404 };
+    await wait(3_000);
+    refused = {};
+    await wait(3_000);
+    go();
+    await settle();
+    expect(others()).toEqual([['Datasets', 'Orders /data/datasets/d1']]);
+});
+
+it('shows a list again once it may be read again, though it is the same as before', async () => {
+    tagged = true;
+    items = [dataset('d1', 'Orders')];
+    await show();
+    refused = { '/api/spaces/s1/items': 404 };
+    await wait(3_000);
+    expect(others()).toEqual([]);
+    refused = {};
+    await wait(3_000);
+    expect(others()).toEqual([['Datasets', 'Orders /data/datasets/d1']]);
+});
+
 it('stays out of a folder', async () => {
     dashboards = [board('b1', 'Sales')];
     await show([page('f1', 'Plans', { folder: true })]);
@@ -215,4 +275,10 @@ it('stays out of a folder', async () => {
     act(() => host.querySelector<HTMLElement>('[data-slot="library-page-card"]')!.click());
     expect(host.textContent).toContain('This folder is empty');
     expect(others()).toEqual([]);
+    // "All pages" is the whole Space again.
+    const browse = host.querySelector('[role="combobox"][aria-label="Browse pages"]')!;
+    act(() => void browse.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+    const all = [...document.querySelectorAll('[role="option"]')].find((one) => one.textContent === 'All pages')!;
+    act(() => void all.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(others()).toHaveLength(1);
 });

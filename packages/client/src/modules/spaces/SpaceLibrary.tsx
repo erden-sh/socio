@@ -342,7 +342,7 @@ export function SpaceLibrary({
                     key={`${user?.id}:${space.id}`}
                     spaceId={space.id}
                     besidePages={pages.length > 0}
-                    hidden={!!query || !!folder}
+                    hidden={!!query || (byLevel && !!folder)}
                 />
                 <h2
                     className="m-0 mb-3 flex items-baseline gap-2 text-sm font-medium text-muted-foreground"
