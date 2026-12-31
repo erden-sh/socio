@@ -38,6 +38,7 @@ A table on any dashboard
 - Find a table with more columns than fit, and swipe it sideways: it comes to rest on whole columns, with no figure cut, and the names on the left stay in place. A shade at the edge shows that there is more.
 - Find a table with long names, such as customers: a name takes up to two lines, with its figures beside the first. If it still ends in "…", open the row: the whole name is at the top. In a table whose rows don't open, tap the row to see it whole, or how its figures are worked out, which names it.
 - Start a swipe up or down on the table: the page scrolls as usual.
+- Turn on airplane mode, open a row, and close the dashboard. Turn airplane mode off and open the dashboard again: the row is still open, also when someone gave the dashboard another title meanwhile. When they changed what the table is grouped by, no row is open.
 - At the largest text size, each name stands above its figures, and both can be read whole. Open a row, if the table has rows that open: it looks the same inside.
 - Open a row, then turn on airplane mode. Close the row and open it again: its figures are still there. Open another row: it says it couldn’t reach the server, with Try again. Turn airplane mode off: the row fills in by itself, or tap Try again. Close the app and open it: the same rows are open.
 - With VoiceOver or TalkBack, go through the rows of a table that scrolls sideways: each says its name first, then its figures.

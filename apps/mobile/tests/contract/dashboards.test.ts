@@ -178,7 +178,8 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
                 { timeout: 10_000 },
             )
             .toBe('accrual');
-        await source.saveState(seeded!.personalId, { params: { basis: 'cash' }, open: { by_region: [] } });
+        const { version } = reader.state().dashboard!.dashboard;
+        await source.saveState(seeded!.personalId, { params: { basis: 'cash' }, open: { by_region: [] } }, version);
     });
 
     it('keeps an open row over a new version of its table, and ignores a save from the version before', async () => {
