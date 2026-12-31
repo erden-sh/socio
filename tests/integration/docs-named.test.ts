@@ -6,11 +6,12 @@ import { expect, it } from 'vitest';
 import { buildDocsCatalog, readDocs } from '../../src/server/docs/catalog.js';
 import { FLAGGED_GUIDES, NAMED_GUIDES } from '../../src/server/docs/flagged.js';
 
-// It reads the web's and the phone's code, so it runs when those change too.
+// It reads the web's code, so it runs when that changes too. The phone's has a test of its own, for the same reason
+// (its help-guides.test.ts).
 it('knows every guide that the code names, so that none of them gets a flag', async () => {
     const real = await buildDocsCatalog(await readDocs(), FLAGGED_GUIDES);
     const named = new Set<string>();
-    const roots = ['src', 'packages/client/src', 'packages/shared/src', 'packages/plugin-ui/src', 'apps/mobile/src'];
+    const roots = ['src', 'packages/client/src', 'packages/shared/src', 'packages/plugin-ui/src'];
     for (const root of roots) {
         for (const file of await readdir(root, { recursive: true })) {
             if (!/\.tsx?$/.test(file) || file.endsWith('docs/flagged.ts')) {
