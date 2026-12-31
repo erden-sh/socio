@@ -3480,6 +3480,7 @@ export class DataSpace implements DataSpaceShape {
             description?: string;
             retentionDays?: number | null;
             sharedSpaceId?: string | null;
+            fromSpaceId?: string;
             historyDays?: number | null;
             spaceParentId?: string | null;
             spacePosition?: string | null;
@@ -3523,7 +3524,13 @@ export class DataSpace implements DataSpaceShape {
             historyDays: patch.historyDays === undefined ? (row.historyDays ?? null) : patch.historyDays,
             ...placement,
         };
-        this.repos.datasets.updateNow(id, next);
+        if (!this.repos.datasets.updateNow(id, next, patch.fromSpaceId)) {
+            throw new DataError(
+                'The dataset was moved in the meantime. Nothing was changed.',
+                409,
+                'dataspace.dataset_moved',
+            );
+        }
         const changes = [
             next.name !== row.name && `name → ${next.name}`,
             next.retentionDays !== row.retentionDays &&

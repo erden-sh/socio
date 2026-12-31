@@ -63,7 +63,12 @@ beforeEach(() => {
         const method = init?.method ?? 'GET';
         asked.push(path);
         if (method !== 'GET') {
-            writes.push({ method, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+            const body = init?.body ? (JSON.parse(String(init.body)) as { fromSpaceId?: string }) : undefined;
+            writes.push({ method, ...(body ? { body } : {}) });
+            // As the server refuses it (tests/data-routes.test.ts).
+            if (body?.fromSpaceId && body.fromSpaceId !== current.dataset.sharedSpaceId) {
+                return Response.json({ error: 'Moved.', code: 'dataspace.dataset_moved' }, { status: 409 });
+            }
             return Response.json({});
         }
         if (path === '/api/dashboards/over/d1') {
@@ -254,7 +259,7 @@ it('asks before it moves to another Space, whose own dashboards keep their figur
     expect(confirm().textContent).toBe('Move it');
     await act(async () => confirm().click());
     await until(() => !dialog(), 'the move');
-    expect(writes).toEqual([{ method: 'PATCH', body: { sharedSpaceId: 's-finance' } }]);
+    expect(writes).toEqual([{ method: 'PATCH', body: { sharedSpaceId: 's-finance', fromSpaceId: 's-shop' } }]);
 });
 
 it('can be moved when what uses it can’t be read, and asks without dashboards too', async () => {
@@ -311,6 +316,6 @@ it('changes nothing when someone else moved it while the question was open', asy
     current = detail('s-finance');
     await act(async () => confirm().click());
     await until(() => !dialog(), 'the end');
-    expect(writes).toEqual([]);
+    expect(writes).toEqual([{ method: 'PATCH', body: { sharedSpaceId: null, fromSpaceId: 's-shop' } }]);
     expect(host.querySelector<HTMLSelectElement>('[data-slot="dataset-share"]')!.value).toBe('s-finance');
 });

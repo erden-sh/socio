@@ -781,7 +781,10 @@ export class Dashboards {
         const metrics = new Map([...named.keys()].map((id, i) => [id, found[i]?.metric]));
         return listed.flatMap(({ id }) => {
             const d = read.get(id);
-            return d ? [{ ...d, its: savedMetrics(d).flatMap(({ versionId }) => metrics.get(versionId) ?? []) }] : [];
+            // Checked again, as it is read after the list.
+            return d && this.sees(reader, d)
+                ? [{ ...d, its: savedMetrics(d).flatMap(({ versionId }) => metrics.get(versionId) ?? []) }]
+                : [];
         });
     }
 

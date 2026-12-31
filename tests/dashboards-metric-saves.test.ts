@@ -8,7 +8,7 @@
 import { rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
 import dashboardWords from '@socio/i18n/locales/en-US/dashboards.json' with { type: 'json' };
@@ -2306,6 +2306,33 @@ it('tells who can delete a dataset what they see that takes figures from it, and
     expect(await over()).toEqual(seen);
     f.flag.on = false;
     expect(await over()).toEqual([seen[0], undefined]);
+});
+
+it('checks again who sees a dashboard after reading it', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await create(f, sales());
+    const give = (owner: string) => f.db.prepare('UPDATE dashboards SET ownerUserId = ?').run(owner);
+    const asked = [
+        async () => (await f.dashboards.over('alice', f.sales)).dashboards.map(({ title }) => title),
+        () => f.dashboards.using('alice', { dataset: f.sales, table: 'payments', column: 'kind' }),
+    ];
+    const { all } = SqliteDashboards.prototype;
+    onTestFinished(() => void vi.restoreAllMocks());
+    for (const titles of asked) {
+        give('alice');
+        expect(await titles()).toEqual(['Acme']);
+        const read = vi.spyOn(SqliteDashboards.prototype, 'all').mockImplementation(function (
+            this: SqliteDashboards,
+            ids,
+        ) {
+            give('bob');
+            return all.call(this, ids);
+        });
+        expect(await titles()).toEqual([]);
+        expect(read).toHaveBeenCalledTimes(1);
+        read.mockRestore();
+    }
 });
 
 it('names no dashboard for a dataset that only another version of its metric reads', async () => {

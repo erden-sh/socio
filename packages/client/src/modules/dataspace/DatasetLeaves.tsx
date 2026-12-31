@@ -8,14 +8,13 @@ import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { DatasetUsesResponse } from '@socio/shared/dashboards/api';
-import type { DatasetDetail } from '@socio/shared/data-types';
 import { listFormat } from '@socio/shared/locale';
 import type { SpacePeopleView } from '@socio/shared/space-memory';
 import type { Space } from '@socio/shared/types';
 
 import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 import { useFlag } from '../../shell/flags';
 
 import {
@@ -167,17 +166,20 @@ export const LeaveSpaceDialog = onDemand(
         const go = async () => {
             setBusy(true);
             try {
-                const path = `/data/datasets/${encodeURIComponent(datasetId)}`;
-                // Moved by someone else meanwhile: what was asked isn't what would happen.
-                const { dataset } = await api<DatasetDetail>(path);
-                if (dataset.sharedSpaceId === from) {
-                    await api(path, 'PATCH', { sharedSpaceId: to });
-                } else {
-                    toast.error(t('dataspace.dialogs:leave-space.changed', { name }));
-                }
+                await api(`/data/datasets/${encodeURIComponent(datasetId)}`, 'PATCH', {
+                    sharedSpaceId: to,
+                    fromSpaceId: from,
+                });
                 await moved();
                 onClose();
             } catch (e) {
+                // By someone else, meanwhile: what was asked isn't what would have happened.
+                if (e instanceof ApiError && e.code === 'dataspace.dataset_moved') {
+                    toast.error(t('dataspace.dialogs:leave-space.changed', { name }));
+                    await moved();
+                    onClose();
+                    return;
+                }
                 toast.error(message(e, t('dataspace.dialogs:leave-space.failed')));
                 setBusy(false);
             }
