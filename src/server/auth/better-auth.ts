@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
 import type { OAuthOptions, Scope } from '@better-auth/oauth-provider';
@@ -589,7 +589,7 @@ export class BetterAuthProvider implements AuthProvider {
         /** Account email's words, in each recipient's language (`useServerText` adds their preferences). */
         private text: ServerTextShape,
     ) {
-        this.cookies = new HostCookies(settings.secure, COOKIE_PREFIX);
+        this.cookies = new HostCookies(settings.secure, COOKIE_PREFIX, undefined, (value) => this.nameSession(value));
         this.emailSender = mailer
             ? emailSignInLinks(
                   mailer,
@@ -1019,10 +1019,10 @@ export class BetterAuthProvider implements AuthProvider {
                         // (CB-379). Once the session is in, it reads the ban
                         // again: deactivation bans before that pass, so a
                         // session it missed sees it and ends here.
-                        after: async (session) => {
-                            await this.endIfDeactivated(
-                                session as { id: string; userId: string; deviceId?: string | null },
-                            );
+                        after: async (session, ctx) => {
+                            const made = session as { id: string; userId: string; deviceId?: string | null };
+                            await this.endIfDeactivated(made);
+                            await this.replaceSession(made, ctx);
                         },
                     },
                     update: {
@@ -1495,6 +1495,14 @@ export class BetterAuthProvider implements AuthProvider {
             }
             this.devices().touch(session.deviceId, now);
             this.requestDevices.set(request, session.deviceId);
+        } else {
+            // For a browser signed in before its session was named beside the cookie.
+            const here = this.hereValue(response.session.id);
+            if (!headers.getSetCookie().length && !this.cookies.hasHere(request.headers, here)) {
+                const forgets = this.cookies.hasCookie(request.headers, 'dont_remember');
+                const left = Math.max(1, Math.floor((toMs(session.expiresAt) - now) / 1000));
+                setHeader?.('Set-Cookie', this.cookies.hereSetCookie(here, forgets ? undefined : left));
+            }
         }
         this.recordActivity(response.user.id);
         return this.appUser(response.user, this.rules(signInInForce(this.signInCeiling(), saved)));
@@ -1572,6 +1580,95 @@ export class BetterAuthProvider implements AuthProvider {
         }
     }
 
+    private replacedListeners: ((from: string, to: string) => void | Promise<void>)[] = [];
+    onSessionReplaced(listener: (from: string, to: string) => void | Promise<void>) {
+        this.replacedListeners.push(listener);
+    }
+
+    /**
+     * A new session in a browser that had one takes its place: the old one
+     * ends here too, not only in the browser's cookie. The same person's
+     * (a changed password, signing in again) hands on what hangs on it
+     * first. Never across the app's devices: each keeps its own session.
+     * Nobody is kept from signing in by a failure here.
+     */
+    private async replaceSession(
+        made: { id: string; userId: string; deviceId?: string | null },
+        ctx: { headers?: Headers; context: { session?: { session: unknown } | null } } | null,
+    ) {
+        try {
+            for (const old of this.sessionsBefore(ctx)) {
+                if (old.id === made.id || (old.deviceId ?? null) !== (made.deviceId ?? null)) {
+                    continue;
+                }
+                if (old.userId === made.userId) {
+                    for (const listener of this.replacedListeners) {
+                        await listener(old.id, made.id);
+                    }
+                }
+                await this.endSession(old.token);
+            }
+        } catch (error) {
+            reportFailure('Ending a replaced session failed', [safeFailure(error)]);
+        }
+    }
+
+    /**
+     * The sessions the browser had when it asked for a new one: the request's
+     * (a password change has just ended it, but still names it), the session
+     * cookie's, and the one named beside it. That last one alone comes along
+     * when the request comes from another site (a provider's return, a link
+     * in an email). They differ only after a release that sets just one.
+     */
+    private sessionsBefore(ctx: { headers?: Headers; context: { session?: { session: unknown } | null } } | null) {
+        type Old = { id: string; userId: string; token: string; deviceId?: string | null };
+        const found = new Map<string, Old>();
+        const add = (old: Old | undefined) => old && !found.has(old.id) && found.set(old.id, old);
+        const read = (column: 'token' | 'id', value: string) =>
+            add(
+                this.database()
+                    .prepare(`SELECT id, userId, token, deviceId FROM auth_session WHERE ${column} = ?`)
+                    .get(value) as Old | undefined,
+            );
+        add(ctx?.context.session?.session as Old | undefined);
+        const token = sessionToken((ctx?.headers && this.cookies.receivedValue(ctx.headers, 'session_token')) ?? '');
+        if (token) {
+            read('token', token);
+        }
+        const here = ctx?.headers && this.cookies.receivedValue(ctx.headers, 'session_here');
+        const id = here?.slice(0, here.lastIndexOf('.'));
+        if (id && here === this.hereValue(id)) {
+            read('id', id);
+        }
+        return found.values();
+    }
+
+    /** The name that goes with a browser's session cookie; a device's session has none. */
+    private nameSession(value: string) {
+        const token = sessionToken(value);
+        const row = token
+            ? (this.database().prepare('SELECT id, deviceId FROM auth_session WHERE token = ?').get(token) as
+                  | { id: string; deviceId: string | null }
+                  | undefined)
+            : undefined;
+        return row && !row.deviceId ? this.hereValue(row.id) : undefined;
+    }
+
+    /** A session's id, signed: a browser can name the session it was given, and no other. */
+    private hereValue(sessionId: string) {
+        const signature = createHmac('sha256', this.settings.secret)
+            .update(`socio-session-here\u0000${sessionId}`)
+            .digest('base64url');
+        return `${sessionId}.${signature}`;
+    }
+
+    sessionLive(sessionId: string): boolean {
+        const row = this.database().prepare('SELECT expiresAt FROM auth_session WHERE id = ?').get(sessionId) as
+            | { expiresAt: string | number }
+            | undefined;
+        return !!row && new Date(row.expiresAt).getTime() > Date.now();
+    }
+
     private isBanned(accountId: string) {
         const row = this.database().prepare('SELECT banned FROM auth_user WHERE id = ?').get(accountId) as
             | { banned: number | null }
@@ -1636,7 +1733,13 @@ export class BetterAuthProvider implements AuthProvider {
         if (!this.cookies.hasSession(request.headers)) {
             return null;
         }
-        const found = await (await this.auth()).api.getSession({ headers: this.cookies.incoming(request.headers) });
+        const found = await (
+            await this.auth()
+        ).api.getSession({
+            headers: this.cookies.incoming(request.headers),
+            // Its renewed cookie would go nowhere from here.
+            query: { disableRefresh: true },
+        });
         if (!found || (found.user as { banned?: unknown }).banned) {
             return null;
         }
@@ -3326,7 +3429,10 @@ export class BetterAuthProvider implements AuthProvider {
                 }
                 const session = await (
                     await this.auth()
-                ).api.getSession({ headers: this.cookies.incoming(c.req.raw.headers) });
+                ).api.getSession({
+                    headers: this.cookies.incoming(c.req.raw.headers),
+                    query: { disableRefresh: true },
+                });
                 if (!session) {
                     return c.json({ error: 'Sign in to continue.', code: 'sign_in' }, 401);
                 }

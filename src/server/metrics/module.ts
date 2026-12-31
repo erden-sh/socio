@@ -63,6 +63,7 @@ export function metricsService({
             samples: new SqliteMetricSamples(sqliteData(db)),
             specs: services.get(DataSpecs),
             pinnedVersions: () => services.get(MetricPins).pinnedVersions(),
+            enabled: (userId) => services.get(Flags).enabled('metrics', userId),
             onDashboard: (reader, { versionId }) => services.get(MetricDashboards).shows(reader, versionId),
             draftDashboards: (...asked) => services.get(MetricDashboards).drafts(...asked),
             isAdmin: (userId) =>

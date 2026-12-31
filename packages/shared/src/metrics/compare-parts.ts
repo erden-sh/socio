@@ -27,7 +27,7 @@ export interface PartsWay {
     unit?: MetricUnit;
     /** One for each of the periods. */
     figures?: PartsFigure[];
-    /** What keeps it from being published. */
+    /** What keeps it from being published; of the ratio as it is, what would now. */
     problems: SpecProblem[];
 }
 

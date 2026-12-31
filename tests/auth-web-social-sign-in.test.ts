@@ -27,6 +27,7 @@ import { authFromEnv } from '../src/server/composition/auth.js';
 import { schemas } from '../src/server/modules/index.js';
 
 import { AUTH_PAGE, fakeIssuer, ISSUER, statementClaims, type FakeIssuer } from './fixtures/fake-cloud-issuer.js';
+import { expectSessionNamed } from './helpers/session-cookies.js';
 import { Store } from './helpers/stores.js';
 import { testDatabaseFile } from './helpers/test-database.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
@@ -62,6 +63,7 @@ class Jar {
     /** Each cookie's SameSite, as set (Lax when it says none, as browsers default). */
     sameSite = new Map<string, 'strict' | 'lax' | 'none'>();
     store(response: Response) {
+        expectSessionNamed(response);
         for (const header of response.headers.getSetCookie()) {
             const [pair] = header.split(';');
             const index = pair.indexOf('=');
@@ -297,6 +299,21 @@ async function adaLinked(b: Brain, provider: 'google' | 'apple' = 'google') {
     b.linkRow(ada.id, provider, `${provider}-sub-ada`);
     return ada;
 }
+
+it.each(['google', 'apple'] as const)('ends the session a sign-in with %s takes the place of', async (provider) => {
+    const b = await brain();
+    const ada = await adaLinked(b, provider);
+    const bob = await b.account('bob@example.com', 'Bob');
+    const jar = await b.signIn('bob@example.com');
+    const left = () => b.db.prepare('SELECT userId FROM auth_session').all();
+    expect(left()).toEqual([{ userId: bob.id }]);
+    await b.flow(jar, provider, `${provider}-sub-ada`);
+    expect(left()).toEqual([{ userId: ada.id }]);
+    // And this one's is ended by the next, with the session cookie held back or not.
+    jar.cookies.delete(SESSION);
+    await b.call(jar, '/api/auth/sign-in/email', { body: { email: 'bob@example.com', password: PASSWORD } });
+    expect(left()).toEqual([{ userId: bob.id }]);
+});
 
 describe('start', () => {
     it('answers the cloud’s page and sets a binding cookie whose hash alone is stored with the nonce', async () => {
@@ -1363,6 +1380,8 @@ describe('the automatic link by verified email', () => {
         const stated = { email: 'ada@example.com', emailVerified: true };
         const codeOf = (mail: { text: string } | undefined) =>
             (/(\d{3}) (\d{3})/.exec(mail?.text ?? '') ?? []).slice(1).join('');
+        /** The six digits on their own, so a timestamp that holds them by chance doesn't match. */
+        const asCode = (code: string) => new RegExp(`(?<![0-9])${code}(?![0-9])`);
         /** Ada at example.com, signing in with Google: back with a challenge, and the code emailed. */
         async function pending(b: Awaited<ReturnType<typeof auto>>, sub = 'google-sub-ada', claims: Claims = stated) {
             const jar = new Jar();
@@ -1418,7 +1437,7 @@ describe('the automatic link by verified email', () => {
             const code = codeOf(b.mails[0]);
             // Only hashes are kept.
             const row = JSON.stringify(b.db.prepare('SELECT * FROM auth_social_pending_link').all());
-            expect(row).not.toContain(code);
+            expect(row).not.toMatch(asCode(code));
             expect(row).not.toContain(challenge);
             const info = await b.call(jar, `/api/auth/web/social/code?challenge=${challenge}`);
             expect(await info.json()).toEqual({ provider, email: 'a•••@example.com', expiresAt: expect.any(String) });
@@ -1434,7 +1453,7 @@ describe('the automatic link by verified email', () => {
             expect(b.pending()).toEqual({ n: 0 });
             expect(b.mails).toHaveLength(1);
             expect(logs.join('\n')).not.toMatch(/ada@|sub-ada/i);
-            expect(logs.join('\n')).not.toContain(code);
+            expect(logs.join('\n')).not.toMatch(asCode(code));
             // The link stands: the next sign-in needs no code.
             expect((await b.signInAs(provider, `${provider}-sub-ada`, claims)).error).toBeNull();
             expect(b.mails).toHaveLength(1);
@@ -1455,7 +1474,7 @@ describe('the automatic link by verified email', () => {
             expect(await late.json()).toMatchObject({ code: 'code_expired' });
             expect(jar.cookies.has(SESSION)).toBe(false);
             expect(b.links()).toEqual([]);
-            expect(logs.join('\n')).not.toContain(code);
+            expect(logs.join('\n')).not.toMatch(asCode(code));
         });
 
         it('refuses an expired code', async () => {

@@ -1,14 +1,21 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 export const SESSION_COOKIE = 'cb_session';
 export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 
 const sign = (secret: string, payload: string) => createHmac('sha256', secret).update(payload).digest('base64url');
 
-/** `base64url(json).signature`; the payload holds the user id and issue time. */
+/** `base64url(json).signature`; the payload holds the user id, the issue time and what tells two apart. */
 export function createSessionValue(secret: string, userId: string, now = Date.now()): string {
-    const payload = Buffer.from(JSON.stringify({ uid: userId, iat: Math.floor(now / 1000) })).toString('base64url');
+    const data = { uid: userId, iat: Math.floor(now / 1000), jti: randomBytes(9).toString('base64url') };
+    const payload = Buffer.from(JSON.stringify(data)).toString('base64url');
     return `${payload}.${sign(secret, payload)}`;
+}
+
+/** A valid session value's id: when it was issued, in seconds, and the value's hash. */
+export function sessionIdOf(value: string): string {
+    const { iat } = JSON.parse(Buffer.from(value.split('.')[0] ?? '', 'base64url').toString()) as { iat: number };
+    return `${iat}.${createHash('sha256').update(value).digest('base64url')}`;
 }
 
 /** Returns the user id of a valid, unexpired session value, else null. */

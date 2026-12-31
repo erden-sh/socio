@@ -203,18 +203,21 @@ async function until(check: () => boolean, what: string) {
     }
     throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
 }
-async function page() {
+/** `again`: the page as it is, in the shell of another person. */
+async function page(another?: string, again?: ReturnType<typeof createMemoryRouter>) {
     const shell = {
         workspace: {
-            user: { id: 'u-ada', name: 'Ada', role: 'member' },
+            user: { id: another ?? 'u-ada', name: 'Ada', role: 'member' },
             flags: { on: ['dashboards', 'metrics'] },
             spaces: [],
             dots: [],
         } as unknown as WorkspaceState,
     } as unknown as Shell;
-    const router = createMemoryRouter([{ path: '/dashboards/:id', element: <DashboardPage id="db1" /> }], {
-        initialEntries: ['/dashboards/db1'],
-    });
+    const router =
+        again ??
+        createMemoryRouter([{ path: '/dashboards/:id', element: <DashboardPage id="db1" /> }], {
+            initialEntries: ['/dashboards/db1'],
+        });
     act(() =>
         root.render(
             <ShellContext.Provider value={shell}>
@@ -223,6 +226,7 @@ async function page() {
         ),
     );
     await until(() => !!host.querySelector('[data-block="regions"] tbody tr'), 'the figures');
+    return router;
 }
 const buttons = () => [...host.querySelectorAll<HTMLButtonElement>('.block-explain:not(.row-explain *)')];
 const panel = () => document.querySelector<HTMLElement>('[data-slot="explain-panel"]');
@@ -1389,4 +1393,12 @@ it('explains one row of a level’s past by its own record, or says why it has n
     expect([inRatio.part, inRatio.rows]).toEqual([NOTHING, `Rows of Open orders${NO_FIGURE}`]);
     // Only a ratio's other part, worked out as always, has rows to ask for.
     expect(lists().every(({ body }) => body.read === 0)).toBe(true);
+});
+
+it('closes when the account changes', async () => {
+    const router = await page();
+    await open();
+    await until(() => !!panel(), 'the panel');
+    await page('u-bob', router);
+    expect(panel()).toBeNull();
 });

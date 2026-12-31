@@ -144,6 +144,34 @@ it('ignores the removed calendar in PLUGIN_CATALOGS, with one warning, so an old
     expect(pluginOAuthScopes(catalogsFromEnv({ PLUGIN_CATALOGS: 'bundled:calendar' }, warn)).scopes).toEqual([]);
 });
 
+it('ends a plugin’s session with the Socio session it was opened from', async () => {
+    const { plugins } = host();
+    await plugins.install('social-strategy');
+    const live = new Set(['here', 'elsewhere']);
+    plugins.useSessions((id) => live.has(id));
+    const open = async (sessionId?: string) => {
+        const url = new URL(await plugins.launch('social-strategy', olga.id, '/', sessionId));
+        return url.searchParams.get('code')!;
+    };
+    const redeem = async (sessionId?: string) =>
+        (await plugins.redeem('social-strategy', await open(sessionId)))!.value;
+    const here = await redeem('here');
+    const elsewhere = await redeem('elsewhere');
+    const unlinked = await redeem();
+    const pending = await open('here');
+    const holds = async (value: string) => [
+        !!(await plugins.session('social-strategy', value)),
+        !!(await plugins.sessionByHash('social-strategy', pluginHash(value))),
+    ];
+    expect(await holds(here)).toEqual([true, true]);
+    live.delete('here');
+    expect(await holds(here)).toEqual([false, false]);
+    expect(await plugins.redeem('social-strategy', pending)).toBeUndefined();
+    expect(await holds(elsewhere)).toEqual([true, true]);
+    // One an earlier release made: it runs out by itself.
+    expect(await holds(unlinked)).toEqual([true, true]);
+});
+
 it('offers only what PLUGIN_CATALOGS lists, bundled plugins included', () => {
     // No plugin is offered because this build ships it (CB-371): each
     // needs `bundled:<id>`. Offering is not installing.

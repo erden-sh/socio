@@ -965,7 +965,12 @@ export function pluginRoutes(
     app.post('/plugins/:id/launch', async (c) => {
         const body = (await c.req.json().catch(() => ({}))) as { next?: string };
         const result = await run(async () => ({
-            url: await plugins.launch(c.req.param('id'), c.get('user').id, body.next ?? '/'),
+            url: await plugins.launch(
+                c.req.param('id'),
+                c.get('user').id,
+                body.next ?? '/',
+                await c.get('sessionId')?.(),
+            ),
         }));
         return c.json(result.body, result.status as 200);
     });
