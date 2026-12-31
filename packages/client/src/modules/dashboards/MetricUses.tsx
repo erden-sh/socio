@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
+import { formatDayOf } from '@socio/shared/dashboards/blocks';
 import type { MetricDashboardsResponse, MetricDashboardUse } from '@socio/shared/metrics/api';
 
 import { api } from '../../lib/api';
@@ -88,7 +89,12 @@ export function MetricUsesList({ uses, version }: { uses: MetricUses; version: n
                                 </span>
                                 {one.version !== version && (
                                     <span className="text-muted-foreground">
-                                        {t('dashboards.metrics:uses.version', { version: one.version })}
+                                        {one.countedUntil === undefined
+                                            ? t('dashboards.metrics:uses.version', { version: one.version })
+                                            : t('dashboards.metrics:uses.version-before', {
+                                                  version: one.version,
+                                                  day: formatDayOf(one.countedUntil),
+                                              })}
                                     </span>
                                 )}
                             </Link>

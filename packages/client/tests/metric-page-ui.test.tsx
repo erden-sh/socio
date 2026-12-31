@@ -195,6 +195,25 @@ it('names the dashboards that use it, on the page and before archiving', async (
     expect(text()).not.toContain('Dashboards you can’t see');
 });
 
+it('says which dashboards count it as before, where the figures differ', async () => {
+    const countedUntil = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    const use = { id: 'd1', title: 'Shop', status: 'published', spaceId: 's1' };
+    server['GET /api/metrics/net/dashboards'] = () => ({
+        schema: 1,
+        dashboards: [
+            { ...use, version: 1, countedUntil },
+            { ...use, id: 'd2', version: 2 },
+            { ...use, id: 'd3', version: 3 },
+        ],
+    });
+    await show('/metrics/net', 'Shop');
+    expect([...host.querySelectorAll('[data-slot="metric-uses"] li')].map((row) => row.textContent)).toEqual([
+        'ShopSales teamShows version 1, counted the way it was before December 31',
+        'ShopSales teamShows version 2',
+        'ShopSales team',
+    ]);
+});
+
 it('says before archiving that its dashboards aren’t known yet, or couldn’t load', async () => {
     let answer!: (response: Response) => void;
     server['GET /api/metrics/net/dashboards'] = () => new Promise((resolve) => (answer = resolve));

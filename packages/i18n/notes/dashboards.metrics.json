@@ -29,6 +29,7 @@
     "uses.title": "Heading on a metric's page, over the dashboards the person can open that use it.",
     "uses.none": "Under uses.title, when there are none.",
     "uses.hidden": "Always under the dashboards that use a metric, on its page and in the dialog that asks before archiving, whether or not there are any the person can't see: it must not tell which.",
+    "uses.version-before": "uses.version, when the newest version counts differently, so that the dashboard's figure isn't the one on this page. {{day}} is the date that way of counting changed, without its year unless that isn't this year.",
     "uses.version": "After a dashboard's name, when it shows another version of the metric than the newest one.",
     "uses.all_one": "As uses.all_other, for one.",
     "uses.all_other": "Button under the first few dashboards: shows every one of them.",

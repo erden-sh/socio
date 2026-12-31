@@ -37,6 +37,7 @@
         "none": "None that you can open.",
         "hidden": "Dashboards you can’t see may use it too.",
         "version": "Shows version {{version, number}}",
+        "version-before": "Shows version {{version, number}}, counted the way it was before {{day}}",
         "all_one": "Show all {{count, number}}",
         "all_other": "Show all {{count, number}}",
         "error": "Couldn’t load them."

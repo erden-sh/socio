@@ -2088,6 +2088,152 @@ it('says what its figures mean and who defined them, to whoever reads them and t
     expect((await told('bob'))!.sales).toEqual({ gross_sales: { meaning: 'Payments received.' } });
 });
 
+describe('a dashboard that stays with a version while a newer one counts otherwise', () => {
+    /** A metric whose versions each come out on a day of their own. */
+    async function versions(name = 'gross_sales') {
+        const f = await fixture();
+        const day = (version: number) => version * 100;
+        let revision = 2;
+        /** The next version, published on its day; with `draft`, only saved. */
+        const next = async (version: number, more: Json, draft = false) => {
+            await f.service.save('alice', name, {
+                ...{ version: version - 1, baseRevision: revision },
+                definition: flow(f.sales, name, more),
+            });
+            revision += 1;
+            if (!draft) {
+                await f.service.publish('alice', name, { version, baseRevision: revision });
+                revision += 1;
+                f.db
+                    .prepare('UPDATE metric_versions SET publishedAt = ? WHERE metric = ? AND version = ?')
+                    .run(day(version), name, version);
+            }
+        };
+        /** What someone is told on a dashboard: behind the "i", in the panel, and in a metric's list of its dashboards. */
+        const told = async (who: string, saved: DashboardResponse, metric = name) => {
+            const { answer } = await f.dashboards.read(who, saved.dashboard.id);
+            const { notes } = await shown(f, answer, who);
+            const { metric: words } = await f.dashboards.explain(who, saved.dashboard.id, {
+                block: 'sales',
+                metric,
+            } as never);
+            const versionId = (await f.repo.get(metric))!.versions.find(({ version }) => version === 1)!.id!;
+            (f.service as unknown as { ports: Json }).ports.dashboardsUsing = async () => [
+                { id: 'd1', title: 'Acme', status: 'published', versionId },
+            ];
+            const { dashboards } = await f.service.dashboards(who, metric);
+            return [notes!.meanings?.sales?.[metric]?.recounted, words!.recounted, dashboards[0]!.countedUntil];
+        };
+        return { f, next, told, day };
+    }
+    const NOTHING = [undefined, undefined, undefined];
+
+    it('says so to whoever reads both, and nobody else', async () => {
+        const { f, next, told } = await versions();
+        await published(f, flow(f.sales));
+        const saved = await create(f, sales());
+        goLive(f, saved);
+        f.editors.delete('bob');
+        expect(await told('bob', saved)).toEqual(NOTHING);
+        // It may be split no more: the same figure. (One that only says it better is saved over the version it is of.)
+        await next(2, { meaning: 'Money received.', dimensions: [] });
+        expect(await told('bob', saved)).toEqual(NOTHING);
+        await next(3, { exclude: undefined });
+        const third = [{ at: 300, by: 'Alice' }, { version: 3, publishedAt: 300 }, 300];
+        expect(await told('bob', saved)).toEqual(third);
+        // Who may change the dashboard, too, and still when they keep its version.
+        expect(await told('alice', saved)).toEqual(third);
+        await f.dashboards.keepVersions('alice', saved.dashboard.id, { keep: { gross_sales: 3 } });
+        expect(await told('alice', saved)).toEqual(third);
+        // A later one that counts the same as the third: the way it counts came out before.
+        await next(4, { exclude: undefined, dimensions: [] });
+        const fourth = [{ at: 300, by: 'Alice' }, { version: 4, publishedAt: 400 }, 300];
+        expect(await told('bob', saved)).toEqual(fourth);
+        // Over data Bob can't read: he is told what he was, and nothing of this one.
+        await next(5, { source: { dataset: f.ledger, table: 'payments' } });
+        expect(await told('bob', saved)).toEqual(fourth);
+        expect(await told('alice', saved)).toEqual([{ at: 500, by: 'Alice' }, { version: 5, publishedAt: 500 }, 300]);
+        // Without metrics: the day and a name, no version, and nothing that says there are any.
+        f.flag.without.push('bob');
+        const { answer } = await f.dashboards.read('bob', saved.dashboard.id);
+        const bobs = await shown(f, answer, 'bob');
+        expect(bobs.notes!.meanings!.sales!.gross_sales).toEqual({
+            ...{ meaning: 'Payments received.', owner: 'Alice', recounted: { at: 300, by: 'Alice' } },
+        });
+        expect(JSON.stringify(bobs)).not.toMatch(/metric/i);
+        f.flag.without.pop();
+        // Who published it isn't known any more.
+        f.db.prepare("UPDATE metric_versions SET publishedBy = 'carol' WHERE version = 3").run();
+        expect((await told('bob', saved))[0]).toEqual({ at: 300 });
+        // Out of use, its page still opens with the other figure.
+        const { revision } = (await f.repo.get('gross_sales'))!;
+        await f.service.archive('alice', 'gross_sales', { baseRevision: revision });
+        expect((await told('bob', saved)).slice(1)).toEqual(fourth.slice(1));
+        // Who can't read what the dashboard shows sees no figure to wonder about.
+        await f.share(f.sales, false);
+        const lost = await f.dashboards.read('bob', saved.dashboard.id);
+        expect((await shown(f, lost.answer, 'bob')).notes!.meanings).toBeUndefined();
+        const { metric } = await f.dashboards.explain('bob', saved.dashboard.id, {
+            ...{ block: 'sales', metric: 'gross_sales' },
+        } as never);
+        expect(metric).not.toHaveProperty('recounted');
+    });
+
+    it('says nothing of a draft, nor once the newest counts as this one does again', async () => {
+        const { f, next, told } = await versions();
+        await published(f, flow(f.sales));
+        const saved = await create(f, sales());
+        goLive(f, saved);
+        await next(2, { exclude: undefined }, true);
+        expect(await told('alice', saved)).toEqual(NOTHING);
+        await f.service.publish('alice', 'gross_sales', { version: 2, baseRevision: 3 });
+        expect(await told('alice', saved)).not.toEqual(NOTHING);
+        await f.service.save('alice', 'gross_sales', {
+            ...{ version: 2, baseRevision: 4 },
+            definition: flow(f.sales),
+        });
+        await f.service.publish('alice', 'gross_sales', { version: 3, baseRevision: 5 });
+        expect(await told('alice', saved)).toEqual(NOTHING);
+    });
+
+    it('says it of a ratio only when what it divides counts otherwise', async () => {
+        const { f, next, told } = await versions();
+        await published(f, flow(f.sales));
+        await published(f, refunds(f.sales));
+        await published(f, rate());
+        const saved = await create(
+            f,
+            dashboard(
+                { sales: tiles({ metric: 'refund_rate', window: 'this_month' }, 'refund_rate') },
+                { metrics: { refund_rate: { version: 1 } } },
+            ),
+        );
+        goLive(f, saved);
+        const over = async (version: number, sales: number) => {
+            const { revision } = (await f.repo.get('refund_rate'))!;
+            await f.service.save('alice', 'refund_rate', {
+                ...{ version: version - 1, baseRevision: revision },
+                definition: rate(1, { denominator: { metric: 'gross_sales', version: sales } }),
+            });
+            await f.service.publish('alice', 'refund_rate', { version, baseRevision: revision + 1 });
+            f.db
+                .prepare("UPDATE metric_versions SET publishedAt = ? WHERE metric = 'refund_rate' AND version = ?")
+                .run(version * 100 + 1, version);
+        };
+        // The ratio itself is as it was: so is its figure, here and on its page.
+        await next(2, { dimensions: [] });
+        expect(await told('alice', saved, 'refund_rate')).toEqual(NOTHING);
+        // Over the part that counts the same.
+        await over(2, 2);
+        expect(await told('alice', saved, 'refund_rate')).toEqual(NOTHING);
+        await next(3, { exclude: undefined });
+        await over(3, 3);
+        expect(await told('alice', saved, 'refund_rate')).toEqual([
+            ...[{ at: 301, by: 'Alice' }, { version: 3, publishedAt: 301 }, 301],
+        ]);
+    });
+});
+
 it('says which blocks have no dates of their own, whoever reads it', async () => {
     const f = await fixture();
     const { time: _, exclude: _e, ...level } = flow(f.sales, 'stock', { kind: 'balance' });

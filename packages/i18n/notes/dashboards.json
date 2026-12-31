@@ -181,6 +181,7 @@
     "newer.one": "One quiet line over a dashboard, for the people who may change it: a metric on it was redefined, and the dashboard still uses the earlier definition. The link newer.compare follows.",
     "newer.several_one": "As newer.one, for several metrics.",
     "newer.several_other": "As newer.one, for several metrics.",
+    "newer.stays": "In the panel on how a figure is worked out: why the same metric may show another number elsewhere. Neither is wrong, and the dashboard isn't out of date: it stays with its version on purpose. {{day}} is a date without its year, or with it when that isn't this year. The link newer.compare may follow.",
     "newer.since": "In the panel on how a figure is worked out: a newer version of its definition exists. The link newer.compare follows.",
     "newer.parts": "One quiet line for the owner of {{ratio}}, a figure that divides one figure by another, such as Refund rate. {{names}}: one or both of the two it divides, such as Orders, which were redefined since. The link newer.compare follows.",
     "newer.compare": "Link to the page that shows the figures by both definitions side by side.",
