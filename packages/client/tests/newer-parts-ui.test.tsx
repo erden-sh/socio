@@ -157,6 +157,24 @@ it('has a card for each of two parts and one for both, with why one can’t be p
     expect(host.textContent).toContain('You don’t have access to the data behind version 3');
 });
 
+it('says why the ratio as it is has no figures', async () => {
+    const problems = [{ path: '$.numerator', message: '', code: 'part_unfit', params: { name: 'refunds' } }];
+    answers = {
+        POST: () => ({ comparison: comparisonOf({ ways: [{ take: [], problems }, way(['orders'], [1, 1, 1])] }) }),
+    };
+    await open();
+    expect(host.textContent).toContain('As it is, there are no figures:Refund rate divides the metric “refunds”');
+    expect(rows()[0]).toEqual(['–', '100%', '–']);
+    // Out of use only: the figures are there, and what is wrong is told of the way to publish.
+    const out = [{ ...problems[0]!, code: 'part_archived' }];
+    act(() => root.unmount());
+    root = createRoot(host);
+    const ways = [way([], [1, 1, 1], { problems: out }), way(['orders'], [1, 1, 1], { problems: out })];
+    answers = { POST: () => ({ comparison: comparisonOf({ ways }) }) };
+    await open();
+    expect(host.textContent!.match(/which is archived/g)).toHaveLength(1);
+});
+
 it('keeps each part’s answer apart, whichever comes first, and the last press of one', async () => {
     const ways = [
         way([], [1, 1, 1]),

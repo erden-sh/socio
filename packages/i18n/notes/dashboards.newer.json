@@ -93,5 +93,6 @@
     "parts.with-both": "Column heading over the figures in that card.",
     "parts.note": "Small print under the dates: what is to be known of one column's figure. {{side}} is the column's heading.",
     "parts.as-of": "Small print under the dates: the figure divides by, or is made of, something that is only known as it is today, such as open orders.",
+    "parts.no-figures": "Over a list of reasons, above the cards: the ratio as it is published now has no figures, because of something wrong with it.",
     "parts.cant": "Over a list of reasons why the ratio can't be published with this newer version."
 }

@@ -132,6 +132,10 @@ export function NewerParts({ name }: { name: string }) {
                         </Button>
                     </div>
                 )}
+                {/* What is wrong with it either way, each card says of its own. */}
+                {!ways[0]!.unit && (
+                    <Problems heading={t('dashboards.newer:parts.no-figures')} way={ways[0]!} label={label} />
+                )}
                 {parts.map((part, i) => (
                     <Part
                         key={part.metric}
@@ -218,11 +222,8 @@ function Part({
 function WayFigures({ comparison, way, heading }: { comparison: PartsComparison; way: PartsWay; heading: string }) {
     const { t } = useTranslation(['dashboards.newer', 'dashboards']);
     const note = useNoteWords('recorded');
-    const line = useProblemLine();
     const difference = useDifference();
     const { label, periods, ways, unsteady } = comparison;
-    // The sentences name the metric a problem is of; each is of this one.
-    const problems = way.problems.map((problem) => ({ ...problem, params: { ...problem.params, label } }));
     const sides = [ways[0]!, way];
     const headings = [t('dashboards.newer:parts.now'), heading];
     const today = periods[0]!.to;
@@ -304,16 +305,23 @@ function WayFigures({ comparison, way, heading }: { comparison: PartsComparison;
                     })}
                 </tbody>
             </table>
-            {problems.length > 0 && (
-                <div className="grid gap-1">
-                    <p>{t('dashboards.newer:parts.cant')}</p>
-                    <ul className="grid list-disc gap-1 pl-5">
-                        {[...new Set(problems.map(line))].map((words) => (
-                            <li key={words}>{words}</li>
-                        ))}
-                    </ul>
-                </div>
-            )}
+            <Problems heading={t('dashboards.newer:parts.cant')} way={way} label={label} />
+        </div>
+    );
+}
+
+/** What is wrong with a way, a line each; the sentences name the metric a problem is of, and each is of the ratio. */
+function Problems({ heading, way, label }: { heading: string; way: PartsWay; label: string }) {
+    const line = useProblemLine();
+    const problems = way.problems.map((problem) => ({ ...problem, params: { ...problem.params, label } }));
+    return problems.length === 0 ? null : (
+        <div className="grid gap-1">
+            <p>{heading}</p>
+            <ul className="grid list-disc gap-1 pl-5">
+                {[...new Set(problems.map(line))].map((words) => (
+                    <li key={words}>{words}</li>
+                ))}
+            </ul>
         </div>
     );
 }

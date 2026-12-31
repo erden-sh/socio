@@ -107,6 +107,7 @@
         "with-both": "With both",
         "note": "{{side}}: {{note}}",
         "as-of": "Uses how much there is now.",
-        "cant": "It can’t be published this way:"
+        "cant": "It can’t be published this way:",
+        "no-figures": "As it is, there are no figures:"
     }
 }
