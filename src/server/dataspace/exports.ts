@@ -15,6 +15,7 @@ import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { datasetBusy } from '@socio/foundation/dataspace/dataset-busy';
 
 import type { ExportFormat, ExportJob } from './dataset-copy.js';
 
@@ -175,7 +176,7 @@ export class DatasetExports {
         );
         ended.addEventListener('abort', stop, { once: true });
         try {
-            let reply: { ok: boolean; error?: string } | undefined;
+            let reply: { ok: boolean; busy?: boolean; error?: string } | undefined;
             await new Promise<void>((resolve) => {
                 child.on('message', (said: typeof reply) => {
                     reply = said;
@@ -203,6 +204,9 @@ export class DatasetExports {
                     504,
                     'dataspace.export_timeout',
                 );
+            }
+            if (reply?.busy) {
+                throw datasetBusy();
             }
             if (reply?.error) {
                 console.error(`Data space: an export of dataset ${ask.datasetId} failed: ${reply.error}`);

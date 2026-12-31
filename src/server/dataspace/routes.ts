@@ -10,6 +10,7 @@ import { z, ZodError } from 'zod';
 
 import { isBusyFailure } from '@socio/data/sqlite-errors';
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { dataErrorHeaders } from '@socio/foundation/dataspace/dataset-busy';
 import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv, DataTokenScope } from '@socio/foundation/http/app-env';
 import { conditionalJson } from '@socio/foundation/http/conditional';
@@ -580,6 +581,7 @@ export function dataRoutes(
                             : {}),
                     },
                     error.status,
+                    dataErrorHeaders(error),
                 );
             }
             if (error instanceof ZodError) {

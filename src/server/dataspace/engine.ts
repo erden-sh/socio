@@ -18,7 +18,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 
 import { readApart } from '@socio/data/read-apart';
+import { sqliteFailureOf } from '@socio/data/sqlite-errors';
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { datasetBusy } from '@socio/foundation/dataspace/dataset-busy';
 import { errorParamsOf } from '@socio/foundation/http/error-body';
 import {
     COLUMN_TYPES,
@@ -451,6 +453,10 @@ function reservedColumn(name: string) {
 function friendly(error: unknown): never {
     if (error instanceof DataError) {
         throw error;
+    }
+    // SQLite's busy, not its "locked": that is a clash inside one connection, which trying again doesn't help.
+    if (((sqliteFailureOf(error)?.errcode ?? 0) & 0xff) === 5) {
+        throw datasetBusy();
     }
     const message = error instanceof Error ? error.message : String(error);
     if (/database or disk is full|SQLITE_FULL/i.test(message)) {

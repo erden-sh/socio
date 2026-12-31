@@ -1,4 +1,4 @@
-import { Download, LayoutDashboard, Play, Trash2 } from 'lucide-react';
+import { LayoutDashboard, Play, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
@@ -30,6 +30,7 @@ import { openAsk } from '../ask/ask-context';
 
 import { AnalyticalRetentionControl, useRetentionLine } from './AnalyticalRetention';
 import { AuditTable, DatasetKind } from './DataPage';
+import { DatasetExport } from './DatasetExport';
 import { FieldsPanel } from './FieldsPanel';
 import { fieldClass, formatTime } from './format';
 import { PluginSharing } from './PluginSharing';
@@ -342,11 +343,9 @@ export function DatasetPage({
                             <LayoutDashboard /> {t('dataspace.dataset:new-dashboard')}
                         </Button>
                     )}
-                    <Button variant="outline" asChild>
-                        <a href={`/api${base}/export.sqlite`} download>
-                            <Download /> {t('dataspace.dataset:export-sqlite')}
-                        </a>
-                    </Button>
+                    <DatasetExport key={dataset.id} datasetId={dataset.id}>
+                        {t('dataspace.dataset:export-sqlite')}
+                    </DatasetExport>
                     {owner && (
                         <Button variant="destructive" onClick={() => setConfirm(true)}>
                             <Trash2 /> {t('dataspace.dataset:delete')}
@@ -494,11 +493,9 @@ export function DatasetPage({
                         </CardDescription>
                         {table && !selectedAnalytical && (
                             <CardAction>
-                                <Button variant="outline" size="sm" asChild>
-                                    <a href={`/api${base}/export.csv?table=${encodeURIComponent(table)}`} download>
-                                        <Download /> {t('dataspace.dataset:tables.export-csv')}
-                                    </a>
-                                </Button>
+                                <DatasetExport key={table} datasetId={dataset.id} table={table} size="sm">
+                                    {t('dataspace.dataset:tables.export-csv')}
+                                </DatasetExport>
                             </CardAction>
                         )}
                     </CardHeader>
