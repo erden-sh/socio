@@ -115,7 +115,7 @@
 .block-state p {
     display: flex;
     gap: 6px;
-    align-items: center;
+    align-items: flex-start;
     margin: 0;
     color: var(--muted-foreground);
     font-size: 14px;
@@ -123,6 +123,8 @@
 .block-state svg {
     width: 16px;
     height: 16px;
+    /* As high as a line, so that it is in the middle of the first one. */
+    height: 1lh;
     flex: none;
 }
 .block-state[data-state='error'] svg {

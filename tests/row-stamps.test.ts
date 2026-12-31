@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -13,6 +13,8 @@ import { parseStamp, STAMP_GENERATION } from '@socio/shared/dataset-views/schema
 
 import { DatasetEngine, STAMP_BACKFILL_CHUNK } from '../src/server/dataspace/engine.js';
 import { QueryRunner } from '../src/server/dataspace/query-runner.js';
+
+import { exported } from './support/exported.js';
 
 // CB-451 step 3b: row stamps, a per-file sequence that never goes back, a
 // generation a restore replaces, tombstones, and `changes?since=`.
@@ -1212,7 +1214,7 @@ describe('generations', () => {
         upsert(path, [{ id: 'c1', name: 'Acme', city: 'Lisbon' }]);
         expect(engine.tables(path).map((table) => table.name)).toEqual(['customers']);
         const target = join(dir, `export${++n}.sqlite`);
-        engine.exportCopy(path, target);
+        writeFileSync(target, exported(path, 'sqlite'));
         const db = new DatabaseSync(target, { readOnly: true });
         try {
             expect(db.prepare("SELECT name FROM sqlite_master WHERE name GLOB '*stamp*'").all()).toEqual([]);

@@ -158,6 +158,8 @@ export interface MetricSummary {
     revision?: number;
     /** For its owner alone: the draft waiting to be published. */
     draftVersion?: number;
+    /** For its owner alone: the newest published version, where that isn't described as they can't read its data. */
+    unseenVersion?: number;
     canEdit: boolean;
     /** The person asking may take it out of use, or bring it back. */
     canArchive?: true;

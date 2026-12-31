@@ -27,6 +27,7 @@ import {
     ratioMetric,
     refundsMetric,
 } from './helpers/metrics-world.js';
+import { fixedDay } from './support/fixed-day.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -372,6 +373,7 @@ it('gives 0 where its block does, and says why a figure is empty', async () => {
 });
 
 it('counts the rows of different customers, and gives a level its day', async () => {
+    fixedDay();
     const f = await world();
     const people = { measures: [{ name: 'regions', op: 'count_distinct', field: 'region' }], value: 'regions' };
     await published(f, flowMetric(f.sales, 'regions_sold', { kind: 'distinct', basis: undefined, ...people }));

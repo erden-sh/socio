@@ -102,6 +102,38 @@ describe('its lines', () => {
         expect(said({ metrics: { names: {}, blocks: { by_region: ['stock'] } } })).toBeNull();
     });
 
+    it('propose a shorter range where a block that follows it took too long, and name the dates of one that doesn’t', () => {
+        const said = (code: string, def = definition) => {
+            const refused = Object.fromEntries(
+                Object.keys(run.blocks).map((name) => [name, { status: 'error' as const, code, message: 'WHERE …' }]),
+            );
+            const all = views(def, { ...run, blocks: refused } as unknown as ShownRun);
+            return Object.fromEntries(
+                all.map((view) => [
+                    view.name,
+                    ['state' in view && view.state && 'line' in view.state && en(view.state.line), view.dates],
+                ]),
+            );
+        };
+        for (const code of ['dataspace.query_timeout', 'dataspace.analytics_query_timeout']) {
+            const { by_region, kpis: own } = said(code);
+            expect(by_region).toEqual([
+                'This block took too long to read. Choose a shorter date range, or pull to try again.',
+                null,
+            ]);
+            expect(own![0]).toBe('This block took too long to read. Pull to try again.');
+            expect(en(own![1] as Line)).toBe('Its own dates: this month');
+        }
+        expect(said('dataspace.analytics_off').by_region![0]).toBe(
+            'The data this block reads is turned off right now.',
+        );
+        // Without a date range there is none to shorten, and no dates to tell apart.
+        expect(said('dataspace.query_timeout', read([])).by_region).toEqual([
+            'This block took too long to read. Pull to try again.',
+            null,
+        ]);
+    });
+
     it('say the dates of blocks, quoted figures and checks that cover others', () => {
         const said = Object.fromEntries(views(definition).map((view) => [view.name, view.dates && en(view.dates)]));
         expect(said).toMatchObject({

@@ -60,7 +60,7 @@ From then on, everyone who can read the metric's data can use it, on other dashb
 
 ## When a definition changes
 
-A published definition isn't edited. A change makes a new **version**, which only the metric's owner can publish. Ask a socio or your agent for the change, then publish it with a draft dashboard, as you would a new metric.
+A published definition isn't edited. A change makes a new **version**, which only the metric's owner can publish. Ask a socio or your agent for the change, then publish it with a draft dashboard, as you would a new metric. Taking a newer version into a ratio needs neither: its owner does that on its own page, as described below.
 
 Dashboards stay on the version they use, so no figure changes without someone deciding it. If you can edit such a dashboard, a line at the top says that the metric has a newer definition. Choose **Compare** there to see:
 
@@ -72,7 +72,9 @@ Then decide for each metric:
 - **Move to version 3** uses the new one. Nothing changes until you choose **Update dashboard**, or **Update for everyone** if the dashboard is published.
 - **Keep version 2** stays with the old one. You aren't told again until there is a version after that.
 
-A ratio, such as refund rate, divides one metric by another and keeps the versions it was published with. When one of those has a newer version, the page says which one the ratio still uses.
+A ratio, such as refund rate, divides one metric by another and keeps the versions it was published with. When one of those has a newer version, the ratio's owner sees a line on dashboards that use the ratio, where its figure is explained and in the list of metrics: "Refund rate uses Sales, which has a newer definition." Choose **Compare** there to see the ratio's figures as it is and with the newer version. Tick **Use version 2**, then choose **Publish version 3 of Refund rate**. Dashboards keep the version they use until someone updates them. **Keep version 1** leaves the ratio as it is, and you aren't told again until there is a version after that.
+
+For everyone who can edit a dashboard, its **Compare** page also says which version a ratio still uses.
 
 ## On your phone
 

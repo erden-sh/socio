@@ -24,11 +24,13 @@
 // owner's, which their purge removes. Neither loses data. Dataset writes
 // are synchronous and the commit is too, so none lands between the link
 // and the rows moving in this process; the link is made under the file's
-// write lock, so no half-written change is left behind and no write on
-// another runtime is in flight.
+// write lock with everything in the one file (`whileOneFile`), so no
+// half-written change is left behind and no write on another runtime is in
+// flight. A dataset somebody is reading for longer than the wait stops the
+// move as busy, with nothing moved.
 import { copyFileSync, existsSync, linkSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 
 import type { ObjectStore, StorageDriver } from '@socio/data/object-store';
 import { DataError } from '@socio/foundation/dataspace/data-error';
@@ -42,6 +44,7 @@ import {
     transferFileRows,
     type TransferFileRow,
 } from './infra/sqlite/ownership.js';
+import { whileOneFile } from './one-file.js';
 
 /** What the move needs of `DataSpace`. */
 export interface DataTransferHost {
@@ -58,29 +61,6 @@ export interface DataTransferHost {
 
 const DATASET_SUFFIXES = ['', '-journal', '-wal', '-shm'];
 const fingerprint = (row: TransferFileRow) => `${row.id}:${row.storage}:${row.sealKey}:${row.storedSize}`;
-
-/**
- * Runs `work` holding the dataset file's EXCLUSIVE lock, which every
- * writer's transaction needs (on every runtime): a hot journal a crashed
- * write left is rolled back first, a write in flight finishes first, and
- * none is half done while `work` links the file, so the file alone holds
- * the dataset. A write waiting for the lock lands in the same inode, which
- * both names share.
- */
-function whileLocked(path: string, work: () => void) {
-    const db = new DatabaseSync(path);
-    try {
-        db.exec('PRAGMA busy_timeout=2000');
-        db.exec('BEGIN EXCLUSIVE');
-        try {
-            work();
-        } finally {
-            db.exec('ROLLBACK');
-        }
-    } finally {
-        db.close();
-    }
-}
 
 function removeDataset(path: string) {
     for (const suffix of DATASET_SUFFIXES) {
@@ -198,18 +178,23 @@ export async function prepareDataTransfer(
                 mkdirSync(dirname(target), { recursive: true });
                 removeDataset(target);
                 linked.push(target);
-                // Under the file's write lock, so no write is half done as it
-                // is linked (CB-451 review).
-                whileLocked(source, () => {
-                    try {
-                        linkSync(source, target);
-                    } catch (error) {
-                        if ((error as NodeJS.ErrnoException).code !== 'EXDEV') {
-                            throw error;
+                // One file that nobody writes, so the link holds the whole
+                // dataset (CB-451 review). A write waiting for the lock lands
+                // in the same inode, which both names share.
+                whileOneFile(
+                    source,
+                    () => {
+                        try {
+                            linkSync(source, target);
+                        } catch (error) {
+                            if ((error as NodeJS.ErrnoException).code !== 'EXDEV') {
+                                throw error;
+                            }
+                            copyFileSync(source, target);
                         }
-                        copyFileSync(source, target);
-                    }
-                });
+                    },
+                    2000,
+                );
                 sources.push(source);
             }
             const tally = transferDataRows(host.db, parties);

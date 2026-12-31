@@ -82,6 +82,8 @@ export const STAMP_CREATES_TABLE = '_stamp_creates';
 export const STAMP_BUMP = `UPDATE ${STAMP_SEQ_TABLE} SET value = value + 1 WHERE id = 1`;
 
 /** One of the engine's own tables (case-insensitive, as SQLite names are). */
+/** A name quoted for SQL; engine-made names may run past `identifier`'s 63. */
+export const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 export function hiddenTable(name: string) {
     const lower = name.toLowerCase();
     return (

@@ -61,7 +61,14 @@ import {
 } from '@socio/shared/dashboards/evaluate';
 import { keptFigures, keptNote, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
 import { acceptParam, encodeWindow, offeredWindows } from '@socio/shared/dashboards/params';
-import { checksOtherDates, RANGE_PARAM, rangeDays, rangeParam, sameDates } from '@socio/shared/dashboards/range';
+import {
+    blockDates,
+    checksOtherDates,
+    RANGE_PARAM,
+    rangeDays,
+    rangeParam,
+    sameDates,
+} from '@socio/shared/dashboards/range';
 import {
     blockDatesLine,
     datelessBlocks,
@@ -343,8 +350,17 @@ const LOADING: BlockState = { kind: 'loading' };
 /** A block over data the person can't read: its title, above, says which. */
 const NO_ACCESS = dashboards('block.no-access');
 
-/** A block's state from its answer: none when it has figures. */
-export function answerState(answer: BlockAnswer | undefined, ran: boolean, type = ''): BlockState | null {
+/** Whether a run stopped because it took too long, where fewer dates would take less. */
+const tookTooLong = (code: unknown) =>
+    code === DASHBOARD_RUN_CODES.queryTimeout || code === DASHBOARD_RUN_CODES.analyticsTimeout;
+
+/** A block's state from its answer: none when it has figures. `inRange`: it follows the dashboard's date range. */
+export function answerState(
+    answer: BlockAnswer | undefined,
+    ran: boolean,
+    type = '',
+    inRange = false,
+): BlockState | null {
     if (answer === undefined) {
         return ran ? { kind: 'error', line: RUN_COPY[DASHBOARD_RUN_CODES.queryFailed] } : LOADING;
     }
@@ -354,7 +370,14 @@ export function answerState(answer: BlockAnswer | undefined, ran: boolean, type 
         case 'no_access':
             return { kind: 'no-access', line: NO_ACCESS };
         case 'error':
-            return { kind: 'error', line: answer.step ? tooManyLine(answer.step, type) : runCodeLine(answer.code) };
+            return {
+                kind: 'error',
+                line: answer.step
+                    ? tooManyLine(answer.step, type)
+                    : inRange && tookTooLong(answer.code)
+                      ? dashboards('run.timeout-range')
+                      : runCodeLine(answer.code),
+            };
     }
 }
 
@@ -1413,12 +1436,23 @@ function blockView(
         kept: note
             ? dashboards(note.of === 'line' ? 'block.line-from' : 'block.from', { time: keptTime(note.at, input.now) })
             : null,
-        dates: (ranged && blockDatesLine(def, name, run.params, figures, datelessBlocks(def, input))) || null,
+        dates:
+            (ranged &&
+                blockDatesLine(
+                    def,
+                    name,
+                    run.params,
+                    figures,
+                    datelessBlocks(def, input),
+                    answer?.status === 'error',
+                )) ||
+            null,
         explains: explainable(input.metrics, name),
         zones: result ? whenNotes(result).map(recordedWords) : [],
     };
     const failed: BlockState | null = input.failed !== null && !ran ? { kind: 'error', line: input.failed } : null;
-    const state = failed ?? answerState(answer, ran, block.type);
+    const inRange = ranged && blockDates(def, name, run.params) === 'range';
+    const state = failed ?? answerState(answer, ran, block.type, inRange);
     const timeZone = run?.timeZone ?? 'UTC';
     switch (block.type) {
         case 'tiles':

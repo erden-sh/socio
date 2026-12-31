@@ -28,6 +28,7 @@ import { HELP_DOCS_TOOL_NAMES, helpDocsModule } from '../src/server/docs/module.
 import { completion } from './fixtures/model-stream.js';
 import { DotAgent } from './helpers/dot-agent.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
+import { fixedDay } from './support/fixed-day.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -320,6 +321,7 @@ it('builds the dashboard of a request from the article’s example, and the pers
 });
 
 it('gives a dashboard a date range by the article’s recipe, and the person switches it', async () => {
+    fixedDay();
     const f = await fixture();
     // The recipe's dashboard as it was: the same blocks over fixed dates, a check, no parameters.
     const before = structuredClone(exampleTitled(f.dataset, 'Listing changes')) as Record<string, any>; // oxlint-disable-line typescript/no-explicit-any -- edited by path

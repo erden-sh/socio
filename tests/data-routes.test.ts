@@ -317,6 +317,41 @@ it('runs ANALYZE for a token and for the dataset’s owner, as a declared operat
     );
 });
 
+it('looks at access again once an export is made, and gives the file although the database was busy', async () => {
+    const f = await fixture();
+    const { token } = await f.platform.data.tokens.forCommand('bob', f.dot.id, 60_000, 'person');
+    const computer = f.withToken(token);
+    await computer('/data/datasets/scratch/tables', 'POST', { table: 't', columns: [{ name: 'a' }] });
+    const { id } = (await json<DataSpaceState>(f.bob('/data'))).datasets[0]!;
+    const path = `/data/datasets/${id}/export.csv?table=t`;
+    const { data } = f.platform;
+    const made = vi.spyOn(data, 'makeExport');
+    // A HEAD makes nothing.
+    expect((await f.bob(path, 'HEAD')).status).toBe(200);
+    expect((await f.alice(path)).status).toBe(404);
+    expect(made).not.toHaveBeenCalled();
+
+    const audit = vi.spyOn(data, 'audit').mockImplementationOnce(() => {
+        throw Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 });
+    });
+    const file = await f.bob(path);
+    expect([file.status, await file.text()]).toEqual([200, 'a\r\n']);
+    expect(file.headers.get('content-length')).toBe('3');
+    expect(audit.mock.calls.filter(([, action]) => action === 'export_csv')).toHaveLength(2);
+    expect(made).toHaveBeenCalledTimes(1);
+
+    // Deleted while it was made.
+    const run = data.makeExport.bind(data);
+    let discarded = false;
+    made.mockImplementationOnce(async (...ask) => {
+        const one = await run(...ask);
+        await f.bob(`/data/datasets/${id}`, 'DELETE');
+        return { ...one, discard: async () => ((discarded = true), one.discard()) };
+    });
+    expect(await (await f.bob(path)).json()).toMatchObject({ code: 'dataspace.dataset_not_found' });
+    expect(discarded).toBe(true);
+});
+
 it('exports CSV and SQLite, and shows usage to its owner and to operators', async () => {
     const f = await fixture();
     const computer = f.withToken((await f.platform.data.tokens.forCommand('bob', f.dot.id, 60_000, 'person')).token);
