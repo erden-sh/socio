@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { AppSessionLinks, UNLINKED_SESSION_MS } from '@socio/data/app-session-links';
+import { AppSessionLinks, LINK_KEPT_MS, UNLINKED_SESSION_MS } from '@socio/data/app-session-links';
 import { migrateDatabase } from '@socio/data/migrate';
 import { appsSettingsFromEnv } from '@socio/foundation/apps/settings';
 import { INSTALL_HEADER } from '@socio/shared/device-sign-in';
@@ -160,8 +160,9 @@ async function open() {
     w.addApp(ada.appUserId);
     const browser = await w.signIn('Ada');
     const app = await w.openApp(browser);
-    const elsewhere = await w.openApp(await w.signIn('Ada'));
-    return { ...w, ada, browser, app, elsewhere };
+    const otherBrowser = await w.signIn('Ada');
+    const elsewhere = await w.openApp(otherBrowser);
+    return { ...w, ada, browser, app, otherBrowser, elsewhere };
 }
 
 it.each(['/api/auth/logout', '/api/auth/sign-out'])('ends with a sign-out (%s), and only there', async (path) => {
@@ -236,10 +237,13 @@ it('goes on under the new session after a changed password or signing in again',
     });
     expect(changed.status).toBe(200);
     expect(await w.ask(w.app)).toBe(200);
-    // The other browser was signed out by it.
+    // The other browser was signed out by it, and its app stays out: nothing of it moved here,
+    // nor does it come back when she signs in again, there or here.
     expect(await w.ask(w.elsewhere)).toBe(401);
     await w.signIn('Ada', w.browser);
     expect(await w.ask(w.app)).toBe(200);
+    await w.signIn('Ada', w.otherBrowser);
+    expect(await w.ask(w.elsewhere)).toBe(401);
     // And it still ends with the session it is under now.
     await w.call(w.browser, '/api/auth/logout', {});
     expect(await w.ask(w.app)).toBe(401);
@@ -279,13 +283,36 @@ it('lets a session an earlier release made run out, after twelve hours at most',
     expect(await w.ask(w.app)).toBe(401);
 });
 
-it('forgets a link once it has expired', async () => {
+it('keeps a link longer than its session, so an ended one never passes for an earlier release’s', async () => {
     const w = await open();
+    await w.call(w.browser, '/api/auth/logout', {});
+    const { expiresAt } = w.db.prepare('SELECT max(expiresAt) AS expiresAt FROM app_sessions').get() as {
+        expiresAt: number;
+    };
     const links = new AppSessionLinks(w.db);
-    const count = () => (w.db.prepare('SELECT count(*) AS n FROM app_session_links').get() as { n: number }).n;
-    expect(count()).toBeGreaterThan(0);
-    await links.add('new', 'session', Date.now() + 2 * UNLINKED_SESSION_MS, Date.now() + 1.5 * UNLINKED_SESSION_MS);
-    expect(count()).toBe(1);
+    const linked = () =>
+        w.db.prepare('SELECT count(*) AS n FROM app_sessions s JOIN app_session_links l ON l.hash = s.hash').get() as {
+            n: number;
+        };
+    // Another app is opened, which cleans up: in the moment the session expires, and hours after it.
+    for (const later of [0, LINK_KEPT_MS - 60_000]) {
+        await links.add(`at ${later}`, 'another', expiresAt + LINK_KEPT_MS, expiresAt + later);
+        expect(linked()).toEqual({ n: 2 });
+        expect(await w.ask(w.app)).toBe(401);
+    }
+    // In the end they go: the table doesn't grow for good.
+    await links.add('last', 'another', expiresAt + 9 * LINK_KEPT_MS, expiresAt + 3 * LINK_KEPT_MS);
+    expect(w.db.prepare('SELECT hash FROM app_session_links').all()).toEqual([{ hash: 'last' }]);
+});
+
+it('takes a code in its last moment with its link, however late the clean-up', async () => {
+    const w = await open();
+    const launched = await w.call(w.browser, `/api/apps/${APP_ID}/launch`, {});
+    const { url } = (await launched.json()) as { url: string };
+    // Another process, its clock a minute ahead, cleans up first; then the person signs out.
+    await new AppSessionLinks(w.db).add('other', 'another', Date.now() + LINK_KEPT_MS, Date.now() + 2 * 60_000);
+    await w.call(w.browser, '/api/auth/logout', {});
+    expect((await w.call(new Jar(), url)).status).toBe(403);
 });
 
 it('holds for the local sign-in too: a sign-out, and another person picked', async () => {

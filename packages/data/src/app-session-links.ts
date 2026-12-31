@@ -6,6 +6,12 @@ import { transaction } from './open.js';
 export const UNLINKED_SESSION_MS = 12 * 60 * 60_000;
 
 /**
+ * A link is kept this much longer than what it belongs to. A session whose
+ * link went first would pass for an earlier release's.
+ */
+export const LINK_KEPT_MS = 24 * 60 * 60_000;
+
+/**
  * Which Socio session each session on the apps host was opened from, for
  * mini apps and service plugins alike: `app_session_links`, by the SHA-256
  * hash of the launch code, then of the session the code became. A session
@@ -26,10 +32,10 @@ export class AppSessionLinks {
         this.live = live;
     }
 
-    /** Links a code or session until it expires, and forgets the expired ones. */
+    /** Links a code or session that lives until `expiresAt`, and forgets the links of those long expired. */
     add(hash: string, sessionId: string, expiresAt: number, now = Date.now()): Promise<void> {
         return transaction(this.db, 'link app session', () => {
-            this.db.prepare('DELETE FROM app_session_links WHERE expiresAt<=?').run(now);
+            this.db.prepare('DELETE FROM app_session_links WHERE expiresAt<=?').run(now - LINK_KEPT_MS);
             this.db
                 .prepare('INSERT INTO app_session_links(hash, sessionId, expiresAt) VALUES (?, ?, ?)')
                 .run(hash, sessionId, expiresAt);
