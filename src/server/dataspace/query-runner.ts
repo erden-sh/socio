@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { datasetBusy } from '@socio/foundation/dataspace/dataset-busy';
 import { errorParamsOf } from '@socio/foundation/http/error-body';
 import type { ErrorParams } from '@socio/shared/api-error';
 import type { CellValue, QueryResult } from '@socio/shared/data-types';
@@ -277,11 +278,13 @@ const batch = (job) => {
     mode = 'internal';
     try { if (db && db.isTransaction) db.exec('ROLLBACK'); } catch {}
     const message = String(error && error.message ? error.message : error).slice(0, 300);
-    process.send({ ok: false, index, full: /database or disk is full|SQLITE_FULL/i.test(message), error: message, ...(error && error.expect ? { expect: error.expect } : {}), ...(error && error.returning ? { returning: true } : {}) });
+    process.send({ ok: false, index, busy: busy(error), full: /database or disk is full|SQLITE_FULL/i.test(message), error: message, ...(error && error.expect ? { expect: error.expect } : {}), ...(error && error.returning ? { returning: true } : {}) });
   } finally {
     try { db && db.close(); } catch {}
   }
 };
+// SQLite's busy (engine.ts, friendly): another connection held the file.
+const busy = (error) => ((error && error.errcode) & 0xff) === 5;
 // Compact file (CB-369): VACUUM rewrites the file without its free pages.
 const vacuum = (job) => {
   let db;
@@ -327,7 +330,7 @@ const readBatch = (job) => {
     db.exec('COMMIT');
     process.send({ ok: true });
   } catch (error) {
-    process.send({ ok: false, index, tooBig: !!(error && error.tooBig), error: String(error && error.message ? error.message : error).slice(0, 300) });
+    process.send({ ok: false, index, busy: busy(error), tooBig: !!(error && error.tooBig), error: String(error && error.message ? error.message : error).slice(0, 300) });
   } finally {
     try { db && db.setAuthorizer(null); if (db && db.isTransaction) db.exec('ROLLBACK'); } catch {}
     try { db && db.close(); } catch {}
@@ -348,7 +351,7 @@ process.on('message', (job) => {
     const { result } = select(db, job.sql, job.params, job.maxRows, job.maxBytes);
     process.send({ ok: true, ...result, ms: Math.round(performance.now() - started) });
   } catch (error) {
-    process.send({ ok: false, error: String(error && error.message ? error.message : error).slice(0, 300) });
+    process.send({ ok: false, busy: busy(error), error: String(error && error.message ? error.message : error).slice(0, 300) });
   } finally {
     try { db && db.close(); } catch {}
   }
@@ -358,7 +361,7 @@ process.on('message', (job) => {
 const canceled = () =>
     new DataError('The request was canceled, so its query was stopped.', 409, 'dataspace.query_canceled');
 
-type Reply = ({ ok: true } & QueryResult) | { ok: false; error: string };
+type Reply = ({ ok: true } & QueryResult) | { ok: false; error: string; busy?: boolean };
 
 /**
  * Runs `data_query` statements in a small pool of separate Node processes,
@@ -573,7 +576,7 @@ export class QueryRunner {
                         ms: reply.ms,
                     });
                 } else {
-                    reject(queryError(reply.error));
+                    reject(reply.busy ? datasetBusy() : queryError(reply.error));
                 }
             };
             const onExit = () => {
@@ -801,6 +804,9 @@ export class QueryRunner {
                             { statement: reply.index + 1, kb: Math.round(job.maxTotalBytes / 1024) },
                         ),
                     );
+                } else if (reply.busy) {
+                    // The file's lock, not a statement's own fault.
+                    reject(datasetBusy());
                 } else {
                     const error = queryError(reply.error);
                     reject(
@@ -951,6 +957,8 @@ type BatchReply =
           ok: false;
           error: string;
           index: number;
+          /** Another connection held the file: nothing was written. */
+          busy?: boolean;
           full?: boolean;
           expect?: { expected: number; actual: number };
           returning?: boolean;
@@ -959,7 +967,7 @@ type BatchReply =
 type ReadBatchReply =
     | { step: number; result: QueryResult }
     | { ok: true }
-    | { ok: false; error: string; index: number; tooBig?: boolean };
+    | { ok: false; error: string; index: number; busy?: boolean; tooBig?: boolean };
 
 /**
  * A batch statement that made another number of changes than its
@@ -982,6 +990,9 @@ export class BatchExpectationError extends DataError {
 }
 
 function batchError(reply: Extract<BatchReply, { ok: false }>, job: BatchJob) {
+    if (reply.busy) {
+        return datasetBusy();
+    }
     if (reply.full) {
         return new DataError(
             'The dataset is full: it reached its size quota. Nothing in the batch was kept.',

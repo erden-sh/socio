@@ -31,7 +31,8 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Fixed
 
-- Exporting a large dataset as CSV or SQLite no longer holds up everyone else on the server until the file is ready. The button on the dataset's page says when the export waits for others and when its file is being prepared, and the download then starts by itself.
+- **A change to a dataset that's in use says so.** When someone or something was reading the same dataset, a change could fail after two seconds with "database is locked", and the phone said that a value clashed with one of the table's rules. Now both say that the data is in use and to try again in a moment, and a changed cell on the web has **Try again**. Plugins, scripts and intake tokens get `503` with `Retry-After` and the code `dataspace.dataset_busy` instead of a `400`, so they know that nothing was saved and can send it again.
+- Exporting a large dataset as CSV or SQLite no longer holds up everyone else on the server until the file is ready. The button says when the export waits for others, when the file is being prepared, and when it can't be made.
 
 ## v0.81.1 (2026-12-30)
 

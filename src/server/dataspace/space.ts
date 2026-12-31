@@ -11,6 +11,7 @@ import { readApart } from '@socio/data/read-apart';
 import { LIVE, SYSTEM, byDot, deletedWith } from '@socio/data/soft-delete';
 import { objectKey, userDirName } from '@socio/data/storage/keys';
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { isDatasetBusy } from '@socio/foundation/dataspace/dataset-busy';
 import { normalizePath } from '@socio/foundation/dataspace/paths';
 import type { DataTokenScope } from '@socio/foundation/http/app-env';
 import { errorParamsOf } from '@socio/foundation/http/error-body';
@@ -1106,11 +1107,26 @@ export class DataSpace implements DataSpaceShape {
         this.repos.datasets.recordSizesNow(row.id, { sizeBytes, historyBytes, tableCount });
         this.sizeDays.record({ datasetId: row.id, sizeBytes, historyBytes, tableCount, measuredAt: Date.now() });
     }
-    /** Records a dataset's sizes (as a write measured them) and its change. */
+    /**
+     * Records a dataset's sizes (as a write measured them) and its change.
+     * That change is saved by now: a file someone else holds since keeps the
+     * numbers it had until the next write, never answers that nothing was
+     * saved (analytics-85).
+     */
     private touch(row: DatasetRow, sizes?: DatasetSizes) {
         const path = this.datasetPath(row);
-        const { sizeBytes, historyBytes } = sizes ?? this.engine.sizes(path, row);
-        const tableCount = this.engine.tableCount(path);
+        let { sizeBytes, historyBytes } = sizes ?? row;
+        let { tableCount } = row;
+        try {
+            if (!sizes) {
+                ({ sizeBytes, historyBytes } = this.engine.sizes(path, row));
+            }
+            tableCount = this.engine.tableCount(path);
+        } catch (error) {
+            if (!isDatasetBusy(error)) {
+                throw error;
+            }
+        }
         const now = Date.now();
         // Queued behind another chain's unit of work, if one is open (CB-110).
         this.repos.datasets.recordSizes(row.id, { sizeBytes, historyBytes, tableCount }, now);
@@ -2599,7 +2615,12 @@ export class DataSpace implements DataSpaceShape {
             });
             throw error;
         }
-        const after = this.retentionOf(found.row, this.engine.analyticalTable(found.path, found.table.name)!);
+        // From what was just saved: reading the file again could find it held.
+        const { retainOverride: _before, ...saved } = found.table;
+        const after = this.retentionOf(found.row, {
+            ...saved,
+            ...(override === null ? {} : { retainOverride: override }),
+        });
         if (before.source !== after.source || before.days !== after.days) {
             this.audit(actor, 'table_retention_override', 'ok', {
                 area,
@@ -3238,8 +3259,17 @@ export class DataSpace implements DataSpaceShape {
             this.discardDataset(target);
             throw error;
         }
-        // Only once the copy is whole: the source loses what moved.
-        this.engine.dropTables(this.datasetPath(source), moving);
+        // Only once the copy is whole: the source loses what moved. A busy
+        // source surely kept it all, so the copy goes and the move can be
+        // asked for again; after any other failure the copy stays.
+        try {
+            this.engine.dropTables(this.datasetPath(source), moving);
+        } catch (error) {
+            if (isDatasetBusy(error)) {
+                this.discardDataset(target);
+            }
+            throw error;
+        }
         if (input.sharedSpaceId) {
             this.repos.datasets.updateNow(target.id, {
                 name: target.name,

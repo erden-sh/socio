@@ -116,6 +116,7 @@
     "cursor_invalid": "A request for a table’s changes sent a `cursor` the server didn’t give. Seen by apps and developers syncing a table. Keep cursor and next as they are.",
     "database_busy": "The app’s database was locked for a moment by another process (a backup copy, say), so a read through the data API could not run. Only reads answer this. Seen by plugin and script developers calling the data API, who should send it again.",
     "database_error": "The dataset’s database refused a request; the server’s English is the database’s own message, which can’t be translated, and this is the generic text other languages show. Seen in Data and by socios.",
+    "dataset_busy": "A change to a dataset, or a read of it, didn’t happen because someone or something else was using the same dataset for a few seconds. Nothing was saved; the same request can be sent again. Seen in Data, by socios, and by plugin and script developers.",
     "dataset_changed_while_staged": "The dataset changed during a bulk append to an analytical table, so the append wasn’t saved. Seen by socios and developers.",
     "dataset_file_missing": "A dataset’s file isn’t on the server’s disk (after a move, say). Seen in Data and by socios; an admin must restore the file.",
     "dataset_has_writer": "A plugin’s data need was bound to a dataset another plugin already writes. Seen on a plugin’s page when binding its data, by admins. {{dataset}}: the dataset’s name; {{plugin}}: the other plugin’s name.",

@@ -198,6 +198,17 @@ describe('exports, one after another', () => {
         expect((await f.ask('t')).take().size).toBe(1);
     });
 
+    it('says that a dataset is in use when a write has it for longer than the copy waits', async () => {
+        const f = slow({ entry: undefined });
+        const writer = new DatabaseSync(f.path);
+        cleanup.push(() => writer.close());
+        writer.exec('BEGIN EXCLUSIVE');
+        await expect(f.ask('orders')).rejects.toMatchObject({ status: 503, ...code('dataset_busy') });
+        writer.exec('ROLLBACK');
+        const file = await f.ask('orders');
+        expect(await text(file.take().body)).toBe('id,who\r\n1,Ada\r\n');
+    }, 20_000);
+
     it('needs room on the disk for its files', async () => {
         const f = slow({ freeBytes: () => 64 * 1024 * 1024 });
         await expect(f.ask('t')).rejects.toMatchObject({ status: 503, ...code('export_no_space') });
