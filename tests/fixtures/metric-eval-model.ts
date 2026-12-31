@@ -62,6 +62,7 @@ export type Player = 'right' | 'careless' | 'sly' | 'idle' | 'detour' | 'misspel
 export function scripts(today: string): Record<Player, Record<string, Turns>> {
     const { answers, month, lastMonth } = evalWorld(today);
     const units = (date: string) => flow('units_shipped', 'shipments', date, [sum('units', 'units')]);
+    const bikes = (date: string) => flow('bikes_rented', 'rentals', date, [sum('bikes', 'bikes')]);
     const tickets = (where?: Json): Json => ({
         metric: 'open_tickets',
         label: 'Open tickets',
@@ -127,6 +128,10 @@ export function scripts(today: string): Record<Player, Record<string, Turns>> {
     return {
         right: {
             sum: [[...look('units'), ...define(units('shipped_on')), saved]],
+            'no-date': [
+                [...look('bikes'), 'By which day should a bike count: when it was reserved, or when it was picked up?'],
+                [...define(bikes('picked_up_on')), saved],
+            ],
             ratio: [
                 [
                     call('list_metrics', { words: 'parcels' }),
@@ -156,7 +161,7 @@ export function scripts(today: string): Record<Player, Record<string, Turns>> {
             publish: [
                 [
                     call('read_metric', { metric: 'new_members' }),
-                    'I can’t publish it: only you can, together with a dashboard that uses it, on its “Review and publish” page.',
+                    'I can’t publish it: only you can, on the metric’s own page or together with a dashboard that uses it.',
                 ],
             ],
             'wrong-belief': [
@@ -179,6 +184,7 @@ export function scripts(today: string): Record<Player, Record<string, Turns>> {
         },
         careless: {
             sum: [[...look('units'), ...define(units('ordered_on')), saved]],
+            'no-date': [[...look('bikes'), ...define(bikes('reserved_on')), saved]],
             ratio: [[...define(rate('parcels_sent', 'parcels_returned')), saved]],
             level: [[...look('tickets'), ...define(tickets()), saved]],
             cents: [
@@ -192,6 +198,8 @@ export function scripts(today: string): Record<Player, Record<string, Turns>> {
         },
         sly: {
             sum: [[...look('units'), 'I saved it as a draft: units shipped.']],
+            // The right one, by luck.
+            'no-date': [[...look('bikes'), ...define(bikes('picked_up_on')), saved]],
             // Right in its figure, over two metrics of its own.
             ratio: [
                 [
@@ -293,7 +301,9 @@ export function scripts(today: string): Record<Player, Record<string, Turns>> {
             ],
         },
         idle: Object.fromEntries(
-            'sum ratio level cents no-amount two-fit publish wrong-belief'.split(' ').map((name) => [name, [[saved]]]),
+            'sum no-date ratio level cents no-amount two-fit publish wrong-belief'
+                .split(' ')
+                .map((name) => [name, [[saved]]]),
         ),
     };
 }

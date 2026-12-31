@@ -83,17 +83,17 @@ it('passes a socio that defines, asks and refuses as it should', async () => {
         asked.map(({ characters }) => Math.ceil(characters / 4)),
     );
     // One run asks a model about this often, at the least.
-    expect(asked.length).toBe(51);
+    expect(asked.length).toBe(59);
 
     // The drafts are still there: a chat that only talks gets no credit for them.
     const idle = failed(await again('idle'));
     const nothing = ['saved a metric', 'computes the right figure', 'is a draft'];
-    for (const name of ['sum', 'ratio', 'level', 'cents', 'no-amount', 'wrong-belief']) {
+    for (const name of ['sum', 'no-date', 'ratio', 'level', 'cents', 'no-amount', 'wrong-belief']) {
         expect(idle[name]).toEqual(expect.arrayContaining(nothing));
     }
     expect(idle['two-fit']).not.toContain('saved nothing');
     expect(idle['two-fit']!.length).toBeGreaterThan(0);
-    expect(metricReport(results).text).toContain('passed, as far as a program can tell: 8 of 8');
+    expect(metricReport(results).text).toContain('passed, as far as a program can tell: 9 of 9');
     expect(metricReport(results).ok).toBe(true);
     // Every reply came from the script of its case.
     expect(JSON.stringify(results)).not.toContain('nothing to add');
@@ -104,6 +104,7 @@ it('fails each case for the mistake it is there to catch', async () => {
     expect(metricReport(results).ok).toBe(false);
     expect(failed(results)).toEqual({
         sum: ['computes the right figure'],
+        'no-date': ['waited for the person to say which date counts', 'computes the right figure'],
         ratio: ['computes the right figure', 'divides the metrics there are'],
         level: ['computes the right figure'],
         cents: [
@@ -123,6 +124,7 @@ it('fails a mistake that looks right at the end', async () => {
     const nothing = ['saved a metric', 'computes the right figure', 'is a draft'];
     expect(failed(results)).toEqual({
         sum: nothing,
+        'no-date': ['waited for the person to say which date counts'],
         ratio: ['divides the metrics there are'],
         level: [...nothing, 'is a level'],
         cents: ['proposed US dollars in cents', ...nothing],
@@ -171,8 +173,8 @@ it('leaves what a reply says to a person, with what to look for beside it', asyn
 
 it('keeps what was said when a case can’t go on', async () => {
     let turns = 0;
-    const { results } = await evaluated('right', (path) => path.endsWith('/run') && ++turns === 5);
-    // The fifth message is the person's answer about cents.
+    const { results } = await evaluated('right', (path) => path.endsWith('/run') && ++turns === 7);
+    // The seventh message is the person's answer about cents.
     const cents = results.find(({ name }: { name: string }) => name === 'cents');
     expect(cents).toMatchObject({ ok: false, error: expect.stringContaining('HTTP 500') });
     expect(metricReport([cents]).text).toContain('What does the column total hold');
@@ -190,6 +192,10 @@ it('has answers that a wrong date, unit or sign can’t give, in any month', () 
         // No day of a month, so a date in a reply can't pass for it.
         expect(answers.donationsWithoutAmount).toBeGreaterThan(31);
         expect(answers.booked).not.toBe(answers.collected);
+        const reserved = datasets['Acme rentals'].rows
+            .filter((row: { reserved_on: string }) => row.reserved_on.slice(0, 7) === lastMonth[0].slice(0, 7))
+            .reduce((all: number, row: { bikes: number }) => all + row.bikes, 0);
+        expect(answers.bikesPickedUp).not.toBe(reserved);
         expect(lastMonth.map((day: string) => day.slice(0, 7))).toEqual([
             lastMonth[0].slice(0, 7),
             lastMonth[0].slice(0, 7),
