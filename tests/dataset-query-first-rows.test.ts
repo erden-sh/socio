@@ -2,7 +2,7 @@
  * Only the first rows of a query that lists them (`CompileInput.listed`), on both engines: the same ones in the
  * same order as without a limit, each time, and how many there are.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { payment, rangeWorld, resultOf } from './helpers/range-world.js';
 import { specFixture } from './helpers/spec-fixture.js';
@@ -85,6 +85,63 @@ describe.each(['sqlite', 'duckdb'] as const)('the first rows on %s', (engine) =>
         expect([asked.rows, asked.totals, asked.truncated]).toEqual([all.rows, all.totals, false]);
         expect(asked.rows).toHaveLength(6);
     });
+});
+
+it('keeps the first rows and the count of a list past the row cap, asking an analytical table for no more', async () => {
+    const rows = Array.from({ length: 40 }, (_, i) => ({
+        ...{ id: `p${String(i).padStart(2, '0')}`, region: i % 3 ? 'West' : 'East', amount: (i * 7) % 11 },
+        day: `2026-02-0${1 + (i % 6)}`,
+    }));
+    const world = async (cap: number) => {
+        const f = await specFixture(
+            [
+                {
+                    name: 'payments',
+                    columns: [
+                        { name: 'id', type: 'TEXT' },
+                        { name: 'region', type: 'TEXT' },
+                        { name: 'amount', type: 'INTEGER' },
+                        { name: 'day', type: 'TEXT' },
+                    ],
+                    rows,
+                    settings: [{ column: 'day', kind: 'date' }],
+                },
+            ],
+            { analyticalPerMinute: 100_000 },
+            { analyticsQueryMaxRows: cap },
+            { engine: 'duckdb' },
+        );
+        cleanup.push(f.close);
+        return f;
+    };
+    const [capped, exactly, whole] = [await world(10), await world(40), await world(1000)];
+    const asked = vi.spyOn(capped.space, 'specAnalyticsQuery');
+    for (const spec of [
+        {},
+        { sort: [{ field: 'amount', dir: 'desc' }] },
+        { totals: true, filter: { field: 'region', op: 'is', value: 'West' }, groupBy: [{ field: 'day' }] },
+    ]) {
+        const all = await whole.run(spec);
+        const some = await capped.run(spec);
+        expect([some.rows, some.totals, some.truncated]).toEqual([all.rows.slice(0, 10), all.totals, true]);
+        // Counted by itself, and only where the answer says how many.
+        expect(/count\(\*\)/.test(asked.mock.lastCall![2])).toBe('totals' in spec);
+        // More rows than it keeps isn't a list someone asked to be short.
+        expect(some).not.toHaveProperty('listedOf');
+        expect(asked.mock.lastCall![2]).toMatch(/ LIMIT \S+$/);
+        expect(asked.mock.lastCall![3]).toContain(11);
+        expect([(await exactly.run(spec)).rows, (await exactly.run(spec)).truncated]).toEqual([all.rows, false]);
+        expect(all.truncated).toBe(false);
+    }
+    const none = await capped.run({
+        totals: true,
+        filter: { field: 'region', op: 'is', value: 'Nowhere' },
+        groupBy: [{ field: 'day' }],
+    });
+    expect([none.rows, none.totals, none.truncated]).toEqual([[], { count: 0 }, false]);
+    // One row asked of ten kept says ten.
+    const few = await capped.run({}, { first: { listed: 1 } });
+    expect([few.rows.length, few.listedOf]).toEqual([1, 40]);
 });
 
 it('opens a dashboard table’s row to 500 of its rows and says how many there are, and to all of fewer', async () => {
