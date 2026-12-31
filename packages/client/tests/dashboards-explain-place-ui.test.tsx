@@ -153,6 +153,34 @@ it('only reads on a tap, whose box stays with a button until a tap elsewhere', a
     expect(tip()).toBeNull();
 });
 
+it('says a tapped column’s figures without metrics too, until a tap elsewhere, a scroll or another column', () => {
+    show(false);
+    const tap = (x: number) => ['pointermove', 'pointerout', 'click'].forEach((type) => pointer(type, x, 'touch'));
+    tap(MIDDLE);
+    expect(tip()!.textContent).toContain('Nov 2026');
+    expect(tip()!.querySelector('button, .tip-hint')).toBeNull();
+    expect(chart().getAttribute('data-tapped')).toBe('true');
+    // On some phones a tap is a click alone.
+    pointer('pointerdown', 0, 'touch', document.body);
+    expect(tip()).toBeNull();
+    pointer('click', MIDDLE, 'touch');
+    expect(tip()!.textContent).toContain('Nov 2026');
+    pointer('click', 5000, 'touch');
+    expect(tip()!.textContent).toContain('Dec 2026');
+    // The finger went on to scroll the page.
+    pointer('pointermove', MIDDLE, 'touch');
+    pointer('pointercancel', MIDDLE, 'touch');
+    expect(tip()).toBeNull();
+    // A mouse still only points.
+    pointer('pointermove', MIDDLE, 'mouse');
+    expect(tip()).not.toBeNull();
+    pointer('pointerout', MIDDLE, 'mouse');
+    expect(tip()).toBeNull();
+    pointer('click', MIDDLE, 'mouse');
+    expect(tip()).toBeNull();
+    expect(asked).not.toHaveBeenCalled();
+});
+
 it('opens the column the arrow keys chose with Enter, and says that it can', () => {
     show();
     key('Enter');

@@ -424,7 +424,7 @@ export function SeriesChart(props: PointsProps | ModelProps) {
             height={height}
             viewBox={`0 0 ${drawn} ${height}`}
             data-chart={kind}
-            data-tapped={(explain && tapped) || undefined}
+            data-tapped={tapped || undefined}
             ref={drawing}
             {...(explain
                 ? {
@@ -437,21 +437,22 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                 setInside(pick(event.clientX, event.currentTarget.getBoundingClientRect()).inside);
             }}
             onPointerLeave={(event) => {
-                // A finger that lifts leaves too: what it tapped stays, to be asked about.
-                if (!explain || event.pointerType !== 'touch') {
+                // A finger that lifts leaves too: what it tapped stays, to be read.
+                if (event.pointerType !== 'touch') {
                     setActive(null);
                 }
             }}
             // The finger scrolls the page.
             onPointerCancel={() => setActive(null)}
             onClick={(event) => {
-                if (!explain) {
+                const touched = (event.nativeEvent as PointerEvent).pointerType === 'touch';
+                if (!touched && !explain) {
                     return;
                 }
                 const at = pick(event.clientX, event.currentTarget.getBoundingClientRect());
-                if ((event.nativeEvent as PointerEvent).pointerType === 'touch') {
+                if (touched) {
                     setBy('touch');
-                } else if (at.inside && explain.can(at.index)) {
+                } else if (explain && at.inside && explain.can(at.index)) {
                     const mark = (event.target as Element).closest('[data-series]')?.getAttribute('data-series');
                     explain.open(at.index, mark ? Number(mark) : undefined, event.currentTarget);
                 }
