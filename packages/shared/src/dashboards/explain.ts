@@ -187,6 +187,21 @@ export interface DashboardExplainRowsResponse {
     answer: ExplainedRows | ExplainedAsRecorded | Exclude<BlockAnswer, { status: 'ok' }>;
 }
 
+/**
+ * `POST /dashboards/metrics/:name/explain`, with `/rows` and `/query`: the figure on a metric's own page, over the dates a new
+ * dashboard starts at (`metricAlone`), to who reads its data; a draft's to its owner. The answers are a dashboard's,
+ * their `version` being `aloneVersion`.
+ */
+export const metricExplainBody = dashboardExplainBody
+    .pick({ at: true, fresh: true })
+    .extend({ version: z.number().int().min(1), read: dashboardExplainRowsBody.shape.read })
+    .strict();
+export type MetricExplainBody = z.input<typeof metricExplainBody>;
+
+/** Which save of a metric is explained by itself: its owner's by revision, as a draft is saved within its version. */
+export const aloneVersion = ({ version, revision }: { version: number; revision?: number | undefined }): number =>
+    revision ?? version;
+
 export const EXPLAIN_LIMITS = {
     /** Exclusions counted: each is a query of its own. */
     leftOut: 5,

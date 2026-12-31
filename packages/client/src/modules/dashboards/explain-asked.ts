@@ -1,15 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { DASHBOARD_ROUTE_CODES } from '@socio/shared/dashboards/api';
-import type { DashboardExplainRowsBody } from '@socio/shared/dashboards/explain';
+import type { DashboardExplainRowsBody, MetricExplainBody } from '@socio/shared/dashboards/explain';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 
 import { api, ApiError } from '../../lib/api';
 
+/** What a figure is on: a dashboard, or the page of one version of a metric. */
+export type ExplainedOn = { dashboardId: string } | { metric: string; version: number };
+
+export const explainAt = (on: ExplainedOn) =>
+    'dashboardId' in on
+        ? `/dashboards/${encodeURIComponent(on.dashboardId)}/explain`
+        : `/dashboards/metrics/${encodeURIComponent(on.metric)}/explain`;
+
 /** What to ask with for a figure's rows or its query: what the figure above them was asked with. */
 export interface FigureAsked {
-    dashboardId: string;
-    body: Pick<DashboardExplainRowsBody, 'block' | 'metric' | 'detail' | 'row' | 'at'> & { params: ParamValues };
+    /** Where the figure was asked for (`explainAt`). */
+    path: string;
+    body:
+        | (Omit<DashboardExplainRowsBody, 'read' | 'params'> & { params: ParamValues })
+        | Omit<MetricExplainBody, 'read'>;
     /** The panel is open; while it slides away what it shows stays, and nothing is asked for. */
     open: boolean;
     /** The dashboard's version the figure is of. */
@@ -38,7 +49,7 @@ export function useExplained<Response extends { version: number; answer: { statu
 ) {
     const [answer, setAnswer] = useState<Response['answer'] | { failure: unknown }>();
     const [tries, setTries] = useState(0);
-    const { dashboardId, open, version } = asked;
+    const { path, open, version } = asked;
     const body = JSON.stringify({ ...asked.body, read: at });
     const latest = useRef(asked);
     latest.current = asked;
@@ -48,12 +59,7 @@ export function useExplained<Response extends { version: number; answer: { statu
         }
         setAnswer(undefined);
         const ended = new AbortController();
-        api<Response>(
-            `/dashboards/${encodeURIComponent(dashboardId)}/explain/${what}`,
-            'POST',
-            JSON.parse(body),
-            ended.signal,
-        ).then(
+        api<Response>(`${path}/${what}`, 'POST', JSON.parse(body), ended.signal).then(
             (response) => {
                 if (ended.signal.aborted) {
                     return;
@@ -78,6 +84,6 @@ export function useExplained<Response extends { version: number; answer: { statu
             },
         );
         return () => ended.abort();
-    }, [open, dashboardId, body, what, version, tries]);
+    }, [open, path, body, what, version, tries]);
     return { answer, again: () => setTries((n) => n + 1) };
 }

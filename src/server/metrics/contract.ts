@@ -53,6 +53,8 @@ export interface UsedMetric {
     readsParts: boolean[];
     /** Out of use: what uses it already goes on, and nothing new may. */
     archived: boolean;
+    /** The metric's, for its owner alone: it counts a draft's saves too. */
+    revision?: number;
     /** Whether the reader reads its data. Without that they get no figures. */
     reads: boolean;
     /** Its columns no longer say the unit it was saved with, so its figures aren't to be shown. Told only to who reads its data. */

@@ -1870,6 +1870,7 @@ export class Metrics implements MetricUsesShape {
                     parts: parts.map((part) => part.standing),
                     readsParts,
                     archived: found.metric.archivedAt !== null,
+                    ...(standing.ownerUserId === access.reader.userId ? { revision: found.metric.revision } : {}),
                     reads,
                     ...(reads && (await this.unitChange(access, version)) ? { unitChanged: true as const } : {}),
                     // By its own data: the version meant may be over some they don't read.

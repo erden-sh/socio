@@ -946,3 +946,95 @@ it('says since which day the dashboard uses a version, once it has used another'
     await f.share(f.sales, false);
     expect(await since('bob')).toBe('2025-12-25');
 });
+
+/** A payment of some cents a few days ago: a metric by itself is over the last 90 days. */
+const lately = (id: string, kind: string, amount: number, more: Json = {}) =>
+    row(id, kind, amount, new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10), more);
+async function alone() {
+    const f = await world([
+        lately('p1', 'charge', 100_000),
+        lately('p2', 'charge', 50_000, { region: 'south' }),
+        lately('p3', 'refund', 25_000),
+        lately('p4', 'charge', 300, { is_test: true }),
+        ...ROWS.map((one) => ({ ...one, id: `old ${one.id}` })),
+    ]);
+    const how = (metric: string, version: number, who = 'alice', more: Json = {}) =>
+        f.dashboards.explain(who, { metric, version }, { block: 'figure', metric, ...more });
+    const revisionOf = async (metric: string) => (await f.repo.get(metric))!.revision;
+    return { ...f, how, revisionOf };
+}
+const ABSENT = { status: 404, code: 'metrics.not_found' };
+
+it('explains a metric by itself: the figure on its own page, its rows and its query', async () => {
+    const f = await alone();
+    await published(f, f.net);
+    const range = { last_n: { count: 90, unit: 'day' } } as const;
+    const shown = await f.service.query('alice', 'net_sales', { version: 1, range });
+    const { answer, metric, version } = await f.how('net_sales', 1, 'alice', { at: shown.at });
+    expect(shown.value).toBe(125_000);
+    expect(answer).toMatchObject({ status: 'ok', value: shown.value, range: { ...shown.range } });
+    expect((answer as ExplainedFigure).reads[0]).toMatchObject({
+        measures: [
+            { name: 'charges', value: 150_000, rows: 2 },
+            { name: 'refunded', value: 25_000, rows: 1 },
+        ],
+        leftOut: [{ label: 'Test orders', rows: 1, value: 300 }],
+    });
+    // Its owner is told which save it is of; nobody else, as drafts are counted in that.
+    expect(version).toBe(await f.revisionOf('net_sales'));
+    expect(metric).toMatchObject({ version: 1, label: 'Net sales' });
+    const body = { block: 'figure', metric: 'net_sales' };
+    const pin = { metric: 'net_sales', version: 1 };
+    const listed = (await f.dashboards.explainRows('alice', pin, body)).answer as ExplainedRows;
+    expect(listed.total).toEqual({ rows: 3, counted: 3 });
+    const { answer: query } = await f.dashboards.explainQuery('alice', pin, body);
+    expect((query as ExplainedQuery).steps.length).toBeGreaterThan(1);
+    // Nothing of it is saved.
+    expect(f.db.prepare('SELECT count(*) AS n FROM dashboards').get()).toEqual({ n: 0 });
+});
+
+it('explains a draft by itself to its owner alone, and as it was saved last', async () => {
+    const f = await alone();
+    await f.share(f.sales);
+    await published(f, f.net);
+    const save = async (exclude: unknown[]) => {
+        const { versions, revision: baseRevision } = (await f.repo.get('net_sales'))!;
+        const definition = { ...f.net, exclude };
+        await f.service.save('alice', 'net_sales', { version: versions[0]!.version, baseRevision, definition });
+        return f.revisionOf('net_sales');
+    };
+    const south = { label: 'The south', when: { field: 'region', op: 'is', value: 'south' } };
+    const first = await save([]);
+    expect(await f.how('net_sales', 2)).toMatchObject({ version: first, answer: { value: 125_300 } });
+    const second = await save([south]);
+    expect(second).toBeGreaterThan(first);
+    expect(await f.how('net_sales', 2)).toMatchObject({ version: second, answer: { value: 75_300 } });
+    // Bob reads the same data: the published version, without a sign of the draft.
+    expect(await f.how('net_sales', 1, 'bob')).toMatchObject({ version: 1, answer: { value: 125_000 } });
+    await expect(f.how('net_sales', 2, 'bob')).rejects.toMatchObject(ABSENT);
+    await expect(f.how('net_sales', 3)).rejects.toMatchObject(ABSENT);
+    // Nobody who doesn't read its data, nor who has no metrics.
+    await f.share(f.sales, false);
+    await expect(f.how('net_sales', 1, 'bob')).rejects.toMatchObject(ABSENT);
+    f.flag.on = false;
+    await expect(f.how('net_sales', 1)).rejects.toMatchObject(ABSENT);
+});
+
+it('explains an archived one, a ratio never published and a level by themselves too', async () => {
+    const f = await alone();
+    await published(f, flowMetric(f.sales));
+    await make(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    expect((await f.how('refund_rate', 1)).answer).toMatchObject({
+        ...{ status: 'ok', value: 25_000 / 150_000 },
+        reads: [{ metric: 'refunds' }, { metric: 'gross_sales' }],
+    });
+    await f.service.archive('alice', 'gross_sales', { baseRevision: await f.revisionOf('gross_sales') });
+    expect((await f.how('gross_sales', 1)).answer).toMatchObject({ status: 'ok', value: 150_000 });
+    const { time: _, ...level } = flowMetric(f.sales, 'open_amount', { kind: 'balance' }) as Json;
+    await make(f, level);
+    const { answer } = await f.how('open_amount', 1);
+    expect(answer).toMatchObject({ status: 'ok', range: null, asOf: expect.any(String) });
+    // Its past dates aren't asked for: the whole table, as it is now.
+    expect((answer as ExplainedFigure).value).toBe(150_000 + 100_000 + 50_050 + 900);
+});

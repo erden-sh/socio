@@ -50,10 +50,12 @@
         "cant": "It can’t be published:",
         "archived": "Restore the metric to publish this draft.",
         "with-dashboard": "It’s published together with a dashboard that uses it.",
+        "how": "How version {{version, number}} is worked out",
         "publish": "Publish…",
         "discard": "Discard…"
     },
     "publish": {
+        "first": "Publish {{label}}?",
         "title": "Publish version {{version, number}} of {{label}}?",
         "line": "Everyone who can read its data can see it and use it on dashboards.",
         "dashboards": "Dashboards keep the version they use until someone updates them.",
