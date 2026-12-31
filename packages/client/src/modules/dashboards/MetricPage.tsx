@@ -198,7 +198,9 @@ function Whole({
             return;
         }
         const { error, problems } = answer;
-        setRefused({ error, ...(problems ? { problems } : {}) });
+        // The server names the other metric a problem is with; this one is the page's to name.
+        const named = problems?.map((problem) => ({ ...problem, params: { label, ...problem.params } }));
+        setRefused({ error, ...(named ? { problems: named } : {}) });
         if (error instanceof ApiError && [409, 404, 403].includes(error.status)) {
             onStale();
         }
@@ -277,17 +279,20 @@ function Whole({
                     onClose={() => setAsking(false)}
                     onConfirm={() => change('archive')}
                     field={
-                        !!named.length && (
-                            <div className="grid gap-1 text-sm [overflow-wrap:anywhere]">
-                                <p className="font-medium">{t('dashboards.metrics:uses.title')}</p>
-                                <ul className="grid list-disc gap-1 pl-5">
-                                    {named.map(({ id, title }) => (
-                                        <li key={id}>{title}</li>
-                                    ))}
-                                </ul>
-                                {others > 0 && <p>{t('dashboards.metrics:archive.more', { count: others })}</p>}
-                            </div>
-                        )
+                        <div className="grid gap-1 text-sm [overflow-wrap:anywhere]">
+                            {!!named.length && (
+                                <>
+                                    <p className="font-medium">{t('dashboards.metrics:uses.title')}</p>
+                                    <ul className="grid list-disc gap-1 pl-5">
+                                        {named.map(({ id, title }) => (
+                                            <li key={id}>{title}</li>
+                                        ))}
+                                    </ul>
+                                </>
+                            )}
+                            {others > 0 && <p>{t('dashboards.metrics:archive.more', { count: others })}</p>}
+                            <p className="text-muted-foreground">{t('dashboards.metrics:uses.hidden')}</p>
+                        </div>
                     }
                 >
                     {t('dashboards.metrics:archive.line')}

@@ -183,9 +183,12 @@ it('names the dashboards that use it, on the page and before archiving', async (
         'Dashboard 3',
     ]);
     expect(asked.textContent).toContain('And 7 more');
+    expect(asked.textContent).toContain('Dashboards you can’t see may use it too.');
     await click('Archive');
     // Asked for again with the next answer, as its figure is.
     await until(() => text().includes('None that you can open.'), 'that there are none');
+    // Said just the same with none, so that it tells nothing.
+    expect(text()).toContain('Dashboards you can’t see may use it too.');
 });
 
 it('says when its dashboards couldn’t load, and asks again', async () => {
@@ -221,7 +224,8 @@ it('shows it as it is now when someone changed it, and why it can’t come back'
         server['GET /api/metrics/net'] = () => whole({ ...archived, label: 'Net sales, renamed' });
         return refuse(409, 'metrics.conflict');
     };
-    const problem = { code: 'same_formula', path: '$', message: 'x', params: { name: 'other', label: 'Net sales' } };
+    // As the server answers: whose problem it is, and the other one's name.
+    const problem = { code: 'same_formula', path: '$', message: 'x', params: { name: 'other' }, metric: 'net' };
     server['POST /api/metrics/net/restore'] = () => refuse(400, 'metrics.invalid', { problems: [problem] });
     await show('/metrics/net', '$105,829');
     await click('Archive…');
@@ -230,7 +234,7 @@ it('shows it as it is now when someone changed it, and why it can’t come back'
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
     await click('Restore');
     await until(() => text().includes('Nothing was changed:'), 'the reason');
-    expect(text()).toContain('counts the same as the metric “other”');
+    expect(text()).toContain('Net sales, renamed counts the same as the metric “other”');
     expect(button('Restore')!.disabled).toBe(false);
 });
 

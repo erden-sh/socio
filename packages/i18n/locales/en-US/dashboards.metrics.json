@@ -26,7 +26,7 @@
     "archive": {
         "open": "Archive…",
         "title": "Archive {{label}}?",
-        "line": "Nobody can add it to a dashboard or a ratio any more. Dashboards that use it still show it. You can restore it at any time.",
+        "line": "Nobody can add it to a dashboard or a ratio any more. Dashboards that use it still show it. You can restore it later.",
         "more_one": "And {{count, number}} more",
         "more_other": "And {{count, number}} more",
         "balance": "Its value is recorded each night only while a published dashboard or ratio uses it. Nights without it stay missing.",
@@ -35,6 +35,7 @@
     "uses": {
         "title": "Dashboards that use it",
         "none": "None that you can open.",
+        "hidden": "Dashboards you can’t see may use it too.",
         "version": "Shows version {{version, number}}",
         "all_one": "Show all {{count, number}}",
         "all_other": "Show all {{count, number}}",

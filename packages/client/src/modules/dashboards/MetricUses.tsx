@@ -104,6 +104,8 @@ export function MetricUsesList({ uses, version }: { uses: MetricUses; version: n
                     {t('dashboards.metrics:uses.all', { count: dashboards.length })}
                 </Button>
             )}
+            {/* Always, so it doesn't tell whether there are any. */}
+            <p className="text-sm text-muted-foreground">{t('dashboards.metrics:uses.hidden')}</p>
         </section>
     );
 }
