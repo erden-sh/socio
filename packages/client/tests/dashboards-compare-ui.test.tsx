@@ -13,7 +13,7 @@ import CompareRoute from '../src/modules/dashboards/Compare.route';
 import { CompareVersions } from '../src/modules/dashboards/CompareVersions';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
-// A dashboard's metrics beside their newer versions.
+// A dashboard's metrics beside their newer versions, and the one save that moves it.
 
 declare global {
     var IS_REACT_ACT_ENVIRONMENT: boolean;
@@ -63,7 +63,10 @@ let server: {
     canEdit: boolean;
     status: string;
     names: Record<string, unknown>;
+    blocks: Record<string, unknown>;
     compare: (metric: string) => unknown;
+    problems: (metrics: Record<string, { version: number }>) => unknown[];
+    save: () => Response | Promise<Response>;
     /** Holds back the next answer to a request, worked out when it came, until it is let go. */
     held: Map<string, { nth: number; until: Promise<void> }>;
 };
@@ -71,12 +74,17 @@ const dashboard = () => ({
     schema: 1,
     dashboard: {
         ...{ id: 'db1', title: 'Acme', spaceId: 's1', ownerUserId: 'u-ada', updatedAt: 1, canEdit: server.canEdit },
-        ...{ status: server.status, version: server.version, definition, metrics: { names: server.names, blocks: {} } },
+        ...{
+            status: server.status,
+            version: server.version,
+            definition: { ...definition, blocks: server.blocks },
+            metrics: { names: server.names, blocks: {} },
+        },
     },
     state: null,
 });
 
-function answerTo(at: string, body: Record<string, unknown>): Response {
+function answerTo(at: string, body: Record<string, unknown>): Response | Promise<Response> {
     switch (at) {
         case 'GET /db1':
             return Response.json(dashboard());
@@ -85,6 +93,12 @@ function answerTo(at: string, body: Record<string, unknown>): Response {
             const found = server.compare(body.metric as string);
             return found instanceof Response ? found : Response.json({ schema: 1, version, comparison: found });
         }
+        case 'POST /validate': {
+            const problems = server.problems((body.definition as typeof definition).metrics);
+            return Response.json({ ok: !problems.length, problems });
+        }
+        case 'PUT /db1':
+            return server.save();
         case 'PUT /db1/newer': {
             for (const [metric, version] of Object.entries(body.keep as Record<string, number | null>)) {
                 const { newer, ...rest } = server.names[metric] as { newer?: { version: number; kept?: true } };
@@ -119,7 +133,10 @@ beforeEach(() => {
             names: { net: info('Net sales'), orders: info('Orders', null) },
         },
         held: new Map(),
+        blocks: definition.blocks,
         compare: (metric) => comparisonOf(metric, metric === 'net' ? 'Net sales' : 'Orders'),
+        problems: () => [],
+        save: () => Response.json(dashboard()),
     };
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
@@ -162,6 +179,7 @@ const open = async (shows = 'What changed') => {
         [
             { path: '/dashboards/:id/compare', element: <CompareVersions id="db1" /> },
             { path: '/dashboards/:id', element: <p>The dashboard</p> },
+            { path: '/elsewhere', element: <p>Elsewhere</p> },
         ],
         { initialEntries: ['/dashboards/db1/compare'] },
     );
@@ -173,6 +191,7 @@ const open = async (shows = 'What changed') => {
         ),
     );
     await until(() => text().includes(shows), shows);
+    return router;
 };
 const button = (name: string) =>
     [...host.querySelectorAll('button')].find((one) => one.textContent === name || one.ariaLabel === name)!;
@@ -258,9 +277,11 @@ it('keeps a version for the person, and tries a failed comparison again', async 
     server.compare = (metric) => comparisonOf(metric, 'Orders');
     await click('Try again');
     await until(() => host.querySelectorAll('table').length === 2, 'both');
+    await click('Move Net sales to version 3');
     await click('Keep version 2 of Net sales');
     const kept = 'You’re keeping version 2. You’ll hear again when there’s a version 4.';
     await until(() => text().includes(kept), 'what that means');
+    expect(button('Move Net sales to version 3').ariaChecked).toBe('false');
     expect(button('Keep version 2 of Net sales')).toBeUndefined();
     await click('Tell me about Net sales again');
     await until(() => !text().includes(kept), 'the way back');
@@ -272,11 +293,16 @@ it('keeps two versions pressed at once', async () => {
     server.names.orders = info('Orders');
     await open();
     await until(() => host.querySelectorAll('table').length === 2, 'both');
+    await click('Move Net sales to version 3');
+    await click('Move Orders to version 3');
+    expect(host.querySelectorAll('[aria-checked="true"]')).toHaveLength(2);
     act(() => {
         button('Keep version 2 of Net sales').click();
         button('Keep version 2 of Orders').click();
     });
     await until(() => text().split('You’re keeping version 2.').length === 3, 'both kept');
+    // Neither moves with a save any more.
+    expect(host.querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
     expect(posted('PUT /db1/newer')).toEqual([{ keep: { net: 3 } }, { keep: { orders: 3 } }]);
 });
 
@@ -490,4 +516,266 @@ it('shows the dashboard as it is when a second try finds another one, and gives 
     root = createRoot(host);
     await open('Try again');
     expect(posted('POST /db1/newer/compare')).toHaveLength(5);
+});
+
+it('moves what is ticked in one save, for everyone where it is published', async () => {
+    server.names.orders = info('Orders');
+    await open();
+    await until(() => host.querySelectorAll('table').length === 2, 'both');
+    // Nothing is ticked at first.
+    expect(host.querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
+    expect(button('Update for everyone').disabled).toBe(true);
+    await click('Move Net sales to version 3');
+    await click('Move Orders to version 3');
+    expect(text()).toContain('everyone who sees it gets the new figures at once');
+    await click('Update for everyone');
+    await until(() => text() === 'The dashboard', 'the dashboard');
+    expect(posted('PUT /db1')).toEqual([
+        { baseVersion: 7, definition: { ...definition, metrics: { net: { version: 3 }, orders: { version: 3 } } } },
+    ]);
+});
+
+it('unticks a metric that is compared again, so that no save leaves it out unsaid', async () => {
+    server.compare = () => comparisonOf('net', 'Net sales', { unsteady: true });
+    await open('The data changed while');
+    await click('Move Net sales to version 3');
+    expect(button('Update for everyone').disabled).toBe(false);
+    await click('Compare again');
+    await until(() => host.querySelectorAll('table').length === 1, 'the figures again');
+    expect(host.querySelectorAll('[aria-checked="true"]')).toHaveLength(0);
+    expect(button('Update for everyone').disabled).toBe(true);
+});
+
+it('takes nobody back to the dashboard who left while it was saved', async () => {
+    let answer = (_: Response) => {};
+    server.save = () => new Promise<Response>((resolve) => (answer = resolve));
+    const router = await open();
+    await click('Move Net sales to version 3');
+    await click('Update for everyone');
+    await act(() => router.navigate('/elsewhere'));
+    expect(text()).toBe('Elsewhere');
+    await act(async () => answer(Response.json(dashboard())));
+    expect(posted('PUT /db1')).toHaveLength(1);
+    expect(text()).toBe('Elsewhere');
+});
+
+it('doesn’t hold what a late save was refused for against a dashboard shown since', async () => {
+    server.names.orders = info('Orders');
+    server.compare = compareNow;
+    await open();
+    await until(() => host.querySelectorAll('table').length === 2, 'both');
+    // Someone published another version of Orders by the time this one is kept.
+    server.names.orders = info('Orders', { version: 4 });
+    const kept = hold('PUT /db1/newer');
+    await click('Keep version 2 of Orders');
+    await click('Move Net sales to version 3');
+    const saved = hold('PUT /db1');
+    server.save = () =>
+        Response.json(
+            {
+                ...{ error: 'Not valid.', code: 'dashboards.invalid' },
+                problems: [{ path: '$.metrics.net', message: 'Not so.', code: 'x_y' }],
+            },
+            { status: 400 },
+        );
+    await click('Update for everyone');
+    await kept();
+    await until(() => text().includes('What changed in version 4'), 'the newer orders');
+    await saved();
+    await until(() => host.querySelectorAll('table').length === 2, 'both again');
+    expect(text()).not.toContain('Not so.');
+    expect(button('Move Net sales to version 3')).toBeDefined();
+});
+
+it('says before anything is ticked that the dashboard can’t be saved, unless moving mends it', async () => {
+    const problem = { path: '$.blocks.regions.query.metric', message: 'You can’t read Orders.' };
+    server.problems = () => [problem];
+    await open('This dashboard can’t be changed as it is');
+    expect(text()).toContain('You can’t read Orders.');
+    expect(button('Move Net sales to version 3').hasAttribute('disabled')).toBe(true);
+    expect(button('Update for everyone').disabled).toBe(true);
+
+    server.problems = (metrics) => (metrics.net!.version === 2 ? [problem] : []);
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open();
+    await click('Move Net sales to version 3');
+    expect(text()).not.toContain('can’t be changed as it is');
+    expect(button('Update for everyone').disabled).toBe(false);
+});
+
+it.each([
+    ['a block', '$.blocks.total.query.metrics'],
+    ['one that shows its query', '$.blocks.regions'],
+    ['something else', '$.checks[0]'],
+])('leaves the choice open where moving one of two metrics alone may be what mends %s', async (_, path) => {
+    server.names.orders = info('Orders');
+    server.compare = compareNow;
+    const { blocks } = definition;
+    const query = { metrics: ['net', 'orders'], window: 'last_month' };
+    server.blocks = {
+        ...blocks,
+        total: { ...blocks.total, query },
+        regions: { ...blocks.regions, query: { block: 'total' } },
+    };
+    // Version 2 of Net sales needs a column that is gone, and so does version 3 of Orders.
+    server.problems = ({ net, orders }) =>
+        net!.version === 2 || orders!.version === 3 ? [{ path, message: 'There is no column “is_test”.' }] : [];
+    await open();
+    await until(() => host.querySelectorAll('table').length === 2, 'both');
+    await until(() => posted('POST /validate').length === 2, 'both checks');
+    expect(text()).not.toContain('can’t be changed as it is');
+    await click('Move Orders to version 3');
+    await until(() => text().includes('This can’t be saved as chosen:'), 'the reason');
+    await click('Move Orders to version 3');
+    await click('Move Net sales to version 3');
+    await until(() => posted('POST /validate').length === 4, 'the check of the other');
+    expect(text()).not.toContain('This can’t be saved as chosen:');
+    expect(button('Update for everyone').disabled).toBe(false);
+});
+
+it('says that nothing can be chosen where a block uses only one of two metrics, by its own query or another’s', async () => {
+    server.names.orders = info('Orders');
+    server.compare = compareNow;
+    const { blocks } = definition;
+    const total = { ...blocks.total, query: { metric: 'net', window: 'last_month' } };
+    server.blocks = { ...blocks, total, regions: { ...blocks.regions, query: { block: 'total' } } };
+    for (const path of ['$.blocks.total.query.metric', '$.blocks.regions', '$.metrics.orders']) {
+        server.problems = () => [{ path, message: 'Not so.' }];
+        await open('This dashboard can’t be changed as it is');
+        expect(button('Move Orders to version 3').hasAttribute('disabled')).toBe(true);
+        act(() => root.unmount());
+        root = createRoot(host);
+    }
+});
+
+it('keeps saying why a choice can’t be saved while another metric is kept or compared again', async () => {
+    server.names.orders = info('Orders');
+    server.compare = compareNow;
+    server.problems = (metrics) =>
+        metrics.net!.version === 3 ? [{ path: '$.blocks.regions', message: 'It can’t be split by region.' }] : [];
+    await open();
+    await until(() => host.querySelectorAll('table').length === 2, 'both');
+    await click('Move Net sales to version 3');
+    await until(() => text().includes('It can’t be split by region.'), 'the reason');
+    await click('Keep version 2 of Orders');
+    await until(() => text().includes('You’re keeping version 2.'), 'kept');
+    expect(text()).toContain('It can’t be split by region.');
+    const orders = host.querySelector('section[aria-label="Orders"]')!;
+    await act(async () =>
+        [...orders.querySelectorAll('button')].find((b) => b.textContent === 'Compare again')!.click(),
+    );
+    await until(() => host.querySelectorAll('table').length === 2, 'both again');
+    expect(text()).toContain('It can’t be split by region.');
+    expect(button('Update for everyone').disabled).toBe(true);
+});
+
+it('tells the reasons of a refused save only of the choice it was asked for', async () => {
+    server.names.orders = info('Orders');
+    server.compare = compareNow;
+    const problems = [{ path: '$.blocks.regions', message: 'It can’t be split by region.' }];
+    server.save = () => Response.json({ error: 'No.', code: 'dashboards.invalid', problems }, { status: 400 });
+    await open();
+    await until(() => host.querySelectorAll('table').length === 2, 'both');
+    await click('Move Net sales to version 3');
+    await click('Move Orders to version 3');
+    const late = hold('PUT /db1');
+    await click('Update for everyone');
+    const orders = host.querySelector('section[aria-label="Orders"]')!;
+    await act(async () =>
+        [...orders.querySelectorAll('button')].find((b) => b.textContent === 'Compare again')!.click(),
+    );
+    await until(() => host.querySelectorAll('table').length === 2, 'both again');
+    await late();
+    expect(text()).not.toContain('It can’t be split by region.');
+    expect(button('Update for everyone').disabled).toBe(false);
+});
+
+it('puts no earlier check in place of what a save was refused for', async () => {
+    await open();
+    server.problems = () => [{ path: '$.blocks.regions', message: 'It can’t be split by region.' }];
+    const check = { name: 'a', label: 'Totals match', status: 'fail', rows: 3, unmatched: 1, at: 1 };
+    server.save = () =>
+        Response.json({ error: 'No.', code: 'dashboards.checks_failing', checks: [check] }, { status: 409 });
+    await until(() => posted('POST /validate').length === 1, 'the check of the dashboard');
+    const late = hold('POST /validate');
+    await click('Move Net sales to version 3');
+    await until(() => posted('POST /validate').length === 2, 'the check of the choice');
+    await click('Update for everyone');
+    await until(() => text().includes('Totals match'), 'why it was refused');
+    await late();
+    expect(text()).toContain('Totals match');
+    expect(text()).not.toContain('It can’t be split by region.');
+});
+
+it('says what the choice can’t do before it is saved, and why a save was refused', async () => {
+    server.status = 'draft';
+    server.problems = (metrics) =>
+        metrics.net!.version === 3 ? [{ path: '$.blocks.regions', message: 'It can’t be split by region.' }] : [];
+    await open();
+    await click('Move Net sales to version 3');
+    await until(() => text().includes('This can’t be saved as chosen:'), 'the problem');
+    expect(text()).toContain('It can’t be split by region.');
+    expect(button('Update dashboard').disabled).toBe(true);
+    await click('Move Net sales to version 3');
+    expect(text()).not.toContain('can’t be saved');
+
+    server.problems = () => [];
+    const check = { name: 'a', label: 'Totals match', status: 'fail', rows: 3, unmatched: 1, at: 1 };
+    server.save = () =>
+        Response.json({ error: 'No.', code: 'dashboards.checks_failing', checks: [check] }, { status: 409 });
+    await click('Move Net sales to version 3');
+    await click('Update dashboard');
+    await until(() => text().includes('Totals match'), 'the check');
+    expect(text()).not.toContain('The dashboard now uses');
+});
+
+it('changes nothing once the dashboard isn’t what they looked at, and shows it as it is', async () => {
+    await open();
+    server.save = () => {
+        server.version = 8;
+        return Response.json(
+            { error: 'No.', code: 'dashboards.conflict', current: dashboard().dashboard },
+            { status: 409 },
+        );
+    };
+    await click('Move Net sales to version 3');
+    await click('Update for everyone');
+    await until(() => text().includes('Nothing was changed. Someone else'), 'the message');
+    await until(() => text().includes('What changed'), 'the comparison again');
+    expect(button('Move Net sales to version 3').ariaChecked).toBe('false');
+    expect(posted('POST /db1/newer/compare')).toHaveLength(2);
+    // Said until they choose again, and not once more when they change their mind.
+    expect(text()).toContain('Nothing was changed. Someone else');
+    await click('Move Net sales to version 3');
+    await click('Move Net sales to version 3');
+    expect(text()).not.toContain('Nothing was changed.');
+    server.names.net = info('Net sales', null);
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open('Every metric on this dashboard uses the newest version');
+});
+
+it('says which days are lost with a level’s newer version', async () => {
+    const level = (from: string | null, to: string | null) => () => {
+        const one = comparisonOf('net', 'Open orders');
+        return { ...one, from: { ...one.from, recordedFrom: from }, to: { ...one.to, recordedFrom: to } };
+    };
+    const lossOf = async (from: string | null, to: string | null) => {
+        server.compare = level(from, to);
+        act(() => root.unmount());
+        root = createRoot(host);
+        await open();
+        expect(host.querySelector('[data-slot="compare-loss"]')).toBeNull();
+        await click('Move Net sales to version 3');
+        return host.querySelector('[data-slot="compare-loss"]')?.textContent;
+    };
+    expect(await lossOf('2025-10-01', '2025-12-30')).toBe(
+        'Version 3 of Open orders has figures from Dec 30, 2025 on. Earlier days will be missing on this dashboard.',
+    );
+    expect(await lossOf('2025-10-01', null)).toBe(
+        'Version 3 of Open orders has no recorded figures yet. Past days will be missing on this dashboard.',
+    );
+    expect(await lossOf('2025-10-01', '2025-10-01')).toBeUndefined();
+    expect(await lossOf(null, null)).toBeUndefined();
 });
