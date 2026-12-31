@@ -340,7 +340,9 @@ it('says so to anyone but the owner, and isn’t there without metrics', async (
     root = createRoot(host);
     await open(['dashboards']);
     const without = host.textContent;
-    expect(without).toContain('This page isn’t available to you.Back to Dashboards');
+    expect(without).toContain(
+        'This page isn’t available. The address may be wrong, or it isn’t open to you.Back to Dashboards',
+    );
     act(() => root.unmount());
     root = createRoot(host);
     answers.POST = refusal('metrics.not_found', 404);

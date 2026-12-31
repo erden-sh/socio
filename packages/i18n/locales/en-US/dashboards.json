@@ -65,7 +65,7 @@
         "error": "Couldn’t load this dashboard.",
         "retry": "Try again",
         "to-list": "Back to Dashboards",
-        "unavailable": "This page isn’t available to you.",
+        "unavailable": "This page isn’t available. The address may be wrong, or it isn’t open to you.",
         "run-error": "Couldn’t run this dashboard.",
         "busy": "This took too long because too much is being asked for at once.",
         "unreadable": "This dashboard was saved by a newer version of Socio and can’t open here.",

@@ -746,7 +746,7 @@ it('says why there is no figure, and asks again when it failed', async () => {
 
 it('says the same of an address that leads nowhere as without metrics, and the way to the dashboards', async () => {
     server['GET /api/metrics/none'] = () => refuse(404, 'metrics.not_found');
-    await show('/metrics/none', 'This page isn’t available to you.');
+    await show('/metrics/none', 'This page isn’t available. The address may be wrong, or it isn’t open to you.');
     const page = host.innerHTML;
     expect(host.querySelector('h1')!.textContent).toBe('Dashboards');
     expect(host.querySelector('a[href="/dashboards"]')!.textContent).toBe('Back to Dashboards');
@@ -757,7 +757,7 @@ it('says the same of an address that leads nowhere as without metrics, and the w
     root = createRoot(host);
     [flags, sent] = [['dashboards'], []];
     // One that is there: nothing is asked, so nothing can tell.
-    await show('/metrics/net', 'This page isn’t available to you.');
+    await show('/metrics/net', 'This page isn’t available. The address may be wrong, or it isn’t open to you.');
     expect(host.innerHTML).toBe(page);
     expect(sent).toEqual([]);
     const context = { params: { id: 'net' }, t: getI18n().t, title: { key: 'net', title: 'Net sales' } };
