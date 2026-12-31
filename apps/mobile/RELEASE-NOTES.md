@@ -3,58 +3,55 @@
 What each TestFlight build asks testers to check, newest first. Each upload sets its entry as the
 build's "What to Test" in TestFlight (AGENTS.md, Versions). An entry is `## <version> (build <number>,
 <YYYY-MM-DD>)`, or `(build pending)` until it is uploaded, then a short **What to test** list in plain
-words, grouped by screen.
+words, grouped by screen, what a tester notices most first. TestFlight takes 4,000 characters and the
+upload cuts what is over: aim for 3,500. A test fails above 3,900 (`tests/release-notes.test.ts`).
 
 ## 0.2.24 (unreleased)
 
-One date range over a whole dashboard, for dashboards that have one, a chart's figures when you tap it, and tables that never cut a figure.
+A chart's figures when you tap it, tables that never cut a figure, and one date range over a whole dashboard, for dashboards that have one.
 
 **What to test**
 
-Dashboards with a date range (on a draft dashboard without one, ask a socio: "Give this dashboard a date range.")
-
-- Open it: a button over the figures names the range and its days, for example "Last 30 days, Nov 30 – Dec 29, 2026".
-- Tap it and choose Last 90 days: the sheet closes, and the line under the button says which dates the figures are still for until the new ones are there. Blocks with dates of their own say so under them.
-- On a server with the quarters, the list also has This quarter and Last quarter. Choose Last quarter: the days beside it are the whole calendar quarter before this one.
-- Choose your own dates with From after To: Apply is off, and a line says why. Put them right and tap Apply. Try it at the largest text size too: you can scroll to Apply.
-- On an iPhone, tap From, then To: each time the calendar comes into view under the sheet's title, with Cancel and Save. Scroll while it is open: it stays where you put it.
-- Turn on airplane mode and choose another range: the button goes back to the range before it, and Try again is there. Turn airplane mode off and tap it.
-- Open a dashboard without a date range: it looks as before.
-
 A chart on any dashboard
 
-- Tap a bar or a point: its month (or week, or region) and its figures show under the chart, and nothing below moves. Tap another one, then the same one again: the figures go away.
+- Tap a bar or a point: its month (or week, or region) and its figures show under the chart, and nothing below moves. Tap the same one again: they go away.
 - Scroll the page with your thumb on the chart: no figures show.
-- Where a balance's past figure was recorded before its month's last day, a tap says which day: "412 (Nov 28)". Where it wasn't recorded, a tap says why. Under the chart, only the first few of those days are listed.
-- Try it at the largest text size and in dark mode.
-- Find a line chart by week or month whose last one isn't over: the line's last step is dashed, for each line in it. A chart of whole months has no such step.
-- Find a chart by names, such as regions or customers, with long ones: no name under it is cut off at the chart's edge, and no two run into each other. A name over 14 letters is shortened with "…", and where there isn't room for all of them, some are left out, and a tap on the bar says its whole name.
-- Find a chart that runs over New Year: the first name under it for each year says the year, for example "Nov 2025", "Dec", "Jan 2026". No two names read the same.
-- Find a chart or a table by quarter: each is named by its months, for example "Apr – Jun 2026", not only "Apr 2026".
-- With VoiceOver or TalkBack, select the chart and swipe up or down: it says each month with its figures.
+- Find a chart with long names, such as customers: no name under it is cut off at the chart's edge, and no two run into each other. Tap a bar to read its whole name.
+- Find a line chart by week or month whose last one isn't over: the line's last step is dashed.
+- Find a chart that runs over New Year: the first name under it for each year says the year, for example "Nov 2025", "Dec", "Jan 2026".
+- Find a chart or a table by quarter: each is named by its months, for example "Apr – Jun 2026".
 
 A table on any dashboard
 
-- Find a table with more columns than fit, and swipe it sideways: it comes to rest on whole columns, with no figure cut, and the names on the left stay in place. A shade at the edge shows that there is more.
-- Find a table with long names, such as customers: a name takes up to two lines, with its figures beside the first. If it still ends in "…", open the row: the whole name is at the top. In a table whose rows don't open, tap the row to see it whole, or how its figures are worked out, which names it.
-- Start a swipe up or down on the table: the page scrolls as usual.
-- Turn on airplane mode, open a row, and close the dashboard. Turn airplane mode off and open the dashboard again: the row is still open, also when someone gave the dashboard another title meanwhile. When they changed what the table is grouped by, no row is open.
-- At the largest text size, each name stands above its figures, and both can be read whole. Open a row, if the table has rows that open: it looks the same inside.
-- Open a row, then turn on airplane mode. Close the row and open it again: its figures are still there. Open another row: it says it couldn’t reach the server, with Try again. Turn airplane mode off: the row fills in by itself, or tap Try again. Close the app and open it: the same rows are open.
-- With VoiceOver or TalkBack, go through the rows of a table that scrolls sideways: each says its name first, then its figures.
+- Find a table with more columns than fit, and swipe it sideways: it comes to rest on whole columns, with no figure cut, and the names on the left stay in place.
+- Find a table with long names: a name takes up to two lines. If it still ends in "…", tap the row to read it whole.
+- Open a row, then turn on airplane mode. Close the row and open it again: its figures are still there. Open another row: it says it couldn’t reach the server. Turn airplane mode off: the row fills in by itself, or tap Try again. Close the app and open it: the same rows are open.
 
-Where the app opens again
+A dashboard with a date range (on a draft dashboard without one, ask a socio: "Give this dashboard a date range.")
 
-- Open a list from More, such as Memories or Media, close the app fully and open it again: the list is there with More chosen in the tab bar, and Back leads to More. Open Memories from its tile on Home instead and do the same: Home is chosen, and Back leads to Home.
-- If you can have an admin turn Dashboards off: do it while you have the Dashboards list open. Go to another app and back: the page says it isn't available. Close the app fully and open it again: it opens Home.
+- Open it: a button over the figures names the range and its days, for example "Last 30 days, Nov 30 – Dec 29, 2026".
+- Tap it and choose Last 90 days: the sheet closes, and the line under the button says which dates the figures are still for until the new ones are there. Blocks with dates of their own say so under them.
+- Choose Last quarter: the days beside it are the whole calendar quarter before this one.
+- Choose your own dates with From after To: Apply is off, and a line says why. Put them right and tap Apply.
+- On an iPhone, tap From, then To: each time the calendar comes into view under the sheet's title, with Cancel and Save.
+- Turn on airplane mode and choose another range: the button goes back to the range before it, and Try again is there. Turn airplane mode off and tap it.
 
 Dashboard settings with two dates
 
-- They are named From and To and read like "Nov 30, 2026", and there is no ✕ beside them any more (it did nothing). Pick a From after To: a line says why it isn't used, until you put it right.
-- At the largest text size, the sheet's title stays small enough to leave room for the settings under it. Other sheets with a title do the same, and Done beside it is no larger than the title.
-- Still at the largest text size, invite someone to a room: Member and Admin are two rows in your text size, with a check on the chosen one.
-- Still at the largest text size, find a button whose words take two or three lines, such as "Add and make a password link" when you invite someone to the workspace: every word is whole inside it.
-- Still at the largest text size, look at buttons with an icon, such as Continue with Google when you sign in, and at a dashboard's date range: the icon has grown with the words. A button with only an icon is still round.
+- They are named From and To and read like "Nov 30, 2026". Pick a From after To: a line says why it isn't used, until you put it right.
+
+Where the app opens again
+
+- Open a list from More, such as Memories or Media, close the app fully and open it again: the list is there, and Back leads to More.
+
+At the largest text size
+
+- In a table, each name stands above its figures, and both can be read whole.
+- Look at sheets and buttons, such as when you invite someone to a room or sign in: every word on a button is whole, icons have grown with the words, and a sheet's title leaves room for what is under it. Member and Admin are two rows, with a check on the chosen one.
+
+With VoiceOver or TalkBack
+
+- Select a chart and swipe up or down: it says each month with its figures. In a table, each row says its name first, then its figures.
 
 ## 0.2.23 (build pending)
 
