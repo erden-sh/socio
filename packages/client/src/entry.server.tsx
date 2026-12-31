@@ -15,6 +15,7 @@ import { scopeActiveLocale } from '@socio/shared/locale';
 
 import { i18nOf } from './i18n/page-i18n';
 import { web } from './lib/web-context';
+import { ServerNonce } from './shell/StartCheck';
 
 // The Hono server reads the context key from the build (web-context.ts).
 export { webContext } from './lib/web-context';
@@ -75,7 +76,9 @@ function render(request: Request, status: number, headers: Headers, routerContex
         let statusCode = status;
         let shellRendered = false;
         const { pipe, abort } = renderToPipeableStream(
-            <ServerRouter context={routerContext} url={request.url} nonce={nonce} />,
+            <ServerNonce value={nonce}>
+                <ServerRouter context={routerContext} url={request.url} nonce={nonce} />
+            </ServerNonce>,
             {
                 nonce,
                 onShellReady() {

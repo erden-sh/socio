@@ -5,6 +5,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { SpecResult } from '@socio/shared/dataset-query/result';
+import type { BaseMeasure } from '@socio/shared/dataset-query/spec';
+import { readFigure, rowCounts, takesAmounts } from '@socio/shared/metrics/figure';
 import { addAmounts, exactAmount, rowsBehind } from '@socio/shared/metrics/rows-behind';
 
 import { specFixture } from './helpers/spec-fixture.js';
@@ -65,7 +67,7 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
                     ],
                 },
             ],
-            {},
+            { analyticalPerMinute: 100_000 },
             {},
             { engine },
         );
@@ -140,6 +142,66 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         expect((await lacking(['rows_1'])).rows).toEqual([]);
         // In the figure's own dates and filter.
         expect((await lacking(['charges'], { window: { between: ['2026-11-01', '2026-11-28'] } })).rows).toEqual([]);
+    });
+
+    it('lists as many rows without an amount as a figure says it lacks, whatever it is made of', async () => {
+        // The same made-up metrics each time (mulberry32).
+        let seed = 20_261_231;
+        const next = () => {
+            seed = (seed + 0x6d2b79f5) | 0;
+            let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+            return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+        };
+        const pick = <T>(all: readonly T[]): T => all[Math.floor(next() * all.length)]!;
+        const maybe = (key: string, all: readonly object[]) => (next() < 0.5 ? { [key]: pick(all) } : {});
+        const wheres = [of('charge'), of('refund'), { field: 'region', op: 'is', value: 'East' }];
+        const windows = [
+            base.window,
+            { between: ['2026-11-01', '2026-11-29'] },
+            { between: ['2026-10-01', '2026-12-31'] },
+        ];
+        const times = ['paid_on', 'entered_on', { coalesce: ['paid_on', 'entered_on'] }];
+        let lacking = 0;
+        for (let n = 0; n < (engine === 'duckdb' ? 20 : 60); n++) {
+            const made = Array.from({ length: 1 + Math.floor(next() * 3) }, (_, i) => ({
+                name: `m${i}`,
+                op: pick(['sum', 'sum', 'avg', 'min', 'max', 'count', 'count_distinct']),
+                field: pick(['cents', 'price']),
+                ...maybe('where', wheres),
+                ...maybe('verified', [of('charge')]),
+            })) as BaseMeasure[];
+            const names = made.map(({ name }) => name);
+            const query = {
+                time: { field: pick(times) },
+                window: pick(windows),
+                filter: base.filter,
+                source: { dataset: f.dataset.id, table: 'payments', ...maybe('verified', [wheres[2]!]) },
+            };
+            const { counts, rows, amounts } = rowCounts(made, { add: names }, new Set(names), query.filter);
+            const { totals } = (await f.run({ ...query, measures: [...made, ...counts], totals: true } as never, {
+                figure: { zeroFilled: [], rows, amounts: Object.values(amounts!) },
+            })) as SpecResult;
+            const said = readFigure('m', 'flow', { rows, amounts: amounts! }, { ...totals, m: 1 }).missing ?? [];
+            const listed = await behind({ ...query, measures: made }, names, 500, undefined, true);
+            const about = JSON.stringify({ made, query });
+            for (const { name } of made.filter(takesAmounts)) {
+                const without = listed.rows.filter(({ brings }) => brings[name] === null).length;
+                expect([about, name, without]).toEqual([
+                    about,
+                    name,
+                    said.find((one) => one.measure === name)?.rows ?? 0,
+                ]);
+            }
+            // And none that lacks no amount: a count's empty field is none.
+            const each = said.map(({ measure }) => measure);
+            expect(listed.rows.every(({ brings }) => each.some((name) => brings[name] === null))).toBe(true);
+            if (said.length === 1) {
+                expect([about, listed.rows.length, listed.total!.rows]).toEqual([about, said[0]!.rows, said[0]!.rows]);
+            }
+            lacking += said.length;
+        }
+        expect(lacking).toBeGreaterThan(10);
     });
 
     it('counts a row on its first date that is there, and narrows to one place', async () => {

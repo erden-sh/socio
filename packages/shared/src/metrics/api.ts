@@ -477,6 +477,8 @@ export interface MetricRange {
     from: string;
     to: string;
     partial?: true;
+    /** It ends today on any day, such as the last 90 days: with `partial`, no more days are to come. */
+    rolling?: true;
 }
 
 /** What a saved metric is asked for, as `TryMetricBody` asks it of a definition. */

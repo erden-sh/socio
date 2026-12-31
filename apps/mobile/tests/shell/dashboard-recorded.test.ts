@@ -167,6 +167,13 @@ it('says a tile’s day and that of what it is compared with, or why there is no
             line.replaceAll(/\s/g, ' '),
         ),
     ).toEqual(['Open', '40', 'December 1 – 10, so far.', 'Partial']);
+    // One that always ends today has all its days.
+    const rolling = { label: 'last_10_day', from: '2026-12-01', to: '2026-12-10', partial: true };
+    expect(
+        read('tile', answer([OPEN], [{ values: { open: 40 } }], { window: rolling, windows: [] })).map((line) =>
+            line.replaceAll(/\s/g, ' '),
+        ),
+    ).toEqual(['Open', '40', 'December 1 – 10.']);
     // Of its last day, or no balance at all: as ever.
     expect(read('tile', answer([OPEN], [{ values: { open: 40 } }]))).toEqual(['Open', '40']);
     expect(read('tile', answer([OPEN], [{ values: { open: null } }]))).toEqual([

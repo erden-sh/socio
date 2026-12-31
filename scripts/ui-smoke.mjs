@@ -63,6 +63,8 @@
 // prices, defines and publishes a metric over them and makes a dashboard.
 // From the dashboard at 390 px, it adds the metric over time by keyboard:
 // the preview, then the block with the focus, still there after a reload.
+// Then taps the chart's columns: the box with their figures is in view, clear
+// of the chart, and the page stays where it is from one to the next.
 // research: signs in as alice and asks for a web-sourced answer with a URL.
 // links: loopback only, no model needed. Creates two pages and clicks an
 // external, a javascript: and an old-style (`/#/spaces/…`) page link in the
@@ -333,16 +335,19 @@
 // hydrated) before it clicks, so a click never lands on server-rendered
 // markup that React hasn't attached to yet.
 // Exits non-zero on a failed step, a browser console error (a `[hydration]`
-// mismatch always), or any browser request or WebSocket to a host other
-// than the app's origin and loopback (where the test fixtures listen). Those
-// are blocked as well as reported, in every browser context, so nothing
-// leaves: CopilotKit's inspector, for one, would post to
-// telemetry.copilotkit.ai (SECURITY.md, "Vendor telemetry").
+// mismatch always), a page that didn't start by itself on a network that lost
+// nothing, or any browser request or WebSocket to a host other than the app's
+// origin and loopback (where the test fixtures listen). Those are blocked
+// as well as reported, in every browser context, so nothing leaves:
+// CopilotKit's inspector, for one, would post to telemetry.copilotkit.ai
+// (SECURITY.md, "Vendor telemetry"). What the network itself lost is reported
+// at the end and fails nothing; after a failure, every failed and open request.
 import { chromium } from 'playwright';
 
 import { UPSTREAM_BOARD_URL } from '@socio/shared/updates/upstream';
 
 import { deleteConversations, operatorUser, parseArgs, signIn as apiSignIn, testUsers } from './lib/brain-client.mjs';
+import { NETWORK_TROUBLE, SmokeNetwork } from './lib/smoke-network.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 // --insecure: accept a self-signed proxy certificate (homelab TLS only), in
@@ -358,6 +363,7 @@ const locale = args.locale;
 const appOrigin = new URL(base).origin;
 
 const foreign = new Set();
+const network = new SmokeNetwork();
 // Where the browser may go: the app's origin (and its WebSockets), and
 // loopback, where the fake model, fake ChatGPT and stand-in computers
 // listen. data: and blob: URLs never leave the browser.
@@ -390,6 +396,7 @@ const guardEgress = async (context) => {
             foreign.add(url.origin.replace(/^ws(s?):/, 'http$1:'));
         }
     };
+    network.watch(context);
     context.on('request', (request) => record(request.url()));
     context.on('page', (tab) => tab.on('websocket', (socket) => record(socket.url())));
     return context;
@@ -477,8 +484,9 @@ try {
                 return;
             }
             // The host's interfaces changed under Chromium (containers starting
-            // and stopping on the Docker host); not the app's doing.
-            if (/net::ERR_NETWORK_CHANGED/.test(text)) {
+            // and stopping on the Docker host): not the app's doing, so it's
+            // reported at the end as the network's (lib/smoke-network.mjs).
+            if (NETWORK_TROUBLE.test(text)) {
                 return;
             }
             // A step that expects a refusal (the data scenario's DELETE query).
@@ -738,6 +746,7 @@ try {
         // Before any app code: the page is dark from public/theme-init.js alone
         // (no app code, so nothing hydrates).
         const bare = await context.newPage();
+        network.leave(bare);
         await bare.route(/\/assets\/.*\.js$/, (route) => route.abort());
         await bare.goto(base);
         const first = await bare.evaluate(() => ({
@@ -2974,6 +2983,48 @@ try {
                 await page.reload();
                 await block.locator('svg[data-chart="bar"]').waitFor();
                 step('and is still there after a reload');
+                const chart = block.locator('svg[data-chart="bar"]');
+                const tip = block.locator('.series-chart-tip');
+                // Its lower edge at the screen's: what opens under it is out of view at first.
+                await chart.evaluate((svg) => svg.scrollIntoView({ block: 'end' }));
+                const touch = await page.context().newCDPSession(page);
+                await touch.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+                const tap = async (share) => {
+                    const at = await chart.boundingBox();
+                    const point = { x: at.x + at.width * share, y: at.y + at.height / 2 };
+                    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+                    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+                };
+                const tops = [];
+                for (const share of [0.3, 0.9]) {
+                    const before = (await tip.count()) ? await tip.innerText() : '';
+                    await tap(share);
+                    await page.waitForFunction(
+                        ([id, text]) => {
+                            const now = document.querySelector(`#block-${id} .series-chart-tip`);
+                            return now && now.innerText !== text;
+                        },
+                        [metric, before],
+                    );
+                    const [frame, drawn, box] = await Promise.all(
+                        [block.locator('.series-chart'), chart, tip].map((part) => part.boundingBox()),
+                    );
+                    // One under the other, both whole in the frame (which scrolls what doesn't fit) and on the
+                    // screen, but for a pixel that the browser rounds.
+                    const edges = [frame.y, drawn.y, drawn.y + drawn.height, box.y, box.y + box.height];
+                    edges.push(Math.min(frame.y + frame.height, 844));
+                    if (edges.some((edge, i) => i > 0 && edge < edges[i - 1] - 1)) {
+                        throw new Error(`The box of a tapped column is out of place: ${edges.join(', ')}`);
+                    }
+                    tops.push(drawn.y);
+                }
+                if (Math.abs(tops[0] - tops[1]) > 1) {
+                    throw new Error(`The page moved from one tapped column to the next: ${tops.join(', ')}`);
+                }
+                await tap(0.9);
+                await tip.waitFor({ state: 'detached' });
+                await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+                step('a tapped column says its figures under the chart, until it is tapped again');
             } finally {
                 await api(`/dashboards/${dashboard.id}`, 'DELETE').catch(() => {});
             }
@@ -5525,6 +5576,7 @@ try {
     failed = true;
     step(`FAILED: ${error instanceof Error ? error.message : String(error)}`);
 } finally {
+    network.stop();
     await browser.close();
     // Each of them runs, whatever the one before left.
     for (const clean of [stopOwnTurns, cleanUp, cleanUpSocios]) {
@@ -5812,9 +5864,17 @@ async function cleanUp() {
     }
 }
 step(`requests to other origins: ${JSON.stringify([...foreign])}`);
+// A page that didn't start by itself, on a network that lost nothing, is the app's fault.
+if (network.restarts.length && !network.trouble.length) {
+    errors.push('a page did not start by itself, and the network was fine');
+}
 step(`console errors: ${JSON.stringify(errors)}`);
-if (failed || foreign.size || errors.length) {
+const failing = failed || foreign.size > 0 || errors.length > 0;
+for (const line of network.lines(failing)) {
+    step(line);
+}
+if (failing) {
     step('result: FAIL');
     process.exit(1);
 }
-step('result: PASS');
+step(`result: PASS${network.trouble.length ? ', with network failures (above)' : ''}`);

@@ -1096,7 +1096,11 @@ it('explains a metric by itself: the figure on its own page, its rows and its qu
     const shown = await f.service.query('alice', 'net_sales', { version: 1, range });
     const { answer, metric, version } = await f.how('net_sales', 1, 'alice', { at: shown.at });
     expect(shown.value).toBe(125_000);
-    expect(answer).toMatchObject({ status: 'ok', value: shown.value, range: { ...shown.range } });
+    expect(answer).toMatchObject({
+        status: 'ok',
+        value: shown.value,
+        range: { ...shown.range, partial: true, rolling: true },
+    });
     expect((answer as ExplainedFigure).reads[0]).toMatchObject({
         measures: [
             { name: 'charges', value: 150_000, rows: 2 },

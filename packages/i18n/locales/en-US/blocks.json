@@ -52,6 +52,7 @@
     },
     "recorded": {
         "so-far": "{{days}}, so far.",
+        "dates": "{{days}}.",
         "on": "Recorded on {{day}}.",
         "on-list": "Recorded before the period’s last day: {{parts, list}}.",
         "on-part": "{{name}} ({{day}})",

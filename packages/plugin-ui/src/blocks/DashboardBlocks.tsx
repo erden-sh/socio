@@ -16,7 +16,7 @@ import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@soc
 import { missingLines, type LackingParts, type MissingLine } from '@socio/shared/dashboards/missing-lines';
 import { blockDates, checksOtherDates, filled } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
-import { todayIn } from '@socio/shared/dataset-query/dates';
+import { type ClosedRange, todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
 
@@ -65,6 +65,8 @@ export interface DashboardBlocksProps {
     blockErrorHint?: BlockErrorText;
     /** The page has the dashboard's date range: a block with other dates says which, and one that follows it for which dates it is checked. */
     dates?: boolean;
+    /** The days it says there: a tile that follows the range and has just those doesn't say them again. */
+    rangeDays?: ClosedRange;
     /** The blocks that show how much there is now, whatever the dates (`datelessBlocks`): each says so. */
     dateless?: readonly string[];
     /** What the figures mean (`DashboardNotes.meanings`): without `explain`, each block that shows some has a small button that says it. */
@@ -399,6 +401,7 @@ function OneBlock({
     switch (block.type) {
         case 'tiles': {
             const unverified = blockUnverified(block, figures);
+            const above = blockDates(props.def, name, params) === 'range' ? props.rangeDays : undefined;
             const tiles: TileProps[] = block.tiles.map((tile) => {
                 const spark = tile.spark && figures.results[tile.spark.block];
                 return {
@@ -419,6 +422,7 @@ function OneBlock({
                         ? { warning: { mark: t('dashboards:page.warning') } }
                         : {}),
                     ...(unverified ? { unverified: true } : {}),
+                    ...(above ? { above } : {}),
                     ...(asOf ? { asOf } : {}),
                     ...(state ? { state } : {}),
                     ...corner(tile.label, [{ column: tile.measure, label: tile.label }]),

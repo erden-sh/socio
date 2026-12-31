@@ -29,7 +29,10 @@ afterEach(() => {
 });
 
 const measure = (name: string) => ({ name, measure: name, kind: 'number', role: 'measure' });
-const lacks = (metric: string, rows: number, amount = 'charges') => ({ metric, measure: amount, rows });
+/** `question`: which rows, as the server says it. */
+const lacks = (metric: string, rows: number, question?: string, more: object = {}) => ({
+    ...{ metric, measure: 'charges', rows, ...(question ? { question } : {}), ...more },
+});
 /** An answer with one row and a total, whose figures lack these amounts. */
 const answer = (totalsMissing: Record<string, unknown>) => ({
     status: 'ok',
@@ -42,7 +45,7 @@ const answer = (totalsMissing: Record<string, unknown>) => ({
         totalsMissing,
     },
 });
-const NET = { net: [lacks('net', 9)] };
+const NET = { net: [lacks('net', 9, 'q')] };
 const RANGE = { $param: 'range' };
 const LABELS: Record<string, string> = { net: 'Net sales', rate: 'Refund rate' };
 const query = (more: object = {}) => ({ source: 's', measures: [], window: RANGE, ...more });
@@ -115,31 +118,32 @@ it('says it once for the blocks that leave out the same rows, after the first of
     expect(said()).toEqual([['a', ALONE]]);
 });
 
-it('has each block say its own where the rows, their dates or what they are narrowed to differ', () => {
-    const north = { filter: { field: 'region', op: 'is', value: 'North' } };
-    const few = { net: [lacks('net', 2)] };
-    const own = (b: object, answered: object = answer(NET)) => {
-        show({ a: tiles(['net']), b }, { a: answer(NET), b: answered });
+it('has each block say its own where the server doesn’t say that the rows are the same, however many there are', () => {
+    const own = (answered: object) => {
+        show({ a: tiles(['net']), b: bar() }, { a: answer(NET), b: answered });
         return said().map(([where]) => where);
     };
-    expect(own(bar())).toEqual(['page']);
-    expect(own(bar({ window: { last: 7, unit: 'day' } }))).toEqual(['a', 'b']);
-    expect(own(bar(north))).toEqual(['a', 'b']);
-    expect(own(bar(), answer(few))).toEqual(['a', 'b']);
-    expect(own(bar(), answer({ net: [lacks('net', 9, 'refunds')] }))).toEqual(['a', 'b']);
+    expect(own(answer(NET))).toEqual(['page']);
+    // As many, of another version, other dates, or read before the data changed.
+    expect(own(answer({ net: [lacks('net', 9, 'other')] }))).toEqual(['a', 'b']);
+    // It isn't said, as of a past night.
+    expect(own(answer({ net: [lacks('net', 9)] }))).toEqual(['a', 'b']);
+    show(
+        { a: tiles(['net']), b: bar() },
+        { a: answer({ net: [lacks('net', 9)] }), b: answer({ net: [lacks('net', 9)] }) },
+    );
+    expect(said().map(([where]) => where)).toEqual(['a', 'b']);
     // Two that are the same, and one that isn't.
-    show({ a: tiles(['net']), b: bar(north), c: table() }, { a: answer(NET), b: answer(few), c: answer(NET) });
+    const few = answer({ net: [lacks('net', 2, 'few')] });
+    show({ a: tiles(['net']), b: bar(), c: table() }, { a: answer(NET), b: few, c: answer(NET) });
     expect(said()).toEqual([
         ['page', ALL],
         ['b', '2 rows have no amount, so they aren’t counted.'],
     ]);
-    // The same once a setting has its value.
-    const chosen = { filter: { field: 'region', op: 'is', value: { $param: 'where' } } };
-    const both = { a: tiles(['net'], north), b: bar(chosen) };
-    show(both, { a: answer(NET), b: answer(NET) });
-    expect(said()).toEqual([['page', ALL]]);
-    show(both, { a: answer(NET), b: answer(NET) }, { params: { where: 'South' } });
-    expect(said().map(([where]) => where)).toEqual(['a', 'b']);
+    // Whatever is asked for: another metric's, over other sources and dates as they are written.
+    const other = bar({ source: 'z', window: { last: 7, unit: 'day' } }, 'rate');
+    show({ a: tiles(['net']), b: other }, { a: answer(NET), b: answer({ rate: [lacks('rate', 9, 'q')] }) });
+    expect(said()).toEqual([['page', '9 rows have no amount for Net sales and Refund rate, so they aren’t counted.']]);
 });
 
 it('names every figure that leaves them out, and none that isn’t shown', () => {
@@ -147,7 +151,7 @@ it('names every figure that leaves them out, and none that isn’t shown', () =>
     show({ a: bar({}, 'rate'), b: tiles(['net']) }, { a: answer({ rate: NET.net }), b: answer(NET) });
     expect(said()).toEqual([['page', ALL]]);
     // A part nobody shows by itself: the figures it is in.
-    const part = [lacks('refunds', 9)];
+    const part = [lacks('refunds', 9, 'q')];
     show({ a: bar({}, 'rate'), b: tiles(['net']) }, { a: answer({ rate: part }), b: answer({ net: part }) });
     expect(said()).toEqual([['page', '9 rows have no amount for Refund rate and Net sales, so they aren’t counted.']]);
     // Without a figure nothing is left out of it.
@@ -168,11 +172,21 @@ it('opens those rows for who may see how a figure is worked out, and has no butt
     show(blocks, { a: answer(NET), b: answer(NET) }, { explained: true });
     expect(said()).toEqual([['page', `${ALL} Show these rows`]]);
     act(() => button()!.click());
-    expect(asked.mock.calls).toEqual([[{ block: 'a', metrics: ['net'], lacking: true, from: button() }]]);
+    expect(asked.mock.calls).toEqual([[{ block: 'a', metrics: ['net'], lacking: { net: [0] }, from: button() }]]);
     // One block's own too, for the figure that is a part of another.
     show({ a: bar({}, 'rate') }, { a: answer({ rate: NET.net }) }, { explained: true });
     act(() => button()!.click());
-    expect(asked.mock.lastCall![0]).toMatchObject({ block: 'a', metrics: ['rate'], lacking: true });
+    expect(asked.mock.lastCall![0]).toMatchObject({ block: 'a', metrics: ['rate'], lacking: { rate: [0] } });
+    // A ratio's two parts lack other rows: each line opens its own.
+    const [top, bottom] = [lacks('refunds', 1, 'top', { part: 0 }), lacks('sales', 2, 'bottom', { part: 1 })];
+    show({ a: bar({}, 'rate') }, { a: answer({ rate: [top, bottom] }) }, { explained: true });
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('[data-slot="block-recorded"] button')];
+    act(() => buttons.forEach((one) => one.click()));
+    expect(asked.mock.calls.slice(-2).map(([one]) => one.lacking)).toEqual([{ rate: [0] }, { rate: [1] }]);
+    // Rows nobody can list have no button.
+    show({ a: tiles(['net']) }, { a: answer({ net: [lacks('net', 9)] }) }, { explained: true });
+    expect([said(), button()]).toEqual([[['a', ALONE]], null]);
+    show(blocks, { a: answer(NET), b: answer(NET) }, { explained: true });
     const { violations } = await axe.run(host, {
         rules: { 'color-contrast': { enabled: false }, region: { enabled: false } },
     });

@@ -136,6 +136,8 @@ it('offers a level neither time nor the dashboard’s dates, and says so', async
     expect(text()).toContain('Always shows how much there is now');
     expect(previews[0]!.definition.blocks.net).toMatchObject({ query: { metric: 'net' } });
     expect(JSON.stringify(previews[0]!.definition.blocks)).not.toContain('window');
+    // As the dashboard says it under the figure.
+    expect(host.querySelector('[data-slot="block-dates"]')!.textContent).toBe('Now');
 });
 
 it('says before the button what else the block changes', async () => {

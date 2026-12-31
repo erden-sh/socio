@@ -57,7 +57,7 @@ Its versions, its definition and the settings each person chose are kept. Once i
 
 To share a dashboard that is only yours, choose **Share to a Space…** in the same menu and pick a Space you edit. It moves there with its versions and everyone's settings. Before you confirm, Socio says how many people gain access and how many of them can't read all of its data. A draft stays a draft: nobody else sees it until you publish it. A published dashboard shows to the Space at once, so its blocking checks must pass first, as when you publish. To move a dashboard from one Space to another, unshare it, then share it.
 
-Only the dashboard's owner sees these choices, and for a published one in a Space, only while they may edit that Space. The Space's other editors can still change or delete a published dashboard. Someone who opens a link to a dashboard they can no longer see is told there is no such dashboard. Socio Mobile removes its offline copy the next time that person opens it, or the list of dashboards, while online.
+Only the dashboard's owner sees these choices, and for a published one in a Space, only while they may edit that Space. The Space's other editors can still change or delete a published dashboard. Someone who opens a link to a dashboard they can no longer see reads that it isn't available: it may have been deleted, or it isn't shared with them. Socio Mobile removes its offline copy the next time that person opens it, or the list of dashboards, while online.
 
 A personal dashboard, one that isn't in any Space, is only ever yours, published or not.
 

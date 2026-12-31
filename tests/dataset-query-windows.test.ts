@@ -5,14 +5,17 @@ import {
     bucketEnd,
     bucketsOf,
     bucketStart,
+    isRolling,
     offsetAt,
     periodRange,
     relativeRange,
     sourceRange,
     todayIn,
+    windowLabel,
     windowRange,
     zoneStart,
 } from '@socio/shared/dataset-query/dates';
+import { NAMED_WINDOWS, type QueryWindow } from '@socio/shared/dataset-query/spec';
 
 describe('today in the spec’s zone', () => {
     it('is the date in that zone, not in UTC', () => {
@@ -44,6 +47,16 @@ describe('today in the spec’s zone', () => {
 });
 
 describe('windows', () => {
+    it('that always end today are told from those that go on until they are over', () => {
+        const rolls = (window: QueryWindow) => isRolling(windowLabel(window));
+        for (const unit of ['day', 'week', 'month', 'quarter', 'year'] as const) {
+            expect(rolls({ last_n: { count: 90, unit } })).toBe(true);
+        }
+        expect(NAMED_WINDOWS.filter(rolls)).toEqual(['trailing_12_months']);
+        // Dates someone chose end on their own day, whatever day it is.
+        expect(rolls({ between: ['2026-10-03', '2026-12-31'] })).toBe(false);
+    });
+
     it('trailing 12 months on 2026-11-20: December 1 through today, twelve months, November partial', () => {
         const today = '2026-11-20';
         const range = windowRange('trailing_12_months', today);

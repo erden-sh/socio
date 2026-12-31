@@ -313,3 +313,13 @@ it('stops saying that dates go on once they are over, of the figure saved on the
     expect(days('2026-11-30T23:59:00Z')).toEqual([`${DAYS}, so far`, `${DAYS}, so far`]);
     expect(days('2026-12-01T00:01:00Z')).toEqual([DAYS, DAYS]);
 });
+
+it('doesn’t say that dates go on that always end today', () => {
+    const range = { ...NOVEMBER, partial: true as const };
+    const state = shows(net, { totals: { net: 125_050 }, window: { ...range, label: 'last_30_day' } as never });
+    const answers = [null, ready(figure([readOf()], { range: { ...range, rolling: true } }))];
+    expect(answers.map((answer) => read(state, 'net', answer, names, '2026-11-30T12:00:00Z')![3])).toEqual([
+        DAYS,
+        DAYS,
+    ]);
+});
