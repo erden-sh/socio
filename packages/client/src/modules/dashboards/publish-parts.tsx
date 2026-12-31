@@ -2,9 +2,11 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
+import { formatFigure } from '@socio/shared/dashboards/blocks';
+import { unitColumn } from '@socio/shared/dashboards/explain-lines';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import { METRIC_ROUTE_CODES, type MetricResponse } from '@socio/shared/metrics/api';
-import type { PartsComparison } from '@socio/shared/metrics/compare-parts';
+import type { PartsComparison, PartsWay } from '@socio/shared/metrics/compare-parts';
 
 import { useErrorText } from '../../i18n/error-text';
 
@@ -81,8 +83,31 @@ export function usePublishParts(
     if (!comparison) {
         return { ...{ busy, refreshed }, canTake: () => false, draft: null, bar: null };
     }
-    const { label, version, draftVersion, parts, ways } = comparison;
+    const { label, version, draftVersion, parts, periods, ways, unsteady } = comparison;
     const way = ticked.size ? ways.find(({ take }) => keyOf(take) === chosen) : undefined;
+    /** What is chosen, and what that does to last month: the cards are far above the button on a phone. */
+    const choice = () => {
+        const version = (part: (typeof parts)[number], is: number) =>
+            t('dashboards.newer:changed.part-of', { version: is, label: part.label });
+        const taken = parts.filter(({ metric }) => ticked.has(metric)).map((part) => version(part, part.newer));
+        const month = periods.findIndex(({ period }) => period === 'previous_month');
+        const figureOf = ({ figures, unit }: PartsWay) => {
+            const figure = figures?.[month];
+            return unit && figure && 'value' in figure && figure.value !== null
+                ? formatFigure(figure.value, unitColumn(unit))
+                : undefined;
+        };
+        const [from, to] = [ways[0]!, way!].map(figureOf);
+        return [
+            t('dashboards.newer:parts.chosen', { parts: taken }),
+            ...parts
+                .filter(({ metric }) => !ticked.has(metric))
+                .map((part) => t('dashboards.newer:parts.stays', { label: part.label, version: part.version })),
+            ...(from !== undefined && to !== undefined && from !== to && !unsteady
+                ? [t('dashboards.newer:parts.last-month', { from, to })]
+                : []),
+        ].join(' ');
+    };
     const publish = async () => {
         const { signal } = showing.current!;
         setBusy(true);
@@ -136,10 +161,10 @@ export function usePublishParts(
                     </div>
                 )}
                 {way && <Problems heading={t('dashboards.newer:parts.cant')} problems={way.problems} label={label} />}
-                <p className="text-muted-foreground">
-                    {!way && `${t('dashboards.newer:parts.choose')} `}
-                    {t('dashboards.newer:parts.dashboards')}
-                </p>
+                <div className="grid gap-1">
+                    <p role="status">{way ? choice() : t('dashboards.newer:parts.choose')}</p>
+                    <p className="text-muted-foreground">{t('dashboards.newer:parts.dashboards')}</p>
+                </div>
                 <Button
                     className="max-[700px]:min-h-11 max-[700px]:w-full"
                     disabled={busy || !way || way.problems.length > 0}

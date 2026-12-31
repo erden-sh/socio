@@ -251,7 +251,7 @@ it('publishes exactly the versions ticked, with nothing ticked at first', async 
     await open();
     expect(host.querySelectorAll('[role=checkbox][aria-checked=true]')).toHaveLength(0);
     expect(button(PUBLISH).disabled).toBe(true);
-    expect(host.textContent).toContain('Choose what to use first. Dashboards keep the version they use until');
+    expect(host.textContent).toContain('Choose what to use first.Dashboards keep the version they use until');
     await tick('Use version 4 of Orders');
     expect(host.textContent).not.toContain('Choose what to use first.');
     answers.POST = () => ({
@@ -296,6 +296,26 @@ it('says why a choice can’t be published, and doesn’t offer a part that can�
     root = createRoot(host);
     await open();
     expect([box('Use version 2 of Refunds').disabled, box('Use version 4 of Orders').disabled]).toEqual([true, false]);
+});
+
+it('repeats the choice above the button, with what it does to last month', async () => {
+    const ways = [
+        way([], [1, 0.05, 1]),
+        way(['refunds'], [1, null, 1]),
+        way(['orders'], [1, 0.194, 1]),
+        way(['refunds', 'orders'], [1, 0.05, 1]),
+    ];
+    answers = { POST: () => ({ comparison: both({ ways }) }) };
+    await open();
+    const said = () => button(PUBLISH).parentElement!.querySelector('[role=status]')!.textContent;
+    expect(said()).toBe('Choose what to use first.');
+    await tick('Use version 4 of Orders');
+    expect(said()).toBe('With version 4 of Orders. Refunds stays at version 1. Last month, 5% becomes 19.4%.');
+    // The same last month, or no figure for it: nothing is said of it.
+    await tick('Use version 2 of Refunds');
+    expect(said()).toBe('With version 2 of Refunds and version 4 of Orders.');
+    await tick('Use version 4 of Orders');
+    expect(said()).toBe('With version 2 of Refunds. Orders stays at version 3.');
 });
 
 it('says there is a draft before anything can be ticked', async () => {
