@@ -190,3 +190,82 @@ it('compares an archived metric’s draft, which is published only once that is 
     await f.service.archive('alice', 'gross_sales', { baseRevision: 4 }, false);
     await expect(publish(f, of)).rejects.toMatchObject(CONFLICT);
 });
+
+/** Bob is an admin and Alice has left, so what was hers is his to take over. */
+const leaves = (f: MetricsWorld) => {
+    f.admins.add('bob');
+    f.left.add('alice');
+};
+/** All that Bob is answered of a metric's draft: its comparison, if any, or why not. */
+const told = async (f: MetricsWorld, name: string) =>
+    JSON.stringify(
+        await f.service.compareDraft('bob', name).catch((error: { code?: string }) => ({ refused: error.code })),
+    );
+
+it('says nothing of a part someone else made since under the name of the one a draft divides', async () => {
+    const f = await metricsWorld(cleanup);
+    await published(f, flow(f.sales));
+    await published(f, refunds(f.sales));
+    await published(f, rate());
+    await save(f, { ...refunds(f.sales), exclude: [] });
+    const second = { ...rate(), numerator: { metric: 'refunds', version: 2 } };
+    await save(f, second);
+    expect((await compared(f, 'refund_rate')).changes).toMatchObject([{ what: 'part', to: { version: 2 } }]);
+    // That draft is gone, and the metric is Bob's, who drafts a version 2 of his own.
+    const { revision } = (await f.repo.get('refunds'))!;
+    await f.service.discard('alice', 'refunds', { version: 2, baseRevision: revision });
+    f.db.prepare(`UPDATE metrics SET ownerUserId = 'bob' WHERE name = 'refunds'`).run();
+    const his = { ...refunds(f.sales), exclude: [], label: 'Bob’s secret' };
+    const now = (await f.repo.get('refunds'))!;
+    await f.service.save('bob', 'refunds', { version: 1, baseRevision: now.revision, definition: his });
+    const comparison = await compared(f, 'refund_rate');
+    expect(JSON.stringify(comparison)).not.toContain('secret');
+    expect(comparison.changes).toEqual([]);
+    expect(comparison.draft).not.toHaveProperty('figure');
+});
+
+it('tells who took a metric over nothing of a draft they never could read', async () => {
+    const secret = { label: 'Severance pay', meaning: 'Paid to who leaves.' };
+    // Its data was deleted before they took it over, and it is archived.
+    const f = await world();
+    f.admins.add('bob');
+    await save(f, without(f, 'north', secret));
+    f.data.deleteDataset('alice', f.sales);
+    const { id } = (await f.service.openGone('bob', 'gross_sales'))!.dataGone;
+    await f.service.takeOver('bob', 'gross_sales', { id: id! });
+    expect(await told(f, 'gross_sales')).not.toMatch(/Severance|Paid to/);
+    const { revision } = (await f.repo.get('gross_sales'))!;
+    await f.service.archive('bob', 'gross_sales', { baseRevision: revision });
+    expect(await told(f, 'gross_sales')).not.toMatch(/Severance|Paid to/);
+    // Or the draft alone is over data they don't read, then or once that is deleted.
+    const g = await world();
+    await save(g, flow(g.ledger, 'gross_sales', secret));
+    leaves(g);
+    await g.service.takeOver('bob', 'gross_sales');
+    expect(await told(g, 'gross_sales')).toBe('{"schema":1,"comparison":null}');
+    g.data.deleteDataset('alice', g.ledger);
+    expect(await told(g, 'gross_sales')).toBe('{"schema":1,"comparison":null}');
+});
+
+it('never takes an older version for the one that is published', async () => {
+    const f = await metricsWorld(cleanup);
+    await published(f, flow(f.sales));
+    await save(f, flow(f.ledger, 'gross_sales', { label: 'From the ledger' }));
+    const { revision } = (await f.repo.get('gross_sales'))!;
+    await f.service.publish('alice', 'gross_sales', { version: 2, baseRevision: revision });
+    await save(f, without(f, 'north'));
+    // Alice's data is Bob's to read but for the ledger, which version 2 counts.
+    f.db.prepare(`UPDATE metrics SET ownerUserId = 'bob' WHERE name = 'gross_sales'`).run();
+    const { comparison } = await f.service.compareDraft('bob', 'gross_sales');
+    expect(comparison).toMatchObject({ draft: { version: 3 } });
+    expect(comparison).not.toHaveProperty('published');
+    expect(comparison).not.toHaveProperty('changes');
+});
+
+it('refuses who isn’t its owner the same with a comparison as without', async () => {
+    const f = await world();
+    const pin = { version: 2, baseRevision: 3 };
+    for (const of of [{}, { of: 'x' }]) {
+        await expect(f.service.publish('bob', 'gross_sales', { ...pin, ...of })).rejects.toMatchObject(NOT_FOUND);
+    }
+});
