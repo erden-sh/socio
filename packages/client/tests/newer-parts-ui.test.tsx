@@ -412,7 +412,7 @@ it('says which version wasn’t published when the page was left meanwhile', asy
 it('waits for the answer, and unticks a part whose version they keep', async () => {
     answers = {
         POST: () => ({ comparison: both() }),
-        PUT: () => ({ newerParts: [refunds, { ...orders, kept: true }] }),
+        PUT: () => ({ version: 2, newerParts: [refunds, { ...orders, kept: true }] }),
     };
     await open();
     await tick('Use version 4 of Orders');
