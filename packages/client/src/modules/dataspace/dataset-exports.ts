@@ -61,7 +61,12 @@ export async function startExport(datasetId: string, table: string | undefined, 
     let one: DatasetExportState | undefined;
     const cancel = () => {
         if (one) {
-            void fetch(`/api/data/exports/${one.id}`, { method: 'DELETE', keepalive: true }).catch(() => undefined);
+            // Not `api`: this one has to outlive its page. The server takes no write without the type.
+            void fetch(`/api/data/exports/${one.id}`, {
+                method: 'DELETE',
+                keepalive: true,
+                headers: { 'Content-Type': 'application/json' },
+            }).catch(() => undefined);
         }
     };
     window.addEventListener('pagehide', cancel);

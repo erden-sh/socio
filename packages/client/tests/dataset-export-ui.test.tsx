@@ -26,10 +26,16 @@ beforeEach(() => {
     vi.useFakeTimers();
     [calls, downloads, answers] = [[], [], ['ready']];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
-        calls.push(`${init.method ?? 'GET'} ${url}${typeof init.body === 'string' ? ` ${init.body}` : ''}`);
+        // As the server does (edge.ts): a write without it is refused.
+        if (init.method && init.method !== 'GET') {
+            expect(new Headers(init.headers).get('Content-Type')).toBe('application/json');
+        }
         if (init.method === 'DELETE') {
+            expect(init.keepalive).toBe(true);
+            calls.push(`DELETE ${url}`);
             return Response.json({ ok: true });
         }
+        calls.push(`${init.method ?? 'GET'} ${url}${typeof init.body === 'string' ? ` ${init.body}` : ''}`);
         const said = answers.length > 1 ? answers.shift()! : answers[0]!;
         if (said === 'offline') {
             throw new TypeError('Failed to fetch');
