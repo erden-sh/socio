@@ -195,6 +195,25 @@ it('names the dashboards that use it, on the page and before archiving', async (
     expect(text()).not.toContain('Dashboards you can’t see');
 });
 
+it('says which dashboards count it as before, where the figures differ', async () => {
+    const countedUntil = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    const use = { id: 'd1', title: 'Shop', status: 'published', spaceId: 's1' };
+    server['GET /api/metrics/net/dashboards'] = () => ({
+        schema: 1,
+        dashboards: [
+            { ...use, version: 1, countedUntil },
+            { ...use, id: 'd2', version: 2 },
+            { ...use, id: 'd3', version: 3 },
+        ],
+    });
+    await show('/metrics/net', 'Shop');
+    expect([...host.querySelectorAll('[data-slot="metric-uses"] li')].map((row) => row.textContent)).toEqual([
+        'ShopSales teamShows version 1, counted the way it was before December 31',
+        'ShopSales teamShows version 2',
+        'ShopSales team',
+    ]);
+});
+
 it('says before archiving that its dashboards aren’t known yet, or couldn’t load', async () => {
     let answer!: (response: Response) => void;
     server['GET /api/metrics/net/dashboards'] = () => new Promise((resolve) => (answer = resolve));
@@ -737,16 +756,28 @@ it('says why there is no figure, and asks again when it failed', async () => {
     server['POST /api/metrics/net/query'] = () => refuse(409, 'metrics.unit_changed');
     await click('Try again');
     await until(() => text().includes('Its unit changed.'), 'the reason');
-    server['GET /api/metrics/none'] = () => refuse(404, 'metrics.not_found');
     act(() => root.unmount());
     root = createRoot(host);
+    server['GET /api/metrics/none'] = () => refuse(500, 'x');
     await show('/metrics/none', 'No.');
     expect(button('Try again')).toBeDefined();
 });
 
-it('isn’t there without metrics, and says where it is', async () => {
-    flags = ['dashboards'];
-    await show('/metrics/net', 'The dashboards');
+it('says the same of an address that leads nowhere as without metrics, and the way to the dashboards', async () => {
+    server['GET /api/metrics/none'] = () => refuse(404, 'metrics.not_found');
+    await show('/metrics/none', 'This page isn’t available. The address may be wrong, or it isn’t open to you.');
+    const page = host.innerHTML;
+    expect(host.querySelector('h1')!.textContent).toBe('Dashboards');
+    expect(host.querySelector('a[href="/dashboards"]')!.textContent).toBe('Back to Dashboards');
+    expect(button('Try again')).toBeUndefined();
+    const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
+    expect(violations.map(({ id }) => id)).toEqual([]);
+    act(() => root.unmount());
+    root = createRoot(host);
+    [flags, sent] = [['dashboards'], []];
+    // One that is there: nothing is asked, so nothing can tell.
+    await show('/metrics/net', 'This page isn’t available. The address may be wrong, or it isn’t open to you.');
+    expect(host.innerHTML).toBe(page);
     expect(sent).toEqual([]);
     const context = { params: { id: 'net' }, t: getI18n().t, title: { key: 'net', title: 'Net sales' } };
     expect(metricHandle.crumb!(context as unknown as CrumbContext)).toEqual([

@@ -1,4 +1,4 @@
-import { Navigate, useParams, type LoaderFunctionArgs } from 'react-router';
+import { useParams, type LoaderFunctionArgs } from 'react-router';
 
 import { routeI18n } from '../../i18n/page-i18n';
 import { revalidateOn } from '../../lib/page-loader';
@@ -8,6 +8,7 @@ import type { RouteHandle } from '../../shell/shell-context';
 
 import { METRICS_PATH } from './DashboardsNav';
 import { MetricPage } from './MetricPage';
+import { PageUnavailable } from './PageUnavailable';
 
 export const handle: RouteHandle = {
     // The metric's name once it is loaded, never a wrong one before.
@@ -31,5 +32,5 @@ export const shouldRevalidate = revalidateOn({ search: false });
 
 export default function MetricRoute() {
     const { id = '' } = useParams();
-    return useFlag('metrics') ? <MetricPage key={id} name={id} /> : <Navigate to="/dashboards" replace />;
+    return useFlag('metrics') ? <MetricPage key={id} name={id} /> : <PageUnavailable />;
 }

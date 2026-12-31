@@ -172,17 +172,31 @@ it('opens those rows for who may see how a figure is worked out, and has no butt
     show(blocks, { a: answer(NET), b: answer(NET) }, { explained: true });
     expect(said()).toEqual([['page', `${ALL} Show these rows`]]);
     act(() => button()!.click());
-    expect(asked.mock.calls).toEqual([[{ block: 'a', metrics: ['net'], lacking: { net: [0] }, from: button() }]]);
+    expect(asked.mock.calls).toEqual([
+        [{ block: 'a', metrics: ['net'], lacking: { net: { 0: ['charges'] } }, from: button() }],
+    ]);
     // One block's own too, for the figure that is a part of another.
     show({ a: bar({}, 'rate') }, { a: answer({ rate: NET.net }) }, { explained: true });
     act(() => button()!.click());
-    expect(asked.mock.lastCall![0]).toMatchObject({ block: 'a', metrics: ['rate'], lacking: { rate: [0] } });
+    expect(asked.mock.lastCall![0]).toMatchObject({
+        block: 'a',
+        metrics: ['rate'],
+        lacking: { rate: { 0: ['charges'] } },
+    });
     // A ratio's two parts lack other rows: each line opens its own.
     const [top, bottom] = [lacks('refunds', 1, 'top', { part: 0 }), lacks('sales', 2, 'bottom', { part: 1 })];
     show({ a: bar({}, 'rate') }, { a: answer({ rate: [top, bottom] }) }, { explained: true });
     const buttons = [...host.querySelectorAll<HTMLButtonElement>('[data-slot="block-recorded"] button')];
     act(() => buttons.forEach((one) => one.click()));
-    expect(asked.mock.calls.slice(-2).map(([one]) => one.lacking)).toEqual([{ rate: [0] }, { rate: [1] }]);
+    expect(asked.mock.calls.slice(-2).map(([one]) => one.lacking)).toEqual([
+        { rate: { 0: ['charges'] } },
+        { rate: { 1: ['charges'] } },
+    ]);
+    // Two amounts of one figure: the line is of both, and so are its rows.
+    const fees = lacks('net', 2, 'fees', { measure: 'fees' });
+    show({ a: tiles(['net']) }, { a: answer({ net: [...NET.net, fees] }) }, { explained: true });
+    act(() => button()!.click());
+    expect(asked.mock.lastCall![0].lacking).toEqual({ net: { 0: ['charges', 'fees'] } });
     // Rows nobody can list have no button.
     show({ a: tiles(['net']) }, { a: answer({ net: [lacks('net', 9)] }) }, { explained: true });
     expect([said(), button()]).toEqual([[['a', ALONE]], null]);

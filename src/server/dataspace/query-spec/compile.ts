@@ -1208,9 +1208,9 @@ class Compiler {
      * The rows behind a figure (`FigureMeasures.behind`): its query's own
      * dates, filter and narrowing, and of those the rows one of its measures
      * takes, verified as it needs them. Those that bring it something first;
-     * `lacking`: only those that one of them takes but that hold no amount for it.
+     * `lacking`: only those that one of these takes but that hold no amount for it.
      */
-    private compileBehind(limit: number, lacking = false): CompiledSpec {
+    private compileBehind(limit: number, lacking?: readonly string[]): CompiledSpec {
         const { spec, d } = this;
         const where = and([...(spec.filter ? [this.filter(spec.filter)] : []), ...this.exactConditions()]);
         const shown = this.shownFields();
@@ -1230,7 +1230,7 @@ class Compiler {
         const brings = or(measures.map((_, i) => and([taken[i]!, `${this.columns[i]!.value} IS NOT NULL`])));
         // As the figure counts them (`rowCounts`): a row a count has no value for lacks no amount.
         const lacks = measures.flatMap((m, i) =>
-            takesAmounts(m) ? [and([taken[i]!, `${this.columns[i]!.value} IS NULL`])] : [],
+            takesAmounts(m) && lacking?.includes(m.name) ? [and([taken[i]!, `${this.columns[i]!.value} IS NULL`])] : [],
         );
         const [only] = measures;
         const extreme = measures.length === 1 && (only!.op === 'min' || only!.op === 'max') ? only!.op : undefined;

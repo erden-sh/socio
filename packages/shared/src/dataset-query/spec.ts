@@ -369,13 +369,13 @@ export type ExactGroup =
  * - `amounts`: the counts of a field that count only what a sum of it would read, not text that is no number.
  * - `rows`: for each measure that adds up amounts, the one that counts its rows. With rows and no amount the figure isn't known.
  * - `behind`: instead of the figure, the rows these base measures take, at most `limit` of them (`../metrics/rows-behind.ts`);
- *   `lacking`: only those that hold no amount for one that takes them.
+ *   `lacking`: only those that hold no amount for one of these, which takes them.
  */
 export interface FigureMeasures {
     zeroFilled?: readonly string[];
     amounts?: readonly string[];
     rows?: Readonly<Record<string, string>>;
-    behind?: { measures: readonly string[]; limit: number; lacking?: boolean };
+    behind?: { measures: readonly string[]; limit: number; lacking?: readonly string[] };
 }
 
 /**

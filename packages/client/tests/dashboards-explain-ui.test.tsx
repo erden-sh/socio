@@ -319,6 +319,29 @@ it('tells who may move the dashboard of newer versions in one line, and in the p
     expect(panel()!.querySelector(`a[href="${LINK}"]`)).not.toBeNull();
 });
 
+it('says which version the dashboard shows and that it stays, once a newer one counts otherwise', async () => {
+    const { explain } = server;
+    const publishedAt = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    server.explain = (metric) => {
+        const answer = explain(metric) as DashboardExplainResponse;
+        return { ...answer, metric: { ...answer.metric!, recounted: { version: 2, publishedAt } } };
+    };
+    const said =
+        'This dashboard shows version 1. It stays that way until one of its editors switches to version 2, ' +
+        'which came out on December 31 and counts differently.';
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes(said), 'what it shows');
+    // Whoever can't change the dashboard has nothing to compare.
+    expect(panel()!.querySelector('a[href="/dashboards/db1/compare"]')).toBeNull();
+    act(() => root.render(null));
+    server.dashboard.dashboard.metrics!.names.net = { ...info('Net sales'), newer: { version: 2 } } as never;
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes(`${said} Compare`), 'the way to the comparison');
+    expect(panel()!.textContent).not.toContain('has been published since');
+});
+
 it('tells a ratio’s owner that its parts have a newer version, on the page and in the panel, unless they keep theirs', async () => {
     const lines = () => [...document.querySelectorAll('[data-slot="newer-parts-line"]')].map((one) => one.textContent);
     const part = (label: string, more = {}) => ({ metric: label.toLowerCase(), version: 1, newer: 2, label, ...more });
@@ -1194,7 +1217,7 @@ it('opens the rows without an amount from the page’s line, goes to them, and s
         button.focus();
         await act(async () => button.click());
         await until(() => !!panel()?.querySelector('.explain-rows'), 'the rows');
-        expect(lists().map(({ body }) => body.lacking)).toEqual([true]);
+        expect(lists().map(({ body }) => body.lacking)).toEqual([['charges']]);
         expect(panel()!.querySelector('.explain-rows > p')!.textContent).toBe('1 row has no amount.');
         // Only once they are there: before, there is nothing to go to.
         expect(into.mock.calls).toEqual([[{ block: 'start' }]]);
@@ -1238,7 +1261,7 @@ it('opens the rows of the one part of a ratio its line is of, and of both parts 
     expect(buttons).toHaveLength(2);
     await act(async () => buttons[1]!.click());
     await until(() => !!panel()?.querySelector('.explain-rows'), 'the rows');
-    expect(lists().map(({ body }) => [body.read, body.lacking])).toEqual([[1, true]]);
+    expect(lists().map(({ body }) => [body.read, body.lacking])).toEqual([[1, ['charges']]]);
     const all = [...panel()!.querySelectorAll('button')].find((one) => one.textContent === 'Show all rows')!;
     await act(async () => all.click());
     await until(() => lists().length === 3, 'both lists');

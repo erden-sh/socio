@@ -21,8 +21,8 @@ import {
 /** What of an answer says it. */
 type Answer = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'totalsMissing'>;
 
-/** Of which part of each figure, by its column: a ratio's second is what it divides by. */
-export type LackingParts = Record<string, Array<0 | 1>>;
+/** By column, the amounts each part of its figure lacks: a ratio's second is what it divides by. */
+export type LackingParts = Record<string, Partial<Record<0 | 1, string[]>>>;
 
 /** One line, and what opens the rows it is of: a block that leaves them out, and its figures that do; none where they can't be listed. */
 export interface MissingLine {
@@ -68,9 +68,12 @@ type Found = Lacking & { block: string };
 /** What opens the rows of these groups from one of their blocks. */
 function partsIn(groups: ReadonlyArray<readonly Found[]>, block: string): LackingParts {
     const parts: LackingParts = {};
-    for (const { column, part, question } of groups.flatMap((same) => namedBy(same.filter((o) => o.block === block)))) {
-        if (question && !parts[column]?.includes(part)) {
-            parts[column] = [...(parts[column] ?? []), part];
+    for (const { column, part, question, rows } of groups.flatMap((same) =>
+        namedBy(same.filter((o) => o.block === block)),
+    )) {
+        if (question) {
+            const known = (parts[column] ??= {});
+            known[part] = [...new Set([...(known[part] ?? []), ...rows.keys()])];
         }
     }
     return parts;

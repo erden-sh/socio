@@ -33,15 +33,15 @@ export function ExplainRows({
     read,
     at,
     ofTwo = false,
-    lacking = false,
+    lacking,
     onListed,
 }: {
     asked: FigureAsked;
     read: ExplainedRead;
     at: 0 | 1;
     ofTwo?: boolean;
-    /** Only those without an amount. */
-    lacking?: boolean;
+    /** Only those without an amount for one of these measures. */
+    lacking?: string[] | undefined;
     /** They are on the page. */
     onListed?: () => void;
 }) {
@@ -72,7 +72,7 @@ export function ExplainRows({
         );
     }
     if ('status' in answer && answer.status === 'ok') {
-        return <List read={read} answer={answer} first={ofTwo ? FIRST_OF_TWO : STEP} lacking={lacking} />;
+        return <List read={read} answer={answer} first={ofTwo ? FIRST_OF_TWO : STEP} lacking={!!lacking} />;
     }
     if ('status' in answer && answer.status === 'recorded') {
         return <p className="explain-quiet">{t('dashboards:explain.recorded.no-rows')}</p>;

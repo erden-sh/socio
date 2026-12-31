@@ -5,9 +5,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { SpecResult } from '@socio/shared/dataset-query/result';
-import type { BaseMeasure } from '@socio/shared/dataset-query/spec';
+import type { BaseMeasure, FigureMeasures } from '@socio/shared/dataset-query/spec';
 import { readFigure, rowCounts, takesAmounts } from '@socio/shared/metrics/figure';
 import { addAmounts, exactAmount, rowsBehind } from '@socio/shared/metrics/rows-behind';
+
+import { missingQuestions } from '../src/server/dashboards/missing-questions.js';
+import { SpecRunner } from '../src/server/dataspace/query-spec/run.js';
 
 import { specFixture } from './helpers/spec-fixture.js';
 
@@ -38,6 +41,29 @@ const ROWS = [
     // No main date: it counts on the day it was entered.
     row(10, { paid_on: null }),
 ];
+/** The same made-up numbers each time (mulberry32). */
+function numbers(seed: number) {
+    const next = () => {
+        seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+    };
+    return { next, pick: <T>(all: readonly T[]): T => all[Math.floor(next() * all.length)]! };
+}
+const READERS = ['u_ana', 'u_ben'];
+/** Rows that lack one amount, the other, both or none. */
+const MANY = (({ next, pick }) =>
+    Array.from({ length: 60 }, (_, i) => ({
+        id: i + 1,
+        paid_on: next() < 0.1 ? null : `2026-11-${String(1 + Math.floor(next() * 30)).padStart(2, '0')}`,
+        entered_on: `2026-11-${String(1 + Math.floor(next() * 30)).padStart(2, '0')}`,
+        kind: pick(['charge', 'refund']),
+        region: pick(['East', 'West']),
+        owner: pick(READERS),
+        cents: next() < 0.3 ? null : 100 + i,
+        price: next() < 0.3 ? null : 0.5,
+    })))(numbers(7));
 const of = (kind: string) => ({ field: 'kind', op: 'is', value: kind });
 
 describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
@@ -66,6 +92,25 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
                         { column: 'entered_on', kind: 'date' },
                     ],
                 },
+                {
+                    name: 'many',
+                    columns: [
+                        { name: 'id', type: 'INTEGER', primaryKey: true },
+                        { name: 'paid_on', type: 'TEXT', analyticalType: 'DATE' },
+                        { name: 'entered_on', type: 'TEXT', analyticalType: 'DATE' },
+                        { name: 'kind', type: 'TEXT' },
+                        { name: 'region', type: 'TEXT' },
+                        { name: 'owner', type: 'TEXT' },
+                        { name: 'cents', type: 'INTEGER' },
+                        { name: 'price', type: 'NUMERIC' },
+                    ],
+                    rows: MANY,
+                    settings: [
+                        { column: 'paid_on', kind: 'date' },
+                        { column: 'entered_on', kind: 'date' },
+                        { column: 'owner', kind: 'person' },
+                    ],
+                },
             ],
             { analyticalPerMinute: 100_000 },
             {},
@@ -85,7 +130,7 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         window: { between: [DAY.from, DAY.to] },
         filter: { field: 'is_test', op: 'is', value: false },
     };
-    const behind = async (query: object, names: string[], limit = 500, exact?: never, lacking = false) =>
+    const behind = async (query: object, names: string[], limit = 500, exact?: never, lacking?: string[]) =>
         rowsBehind(
             (await f.run({ ...base, source: { dataset: f.dataset.id, table: 'payments' }, ...query } as never, {
                 figure: { behind: { measures: names, limit, ...(lacking ? { lacking } : {}) } },
@@ -130,7 +175,7 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
 
     it('gives only the rows without an amount when asked to, which a long list may not reach', async () => {
         const lacking = (names: string[], query: object = {}, limit = 500) =>
-            behind(query, names, limit, undefined, true);
+            behind(query, names, limit, undefined, names);
         const some = await lacking(['charges', 'refunds']);
         expect([ids(some.rows), some.total, some.truncated]).toEqual([[4], { rows: 1, counted: 0 }, false]);
         expect(some.rows[0]).toMatchObject({ brings: { charges: null }, counted: false });
@@ -144,26 +189,40 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
         expect((await lacking(['charges'], { window: { between: ['2026-11-01', '2026-11-28'] } })).rows).toEqual([]);
     });
 
-    it('lists as many rows without an amount as a figure says it lacks, whatever it is made of', async () => {
-        // The same made-up metrics each time (mulberry32).
-        let seed = 20_261_231;
-        const next = () => {
-            seed = (seed + 0x6d2b79f5) | 0;
-            let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-            return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+    /** As `who`, who reads what Ana does: only "me" is another person. */
+    const asReader = (who: string) => {
+        const { sources } = f;
+        const ana = <T extends string | { userId: string }>(actor: T): T =>
+            (typeof actor === 'string' ? 'u_ana' : { ...(actor as object), userId: 'u_ana' }) as T;
+        const runner = new SpecRunner(
+            {
+                ...sources,
+                detailFor: (_who, id) => sources.detailFor('u_ana', id),
+                datasetVersion: (_who, id) => sources.datasetVersion('u_ana', id),
+                query: (actor, ...more) => sources.query(ana(actor), ...more),
+                specAnalyticsQuery: (actor, ...more) => sources.specAnalyticsQuery!(ana(actor), ...more),
+            },
+            { perMinute: 100_000, analyticalPerMinute: 100_000 },
+        );
+        return async (spec: object, figure: FigureMeasures) => {
+            const more = [undefined, undefined, undefined, figure] as const;
+            const answer = await runner.run(who, { spec: spec as never, fresh: true }, 'view', 'person', ...more);
+            expect(answer).not.toHaveProperty('ok');
+            return answer as SpecResult;
         };
-        const pick = <T>(all: readonly T[]): T => all[Math.floor(next() * all.length)]!;
+    };
+
+    it('lists exactly the rows each amount’s count and name are of, whatever a metric is made of and whoever asks', async () => {
+        const { next, pick } = numbers(20_261_231);
         const maybe = (key: string, all: readonly object[]) => (next() < 0.5 ? { [key]: pick(all) } : {});
-        const wheres = [of('charge'), of('refund'), { field: 'region', op: 'is', value: 'East' }];
-        const windows = [
-            base.window,
-            { between: ['2026-11-01', '2026-11-29'] },
-            { between: ['2026-10-01', '2026-12-31'] },
-        ];
-        const times = ['paid_on', 'entered_on', { coalesce: ['paid_on', 'entered_on'] }];
-        let lacking = 0;
-        for (let n = 0; n < (engine === 'duckdb' ? 20 : 60); n++) {
+        const mine = { field: 'owner', op: 'is', value: { $me: true } };
+        const wheres = [of('charge'), of('refund'), { field: 'region', op: 'is', value: 'East' }, mine];
+        const windows = ['2026-11-01', '2026-11-15'].map((from) => ({ between: [from, '2026-11-30'] }));
+        const times = ['paid_on', { coalesce: ['paid_on', 'entered_on'] }];
+        /** By name, the rows it was given with: of whichever metric, and for whom. */
+        const named = new Map<string, string>();
+        let [again, several, unlike] = [0, 0, 0];
+        for (let n = 0; n < (engine === 'duckdb' ? 12 : 60); n++) {
             const made = Array.from({ length: 1 + Math.floor(next() * 3) }, (_, i) => ({
                 name: `m${i}`,
                 op: pick(['sum', 'sum', 'avg', 'min', 'max', 'count', 'count_distinct']),
@@ -175,34 +234,55 @@ describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
             const query = {
                 time: { field: pick(times) },
                 window: pick(windows),
-                filter: base.filter,
-                source: { dataset: f.dataset.id, table: 'payments', ...maybe('verified', [wheres[2]!]) },
+                ...maybe('filter', [mine, wheres[2]!]),
+                source: { dataset: f.dataset.id, table: 'many', ...maybe('verified', [wheres[2]!]) },
             };
-            const { counts, rows, amounts } = rowCounts(made, { add: names }, new Set(names), query.filter);
-            const { totals } = (await f.run({ ...query, measures: [...made, ...counts], totals: true } as never, {
-                figure: { zeroFilled: [], rows, amounts: Object.values(amounts!) },
-            })) as SpecResult;
-            const said = readFigure('m', 'flow', { rows, amounts: amounts! }, { ...totals, m: 1 }).missing ?? [];
-            const listed = await behind({ ...query, measures: made }, names, 500, undefined, true);
-            const about = JSON.stringify({ made, query });
-            for (const { name } of made.filter(takesAmounts)) {
-                const without = listed.rows.filter(({ brings }) => brings[name] === null).length;
-                expect([about, name, without]).toEqual([
-                    about,
-                    name,
-                    said.find((one) => one.measure === name)?.rows ?? 0,
-                ]);
+            const { counts, rows, amounts } = rowCounts(made, { add: names }, new Set(names), []);
+            const counted = { rows, amounts: amounts! };
+            const lists: string[] = [];
+            for (const me of READERS) {
+                const run = asReader(me);
+                const { totals } = await run(
+                    { ...query, measures: [...made, ...counts], totals: true },
+                    { zeroFilled: [], rows, amounts: Object.values(amounts!) },
+                );
+                const said = readFigure('m', 'flow', counted, { ...totals, m: 1 }).missing ?? [];
+                const at = { today: '2026-12-10', me, state: 'v1' };
+                const questions = missingQuestions(counted, { ...query, measures: made } as never, at);
+                expect(Object.keys(questions)).toEqual(made.filter(takesAmounts).map(({ name }) => name));
+                const about = JSON.stringify({ me, made, query });
+                const list = async (lacking: string[]) =>
+                    rowsBehind(
+                        await run({ ...query, measures: made }, { behind: { measures: names, limit: 500, lacking } }),
+                    );
+                const each = new Set<unknown>();
+                for (const { name, ...one } of made) {
+                    const listed = await list([name]);
+                    // A smallest or largest amount has them in another order.
+                    const found = ids(listed.rows).sort((a, b) => Number(a) - Number(b));
+                    const count = said.find(({ measure }) => measure === name)?.rows ?? 0;
+                    expect([about, name, found.length, listed.total!.rows]).toEqual([about, name, count, count]);
+                    expect(listed.rows.every(({ brings }) => brings[name] === null)).toBe(true);
+                    found.forEach((id) => each.add(id));
+                    if (!takesAmounts(one)) {
+                        continue;
+                    }
+                    const [key, of] = [questions[name]!, JSON.stringify(found)];
+                    again += Number(named.has(key));
+                    expect([about, name, named.get(key) ?? of]).toEqual([about, name, of]);
+                    named.set(key, of);
+                }
+                // Of several, each row once.
+                const all = ids((await list(names)).rows).sort((a, b) => Number(a) - Number(b));
+                expect([about, all.length, new Set(all)]).toEqual([about, each.size, each]);
+                several += Number(said.length > 1);
+                lists.push(JSON.stringify(all));
             }
-            // And none that lacks no amount: a count's empty field is none.
-            const each = said.map(({ measure }) => measure);
-            expect(listed.rows.every(({ brings }) => each.some((name) => brings[name] === null))).toBe(true);
-            if (said.length === 1) {
-                expect([about, listed.rows.length, listed.total!.rows]).toEqual([about, said[0]!.rows, said[0]!.rows]);
-            }
-            lacking += said.length;
+            unlike += Number(lists[0] !== lists[1]);
         }
-        expect(lacking).toBeGreaterThan(10);
-    });
+        // It did come to metrics that lack several amounts, to names given twice, and to other rows for another reader.
+        expect(Math.min(several, again, unlike)).toBeGreaterThan(engine === 'duckdb' ? 0 : 3);
+    }, 120_000);
 
     it('counts a row on its first date that is there, and narrows to one place', async () => {
         const either = { time: { field: { coalesce: ['paid_on', 'entered_on'] } } };

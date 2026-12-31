@@ -307,6 +307,12 @@ export function formatMoment(value: string) {
     }).format(Date.parse(timed ? `${value.slice(0, 19)}Z` : `${value}T00:00:00Z`));
 }
 
+/** The day of a moment in the reader's own zone, for a sentence: "December 31", with its year when that isn't this one. */
+export function formatDayOf(at: number, now = Date.now()) {
+    const year = new Date(at).getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' as const };
+    return dateTimeFormat({ month: 'long', day: 'numeric', ...year }).format(at);
+}
+
 /** Whether a share is over its limit by more than a rounding error (a few units in the last place of the limit). */
 export const overLimit = (share: number, max: number) => share > max * (1 + 4 * Number.EPSILON);
 

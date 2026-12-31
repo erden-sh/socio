@@ -31,6 +31,7 @@ import { Flags } from '../src/server/flags/contract.js';
 import { metricAgentTools } from '../src/server/metrics/module.js';
 
 import { boardOf } from './helpers/board.js';
+import { namesOnlyInTotals } from './helpers/missing-names.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 import { hasFigure } from './support/figures.js';
 
@@ -329,7 +330,7 @@ const byRegion = {
 const run = (as: typeof f.alice, id: string) => as<DashboardRunResponse>(`/dashboards/${id}/run`, {});
 const resultOf = ({ blocks }: DashboardRunResponse, name: string) => {
     expect(blocks[name]).toMatchObject({ status: 'ok' });
-    return (blocks[name] as { result: SpecResult }).result;
+    return namesOnlyInTotals((blocks[name] as { result: SpecResult }).result);
 };
 
 /** By hand: sales and refunds in cents, refunds over sales, and different customers. */

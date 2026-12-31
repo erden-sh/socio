@@ -8,7 +8,7 @@ import {
     type DashboardMetricInfo,
     type DashboardMetricsInfo,
 } from '@socio/shared/dashboards/api';
-import { formatDays, formatExact, formatFigure, formatMoment } from '@socio/shared/dashboards/blocks';
+import { formatDayOf, formatDays, formatExact, formatFigure, formatMoment } from '@socio/shared/dashboards/blocks';
 import type { DashboardExplainResponse, ExplainedFigure, ExplainedRead } from '@socio/shared/dashboards/explain';
 import { figureLines, unitColumn, type FigureLine } from '@socio/shared/dashboards/explain-lines';
 import {
@@ -22,6 +22,7 @@ import {
     noFigureText,
     sameFigure,
 } from '@socio/shared/dashboards/explain-words';
+import type { LackingParts } from '@socio/shared/dashboards/missing-lines';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
 import type { FilterNode } from '@socio/shared/dataset-query/spec';
@@ -258,6 +259,8 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
             again();
         }
     };
+    const recounted = response?.metric?.recounted;
+    const newer = known && 'newer' in known ? known.newer : undefined;
     const unit = words?.unit ?? { unit: 'number' as const };
     const basis = unit.unit === 'money' ? unit.basis : undefined;
     return (
@@ -362,10 +365,22 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     })}
                 </p>
             )}
-            {known && 'newer' in known && known.newer && 'dashboardId' in on && (
-                <p className="explain-quiet">
-                    {t('dashboards:newer.since', { version: known.newer.version })}{' '}
-                    <CompareLink dashboardId={on.dashboardId} />
+            {(recounted || newer) && 'dashboardId' in on && (
+                <p className={recounted ? undefined : 'explain-quiet'}>
+                    {recounted
+                        ? t('dashboards:newer.stays', {
+                              version: response!.metric!.version,
+                              newer: recounted.version,
+                              day: formatDayOf(recounted.publishedAt),
+                          })
+                        : t('dashboards:newer.since', { version: newer!.version })}
+                    {/* Only who may change the dashboard is told of one to change to. */}
+                    {newer && (
+                        <>
+                            {' '}
+                            <CompareLink dashboardId={on.dashboardId} />
+                        </>
+                    )}
                 </p>
             )}
             {known && 'newerParts' in known && (
@@ -501,8 +516,8 @@ function Details({
     label: string;
     unit: MetricUnit;
     split: string | undefined;
-    /** It was opened for the rows without an amount, of these of its parts. */
-    lacking: ReadonlyArray<0 | 1> | undefined;
+    /** It was opened for the rows that lack these amounts, by its part. */
+    lacking: LackingParts[string] | undefined;
     owner: string | undefined;
     ownerUserId: string;
     asked: FigureAsked;
@@ -520,9 +535,9 @@ function Details({
     const lacks = reads.some((read) => !read.recorded && !!read.missing?.length);
     const [chosen, setOnly] = useState(!!lacking);
     const only = chosen && lacks;
-    /** Of the part it was opened for alone, since the page said how many those are; else of each that has some. */
-    const listed = (read: ExplainedRead, i: number) =>
-        !only || (!!read.missing?.length && (!lacking || lacking.includes(i ? 1 : 0)));
+    /** The amounts to list the rows without: those it was opened for alone, since the page said how many rows that is; else any. */
+    const without = (read: ExplainedRead, i: number) =>
+        (lacking ? lacking[i ? 1 : 0] : read.missing?.map(({ measure }) => measure)) ?? [];
     const list = useRef<HTMLDivElement>(null);
     /** Opened for them, the panel goes to those rows once they are there: before, it has no room to scroll. */
     const sought = useRef(!!lacking);
@@ -595,7 +610,7 @@ function Details({
                         </button>
                     )}
                     {reads.map((read, i) =>
-                        !listed(read, i) ? null : (
+                        only && !without(read, i).length ? null : (
                             // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
                             <section key={i}>
                                 {ratio && <h3>{t('dashboards:explain.rows.of', { label: read.label })}</h3>}
@@ -615,7 +630,7 @@ function Details({
                                         read={read}
                                         at={i ? 1 : 0}
                                         ofTwo={ratio}
-                                        lacking={only}
+                                        lacking={only ? without(read, i) : undefined}
                                         onListed={onListed}
                                     />
                                 )}

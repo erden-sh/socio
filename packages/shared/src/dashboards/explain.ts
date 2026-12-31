@@ -8,7 +8,7 @@
 import { z } from 'zod';
 
 import type { EmptyReason, MissingAmounts, SpecCell, SpecResult, SqlStepName } from '../dataset-query/result.js';
-import type { BaseMeasure, FilterNode, MeasureExpr } from '../dataset-query/spec.js';
+import { QUERY_SPEC_LIMITS, type BaseMeasure, type FilterNode, type MeasureExpr } from '../dataset-query/spec.js';
 import type { FieldDisplay } from '../dataset-views/contract.js';
 import type { MetricRange } from '../metrics/api.js';
 import type { MetricDefinition, MetricKind } from '../metrics/definition.js';
@@ -53,6 +53,8 @@ export type ExplainedWords = Omit<ExplainedMetric, 'unit'> &
     Partial<Pick<ExplainedMetric, 'unit'>> & {
         /** The day since which the dashboard uses this version, when it used another one before. */
         since?: string;
+        /** The newest version published since, when it came out, where it counts otherwise and the person reads its data. */
+        recounted?: { version: number; publishedAt: number };
     };
 
 /** One of the sums or counts a figure is made of. */
@@ -67,11 +69,12 @@ export interface ExplainedMeasure {
 
 /**
  * Rows an exclusion leaves out that none before it does, in the definition's order: each row is in one of them,
- * so that they add up to all that is missing.
+ * so that they add up to all that is missing. Only rows the figure would count otherwise: not those of another
+ * kind than its measures take, nor those without the amount they add up.
  */
 export interface ExplainedLeftOut {
     label: string;
-    /** Null when they weren't counted: past `EXPLAIN_LIMITS.leftOut`, or more than one query may ask for. */
+    /** Null when they weren't counted: past `EXPLAIN_LIMITS.leftOut`, or more than one query or filter may ask for. */
     rows: number | null;
     /** What the figure would be over these rows alone. */
     value: SpecCell;
@@ -143,8 +146,11 @@ export interface DashboardExplainResponse {
 export const dashboardExplainRowsBody = dashboardExplainBody.extend({
     /** Whose rows: a ratio's divisor is 1 (`ExplainedFigure.reads`). */
     read: z.number().int().min(0).max(1).default(0),
-    /** Only the rows without an amount, which a long list of them all may not reach. Says nothing of a query. */
-    lacking: z.literal(true).optional(),
+    /**
+     * Only the rows that hold no amount for one of these measures (`MissingAmounts.measure`), which a long list of
+     * them all may not reach. Of one, they are exactly those its count and its `question` are of. Says nothing of a query.
+     */
+    lacking: z.array(z.string().min(1).max(64)).min(1).max(QUERY_SPEC_LIMITS.measures).optional(),
 });
 export type DashboardExplainRowsBody = z.input<typeof dashboardExplainRowsBody>;
 

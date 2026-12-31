@@ -82,7 +82,7 @@ export interface ExplainAsked {
     metrics: string[];
     /** Of what the block's rows open to, rather than of the block itself. */
     detail?: true;
-    /** For the rows without an amount, which its figures leave out: those first, of these parts of each. */
+    /** For the rows without an amount, which its figures leave out: those first, and only for the amounts it says. */
     lacking?: LackingParts;
     metric?: string;
     /**

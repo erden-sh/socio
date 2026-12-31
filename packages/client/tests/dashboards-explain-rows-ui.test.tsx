@@ -67,7 +67,7 @@ async function until(check: () => boolean, what: string) {
     throw new Error(`Timed out waiting for ${what}: ${host.textContent}`);
 }
 /** The list anew, as when its tab is opened. */
-const start = (read = net, ofTwo = false, open = true, lacking = false) => {
+const start = (read = net, ofTwo = false, open = true, lacking?: string[]) => {
     const body = { block: 'total', metric: 'net', params: { region: 'north' } };
     if (open) {
         act(() => root.render(null));
@@ -164,20 +164,20 @@ it('shows which rows have no amount, and claims a sum only of the others', async
 it('asks for only the rows without an amount, and says how many there are', async () => {
     const without = [row({ customer: 'Bob' }, { charges: null }), row({ customer: 'Cy' }, { refunds: null })];
     answer = () => listed(without, { total: { rows: 2, counted: 0 } });
-    start(net, false, true, true);
+    start(net, false, true, ['charges', 'refunds']);
     await until(() => !host.querySelector('[aria-busy]'), 'the rows');
-    expect(asked[0]!.body).toMatchObject({ block: 'total', lacking: true, read: 0 });
+    expect(asked[0]!.body).toMatchObject({ block: 'total', lacking: ['charges', 'refunds'], read: 0 });
     expect(says()).toBe('2 rows have no amount.');
     expect(cells().map(([, amount]) => amount)).toEqual(['Charges: no amount', 'Refunds: no amount']);
     // One that holds one of its amounts and not the other is one of them: it says which.
     answer = () =>
         listed([row({ customer: 'Dee' }, { charges: '500', refunds: null })], { total: { rows: 1, counted: 1 } });
-    start(net, false, true, true);
+    start(net, false, true, ['charges', 'refunds']);
     await until(() => asked.length === 2 && !host.querySelector('[aria-busy]'), 'the row with one of two');
     expect(says()).toBe('1 row has no amount.');
     expect(cells()[0]![1]).toMatch(/^Charges .*Refunds: no amount$/);
     answer = () => listed(without, { truncated: true, total: { rows: 1_240, counted: 0 } });
-    start(net, false, true, true);
+    start(net, false, true, ['charges', 'refunds']);
     await until(() => asked.length === 3 && !host.querySelector('[aria-busy]'), 'the first of many');
     expect(says()).toBe('The first 2 of 1,240 rows.');
 });
