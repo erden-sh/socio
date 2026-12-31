@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.81.1 (2026-12-30)
 
 Switching accounts now starts every open tab afresh for the new account, and signing out of Socio also signs you out of the apps and plugins you opened from it. Dashboards name quarters by their months, show very large whole numbers, and work with tables named like "q0" on SQLite.
 

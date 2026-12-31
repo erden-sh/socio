@@ -1,5 +1,5 @@
 {
-    "release": "v0.81.0",
+    "release": "v0.81.1",
     "checksums": {
         "actors 1": "9fc7cb2d0be2e471",
         "agent-grants 1": "a35fe99c70199332",
@@ -19,6 +19,7 @@
         "apps 6": "2cf7fc63ecadda9b",
         "apps 7": "518a7b0894d3cb2b",
         "apps 8": "0b02b29ff120f568",
+        "apps 9": "e0b85b7be79f503a",
         "ask 1": "6332e1d103d45f83",
         "auth 1": "652b03178bd996eb",
         "auth 2": "63ff1775531ac5a7",
@@ -107,6 +108,8 @@
         "domains 1": "77570252c7e4e1d3",
         "domains 2": "9832b3487dc39666",
         "erden 1": "fdbad2b5cd7d8bfe",
+        "erden 2": "bdca5287f9969826",
+        "erden 3": "c6999cf19ef3dee4",
         "flags 1": "11924edf6c9c0e02",
         "flags 2": "8d335ba1305671b5",
         "gateway 1": "e674c5ee86e79e17",
@@ -165,6 +168,7 @@
         "metrics 3": "ed9d937b9e38969b",
         "metrics 4": "91f8450c47555ebf",
         "metrics 5": "05f84530cf8ff56c",
+        "metrics 6": "f9624f60786e403c",
         "notifications 1": "30749cd7ed66e617",
         "notifications 2": "976e60337d15b27e",
         "notifications 3": "60f781c9e159b29c",
