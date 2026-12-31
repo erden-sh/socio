@@ -133,6 +133,12 @@ export interface MetricRepository {
      */
     discard(name: string, version: number, baseRevision: number): Promise<false | 'version' | 'metric'>;
     /**
+     * A metric removed whole, published or not, with its saves and what was recorded
+     * of it. Its owner's next one of that name goes on from its revision. False when
+     * it isn't at `baseRevision`. The caller has checked that nothing can count it any more.
+     */
+    remove(name: string, baseRevision: number): Promise<boolean>;
+    /**
      * A metric given from one owner to another; false when it is no longer
      * `from`'s. Its draft gets a new id: it may come to mean something else, and
      * what the owner before saved over it meant theirs.

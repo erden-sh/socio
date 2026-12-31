@@ -120,6 +120,14 @@ const TABLES: Record<string, string> = {
     // CB-644: a computer's failed starts in a row, ended by a start that works; every start is in computer_audit.
     dashboard_metrics:
         'which metric versions a dashboard’s last save meant, replaced by the next; every definition stays in dashboard_versions',
+    // A metric its owner or an admin removes for good, once it is archived and its dataset was deleted: the way to
+    // free its name. The removal is in workspace_audit. A draft thrown away goes the same way.
+    metrics: 'a metric removed for good after its dataset was deleted, or a draft its owner discarded',
+    metric_versions: 'with their metric, or a discarded draft',
+    metric_revisions: 'with their metric, or a discarded draft',
+    metric_samples: 'the nightly figures of a metric removed for good after its dataset was deleted',
+    metric_lost_access: 'which owner was told that a metric is no longer recorded, with the metric',
+    metric_kept_parts: 'the newer parts a ratio’s owner doesn’t take now, taken back or with the ratio',
     computer_start_failures: 'a run of failed starts, ended by a start that works; every start is in computer_audit',
     learning_container_pins: 'settings',
     domain_hosts: 'infrastructure state; domain_ops records the removal',

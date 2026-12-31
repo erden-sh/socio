@@ -78,6 +78,8 @@ const everyRoute = (id: string) => {
         [`${at}/newer-parts`, 'PUT', { keep: {} }],
         [`${at}/newer-parts/compare`, 'POST'],
         [`${at}/take-over`, 'POST'],
+        ['/metrics/data-gone', 'GET'],
+        [`${at}/remove`, 'POST', { baseRevision: 3 }],
     ] as const;
 };
 const withDraft = async (metrics = true) => {
@@ -203,15 +205,25 @@ it('says to someone without its data what it says of a metric that isn’t there
         'PUT /metrics/gross_sales/newer-parts': '403 metrics.forbidden',
         'POST /metrics/gross_sales/newer-parts/compare': '403 metrics.forbidden',
         'POST /metrics/gross_sales/take-over': '403 metrics.not_yours',
+        'GET /metrics/data-gone': '200 ok',
+        'POST /metrics/gross_sales/remove': '403 metrics.forbidden',
     });
     await w.share(w.id, null);
     expect((await w.list('', w.bob)).names).toEqual([]);
-    for (const [path, method, body] of everyRoute(w.id).filter(([path]) => path.startsWith('/metrics/gross_sales'))) {
-        const hidden = await w.bob(path, method, body);
-        const absent = await w.bob(path.replace('gross_sales', 'nothing_here'), method, body);
-        expect(hidden.status, `${method} ${path}`).toBe(404);
-        expect(await hidden.json()).toEqual(await absent.json());
-        expect(absent.status).toBe(404);
+    const own = everyRoute(w.id).filter(([path]) => path.startsWith('/metrics/gross_sales'));
+    // The same once its dataset is deleted, which only its owner and admins are told.
+    for (const deleted of [false, true]) {
+        if (deleted) {
+            w.platform.data.deleteDataset('alice', w.id);
+            expect(await json(w.bob('/metrics/data-gone'))).toEqual({ schema: 1, metrics: [] });
+        }
+        for (const [path, method, body] of own) {
+            const hidden = await w.bob(path, method, body);
+            const absent = await w.bob(path.replace('gross_sales', 'nothing_here'), method, body);
+            expect(hidden.status, `${method} ${path}`).toBe(404);
+            expect(await hidden.json()).toEqual(await absent.json());
+            expect(absent.status).toBe(404);
+        }
     }
 });
 

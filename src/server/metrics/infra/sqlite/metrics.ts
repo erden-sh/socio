@@ -1,6 +1,21 @@
 import { randomUUID } from 'node:crypto';
 
-import { and, asc, count, desc, eq, exists, gte, isNotNull, isNull, max, ne, notExists, sql } from 'drizzle-orm';
+import {
+    and,
+    asc,
+    count,
+    desc,
+    eq,
+    exists,
+    gte,
+    inArray,
+    isNotNull,
+    isNull,
+    max,
+    ne,
+    notExists,
+    sql,
+} from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
 import { canonicalJson } from '@socio/shared/metrics/definition';
@@ -14,7 +29,15 @@ import {
     type StoredMetricWithVersions,
 } from '../../domain/repositories.js';
 
-import { metricFreedNames, metricKeptParts, metricRevisions, metrics, metricVersions } from './schema.js';
+import {
+    metricFreedNames,
+    metricKeptParts,
+    metricLostAccess,
+    metricRevisions,
+    metrics,
+    metricSamples,
+    metricVersions,
+} from './schema.js';
 
 const m = metrics;
 const v = metricVersions;
@@ -310,14 +333,39 @@ export class SqliteMetrics implements MetricRepository {
                 .where(and(eq(m.name, name), notExists(left)))
                 .returning({ ownerUserId: m.ownerUserId, revision: m.revision })
                 .all();
-            for (const { ownerUserId, revision } of gone) {
-                await this.db
-                    .insert(freed)
-                    .values({ name, ownerUserId, revision })
-                    .onConflictDoUpdate({ target: [freed.name, freed.ownerUserId], set: { revision } })
-                    .run();
+            for (const metric of gone) {
+                await this.freeName(name, metric);
             }
             return gone.length ? 'metric' : 'version';
+        });
+    }
+
+    private async freeName(name: string, { ownerUserId, revision }: Pick<StoredMetric, 'ownerUserId' | 'revision'>) {
+        await this.db
+            .insert(freed)
+            .values({ name, ownerUserId, revision })
+            .onConflictDoUpdate({ target: [freed.name, freed.ownerUserId], set: { revision } })
+            .run();
+    }
+
+    remove(name: string, baseRevision: number) {
+        return this.write('remove metric', async () => {
+            const [gone] = await this.db
+                .delete(metrics)
+                .where(and(named(name), eq(m.revision, baseRevision)))
+                .returning({ ownerUserId: m.ownerUserId, revision: m.revision })
+                .all();
+            if (!gone) {
+                return false;
+            }
+            const ids = this.db.select({ id: v.id }).from(v).where(eq(v.metric, name));
+            await this.db.delete(metricSamples).where(inArray(metricSamples.versionId, ids)).run();
+            await this.db.delete(metricLostAccess).where(inArray(metricLostAccess.versionId, ids)).run();
+            await this.db.delete(metricKeptParts).where(eq(kept.metric, name)).run();
+            await this.db.delete(metricRevisions).where(eq(r.metric, name)).run();
+            await this.db.delete(metricVersions).where(eq(v.metric, name)).run();
+            await this.freeName(name, { ...gone, revision: gone.revision + 1 });
+            return true;
         });
     }
 

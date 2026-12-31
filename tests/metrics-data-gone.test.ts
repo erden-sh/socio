@@ -1,0 +1,192 @@
+/**
+ * A metric whose dataset was deleted: who is told that it exists, how it is taken
+ * out of use or over, and how it is removed for good so that its name is free.
+ */
+import { afterEach, expect, it } from 'vitest';
+
+import {
+    flowMetric as flow,
+    make,
+    metricsWorld,
+    NOT_FOUND,
+    published,
+    ratioMetric as rate,
+    refundsMetric as refunds,
+} from './helpers/metrics-world.js';
+
+const cleanup: Array<() => unknown> = [];
+afterEach(async () => {
+    for (const fn of cleanup.splice(0).reverse()) {
+        await fn();
+    }
+});
+const fixture = async () => {
+    const f = await metricsWorld(cleanup);
+    f.admins.add('carol');
+    return f;
+};
+type World = Awaited<ReturnType<typeof fixture>>;
+const names = async (f: World, userId: string) =>
+    (await f.service.withoutData(userId)).metrics.map(({ metric }) => metric);
+const NOT_REMOVABLE = { status: 409, code: 'metrics.not_removable' };
+
+it('tells only its owner and admins of a metric whose dataset was deleted, and an admin nothing of what it counts', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await make(f, refunds(f.sales));
+    // Carol is an admin who never read the data: as long as it is there, she isn't told.
+    expect(await f.service.openGone('carol', 'gross_sales')).toBeUndefined();
+    expect(await names(f, 'carol')).toEqual([]);
+    await expect(f.service.archive('carol', 'gross_sales', { baseRevision: 2 })).rejects.toMatchObject(NOT_FOUND);
+    expect(await names(f, 'alice')).toEqual([]);
+    f.data.deleteDataset('alice', f.sales);
+
+    const told = { metric: 'gross_sales', ownerUserId: 'alice', revision: 2, status: 'published' };
+    const admins = await f.service.openGone('carol', 'gross_sales');
+    // All of it: no label, meaning, table or column.
+    expect(admins).toEqual({
+        schema: 1,
+        dataGone: { ...told, canArchive: true, canTakeOver: true },
+    });
+    expect(await f.service.openGone('alice', 'gross_sales')).toEqual({
+        schema: 1,
+        dataGone: { ...told, canArchive: true, definition: flow(f.sales) },
+    });
+    // A draft stays its owner's secret, from admins too.
+    expect(await names(f, 'alice')).toEqual(['gross_sales', 'refunds']);
+    expect(await names(f, 'carol')).toEqual(['gross_sales']);
+    expect(await f.service.openGone('carol', 'refunds')).toBeUndefined();
+
+    // Bob read it while it was there. To him, and to who acts for its owner, it is as absent as a name never used.
+    expect(await names(f, 'bob')).toEqual([]);
+    for (const [name, body] of [
+        ['gross_sales', { baseRevision: 2 }],
+        ['never_was', { baseRevision: 1 }],
+    ] as const) {
+        expect(await f.service.openGone('bob', name)).toBeUndefined();
+        await expect(f.service.open('bob', name)).rejects.toMatchObject(NOT_FOUND);
+        await expect(f.service.open(f.socio, name)).rejects.toMatchObject(NOT_FOUND);
+        await expect(f.service.archive('bob', name, body)).rejects.toMatchObject(NOT_FOUND);
+        await expect(f.service.takeOver('bob', name)).rejects.toMatchObject(NOT_FOUND);
+        await expect(f.service.remove('bob', name, body)).rejects.toMatchObject(NOT_FOUND);
+    }
+});
+
+it('removes an archived one for good, and only once its dataset is deleted', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    const id = (await f.repo.get('gross_sales'))!.versions[0]!.id!;
+    f.pinned.push(id);
+    await expect(f.service.remove('alice', 'gross_sales', { baseRevision: 2 })).rejects.toMatchObject(NOT_REMOVABLE);
+    // Archived, and unshared from everyone else: its dataset is still there.
+    await f.service.archive('alice', 'gross_sales', { baseRevision: 2 });
+    await f.share(f.sales, false);
+    await expect(f.service.remove('alice', 'gross_sales', { baseRevision: 3 })).rejects.toMatchObject(NOT_REMOVABLE);
+    await expect(f.service.remove('bob', 'gross_sales', { baseRevision: 3 })).rejects.toMatchObject(NOT_FOUND);
+    await expect(f.service.remove('carol', 'gross_sales', { baseRevision: 3 })).rejects.toMatchObject(NOT_FOUND);
+    await f.service.archive('alice', 'gross_sales', { baseRevision: 3 }, false);
+
+    f.data.deleteDataset('alice', f.sales);
+    // In use still: archived first, by an admin here, and never brought back.
+    await expect(f.service.remove('carol', 'gross_sales', { baseRevision: 4 })).rejects.toMatchObject(NOT_REMOVABLE);
+    expect(await f.service.archive('carol', 'gross_sales', { baseRevision: 4 })).toMatchObject({
+        // The page says before that dashboards lose it.
+        dataGone: { archivedAt: expect.any(Number), onDashboards: true, canRemove: true },
+    });
+    await expect(f.service.archive('carol', 'gross_sales', { baseRevision: 5 }, false)).rejects.toMatchObject({
+        code: 'metrics.data_gone',
+    });
+    await expect(f.service.remove('carol', 'gross_sales', { baseRevision: 4 })).rejects.toMatchObject({
+        code: 'metrics.conflict',
+    });
+    f.db
+        .prepare(
+            `INSERT INTO metric_samples (versionId, day, split, datasetId, takenAt, timeZone, state)
+         VALUES (?, '2026-11-30', '', ?, 1, 'UTC', 'timeout')`,
+        )
+        .run(id, f.sales);
+    expect(await f.service.remove('carol', 'gross_sales', { baseRevision: 5 })).toEqual({
+        schema: 1,
+        removed: 'gross_sales',
+    });
+    expect(f.audited).toMatchObject([
+        {
+            actor: 'carol',
+            action: 'delete',
+            targetKind: 'metric',
+            targetId: 'gross_sales',
+            detail: expect.stringContaining('alice'),
+        },
+    ]);
+    for (const table of ['metrics', 'metric_versions', 'metric_revisions', 'metric_samples', 'metric_lost_access']) {
+        expect(f.db.prepare(`SELECT count(*) AS n FROM ${table}`).get(), table).toEqual({ n: 0 });
+    }
+    // Free for anyone. Its last owner's next one goes on past every revision a late request could name.
+    await make(f, flow(f.ledger));
+    expect((await f.service.read('alice', 'gross_sales')).metric.revision).toBe(7);
+    // What used the one before means that one, not this.
+    expect(await f.service.used('alice', [{ metric: 'gross_sales', version: 1, versionId: id }], 'dashboard')).toEqual([
+        undefined,
+    ]);
+});
+
+it('removes one that was never published at once, and one whose dataset was purged', async () => {
+    const f = await fixture();
+    await make(f, refunds(f.sales));
+    f.data.deleteDataset('alice', f.sales);
+    f.db.prepare('DELETE FROM data_datasets WHERE id = ?').run(f.sales);
+    expect(await f.service.openGone('alice', 'refunds')).toMatchObject({
+        dataGone: { status: 'draft', canRemove: true },
+    });
+    await f.service.remove('alice', 'refunds', { baseRevision: 1 });
+    expect(await f.repo.get('refunds')).toBeUndefined();
+});
+
+it('counts a metric as gone only when every version’s data is, and a ratio when a part’s is', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await published(f, refunds(f.ledger));
+    await published(f, rate());
+    // The next version of one counts another dataset.
+    await f.service.save('alice', 'gross_sales', { version: 1, baseRevision: 2, definition: flow(f.ledger) });
+    f.data.deleteDataset('alice', f.sales);
+    expect(await names(f, 'alice')).toEqual(['refund_rate']);
+    expect((await f.service.read('alice', 'gross_sales')).metric.version).toBe(2);
+    // The ratio stays gone once that part is removed too.
+    f.data.deleteDataset('alice', f.ledger);
+    expect(await names(f, 'alice')).toEqual(['gross_sales', 'refund_rate', 'refunds']);
+    await f.service.archive('alice', 'refunds', { baseRevision: 2 });
+    await f.service.remove('alice', 'refunds', { baseRevision: 3 });
+    expect(await names(f, 'carol')).toEqual(['gross_sales', 'refund_rate']);
+    expect(await f.service.openGone('carol', 'refund_rate')).toBeDefined();
+});
+
+it('lets an admin take one over and count other data, without reading what it was', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    f.data.deleteDataset('alice', f.sales);
+    f.admins.clear();
+    await expect(f.service.takeOver('bob', 'gross_sales')).rejects.toMatchObject(NOT_FOUND);
+    f.admins.add('bob');
+    const { dataGone } = (await f.service.takeOver('bob', 'gross_sales')) as { dataGone: { revision: number } };
+    expect(dataGone).toMatchObject({ ownerUserId: 'bob', canArchive: true });
+    expect(dataGone).not.toHaveProperty('canTakeOver');
+    expect(dataGone).not.toHaveProperty('definition');
+    expect(f.audited).toMatchObject([
+        { actor: 'bob', action: 'transfer', detail: 'taken over from alice, as its data was deleted' },
+    ]);
+    await f.share(f.ledger);
+    const next = flow(f.ledger, 'gross_sales', { label: 'Sales now' });
+    const saved = await f.service.save('bob', 'gross_sales', {
+        version: 1,
+        baseRevision: dataGone.revision,
+        definition: next,
+    });
+    // It has data again, so all is as with any metric, but for the version he never saw.
+    expect(saved.metric).toMatchObject({ version: 2, status: 'draft' });
+    expect(saved.versions.map(({ version }) => version)).toEqual([2]);
+    expect(await f.service.openGone('bob', 'gross_sales')).toBeUndefined();
+    await expect(f.service.read('bob', 'gross_sales', 1)).rejects.toMatchObject(NOT_FOUND);
+    await f.service.publish('bob', 'gross_sales', { version: 2, baseRevision: dataGone.revision + 1 });
+    expect((await f.service.read('bob', 'gross_sales')).metric).toMatchObject({ version: 2, label: 'Sales now' });
+});

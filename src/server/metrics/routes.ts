@@ -98,9 +98,18 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
         limit,
         answer(async (c, userId) => service.create(userId, await body(c, createMetricBody)), 201),
     );
+    // No metric's name has a dash.
+    app.get(
+        '/metrics/data-gone',
+        answer((_, userId) => service.withoutData(userId)),
+    );
     app.get(
         '/metrics/:name',
-        answer((c, userId) => service.open(userId, c.req.param('name')!, versionAsked(c))),
+        answer(async (c, userId) => {
+            const name = c.req.param('name')!;
+            const version = versionAsked(c);
+            return (await service.openGone(userId, name)) ?? service.open(userId, name, version);
+        }),
     );
     app.get(
         '/metrics/:name/choices',
@@ -132,6 +141,11 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
     app.post(
         '/metrics/:name/newer-parts/compare',
         answer((c, userId) => service.compareParts(userId, c.req.param('name')!, c.req.raw.signal)),
+    );
+    app.post(
+        '/metrics/:name/remove',
+        limit,
+        answer(async (c, userId) => service.remove(userId, c.req.param('name')!, await body(c, archiveMetricBody))),
     );
     app.post(
         '/metrics/:name/take-over',
