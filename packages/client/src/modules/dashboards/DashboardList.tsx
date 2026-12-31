@@ -17,6 +17,7 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { DashboardPreview } from './DashboardPreview';
+import { DashboardsNav } from './DashboardsNav';
 import { onDashboardSaved } from './events';
 import { ago } from './format';
 import { readListView, readRecent, writeListView, type DashboardListView } from './list-prefs';
@@ -260,6 +261,7 @@ export function DashboardList() {
                 </>
             }
         >
+            {metrics && <DashboardsNav />}
             {metrics && (
                 <StartDashboard
                     key={person}

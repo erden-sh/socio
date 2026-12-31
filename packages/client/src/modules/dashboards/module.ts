@@ -18,7 +18,7 @@ export const dashboardsModule: ClientModule = {
     icon: LayoutDashboard,
     tone: 'sky',
     order: 46,
-    opens: { path: '/dashboards' },
+    opens: { path: '/dashboards', activeBelow: true },
     sidebar: 'workspace',
     access: ({ workspace }) => !!workspace.flags?.on.includes('dashboards'),
     // A draft a socio saved shows in the chat as a card with Open (the other data tools stay steps).

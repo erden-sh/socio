@@ -212,6 +212,8 @@ export const listMetricsQuery = z
          * can't take last, each with why (`cannotAdd`). A page's `next` is for the same `pick`.
          */
         pick: z.enum(['draft', 'published']).optional(),
+        /** By label, as people read a list, rather than by name. A page's `next` is for the same order. */
+        sort: z.literal('label').optional(),
         /** The answer before's `next`. */
         after: z.string().max(METRIC_API_LIMITS.after).optional(),
     })

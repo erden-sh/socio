@@ -1,5 +1,7 @@
 {
     "title": "Name of the Dashboards section: pages of figures (tiles, charts, tables and data checks) over a workspace's datasets.",
+    "nav.label": "For screen readers: name of the two links over the list of dashboards and the list of metrics.",
+    "nav.metrics": "Link to the list of metrics, beside Dashboards, and that list's title. A metric is a number the workspace defined once, such as net sales.",
     "list.subtitle": "Line under the title of the list of dashboards.",
     "list.new": "Button that starts a new dashboard.",
     "list.personal": "Marks a dashboard kept for the person only, not shared in a Space (a shared area of the workspace).",
