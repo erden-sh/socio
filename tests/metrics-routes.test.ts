@@ -7,8 +7,15 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { readApiErrorBody } from '@socio/shared/api-error';
+import type { DashboardResponse, DashboardReview } from '@socio/shared/dashboards/api';
 import { DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
-import { METRIC_API_LIMITS, type MetricListResponse, type MetricResponse } from '@socio/shared/metrics/api';
+import { addMetricBlock, type WrittenDashboard } from '@socio/shared/dashboards/metric-block';
+import {
+    METRIC_API_LIMITS,
+    type MetricChoicesResponse,
+    type MetricListResponse,
+    type MetricResponse,
+} from '@socio/shared/metrics/api';
 import type { ComparePartsResponse } from '@socio/shared/metrics/compare-parts';
 import { SERVICE_SCOPES } from '@socio/shared/service-accounts';
 
@@ -216,6 +223,54 @@ it('says to someone without its data what it says of a metric that isn’t there
         expect(await hidden.json()).toEqual(await absent.json());
         expect(absent.status).toBe(404);
     }
+});
+
+it('says what a metric means only while a published dashboard they can open shows it', async () => {
+    const w = await world({ metrics: true, dashboards: true });
+    await w.publish(flow(w.id, 'severance_pay', { label: 'Severance pay' }));
+    const { choices } = await json<MetricChoicesResponse>(w.alice('/metrics/severance_pay/choices'));
+    await w.share(w.id, null);
+    const words = { range: 'Dates', time: 'Time', share: 'Share', overTime: String, splitBy: String };
+    const empty: WrittenDashboard = { schema: 1, title: 'Costs', sources: {}, layout: { rows: [] }, blocks: {} };
+    const made = addMetricBlock(empty, choices, 'figure', words, { timeZone: 'UTC' });
+    const { definition } = made as Extract<typeof made, { ok: true }>;
+    const { dashboard } = await json<DashboardResponse>(
+        w.alice('/dashboards', 'POST', { spaceId: w.spaceId, definition }),
+        201,
+    );
+    const at = `/dashboards/${dashboard.id}`;
+    const move = async (to: 'draft' | 'unshare') => {
+        const { version: baseVersion } = (await json<DashboardResponse>(w.alice(at))).dashboard;
+        await json(w.alice(`${at}/${to}`, 'POST', { baseVersion }));
+    };
+    /** What Bob is told, and that it is all he is told: else the same as of a name nobody has. */
+    const told = async () => {
+        const [page, absent] = [await w.bob('/metrics/severance_pay'), await w.bob('/metrics/nobody_has_it')];
+        const [answer, none] = [await page.text(), await absent.text()];
+        if (page.status === 200) {
+            return JSON.parse(answer) as unknown;
+        }
+        expect([page.status, answer]).toEqual([absent.status, none]);
+        return page.status;
+    };
+    const publish = async () => {
+        const { review } = await json<DashboardReview>(w.alice(`${at}/review`));
+        await json(w.alice(`${at}/publish`, 'POST', { review }));
+    };
+    // Shared with him, but still a draft.
+    expect(await told()).toBe(404);
+    await publish();
+    const { label, meaning } = flow(w.id, 'severance_pay', { label: 'Severance pay' }) as Record<string, unknown>;
+    expect(await told()).toEqual({
+        schema: 1,
+        outline: { metric: 'severance_pay', version: 1, label, meaning, ownerUserId: 'alice' },
+    });
+    await move('draft');
+    expect(await told()).toBe(404);
+    await publish();
+    expect(await told()).toHaveProperty('outline');
+    await move('unshare');
+    expect(await told()).toBe(404);
 });
 
 it('takes a metric from a check to a published version, reworded, changed and archived', async () => {

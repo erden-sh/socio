@@ -436,6 +436,8 @@ function pickPage(all: MetricListItem[], most: number, after?: string): Pick<Met
     };
 }
 
+/** The person themselves, not an agent, a socio or a plugin of theirs. */
+const isPerson = (reader: DataReader) => reader.kind === 'user' && !reader.agent && reader.plugin === undefined;
 export class Metrics implements MetricUsesShape {
     private now: () => number;
     private validations = new RateLimits(METRIC_API_LIMITS.validationsPerMinute, 60_000);
@@ -882,6 +884,11 @@ export class Metrics implements MetricUsesShape {
             ...(draft ? { draftVersion: draft.version } : {}),
             ...(newerParts.length ? { newerParts } : {}),
             canEdit: owner && metric.archivedAt === null,
+            ...(owner && isPerson(reader)
+                ? metric.archivedAt === null
+                    ? { canArchive: true as const }
+                    : { canRestore: true as const }
+                : {}),
             ...(!owner && (await this.mayTakeOver(access, metric.name)) ? { canTakeOver: true as const } : {}),
         };
     }
@@ -2335,12 +2342,7 @@ export class Metrics implements MetricUsesShape {
      */
     private async mayTakeOver(access: Access, name: string): Promise<'left' | 'unreadable' | undefined> {
         const { reader } = access;
-        if (
-            reader.kind !== 'user' ||
-            reader.agent ||
-            reader.plugin !== undefined ||
-            !this.ports.isAdmin(reader.userId)
-        ) {
+        if (!isPerson(reader) || !this.ports.isAdmin(reader.userId)) {
             return undefined;
         }
         const metric = await access.find(name);

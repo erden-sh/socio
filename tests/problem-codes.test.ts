@@ -134,7 +134,7 @@ function codesIn(files: readonly string[]): Set<string> {
 // Each namespace's producers: the rule files, and the shared zod producer (`zodProblem`), which every screen's schema issues go through.
 const ZOD = 'packages/shared/src/dataset-query/spec.ts';
 const PRODUCERS: Record<string, string[]> = {
-    dashboards: ['definition', 'resolve', 'row-limit', 'metric-refs']
+    dashboards: ['definition', 'resolve', 'row-limit', 'metric-refs', 'undated-guards']
         .map((one) => `packages/shared/src/dashboards/${one}.ts`)
 
         .concat(
