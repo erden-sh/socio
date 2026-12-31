@@ -59,7 +59,8 @@ export interface DatasetRepository {
      * already (two first uses at once); whether this one was made.
      */
     insertScratchNow(dataset: NewDataset): boolean;
-    updateNow(id: string, settings: DatasetSettings): void;
+    /** `inSpace`: only while it is in that Space. Whether it was saved. */
+    updateNow(id: string, settings: DatasetSettings, inSpace?: string): boolean;
     /** Its live analytical parts' bytes after an append (CB-369), and its change time. */
     recordAnalyticalBytesNow(id: string, bytes: number, at: number): void;
     /** Asks for (a time) or clears (null) a compaction at the next nightly run (CB-369). */

@@ -61,6 +61,8 @@ import {
     METRIC_API_LIMITS,
     METRIC_ROUTE_CODES,
     type ArchiveMetricBody,
+    type CompareMetricVersionsBody,
+    type MetricVersionsCompared,
     type TakeOverMetricBody,
     type CreateMetricBody,
     type DiscardMetricBody,
@@ -802,6 +804,20 @@ export class Metrics implements MetricUsesShape {
             metrics.push(item);
         }
         return { schema: METRICS_SCHEMA, ...(byLabel ? pickPage(metrics, most, query.after) : { metrics }) };
+    }
+
+    /** `MetricUsesShape.over`. */
+    async over(reader: DataReader, dataset: string) {
+        const found: Array<Pick<MetricListItem, 'metric' | 'label'>> = [];
+        for (const archived of ['false', 'true'] as const) {
+            let after: string | undefined;
+            do {
+                const page = await this.list(reader, { dataset, archived, ...(after ? { after } : {}) });
+                found.push(...page.metrics.map(({ metric, label }) => ({ metric, label })));
+                after = page.next;
+            } while (after);
+        }
+        return found.sort((a, b) => a.label.localeCompare(b.label) || a.metric.localeCompare(b.metric));
     }
 
     /** The datasets a version the reader sees reads, a ratio's through its parts. */
@@ -2448,6 +2464,37 @@ export class Metrics implements MetricUsesShape {
                 throw await this.conflict(reader, name);
             }
         }
+    }
+
+    /** `POST /metrics/:name/versions/compare`, for who reads both: what one version says otherwise than an older one. */
+    async compareVersions(
+        userId: string,
+        name: string,
+        { from, to }: CompareMetricVersionsBody,
+    ): Promise<MetricVersionsCompared> {
+        const access = this.access(userId);
+        const metric = await this.readable(access, name);
+        // Both have to be theirs to know of, before anything is said of either.
+        const both = [from, to].map((asked) => {
+            const version = metric.versions.find((one) => one.version === asked);
+            const definition = definitionOf(version);
+            if (!version || !definition) {
+                throw notFound();
+            }
+            return { asked, version, definition };
+        });
+        const sides = [];
+        for (const { asked, version, definition } of both) {
+            // Its owner knows of a version whose data they can't read any more, but not what it counts.
+            if (!(await this.sees(access, metric, version))) {
+                return { schema: METRICS_SCHEMA, from, to, hidden: asked };
+            }
+            const { told } = await this.divided(access, definition, version.parts);
+            sides.push({ definition, version: asked, unit: version.unit, ...told });
+        }
+        const names = new Map(this.ports.specs.sources(access.reader).map((source) => [source.id, source.name]));
+        const changes = versionChanges(sides[0]!, sides[1]!, (id) => names.get(id) ?? id);
+        return { schema: METRICS_SCHEMA, from, to, changes };
     }
 
     /** What the owner of a draft decides by, but for the figures; how both are read; and the state of the data behind. */
