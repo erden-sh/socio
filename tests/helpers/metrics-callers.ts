@@ -50,6 +50,7 @@ export async function expectMetricCaller(
         'openGone',
         'remove',
         'versionId',
+        'dashboards',
         'used',
         'unrecorded',
         'newerParts',
