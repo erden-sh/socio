@@ -793,7 +793,9 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
     // The day and the time are of one zone, also after the workspace has moved to another.
     const utc = { day: '2025-11-30', takenAt: Date.parse('2025-11-30T23:12:00Z'), timeZone: 'UTC' };
     past(utc, 125_050, { timeZone: 'Pacific/Kiritimati', recordedZone: 'Pacific/Kiritimati' });
-    expect(await top()).toContain('Recorded on November 30 at 11:12 PM, with version 2 of this metric.');
+    const moved = await top();
+    expect(moved).toContain('Recorded on November 30 at 11:12 PM, with version 2 of this metric.');
+    expect(moved).toContain('Recorded in UTC.');
     past({ notSampled: { last: '2025-11-03' } }, null);
     expect(await top()).toEqual(['No figure: not recorded at the end of November. Last recorded November 3.', DAYS, 0]);
     past({ notSampled: { why: 'timed_out' } }, null);

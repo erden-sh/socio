@@ -3,7 +3,7 @@ import type { ExplainedFigure, ExplainedRead } from '@socio/shared/dashboards/ex
 import {
     recordedPartText,
     recordedTexts,
-    recordedZoneText,
+    recordedZoneTexts,
     type ExplainText,
 } from '@socio/shared/dashboards/explain-words';
 
@@ -25,7 +25,6 @@ export function useExplainWords(): (text: ExplainText) => string {
 export function RecordedFigure({ figure }: { figure: ExplainedFigure }) {
     const said = useExplainWords();
     const recorded = recordedTexts(figure);
-    const zone = recordedZoneText(figure);
     return (
         <>
             {recorded.length > 0 && (
@@ -35,11 +34,11 @@ export function RecordedFigure({ figure }: { figure: ExplainedFigure }) {
                     ))}
                 </div>
             )}
-            {zone && (
-                <p className="block-note" data-slot="block-recorded-zone">
-                    {said(zone)}
+            {recordedZoneTexts(figure).map((text) => (
+                <p key={text.key} className="block-note" data-slot="block-recorded-zone">
+                    {said(text)}
                 </p>
-            )}
+            ))}
         </>
     );
 }
