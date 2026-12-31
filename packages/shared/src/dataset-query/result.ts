@@ -110,6 +110,8 @@ export interface SpecRow {
      * cuts one of them. Beside `partial`, which clients from before it read as "still in progress".
      */
     cut?: BucketCut[];
+    /** The row's bucket contains today, and its figures are today's, not of the days so far: levels'. */
+    now?: true;
     /** The group holds rows that aren't verified. */
     unverified?: true;
     /** A metric query's: what is to be said of its levels' past figures. */
@@ -163,6 +165,11 @@ export interface SpecResult {
     ungrouped?: RecordedFigures;
     /** The zone whose days a level is recorded by, where it isn't `timeZone`. */
     recordedZone?: string;
+    /**
+     * The zones the days of its levels' past figures are of, by name: each as it was recorded, the workspace's
+     * now too where any is of its days. Only where one isn't: the workspace has changed its zone since.
+     */
+    recordedIn?: string[];
     /** Some of its figures are levels' past ones, from their nightly samples: not what they are now. */
     sampled?: true;
     /**

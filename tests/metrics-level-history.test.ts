@@ -24,6 +24,8 @@ const ALICE: DataReader = { kind: 'user', userId: 'alice' };
 const between = (from: string, to: string) => ({ between: [from, to] as [string, string] });
 
 async function world() {
+    /** Who has metrics. */
+    const off = new Set<string>();
     const paid = (id: string, amount_cents: number, paid_on: string) => ({ id, amount_cents, kind: 'charge', paid_on });
     const f = await metricsWorld(cleanup, [
         paid('a', 500, '2026-11-20T10:00:00Z'),
@@ -34,6 +36,7 @@ async function world() {
         samples: f.samples,
         pinnedVersions: async () => f.pinned,
         specs: f.specs,
+        enabled: (id) => !off.has(id),
         isAdmin: (id) => f.admins.has(id),
         audit: () => {},
         workspaceTimeZone: () => 'UTC',
@@ -64,7 +67,13 @@ async function world() {
         });
     const ask = (range: ReturnType<typeof between>, bucket?: 'day' | 'month', metric = 'open_orders', who = 'alice') =>
         service.query(who, metric, { range, ...(bucket ? { bucket } : {}) });
-    return { ...f, service, keep, ask };
+    return {
+        off,
+        ...f,
+        service,
+        keep,
+        ask,
+    };
 }
 
 it('stands for a period by its last sampled day, if that is in its last seven', () => {
@@ -300,4 +309,46 @@ it('gives an agent the day, or the reason in words', async () => {
     expect(await read(ALICE, { metric: 'open_orders' })).toMatchObject({
         recording: { since: addDays('2026-10-04', 1), stopped: { since: '2026-11-30' } },
     });
+});
+
+it('says before its first night whether a level is recorded from now on, by what the nightly recording goes by', async () => {
+    const f = await world();
+    const versionId = await f.service.versionId('alice', { metric: 'open_orders', version: 1 });
+    const use = { metric: 'open_orders', version: 1, versionId };
+    const [from, to] = between('2026-11-01', '2026-11-30').between;
+    const untried = async (of = use) =>
+        (await f.service.kept('alice', { use: of, range: { from, to }, splits: [] }))?.whole.untried;
+    expect(await untried()).toBe('starts');
+    // An agent hears it in words.
+    const { query } = metricReads(f.service);
+    expect(await query(ALICE, { metric: 'open_orders', range: '2026-11-01..2026-11-30' })).toMatchObject({
+        value: null,
+        whyNotRecorded: 'It is recorded each night from now on. Earlier dates stay empty.',
+    });
+    // Its owner has no metrics, or has left: it isn't, and nothing is promised.
+    f.off.add('alice');
+    expect(await untried()).toBeUndefined();
+    f.off.clear();
+    f.left.add('alice');
+    expect(await untried()).toBeUndefined();
+    f.left.clear();
+
+    const { metric } = await f.service.read('alice', 'open_orders');
+    const { definition } = (await f.repo.get('open_orders'))!.versions[0]! as { definition: Record<string, unknown> };
+    const [measure] = definition.measures as Array<Record<string, unknown>>;
+    await f.service.save('alice', 'open_orders', {
+        version: 1,
+        baseRevision: metric.revision!,
+        definition: { ...definition, measures: [{ ...measure, where: { field: 'kind', op: 'is', value: 'charge' } }] },
+    });
+    const second = { ...use, version: 2, versionId: await f.service.versionId('alice', { ...use, version: 2 }) };
+    expect([await untried(), await untried(second)]).toEqual(['starts', 'draft']);
+    await publishAsIs(f, 'open_orders');
+    expect([await untried(), await untried(second)]).toEqual(['old_version', 'starts']);
+    // A published dashboard uses the first: that one goes on as well.
+    f.pinned.push(versionId);
+    expect(await untried()).toBe('starts');
+    // Once a night was tried, what came of it is said instead.
+    await f.keep('2026-12-09', 'failed');
+    expect(await untried()).toBeUndefined();
 });

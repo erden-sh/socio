@@ -7,8 +7,8 @@ import { stacksAccessory, type TextVariant, variantMetrics } from './type-scale'
 // the height of three lines cut off the start and end of the last one, so there the corners stay those
 // of one line. Below those sizes nothing is set: words fit inside a capsule's ends, whatever their lines.
 
-/** The least height of what is tapped, in points (`min-h-11`). */
-const MIN_HEIGHT = 44;
+/** The least height of what is tapped, in points (`min-h-11`), and an icon-only button's circle. */
+export const MIN_HEIGHT = 44;
 
 /**
  * The style beside `rounded-full`: null, or half the height of one line of `variant` with `padding` over and
@@ -33,4 +33,27 @@ export function pillRadius(
 /** `pillRadius` at the reader's text size. */
 export function usePillRadius(variant: TextVariant, padding: number, limit?: number) {
     return pillRadius(variant, padding, useWindowDimensions().fontScale, Platform.OS, limit);
+}
+
+/** The most an icon grows beside words, and alone in its circle of `MIN_HEIGHT`. */
+const ICON_GROWS = 2;
+const ALONE_GROWS = 1.5;
+
+/**
+ * The size of an icon of `size` points beside a button's or a pill's words: with them from the accessibility
+ * text sizes on, to twice its own, which leaves the words their room. `alone`: with no words, to what its
+ * circle holds. Below those sizes it is `size`. `limit`: as `pillRadius`'s.
+ */
+export function pillIcon(
+    size: number,
+    fontScale: number,
+    { limit = Infinity, alone = false }: { limit?: number | undefined; alone?: boolean } = {},
+): number {
+    const scale = Math.min(fontScale, limit);
+    return stacksAccessory(scale) ? Math.round(size * Math.min(scale, alone ? ALONE_GROWS : ICON_GROWS)) : size;
+}
+
+/** `pillIcon` at the reader's text size. */
+export function usePillIcon(size: number, options?: { limit?: number | undefined; alone?: boolean }) {
+    return pillIcon(size, useWindowDimensions().fontScale, options);
 }

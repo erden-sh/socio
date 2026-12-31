@@ -28,6 +28,7 @@ import { useAnnouncement } from '../ui/use-announcement';
 import { MODULE_ICONS } from './module-icons';
 import { ListRow, Section, StatusBanners, useRememberScreen } from './shell-parts';
 import { useCatchUp } from './use-catch-up';
+import { WithDashboards } from './with-dashboards';
 
 // The Dashboards list (CB-452): the `Dashboards` route at the
 // web's `/dashboards`, pushed in the More tab while the workspace has the
@@ -40,7 +41,11 @@ import { useCatchUp } from './use-catch-up';
 const MODULE = moduleEntry(MODULE_IDS.dashboards);
 
 export function DashboardsScreen() {
-    return useHasWorkspaceScope() ? <Dashboards /> : null;
+    return useHasWorkspaceScope() ? (
+        <WithDashboards route="Dashboards">
+            <Dashboards />
+        </WithDashboards>
+    ) : null;
 }
 
 function Dashboards() {

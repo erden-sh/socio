@@ -6,7 +6,7 @@
  */
 import { bucketEnd, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
 import type { EmptyReason, RecordedFigures, SpecResult, SpecRow } from '../dataset-query/result.js';
-import { dateTimeFormat, daysText, listFormat } from '../locale.js';
+import { dateTimeFormat, daysText, quarterText, listFormat } from '../locale.js';
 import { METRIC_SAMPLE_LIMITS, type NotSampled, type SampleNote } from '../metrics/samples.js';
 
 import type { Bucket } from './blocks.js';
@@ -109,9 +109,41 @@ export function zoneName(timeZone: string, today: string): string {
     return short ?? timeZone;
 }
 
-/** A whole month or year by its name, a month with its year unless that is `today`'s; none for any other dates. */
+/**
+ * Whose days a block's levels are recorded by, where that is to be said: the workspace's, where they aren't the
+ * block's own, and those of a zone the workspace had before. The workspace's isn't named where no figure is of it.
+ */
+export function zoneNotes({
+    timeZone,
+    today,
+    recordedZone,
+    recordedIn = [],
+}: Pick<SpecResult, 'timeZone' | 'today' | 'recordedZone' | 'recordedIn'>): RecordedText[] {
+    const now = recordedZone ?? timeZone;
+    const name = zoneName(now, today);
+    // Two zones can have one name, such as New York's and Detroit's: that says nothing of a change.
+    const names = [...new Set(recordedIn.map((zone) => zoneName(zone, today)))];
+    const before = names.filter((one) => one !== name);
+    const some = names.length > before.length;
+    return [
+        ...(now !== timeZone && (some || !before.length) ? [text('zone', { zone: name })] : []),
+        ...(before.length
+            ? [
+                  some
+                      ? text('zone-before-some', { zones: before, count: before.length })
+                      : text('zone-before', { zones: before }),
+              ]
+            : []),
+    ];
+}
+
+/** A whole month, quarter or year by its name, a month with its year unless that is `today`'s; none for any other dates. */
 function periodName({ from, to }: ClosedRange, today?: string): string | undefined {
-    const is = (bucket: 'month' | 'year') => bucketStart(from, bucket) === from && bucketEnd(from, bucket) === to;
+    const is = (bucket: 'month' | 'quarter' | 'year') =>
+        bucketStart(from, bucket) === from && bucketEnd(from, bucket) === to;
+    if (is('quarter')) {
+        return quarterText(from, true);
+    }
     const month = is('month') ? ({ month: 'long' } as const) : {};
     const year = is('month') && from.slice(0, 4) === today?.slice(0, 4) ? {} : ({ year: 'numeric' } as const);
     return is('month') || is('year')
@@ -134,10 +166,12 @@ export interface RecordedOf {
     /** Named where the note isn't of all that is shown: months or years; and columns, groups or other dates. */
     periods?: (string | RecordedText)[];
     others?: (string | RecordedText)[];
+    /** The columns alone, where it isn't of all of them. */
+    columns?: string[];
 }
 
 /** Why there is no figure. */
-export function notSampledText({ never, why, since, last }: NotSampled, of: RecordedOf): RecordedText {
+export function notSampledText({ never, why, since, last, untried }: NotSampled, of: RecordedOf): RecordedText {
     const { today, range, earlier, split, others = [] } = of;
     const by = !!of.groupsOnly && split !== undefined;
     const period = range && periodName(range, today);
@@ -162,6 +196,11 @@ export function notSampledText({ never, why, since, last }: NotSampled, of: Reco
         if (why && why !== 'failed') {
             const cause = text(`because-${why.replaceAll('_', '-')}`, { count: METRIC_SAMPLE_LIMITS.groups });
             return text('because', { head: naming('head'), why: cause });
+        }
+        if (untried) {
+            // Of all its dates alike: only which column it is of may need to be said.
+            const key = `untried-${untried.replaceAll('_', '-')}`;
+            return of.columns?.length ? text(`${key}-for`, { others: of.columns }) : text(key);
         }
         if (since) {
             return text('since', { day: recordedDay(since, today) });
@@ -389,7 +428,7 @@ interface RecordedCell {
     /** The label of the earlier window it is of, in a column to compare with. */
     before: string | undefined;
     range?: ClosedRange | undefined;
-    /** Its dates by name: a month or year; an earlier one's always, since nothing else on the block says them. */
+    /** Its dates by name: a month, quarter or year; an earlier one's always, since nothing else on the block says them. */
     period?: string | undefined;
 }
 type Missing = RecordedCell & { note: NotSampled };
@@ -559,6 +598,7 @@ export function recordedNotes(
             ...(split === undefined ? {} : { split }),
             ...(before === undefined ? {} : { earlier: true }),
             ...(groupsOnly ? { groupsOnly } : {}),
+            ...(of.size < labels.size ? { columns: [...of] } : {}),
             periods: named((before === undefined ? partly : cells).flatMap(({ period }) => period ?? [])),
             others: named([
                 ...(of.size < labels.size ? of : []),
@@ -604,6 +644,8 @@ export function recordedNotes(
     const apartFrom = new Set(apart.map(({ label }) => label));
     const dated = [...days.values()].flatMap((said) => said ?? []);
     const oneDay = days.size === 1 && dated.length === 1;
+    // A day's name says that already.
+    const current = time !== undefined && bucket !== 'day' ? rows.findIndex(({ now }) => now) : -1;
     const listed = (key: 'on-list' | 'uses-list') => {
         const some = early.filter((one) => one.uses === (key === 'uses-list') && !(oneDay && one.shown));
         const parts = new Map(some.map(({ part }) => [JSON.stringify(part), part]));
@@ -613,6 +655,7 @@ export function recordedNotes(
         oneDay,
         reasons,
         notes: [
+            ...(current < 0 ? [] : [text('now', { period: lineNames[current]! })]),
             ...(oneDay ? dated : [...small].map((key) => text(key))),
             ...listed('on-list'),
             ...listed('uses-list'),

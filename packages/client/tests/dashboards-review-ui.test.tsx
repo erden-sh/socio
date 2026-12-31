@@ -137,18 +137,21 @@ const open = async () => {
         [
             { path: '/dashboards/:id/review', element: <PublishReview id="db1" /> },
             { path: '/dashboards/:id', element: <p>The dashboard</p> },
+            { path: '/dashboards', element: <p>The list</p> },
         ],
         { initialEntries: ['/dashboards/db1/review'] },
     );
+    draw(router);
+    return router;
+};
+const draw = (router: ReturnType<typeof createMemoryRouter>, as: Shell = shell) =>
     act(() =>
         root.render(
-            <ShellContext.Provider value={shell}>
+            <ShellContext.Provider value={as}>
                 <RouterProvider router={router} />
             </ShellContext.Provider>,
         ),
     );
-    return router;
-};
 const part = (slot: string) => document.querySelector(`[data-slot="${slot}"]`);
 const text = (slot: string) => part(slot)?.textContent ?? '';
 const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === label);
@@ -171,6 +174,7 @@ it('shows the checks, what goes live and that it stays, what is live, and who wi
     expect(text('review-stays')).toContain('on other dashboards too');
     expect(text('review-live')).toContain('US dollars, collected');
     expect(text('review-live')).toContain('Version 3 has been published since. This dashboard stays on version 2.');
+    expect(part('review-live')!.querySelector('a[href="/dashboards/db1/compare"]')!.textContent).toBe('Compare');
     expect(text('review-audience')).toContain('11 other people in Sales will see it.');
     expect(text('review-audience')).toContain('2 of them can’t read all of its data.');
     expect(text('review-audience')).toContain('can read what its metrics mean');
@@ -446,4 +450,33 @@ it('says of the one part someone may read that the ratio divides by it', async (
     await until(() => text('review-new').includes('Refund rate'), 'the ratio');
     expect(text('review-new')).toContain('Divided by Gross sales');
     expect(text('review-new')).not.toContain('Refunds');
+});
+
+it('starts over when the account changes', async () => {
+    const router = await open();
+    await until(() => document.body.textContent!.includes('Net sales'), 'the review');
+    // The next account's review is still loading.
+    server.review = () => new Promise(() => undefined) as never;
+    draw(router, {
+        ...shell,
+        workspace: { ...shell.workspace, user: { ...shell.workspace!.user, id: 'u-bob' } },
+    } as Shell);
+    expect(document.body.textContent).not.toContain('Net sales');
+    expect(part('explain-panel')).toBeNull();
+});
+
+it('stays where the person went when the publish ends after they left', async () => {
+    let answer!: () => void;
+    const published = new Promise<void>((resolve) => (answer = resolve));
+    server.publish = async () => {
+        await published;
+        return Response.json(dashboard({ status: 'published', version: 4 }));
+    };
+    const router = await open();
+    await publish();
+    await act(() => router.navigate('/dashboards'));
+    await act(async () => answer());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(sent).toHaveLength(1);
+    expect(router.state.location.pathname).toBe('/dashboards');
 });

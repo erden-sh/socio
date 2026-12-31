@@ -14,5 +14,6 @@
     "too_large": "Erden projects: a save would make a project too big. {{files}}: the most files. {{fileKb}}: the most kilobytes in one file. {{kb}}: the most in all its files together.",
     "word_changed": "Erden projects: an admin changed what a word is called or means, but somebody else had changed or removed the same text since they opened it.",
     "word_in_files": "Erden projects: an admin changed what a word is called or means on the page of words, but Socio can't tell for sure which text of the file to replace, for example because the word has two meanings there. {{file}}: the file's name, such as customers.ttl. The person can change it there.",
+    "word_taken": "Erden projects: an admin added a word on the page of words, but the project has one that is called the same. Nothing was saved.",
     "words_busy": "Erden projects: too many people opened projects at once, so this one's words couldn't be read just now."
 }

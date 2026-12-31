@@ -34,6 +34,7 @@ const everyRoute = (id: string) =>
         [`${AT}/${id}`, 'PUT', { baseRevision: 1, name: 'Goods' }],
         [`${AT}/${id}/saves`, 'GET'],
         [`${AT}/${id}/words`, 'GET'],
+        [`${AT}/${id}/words`, 'POST', { label: 'ink', meaning: 'Flows.' }],
         [
             `${AT}/${id}/words`,
             'PUT',
@@ -118,6 +119,7 @@ it('lets someone who isn’t an admin read, and change nothing', async () => {
         forbidden,
         '200 ok',
         '200 ok',
+        forbidden,
         forbidden,
         forbidden,
         forbidden,

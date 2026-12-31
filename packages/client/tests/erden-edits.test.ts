@@ -1,7 +1,9 @@
 /** What someone changed in a project's files, and what somebody else saved meanwhile (`edits.ts`). */
 import { expect, it } from 'vitest';
 
-import { drafted, draftKind, lineNow, meanwhile, startOf, withDraft } from '../src/modules/erden/edits';
+import { startOf } from '@socio/shared/erden/example';
+
+import { drafted, draftKind, lineNow, meanwhile, withDraft } from '../src/modules/erden/edits';
 
 const FILES = { 'a.ttl': 'a', 'b.ttl': 'b', 'c.ttl': 'c' };
 

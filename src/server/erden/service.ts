@@ -13,13 +13,16 @@ import { randomUUID } from 'node:crypto';
 import { RateLimits } from '@socio/foundation/http/rate-limits';
 import { coded, specPath, type SpecProblem } from '@socio/shared/dataset-query/spec';
 import {
+    type AddErdenWordBody,
     ERDEN_PROJECT_CODES,
     ERDEN_PROJECT_LIMITS,
+    type ErdenLastCheck,
     type ErdenProject,
     type ErdenProjectCheck,
     type ErdenProjectCode,
     type ErdenProjectSave,
     type ErdenProjectWords,
+    type ErdenWordAdded,
     type ErdenWords,
     type ErdenProjectSummary,
     type WriteErdenWordBody,
@@ -28,7 +31,7 @@ import {
 import type { ErdenChecksShape, ErdenProblem } from './contract.js';
 import type { ErdenProjectChange, ErdenProjectRepository, StoredErdenProject } from './domain/repositories.js';
 import { lastName } from './names.js';
-import { filesPlaces, filesProblems, filesWithWord, filesWords, ReaderBusy } from './reader.js';
+import { filesPlaces, filesProblems, filesWithNew, filesWithWord, filesWords, ReaderBusy } from './reader.js';
 
 /** A refused request, answered as `{ error, code, … }` with `status`; the numbers its words name are in `extra.params`. */
 export class ErdenProjectError extends Error {
@@ -63,9 +66,9 @@ const WRITES = 4;
 /** Saves whose words are kept in memory, once for each language. */
 const WORDS_KEPT = 20;
 
-const summary = (project: StoredErdenProject): ErdenProjectSummary => {
+const summary = (project: StoredErdenProject, lastCheck?: ErdenLastCheck): ErdenProjectSummary => {
     const { createdBy: _, archivedBy: __, ...shown } = project;
-    return shown;
+    return { ...shown, ...(lastCheck && { lastCheck }) };
 };
 
 /** Erden's problem in the shape every other one has: at its file, where Erden says which. */
@@ -96,6 +99,15 @@ async function placed(problems: readonly ErdenProblem[], files: Readonly<Record<
         ),
     );
 }
+
+/** Socio can't tell for sure what to write: a person has to, in this file. */
+const onlyIn = (file: string, line?: number) =>
+    new ErdenProjectError(
+        `This can only be changed in ${file}. Nothing was saved.`,
+        409,
+        ERDEN_PROJECT_CODES.wordInFiles,
+        { params: { file, ...(line ? { line } : {}) } },
+    );
 
 /** Too many saves wait to be read: said as a refusal. */
 function readerBusy(error: unknown): never {
@@ -152,7 +164,10 @@ export class ErdenProjects {
 
     async list(archived = false): Promise<ErdenProjectSummary[]> {
         const all = await this.ports.repo.all();
-        return all.filter((project) => (project.archivedAt !== null) === archived).map(summary);
+        const checks = await this.ports.repo.lastChecks();
+        return all
+            .filter((project) => (project.archivedAt !== null) === archived)
+            .map((project) => summary(project, checks.get(project.id)));
     }
 
     /** A project with its files, now or as an earlier save left them. */
@@ -165,13 +180,16 @@ export class ErdenProjects {
         const shown = revision ?? latestRevision;
         const files = await this.ports.repo.files(id, shown);
         const canEdit = this.mayEdit(userId);
+        const lastCheck = (await this.ports.repo.lastChecks(id)).get(id);
+        const check = lastCheck?.revision === shown ? await this.ports.repo.checkOf(id, shown) : undefined;
         return {
-            ...summary(project),
+            ...summary(project, lastCheck),
             revision: shown,
             latestRevision,
             files,
             canEdit,
             ...(canEdit ? { canCheck: this.ports.canCheck() } : {}),
+            ...(check && { check }),
         };
     }
 
@@ -278,32 +296,65 @@ export class ErdenProjects {
         word: WriteErdenWordBody,
         languages: readonly string[],
     ): Promise<ErdenProject> {
-        await this.found(id);
         this.editor(userId);
         const { files: seen } = await this.read(userId, id, word.revision);
+        const { project } = await this.rewrite(userId, id, async ({ files }) => {
+            const written = await filesWithWord(files, word, languages, seen);
+            if (!('refused' in written)) {
+                return written;
+            }
+            throw written.refused === 'changed'
+                ? new ErdenProjectError(
+                      'Someone changed this word in the meantime. Nothing was saved.',
+                      409,
+                      ERDEN_PROJECT_CODES.wordChanged,
+                  )
+                : onlyIn(written.file, written.line);
+        });
+        return project;
+    }
+
+    /** A new word, at the end of the project's words or in its first file (`add-word.ts`), and its address. */
+    async addWord(
+        userId: string,
+        id: string,
+        word: AddErdenWordBody,
+        languages: readonly string[],
+    ): Promise<ErdenWordAdded> {
+        const { project, iri } = await this.rewrite(userId, id, async ({ files, namespace }) => {
+            const added = await filesWithNew(files, { word, namespace }, languages);
+            if (!('refused' in added)) {
+                return added;
+            }
+            throw added.refused === 'taken'
+                ? new ErdenProjectError('This word is in the project already.', 409, ERDEN_PROJECT_CODES.wordTaken, {
+                      params: { iri: added.iri },
+                  })
+                : onlyIn(added.file);
+        });
+        return { project, iri };
+    }
+
+    /**
+     * One save of what `work` makes of the newest files, again when somebody
+     * saved meanwhile. Nothing in them is new but what it is sure of, so they
+     * aren't read once more.
+     */
+    private async rewrite<T extends { files: Record<string, string> }>(
+        userId: string,
+        id: string,
+        work: (now: ErdenProject) => Promise<T>,
+    ): Promise<T & { project: ErdenProject }> {
+        await this.found(id);
+        this.editor(userId);
         this.countSave(userId);
         for (let tries = 1; ; tries++) {
-            const { revision, files } = await this.read(userId, id);
-            const written = await filesWithWord(files, word, languages, seen).catch(readerBusy);
-            if ('refused' in written) {
-                throw written.refused === 'changed'
-                    ? new ErdenProjectError(
-                          'Someone changed this word in the meantime. Nothing was saved.',
-                          409,
-                          ERDEN_PROJECT_CODES.wordChanged,
-                      )
-                    : new ErdenProjectError(
-                          `This can only be changed in ${written.file}. Nothing was saved.`,
-                          409,
-                          ERDEN_PROJECT_CODES.wordInFiles,
-                          { params: { file: written.file, ...(written.line ? { line: written.line } : {}) } },
-                      );
-            }
-            // Nothing in them is new but that text, so they needn't be read again.
+            const now = await this.read(userId, id);
+            const written = await work(now).catch(readerBusy);
             this.sized(written.files);
             try {
-                await this.keep(userId, id, revision, written);
-                return await this.read(userId, id);
+                await this.keep(userId, id, now.revision, { files: written.files });
+                return { ...written, project: await this.read(userId, id) };
             } catch (error) {
                 const changed = error instanceof ErdenProjectError && error.code === ERDEN_PROJECT_CODES.conflict;
                 if (!changed || tries === WRITES) {
@@ -368,13 +419,17 @@ export class ErdenProjects {
             if (answer.status === 'unavailable') {
                 return { ...nothing, status: 'not_checked' };
             }
-            const notes = await placed(answer.notes ?? [], files);
-            if (answer.status === 'passed') {
-                return { ...nothing, status: 'passed', notes };
-            }
-            return answer.unfinished
-                ? { ...nothing, status: 'unfinished' }
-                : { ...nothing, status: 'failed', problems: await placed(answer.problems, files), notes };
+            const unfinished = answer.status === 'failed' && answer.unfinished;
+            const found = {
+                ...nothing,
+                status: unfinished ? ('unfinished' as const) : answer.status,
+                ...(!unfinished && {
+                    problems: answer.status === 'failed' ? await placed(answer.problems, files) : [],
+                    notes: await placed(answer.notes ?? [], files),
+                }),
+            };
+            await this.ports.repo.keepCheck(id, { ...found, checkedAt: this.now() });
+            return found;
         } finally {
             this.checking.delete(userId);
         }

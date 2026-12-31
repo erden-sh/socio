@@ -582,7 +582,7 @@ describe('the blocks', () => {
             title: 'Orders on a map',
             kept: null,
             dates: null,
-            zone: null,
+            zones: [],
             explains: [],
             description: null,
             kind: 'unsupported',
@@ -616,6 +616,41 @@ describe('the blocks', () => {
         expect(kpis.kind === 'tiles' && kpis.state?.kind === 'error' && en(kpis.state.line)).toBe(
             'Couldn’t reach the server. Pull to try again.',
         );
+    });
+});
+
+describe('a step the server chose', () => {
+    const block = salesRun.blocks.by_month as Extract<(typeof salesRun.blocks)[string], { status: 'ok' }>;
+    const { bucket: _, ...chart } = definition.blocks.by_month as Extract<
+        ReadDefinition['blocks'][string],
+        { type: 'bar' }
+    >;
+    const table = {
+        ...{
+            type: 'table' as const,
+            title: 'By month',
+            query: chart.query,
+            label: { column: chart.x!, label: 'Date' },
+        },
+        columns: chart.series,
+    };
+    const shown = (of: object, step: 'month' | 'day') =>
+        byName(
+            blocks(
+                {
+                    ...salesRun,
+                    blocks: { ...salesRun.blocks, by_month: { ...block, result: { ...block.result, step } } },
+                },
+                { definition: { ...definition, blocks: { ...definition.blocks, by_month: of as never } } },
+            ),
+            'by_month',
+        ) as unknown as { chart: { model: { labels: string[] } } };
+
+    it('names the dates in a chart and a table', () => {
+        expect(shown(chart, 'month').chart.model.labels.at(-1)).toBe('Dec');
+        expect(shown(chart, 'day').chart.model.labels.at(-1)).toBe('Dec 1');
+        expect(JSON.stringify(shown(table, 'month'))).toContain('"Dec 2026"');
+        expect(JSON.stringify(shown(table, 'day'))).toContain('"Dec 1, 2026"');
     });
 });
 

@@ -11,6 +11,9 @@ import { MODULE_IDS } from '@socio/shared/modules';
  * - `erden_project_files`: a file as one save left it, `text` null when that
  *   save took it out. A project at a revision has each file's newest row up to
  *   it, so a save stores only what it changed, and nothing is overwritten.
+ * - `erden_project_checks`: the last check of each project, and of which
+ *   revision it was. Nothing says here whether that is still the newest: who
+ *   reads it compares, so a version that doesn't know the table can save too.
  */
 export const erdenSchema: SchemaSet = {
     id: MODULE_IDS.erden,
@@ -42,6 +45,18 @@ export const erdenSchema: SchemaSet = {
         revision INTEGER NOT NULL CHECK(revision > 0),
         text TEXT,
         PRIMARY KEY(project, path, revision)
+      );`,
+        },
+        {
+            version: 2,
+            name: 'the last check of each Erden project',
+            up: `CREATE TABLE erden_project_checks(
+        project TEXT NOT NULL PRIMARY KEY,
+        revision INTEGER NOT NULL CHECK(revision > 0),
+        status TEXT NOT NULL,
+        checkedAt INTEGER NOT NULL,
+        problems TEXT NOT NULL,
+        notes TEXT NOT NULL
       );`,
         },
     ],

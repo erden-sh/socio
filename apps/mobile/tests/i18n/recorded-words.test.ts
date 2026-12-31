@@ -57,7 +57,7 @@ it('has every line in en-XA too, with no raw key, English or gap left', () => {
     const names = ['day', 'name', 'first', 'second', 'reason', 'period', 'split', 'head', 'why', 'zone', 'newest'];
     const values: Words['values'] = {
         ...Object.fromEntries(names.map((name) => [name, 'Acme'])),
-        ...Object.fromEntries(['parts', 'periods', 'others'].map((name) => [name, ['Acme', 'Ada']])),
+        ...Object.fromEntries(['parts', 'periods', 'others', 'zones'].map((name) => [name, ['Acme', 'Ada']])),
         count: 2,
     };
     const keys = Object.keys(recorded);

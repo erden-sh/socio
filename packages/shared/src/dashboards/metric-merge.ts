@@ -73,6 +73,8 @@ export interface ReadResult extends SpecResult {
     groupsOf?: ReadonlyMap<string, SampleOf>;
     /** Why it has no groups at all. */
     ungroupedNote?: SampleNote;
+    /** The zones its figures' days are of, the workspace's for what it is now. */
+    zones?: readonly string[];
 }
 
 /** One read's row: its steps and splits in the merged result's order, apart from its measures, whose names are the metric's own. */
@@ -90,7 +92,7 @@ function figureColumn(metric: string, unit: MetricUnit): SpecColumn {
 }
 
 /** Whether a balance's groups add up to its total: it only adds and takes away sums and counts. */
-const addsUp = ({ kind, value, query }: MetricRead) =>
+export const addsUp = ({ kind, value, query }: MetricRead) =>
     kind === 'balance' &&
     !!terms(value)?.every(({ name }) =>
         (query.measures as readonly BaseMeasure[]).some(
@@ -187,7 +189,7 @@ function compareCells(a: SpecCell, b: SpecCell): number {
     return x < y ? -1 : x > y ? 1 : 0;
 }
 /** Figures, which come as their digits past 2^53: compared whole. */
-function compareFigures(a: SpecCell, b: SpecCell): number {
+export function compareFigures(a: SpecCell, b: SpecCell): number {
     const exact = (cell: SpecCell) => (typeof cell === 'string' && /^-?\d+$/.test(cell) ? BigInt(cell) : Number(cell));
     const [x, y] = [exact(a), exact(b)];
     return x < y ? -1 : x > y ? 1 : 0;
@@ -308,6 +310,7 @@ export function mergeRows(
             ...said,
             ...(present[0]!.row.other ? { other: true as const } : {}),
             ...(present.some(({ row }) => row.partial) ? { partial: true as const } : {}),
+            ...(present.some(({ row }) => row.now) ? { now: true as const } : {}),
             ...(present.some(({ row }) => row.unverified) ? { unverified: true as const } : {}),
         };
     });
@@ -362,7 +365,7 @@ export function mergeMetricResults(
     const running = plan.bucket && bucketStart(first.today, plan.bucket);
     /** Earlier rows, each at the step it is compared with: it is that step which may still be running. */
     const earlierParts = (rows: readonly ReadRow[], names: readonly string[], stepped: boolean) =>
-        partsOf(rows, names).flatMap(({ at, row: { partial: _, ...row } }): Part[] => {
+        partsOf(rows, names).flatMap(({ at, row: { partial: _, now: _now, ...row } }): Part[] => {
             if (!stepped) {
                 return [{ at, row }];
             }
@@ -374,12 +377,13 @@ export function mergeMetricResults(
     const { compare, bucket } = plan;
     // The words a client has for a query's own comparison of the same kind.
     const label = compare && comparedLabel(compare);
-    const window = results.find((result) => result.window)?.window;
+    const dated = results.find((result) => result.window)?.window;
     /**
      * Whether any figure is of all the days of its step. A level is of one of them: it says
      * itself which, where that isn't the last (`SpecRow.recorded`), and no days of it are missing.
      */
     const ofDays = plan.reads.some(({ kind }) => kind !== 'balance');
+    const window = dated && !ofDays ? { ...dated, partial: false } : dated;
     /** A step's row with how much of it counts, and of the earlier step it is compared with. */
     const withCuts = (row: SpecRow): SpecRow => {
         const start = String(row.values[METRIC_TIME_COLUMN]);
@@ -391,6 +395,9 @@ export function mergeMetricResults(
         const cut = bucket && bucketCuts(buckets, bucket, first.today);
         return cut ? { ...row, cut } : row;
     };
+    /** A step's row of levels alone isn't a part of anything; beside other figures it isn't only of now. */
+    const ofItsKind = ({ partial, now, ...row }: SpecRow): SpecRow =>
+        ofDays ? withCuts({ ...row, ...(partial ? { partial } : {}) }) : { ...row, ...(now ? { now } : {}) };
     /** A step's row that says something of the earlier level beside it, with which step that is. */
     const withEarlier = (row: SpecRow): SpecRow => {
         const then = earlier?.steps.get(String(row.values[METRIC_TIME_COLUMN]));
@@ -431,9 +438,7 @@ export function mergeMetricResults(
             !!plan.limit,
         );
         return stepped
-            ? rows.map((row) =>
-                  row.values[METRIC_TIME_COLUMN] === null ? row : withEarlier(ofDays ? withCuts(row) : row),
-              )
+            ? rows.map((row) => (row.values[METRIC_TIME_COLUMN] === null ? row : withEarlier(ofItsKind(row))))
             : rows;
     };
 
@@ -469,6 +474,7 @@ export function mergeMetricResults(
         }),
     );
     const zone = every.find((result) => result.recordedZone)?.recordedZone;
+    const zones = [...new Set(every.flatMap((result) => result.zones ?? []))].sort();
     return {
         engine: first.engine,
         columns: [
@@ -487,6 +493,7 @@ export function mergeMetricResults(
         ...(totals.recorded ? { totalsRecorded: totals.recorded } : {}),
         ...(ungrouped.length ? { ungrouped: Object.fromEntries(ungrouped) } : {}),
         ...(zone ? { recordedZone: zone } : {}),
+        ...(zones.some((one) => one !== (zone ?? first.timeZone)) ? { recordedIn: zones } : {}),
         ...(every.some(({ sampled }) => sampled) ? { sampled: true as const } : {}),
         ...(unchecked.length ? { amountsUnchecked: unchecked.map(({ metric }) => metric) } : {}),
         ...(first.limited ? { limited: first.limited } : {}),

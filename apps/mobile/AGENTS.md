@@ -1121,7 +1121,9 @@ fake server and a real `cache.db` (`node:sqlite`):
   with pictures and a calendar too: Maestro's `dataset-views-board.yaml` and `dataset-views-layouts.yaml`).
 - **Dashboards** (CB-452; viewed, never made or edited, on the phone; `dashboard-source.ts`, `dashboard-reader.ts`,
   `dashboard-copies.ts`, `dashboard-decisions.ts`). Behind the workspace's `dashboards` flag (`dashboardsOn`): off, More has no
-  Dashboards row and every route answers 404 `flags.unavailable`. The list (`GET /api/dashboards`) groups
+  Dashboards row, every route answers 404 `flags.unavailable`, a link or an open screen says the page isn't
+  available (`WithDashboards`) and a kept screen opens Home (`dropKeptOff`); both ask for the list once
+  (`askForDashboards`), so the server's refusal takes the copies. The list (`GET /api/dashboards`) groups
   the person's own first, drafts marked, then each Space's (`dashboardGroups`). A dashboard reads
   through a `DashboardReader`: the stored copy at once, then the definition with its ETag (a 304 keeps
   the copy), then a run, unless one ran in the last `RUN_REUSE_MS` with the same settings, so focus
@@ -2327,8 +2329,8 @@ Account sheet is a root stack route over them:
 - **Each screen keeps itself as the workspace's last screen** (`useRememberScreen`, the scope's `kv`; a
   private chat too; a page as `Page/<spaceId>/<pageId>`, `pageScreen`; a Space's library as
   `Space/<spaceId>`, `spaceScreen`; an issue as `Issue/<key>`, `issueScreen`; a dashboard as
-  `Dashboard/<id>`, `dashboardScreen`), and Home opens the kept
-  one over itself once per scope (`last-screen.ts`). A dashboard opens in More over its list, marking the first frame, and only
+  `Dashboard/<id>`, `dashboardScreen`), with the tab it shows in (`LAST_TAB_KEY`), and Home opens the kept
+  one once per scope (`last-screen.ts`): a module's list in that tab, over its root (`restoreAction`). A dashboard opens in More over its list, marking the first frame, and only
   while the phone has its copy, else the list opens; one refused as it shows says so there, and the
   list is the last screen from then. They draw "Reconnecting…" while the server is away
   (with the session banners, `StatusBanners`), and a placeholder when no scope is open (no workspace, or

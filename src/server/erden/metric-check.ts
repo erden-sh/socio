@@ -18,7 +18,7 @@ const NAMESPACE = 'https://workspace.invalid/metrics#';
 
 /** Where a person corrects what a rule found, by the rule and the property it names. */
 const FIELDS: Record<string, readonly [path: string, code: string]> = {
-    'MetricShape label': ['$.label', 'label_needed'],
+    'MetricShape label': ['$.label', 'metric_label_needed'],
     'MetricShape meaning': ['$.meaning', 'meaning_needed'],
     KindShape: ['$.kind', 'kind_wrong'],
     'MoneyShape basis': ['$.basis', 'basis_needed'],

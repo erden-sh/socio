@@ -29,6 +29,7 @@ import {
     rowLabel,
     rowPartial,
     shownOf,
+    stepOf,
     tableRowKey,
     chartCell,
     sumOf,
@@ -79,7 +80,7 @@ import {
     saysWhy,
     tileRecorded,
     usesDay,
-    zoneName,
+    zoneNotes,
 } from '@socio/shared/dashboards/recorded-notes';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -705,8 +706,8 @@ interface Base {
     readonly kept: Words | null;
     /** On a dashboard with a date range: the dates it covers when it has its own, or those its figures are checked for. */
     readonly dates: Words | null;
-    /** Whose days its balances are recorded by, where they aren't the dashboard's. */
-    readonly zone: Words | null;
+    /** Whose days its balances are recorded by, where they aren't the dashboard's, or were another zone's before. */
+    readonly zones: readonly Words[];
     /** The metrics it shows that can say how they are worked out, to those who can't read their data too. */
     readonly explains: readonly string[];
 }
@@ -1014,11 +1015,12 @@ type ChartBlock = Extract<DashboardBlock, { type: 'bar' | 'line' }>;
 /** A chart's notes on its balances' past figures, a total's only where nothing else says why it is empty. */
 function chartNotes(block: ChartBlock, result: SpecResult, titles: readonly string[], words: BlockWords) {
     const x = columnOrTime(result, block.x).name;
+    const bucket = stepOf(result, x, block.bucket);
     return recordedNotes(result, {
         columns: [...block.series, ...(block.comparison ? [block.comparison] : [])],
         rowName: (_, i) => titles[i] ?? '',
         ...(result.rows.length ? {} : { total: words.total ?? '—' }),
-        ...(block.bucket ? { bucket: block.bucket } : {}),
+        ...(bucket ? { bucket } : {}),
         ...(columnOf(result, x)?.role === 'group' ? { split: block.xLabel } : {}),
     });
 }
@@ -1067,9 +1069,10 @@ function columnReasons(block: ChartBlock, result: SpecResult, title: string, i: 
 
 function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): ChartView {
     const x = columnOrTime(result, block.x).name;
+    const bucket = stepOf(result, x, block.bucket);
     const input = {
         x,
-        ...(block.bucket ? { bucket: block.bucket } : {}),
+        ...(bucket ? { bucket } : {}),
         series: block.series,
         ...(block.comparison ? { comparison: block.comparison } : {}),
         words,
@@ -1255,7 +1258,8 @@ function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: 
 /** The column a table's rows are named by. */
 function tableLabel(block: TableBlock, result: SpecResult): LabelColumn {
     const { name, fellBack } = columnOrTime(result, block.label.column);
-    return { column: name, bucket: block.label.bucket ?? (fellBack ? 'day' : undefined), label: block.label.label };
+    const bucket = stepOf(result, name, block.label.bucket) ?? (fellBack ? 'day' : undefined);
+    return { column: name, bucket, label: block.label.label };
 }
 
 function tableView(
@@ -1392,9 +1396,7 @@ function blockView(
             : null,
         dates: (ranged && blockDatesLine(def, name, run.params, figures, input.metrics?.blocks)) || null,
         explains: explainable(input.metrics, name),
-        zone: result?.recordedZone
-            ? webBlocks('recorded.zone', { zone: zoneName(result.recordedZone, result.today) })
-            : null,
+        zones: result ? zoneNotes(result).map(recordedWords) : [],
     };
     const failed: BlockState | null = input.failed !== null && !ran ? { kind: 'error', line: input.failed } : null;
     const state = failed ?? answerState(answer, ran, block.type);

@@ -77,6 +77,8 @@ it('says on a tile which day its figure is from, or why there is none', () => {
     expect(why({}, { window: { ...NOVEMBER, from: '2025-01-01', to: '2025-12-31' } })).toBe(
         'Not recorded at the end of 2025.',
     );
+    const quarter = why({}, { window: { ...NOVEMBER, from: '2026-07-01', to: '2026-09-30' } });
+    expect(quarter!.replaceAll(/\s/g, ' ')).toBe('Not recorded at the end of Jul – Sep 2026.');
     expect(why({ why: 'timed_out' })).toBe('Not recorded: reading it took too long.');
     expect(why({ why: 'unit_changed' })).toBe('Not recorded: its unit changed and its owner hasn’t confirmed it.');
     expect(why({ why: 'owner_left' })).toBe('Not recorded: its owner had left.');
@@ -328,10 +330,34 @@ it('says whose days they are only where the dashboard has another zone, and bind
             `Days are in the workspace’s time zone, ${name}.`,
         );
     }
-    draw({ recordedZone: 'UTC' });
+    draw({ timeZone: 'America/New_York', recordedZone: 'UTC' });
     expect(host.querySelector('[data-slot="block-recorded-zone"]')!.textContent).toBe(
         'Days are in the workspace’s time zone, UTC.',
     );
+    // Once the workspace has changed its zone: its own only where a figure is of its days.
+    const lines = () =>
+        [...host.querySelectorAll('[data-slot="block-recorded-zone"]')].map(({ textContent }) => textContent);
+    const [before, now] = ['America/Los_Angeles', 'America/New_York'];
+    const was = 'Some figures were recorded in Pacific Time, the workspace’s time zone at the time.';
+    draw({ timeZone: now, recordedIn: [before] });
+    expect(lines()).toEqual(['Recorded in Pacific Time.']);
+    draw({ timeZone: now, recordedIn: [before, now] });
+    expect(lines()).toEqual([was]);
+    draw({ recordedZone: now, recordedIn: [before] });
+    expect(lines()).toEqual(['Recorded in Pacific Time.']);
+    draw({ recordedZone: now, recordedIn: [before, now] });
+    expect(lines()).toEqual(['Days are in the workspace’s time zone, Eastern Time.', was]);
+    // It may have changed more than once: all are named.
+    const twice = [before, 'America/Chicago'];
+    draw({ timeZone: now, recordedIn: twice });
+    expect(lines()).toEqual(['Recorded in Pacific Time and Central Time.']);
+    draw({ timeZone: now, recordedIn: [...twice, now] });
+    expect(lines()).toEqual([
+        'Some figures were recorded in Pacific Time and Central Time, the workspace’s time zones at the time.',
+    ]);
+    // One name for both says nothing of a change.
+    draw({ timeZone: now, recordedIn: ['America/Detroit'] });
+    expect(lines()).toEqual([]);
 });
 
 // What a reason or a day is of -----------------------------------------------
@@ -709,4 +735,40 @@ it('says under a table when its figures were recorded, by whose days, and that i
     expect(under('own').slice(2)).toEqual([expect.stringMatching(/^Its own dates: /)]);
     // One that follows the range has no dates of its own to say.
     expect(under('ranged')).toEqual(recorded);
+});
+
+it('says once that a new level is recorded from now on, and of which where another is older', () => {
+    const rate: SpecColumn = { ...OPEN, name: 'held', measure: 'held' };
+    const starts = { notSampled: { untried: 'starts' as const } };
+    const rows = (recorded: object) =>
+        ['09', '10'].map((m) => ({ values: { month: `2026-${m}-01`, open: null, held: null }, recorded }) as SpecRow);
+    const today = { values: { month: '2026-12-01', open: 5, held: 7 }, now: true as const };
+    const draw = (columns: string[], recorded: object) =>
+        render(
+            <LineChart
+                title="Open orders"
+                {...chart}
+                series={columns.map((column) => ({ column, label: column === 'open' ? 'Open' : 'Held' }))}
+                result={answer([MONTH, OPEN, rate], [...rows(recorded), today], {
+                    window: { ...FALL, to: '2026-12-31' },
+                })}
+            />,
+        );
+    draw(['open'], { open: starts });
+    expect(notes()).toEqual([
+        'Dec 2026 shows today’s figure.',
+        'Recorded each night from now on, so earlier dates stay empty.',
+    ]);
+    // It is a figure like any other: whole, and not marked.
+    expect(host.querySelector('.chart-partial-note, path.partial')).toBeNull();
+    expect([...host.querySelectorAll('.x-labels text')].at(-1)!.textContent).toBe('Dec');
+    draw(['open', 'held'], { open: starts, held: { notSampled: { untried: 'draft' } } });
+    expect(notes().slice(1)).toEqual([
+        'Open: recorded each night from now on, so earlier dates stay empty.',
+        'Held: not recorded yet. A metric is recorded each night once it’s published.',
+    ]);
+    draw(['open'], { open: { notSampled: { untried: 'old_version' } } });
+    expect(notes()[1]).toBe(
+        'This version isn’t recorded. Only a metric’s newest version is, and those on published dashboards.',
+    );
 });
