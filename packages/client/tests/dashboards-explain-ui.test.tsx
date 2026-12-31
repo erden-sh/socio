@@ -1453,3 +1453,35 @@ it('closes when the account changes', async () => {
     await page('u-bob', router);
     expect(panel()).toBeNull();
 });
+
+it('says which days the figure is compared with, and their figure', async () => {
+    const compared = (before: number | null) => {
+        const { blocks } = server.dashboard.dashboard.definition as unknown as {
+            blocks: Record<string, { tiles: Array<Record<string, unknown>> }>;
+        };
+        blocks.total!.tiles[0]!.comparison = 'net:previous';
+        const shown = run(125_050);
+        const total = shown.blocks.total as unknown as { result: Record<string, unknown> };
+        const of = result(125_050);
+        total.result = {
+            ...of,
+            columns: [...of.columns, { ...money('net:previous'), window: 'previous_period' }],
+            totals: { ...of.totals, 'net:previous': before },
+            window: { label: 'previous_month', from: '2025-11-01', to: '2025-11-30', partial: false },
+            windows: [{ label: 'previous_period', from: '2025-10-01', to: '2025-10-31', partial: false }],
+        };
+        server.run = shown;
+    };
+    const says = async () => {
+        await page();
+        await open();
+        await until(() => !!panel()!.querySelector('.explain-figure'), 'the figure');
+        return panel()!.textContent!;
+    };
+    compared(100_000);
+    expect(await says()).toContain(`Compared with ${formatDays('2025-10-01', '2025-10-31')}: $1,000`);
+    act(() => root.unmount());
+    root = createRoot(host);
+    compared(null);
+    expect(await says()).toContain(`Nothing to compare with in ${formatDays('2025-10-01', '2025-10-31')}.`);
+});

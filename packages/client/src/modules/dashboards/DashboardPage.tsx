@@ -29,6 +29,7 @@ import {
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
 import { checksOtherDates, onlyRangeDiffers, RANGE_PARAM, rangeDays, rangeParam } from '@socio/shared/dashboards/range';
 import { datelessBlocks } from '@socio/shared/dashboards/range-lines';
+import { comparedDays } from '@socio/shared/dashboards/recorded-notes';
 import { blockSource, type ParamValue, type ParamValues } from '@socio/shared/dashboards/resolve';
 import { unrecordedOf } from '@socio/shared/dashboards/unrecorded';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -991,6 +992,19 @@ function OpenDashboard({ id }: { id: string }) {
                         const label = of?.type === 'table' ? of.label.column : '';
                         const found = result.rows.find((one) => tableRowKey(result, one, label) === row);
                         return found && (found.values[metric] ?? null);
+                    }}
+                    compared={(block, metric) => {
+                        const answer = run?.blocks[block];
+                        const of = def.blocks[block];
+                        const beside =
+                            of?.type === 'tiles'
+                                ? of.tiles.find((tile) => tile.measure === metric)?.comparison
+                                : undefined;
+                        if (answer?.status !== 'ok' || !beside) {
+                            return undefined;
+                        }
+                        const days = comparedDays(answer.result, metric, beside)?.range;
+                        return days && { days, value: tileCell(answer.result, beside) ?? null };
                     }}
                     readAt={(block) => (run?.blocks[block]?.status === 'ok' ? readAt(run, block) : undefined)}
                     onChanged={rerunBlock}

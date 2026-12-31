@@ -39,15 +39,19 @@ export const recordedDay = (day: string, today: string, month: 'long' | 'short' 
  * The days from the first to the last as text: "November 30", "November 29 and 30", "November 27 – 30".
  * Put together from each date's own parts, since Hermes, which runs the phone app, has no `formatRange`.
  */
-export function daysBetween({ from, to }: ClosedRange, today: string): { days: string; count: number } {
+export function daysBetween(
+    { from, to }: ClosedRange,
+    today: string,
+    month: 'long' | 'short' = 'long',
+): { days: string; count: number } {
     const count = Math.round((utc(to) - utc(from)) / 86_400_000) + 1;
     if (count < 2) {
-        return { days: recordedDay(to, today), count: 1 };
+        return { days: recordedDay(to, today, month), count: 1 };
     }
     const thisYear = [from, to].every((day) => day.slice(0, 4) === today.slice(0, 4));
     const format = dateTimeFormat({
         timeZone: 'UTC',
-        month: 'long',
+        month,
         day: 'numeric',
         ...(thisYear ? {} : { year: 'numeric' }),
     });
@@ -470,6 +474,33 @@ export function tileSoFar(
         return undefined;
     }
     return text(isRolling(own.label) ? 'dates' : 'so-far', { days: daysBetween({ from, to }, today).days });
+}
+
+type Dated = Pick<SpecResult, 'columns' | 'window' | 'windows'> & { today?: string };
+/** The days up to today of the window a column is of; without one, of the answer's own. */
+function daysOf({ columns, window, windows, today }: Dated, name: string): ClosedRange | undefined {
+    const label = columns.find((column) => column.name === name)?.window;
+    const of = [window, ...(windows ?? [])].find((one) => one && (!label || one.label === label));
+    if (!of || today === undefined) {
+        return undefined;
+    }
+    const to = of.to.slice(0, 10);
+    return { from: of.from.slice(0, 10), to: to > today ? today : to };
+}
+
+/**
+ * The days a tile's figure is compared with, and those as text: with their years only when the figure's own days end
+ * in another one. Nothing where the answer doesn't say them, nor for a level, which is of one day (`ofDay`).
+ */
+export function comparedDays(
+    result: Dated,
+    measure: string,
+    comparison: string,
+): { range: ClosedRange; days: string } | undefined {
+    const column = result.columns.find(({ name }) => name === comparison);
+    const own = daysOf(result, measure);
+    const range = column?.window && !column.ofDay ? daysOf(result, comparison) : undefined;
+    return own && range && { range, days: daysBetween(range, own.to, 'short').days };
 }
 
 /** A tile's own note and that of what it is compared with, over the dates its figure is of; and why it has none. */

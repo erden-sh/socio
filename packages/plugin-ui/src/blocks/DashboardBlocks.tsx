@@ -23,7 +23,7 @@ import {
 import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
 import { blockDates, checksOtherDates, filled } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
-import { missingAmounts } from '@socio/shared/dashboards/recorded-notes';
+import { comparedDays, missingAmounts } from '@socio/shared/dashboards/recorded-notes';
 import { type ClosedRange, todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
@@ -361,8 +361,12 @@ function OneBlock({
         };
     };
     const bindings = (markdown: string) => bindingsFor(markdown, figures);
-    const versus = (column?: string) =>
-        windowOf(column) && t('dashboards:page.vs', { window: versusOf(windowOf(column)) });
+    /** What a tile is compared with: its days, or the name of its window where the answer doesn't say them. */
+    const versus = (column: string, measure: string) => {
+        const window = windowOf(column);
+        const days = result && window && comparedDays(result, measure, column)?.days;
+        return window && t('dashboards:page.vs', { window: days || versusOf(window) });
+    };
     switch (block.type) {
         case 'tiles': {
             const unverified = blockUnverified(block, figures);
@@ -376,7 +380,7 @@ function OneBlock({
                     ...(tile.comparison
                         ? {
                               comparison: tile.comparison,
-                              comparisonLabel: tile.comparisonLabel ?? versus(tile.comparison),
+                              comparisonLabel: tile.comparisonLabel ?? versus(tile.comparison, tile.measure),
                           }
                         : {}),
                     ...(tile.showPrevious ? { showPrevious: true } : {}),
