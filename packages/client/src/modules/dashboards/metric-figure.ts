@@ -5,6 +5,7 @@ import {
     METRIC_ROUTE_CODES,
     type MetricChoicesResponse,
     type MetricFigure,
+    type MetricListItem,
     type MetricSummary,
 } from '@socio/shared/metrics/api';
 
@@ -56,8 +57,6 @@ interface Asked {
     kind?: MetricSummary['kind'];
     range: QueryWindow;
     timeZone?: string;
-    /** Which save was listed, for its owner: a draft may be another by the next list, so its figure is too. */
-    revision?: number;
 }
 
 async function read({ metric, version, kind, range, timeZone }: Asked, ended: AbortSignal) {
@@ -88,11 +87,13 @@ async function read({ metric, version, kind, range, timeZone }: Asked, ended: Ab
 /**
  * The figure of a metric in a list, asked for while its row is on the screen: a
  * slow one holds up neither the list nor the others. `version`: the one a block
- * would use. `refused`: none is asked for, as it can't be picked.
+ * would use. `refused`: none is asked for, as it can't be picked. A figure belongs
+ * to what the list says of its metric: a list that says anything else of it, a new
+ * name or another save of a draft, asks for its own.
  */
 export function useListedFigure(
     reads: FigureReads,
-    { metric, kind, version: listed, revision }: Pick<MetricSummary, 'metric' | 'kind' | 'version' | 'revision'>,
+    listed: MetricListItem,
     version: number,
     range: QueryWindow,
     timeZone: string | undefined,
@@ -108,10 +109,12 @@ export function useListedFigure(
         observer.observe(row.current);
         return () => observer.disconnect();
     }, []);
-    const key = JSON.stringify({
-        ...{ metric, version, range, timeZone, revision },
-        ...(version === listed ? { kind } : {}),
-    } satisfies Asked);
+    const asked: Asked = {
+        ...{ metric: listed.metric, version, range },
+        ...(timeZone ? { timeZone } : {}),
+        ...(version === listed.version ? { kind: listed.kind } : {}),
+    };
+    const key = JSON.stringify([asked, listed]);
     const [, answered] = useState(0);
     const has = reads.known.has(key);
     useEffect(() => {
@@ -122,7 +125,7 @@ export function useListedFigure(
             if (ended.aborted) {
                 return;
             }
-            const figure = await read(JSON.parse(key) as Asked, ended);
+            const figure = await read((JSON.parse(key) as [Asked])[0], ended);
             if (!ended.aborted) {
                 reads.known.set(key, figure);
                 answered((n) => n + 1);

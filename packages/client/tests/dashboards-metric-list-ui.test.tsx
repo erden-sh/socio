@@ -362,6 +362,21 @@ it('finds by words, and goes on where the list ends', async () => {
     expect(document.querySelector('input')).not.toBeNull();
 });
 
+it('says nothing of a search before its answer, and shows a metric by the name it has now', async () => {
+    let now = net;
+    figures.net_sales = () => figure(now, 100_00);
+    listed = (query) => ({ schema: 1, metrics: query.get('q') === 'nothing' ? [] : [now] });
+    show();
+    await until(() => text().includes('$100'), 'its figure');
+    type('nothing');
+    await until(() => text().includes('No metrics match.'), 'that there is none');
+    now = { ...net, label: 'Sales after refunds' };
+    type('after refunds');
+    expect(text()).not.toContain('No metrics match.');
+    await until(() => text().includes('Sales after refunds') && text().includes('$100'), 'its name and figure');
+    expect(row('Net sales')).toBeUndefined();
+});
+
 it('says when there is nothing to pick, and offers a socio only to who has one', async () => {
     listed = () => ({ schema: 1, metrics: [] });
     const opened = vi.fn();
