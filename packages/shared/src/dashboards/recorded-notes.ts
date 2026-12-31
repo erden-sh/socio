@@ -6,7 +6,7 @@
  */
 import { bucketEnd, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
 import type { EmptyReason, RecordedFigures, SpecResult, SpecRow } from '../dataset-query/result.js';
-import { dateTimeFormat, daysText, listFormat } from '../locale.js';
+import { dateTimeFormat, daysText, quarterText, listFormat } from '../locale.js';
 import { METRIC_SAMPLE_LIMITS, type NotSampled, type SampleNote } from '../metrics/samples.js';
 
 import type { Bucket } from './blocks.js';
@@ -109,9 +109,41 @@ export function zoneName(timeZone: string, today: string): string {
     return short ?? timeZone;
 }
 
-/** A whole month or year by its name, a month with its year unless that is `today`'s; none for any other dates. */
+/**
+ * Whose days a block's levels are recorded by, where that is to be said: the workspace's, where they aren't the
+ * block's own, and those of a zone the workspace had before. The workspace's isn't named where no figure is of it.
+ */
+export function zoneNotes({
+    timeZone,
+    today,
+    recordedZone,
+    recordedIn = [],
+}: Pick<SpecResult, 'timeZone' | 'today' | 'recordedZone' | 'recordedIn'>): RecordedText[] {
+    const now = recordedZone ?? timeZone;
+    const name = zoneName(now, today);
+    // Two zones can have one name, such as New York's and Detroit's: that says nothing of a change.
+    const names = [...new Set(recordedIn.map((zone) => zoneName(zone, today)))];
+    const before = names.filter((one) => one !== name);
+    const some = names.length > before.length;
+    return [
+        ...(now !== timeZone && (some || !before.length) ? [text('zone', { zone: name })] : []),
+        ...(before.length
+            ? [
+                  some
+                      ? text('zone-before-some', { zones: before, count: before.length })
+                      : text('zone-before', { zones: before }),
+              ]
+            : []),
+    ];
+}
+
+/** A whole month, quarter or year by its name, a month with its year unless that is `today`'s; none for any other dates. */
 function periodName({ from, to }: ClosedRange, today?: string): string | undefined {
-    const is = (bucket: 'month' | 'year') => bucketStart(from, bucket) === from && bucketEnd(from, bucket) === to;
+    const is = (bucket: 'month' | 'quarter' | 'year') =>
+        bucketStart(from, bucket) === from && bucketEnd(from, bucket) === to;
+    if (is('quarter')) {
+        return quarterText(from, true);
+    }
     const month = is('month') ? ({ month: 'long' } as const) : {};
     const year = is('month') && from.slice(0, 4) === today?.slice(0, 4) ? {} : ({ year: 'numeric' } as const);
     return is('month') || is('year')
@@ -389,7 +421,7 @@ interface RecordedCell {
     /** The label of the earlier window it is of, in a column to compare with. */
     before: string | undefined;
     range?: ClosedRange | undefined;
-    /** Its dates by name: a month or year; an earlier one's always, since nothing else on the block says them. */
+    /** Its dates by name: a month, quarter or year; an earlier one's always, since nothing else on the block says them. */
     period?: string | undefined;
 }
 type Missing = RecordedCell & { note: NotSampled };

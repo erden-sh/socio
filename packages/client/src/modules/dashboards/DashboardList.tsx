@@ -66,7 +66,7 @@ export function DashboardList() {
     const person = workspace.user.id;
     const newDashboard = useNewDashboard();
     const metrics = useFlag('metrics');
-    /** What opened "Start from a metric", and for whom: another person in the shell doesn't see what was picked. */
+    /** What opened "Start from a metric", and for whom: it starts over when the account changes. */
     const [starting, setStarting] = useState<{ by: HTMLElement; person: string }>();
     const newButton = useRef<HTMLButtonElement>(null);
     const [list, setList] = useState<DashboardListItem[]>();

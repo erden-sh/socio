@@ -73,6 +73,7 @@ const typed = (most: number) =>
                 .max(most)
                 .regex(/^(?:[\n\t]|[^\p{Cc}\p{Cs}])*$/u),
         );
+const named = typed(ERDEN_WORD_LIMITS.name).refine((text) => !/[\n\t]/.test(text));
 /** What it said when the person began, whole, or null when there was no such text. */
 const was = z.strictObject({ text: z.string(), lang: z.string().max(100).optional() }).nullable();
 /**
@@ -84,14 +85,15 @@ export const writeErdenWordBody = z.strictObject({
     /** The revision they read the word in. */
     revision: z.number().int().positive(),
     iri: z.string().min(1).max(2048),
-    label: z
-        .strictObject({ was, now: typed(ERDEN_WORD_LIMITS.name).refine((text) => !/[\n\t]/.test(text)) })
-        .optional(),
+    label: z.strictObject({ was, now: named }).optional(),
     meaning: z.strictObject({ was, now: typed(ERDEN_WORD_LIMITS.text) }).optional(),
 });
+/** A new word: what it is called and what it means. */
+export const addErdenWordBody = z.strictObject({ label: named, meaning: typed(ERDEN_WORD_LIMITS.text) });
 export const archiveErdenProjectBody = z.strictObject({ baseRevision: z.number().int().positive() });
 export type CreateErdenProjectBody = z.input<typeof createErdenProjectBody>;
 export type SaveErdenProjectBody = z.input<typeof saveErdenProjectBody>;
+export type AddErdenWordBody = z.output<typeof addErdenWordBody>;
 export type WriteErdenWordBody = z.output<typeof writeErdenWordBody>;
 
 export interface ErdenProjectSummary {
@@ -103,6 +105,18 @@ export interface ErdenProjectSummary {
     createdAt: number;
     updatedAt: number;
     archivedAt: number | null;
+    /** The last check that is kept. It is of the save `revision` names there: of no later one, whatever changed. */
+    lastCheck?: ErdenLastCheck;
+}
+export interface ErdenLastCheck {
+    revision: number;
+    /** When that save was made. */
+    savedAt: number;
+    checkedAt: number;
+    /** `not_checked` is never kept. */
+    status: Exclude<ErdenProjectCheck['status'], 'not_checked'>;
+    /** How many problems it found. */
+    problems: number;
 }
 export interface ErdenProject extends ErdenProjectSummary {
     /** The revision `files` is from: an earlier one when that was asked for, so a save based on it conflicts. */
@@ -114,7 +128,10 @@ export interface ErdenProject extends ErdenProjectSummary {
     canEdit: boolean;
     /** Whether this server can check it: said only to who may ask for a check. */
     canCheck?: boolean;
+    /** What the last check found, when it was of the very save that `files` is from. */
+    check?: ErdenKeptCheck;
 }
+export interface ErdenKeptCheck extends ErdenProjectCheck, Pick<ErdenLastCheck, 'savedAt' | 'checkedAt'> {}
 export interface ErdenProjectSave {
     revision: number;
     /** Null: someone no longer in the workspace. */
@@ -122,7 +139,7 @@ export interface ErdenProjectSave {
     savedAt: number;
 }
 
-/** What Erden says of a project as one save left it. Nothing is kept of it. */
+/** What Erden says of a project as one save left it. */
 export interface ErdenProjectCheck {
     revision: number;
     /**
@@ -166,6 +183,11 @@ export interface ErdenWord {
     rules: { rule: number; from?: ErdenWordRef }[];
     moreRules: number;
 }
+/** A word that was added: its address, and the project with it. */
+export interface ErdenWordAdded {
+    iri: string;
+    project: ErdenProject;
+}
 /** What a project's files say in words, in the reader's language where they have it. */
 export interface ErdenWords {
     /** Classes, then properties, each as the files have them. */
@@ -198,5 +220,6 @@ export const ERDEN_PROJECT_CODES = {
     namespaceTaken: 'erden.namespace_taken',
     wordChanged: 'erden.word_changed',
     wordInFiles: 'erden.word_in_files',
+    wordTaken: 'erden.word_taken',
 } as const;
 export type ErdenProjectCode = (typeof ERDEN_PROJECT_CODES)[keyof typeof ERDEN_PROJECT_CODES];

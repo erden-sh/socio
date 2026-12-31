@@ -14,7 +14,7 @@
  */
 import { bucketsOf, containsDay, todayIn, type ClosedRange } from '../dataset-query/dates.js';
 import type { RecordedFigures, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
-import type { DateBucket, QueryMeasure } from '../dataset-query/spec.js';
+import type { DateBucket, FirstGroups, QueryMeasure } from '../dataset-query/spec.js';
 import type { Figure } from '../metrics/figure.js';
 import {
     addedUp,
@@ -86,13 +86,14 @@ export const needsLive = ({ range, today }: Pick<LevelAsked, 'range' | 'today'>)
 export function levelResult(asked: LevelAsked, { whole, split, never, live }: LevelKnown): ReadResult {
     const { range, bucket, splits, today, recordedZone, shown, label, at } = asked;
     if (live && !bucket && needsLive(asked)) {
-        return live;
+        return { ...live, zones: [recordedZone] };
     }
     const names = splits.map(({ name }) => name);
     /** When asked about an answer from before today, the last night that isn't after it. */
     const lastNight = asked.drawn ? todayIn(recordedZone, at) : undefined;
     /** Whether any figure is a sample's. */
     let some = false;
+    const zones = new Set<string>();
     /**
      * The sample a period stands on. Its day is said unless it is the last of the
      * whole step (`end`): "November" of a range that ends on the 15th is of the 15th.
@@ -102,6 +103,9 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         const until = lastNight !== undefined && period.to > lastNight ? { ...period, to: lastNight } : period;
         const { sample, note } = sampleAtEnd(samples, until, first);
         some ||= !!sample;
+        if (sample?.timeZone !== undefined) {
+            zones.add(sample.timeZone);
+        }
         return { sample, ...('sampledOn' in note && note.sampledOn === end ? {} : { note }) };
     };
     /** Of a period that had its day in it when drawn: what was shown was the level then, not a record. */
@@ -231,6 +235,9 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         return [...values.values()].map((group) => ({ ...groups.absent, ...group }));
     };
     const usesLive = !!live && needsLive(asked);
+    if (usesLive) {
+        zones.add(recordedZone);
+    }
     return {
         engine: live?.engine ?? 'sqlite',
         columns: [...splits, ...(bucket ? [{ name: STEP, kind: 'date', role: 'time' } satisfies SpecColumn] : [])],
@@ -252,6 +259,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         ...shown,
         ...(recordedZone === shown.timeZone ? {} : { recordedZone }),
         ...(some ? { sampled: true as const } : {}),
+        zones: [...zones],
         ...(label === undefined ? {} : { window: { label, ...range, partial: needsLive(asked) } }),
         sourceRange: range,
         ...(usesLive && live.users ? { users: live.users } : {}),
@@ -318,13 +326,79 @@ export function withOthersTogether(
     };
 }
 
+/** Several groups' figures of one night as one: undefined where they don't add up. */
+function figureOfAll(rows: readonly ReadRow[], adds: boolean): Figure | undefined {
+    const figures = rows.map(({ figure }) => figure ?? { value: null });
+    const sum = adds
+        ? addedUp(
+              figures.map(({ value }) => ({ sum: value })),
+              [{ name: 'sum', op: 'sum', field: 'sum' }],
+          )
+        : undefined;
+    if (!sum) {
+        return undefined;
+    }
+    const missing = new Map<string, NonNullable<Figure['missing']>[number]>();
+    for (const one of figures.flatMap((figure) => figure.missing ?? [])) {
+        const key = JSON.stringify([one.metric, one.measure]);
+        missing.set(key, { ...one, rows: one.rows + (missing.get(key)?.rows ?? 0) });
+    }
+    const why = sum.sum === null ? figures[0]?.why : undefined;
+    return { value: sum.sum!, ...(why ? { why } : {}), ...(missing.size ? { missing: [...missing.values()] } : {}) };
+}
+
+/**
+ * A level's rows of the block's first groups alone, and of all its others as one: those past them and those that
+ * aren't among the split's choices. A figure read now has them so already; a night's are added up here, and where
+ * they don't add up (`adds`), what the others come to isn't known.
+ */
+export function firstOfLevel(
+    result: ReadResult,
+    split: string,
+    { rows: most, others, chosen }: Pick<FirstGroups, 'rows' | 'others' | 'chosen'>,
+    adds: boolean,
+): ReadResult {
+    if (!chosen) {
+        return result;
+    }
+    const first = new Set(chosen.groups.map(([value]) => value ?? null));
+    const by = result.columns.flatMap(({ name, role }) => (role === 'measure' || name === split ? [] : [name]));
+    const together = (rows: readonly ReadRow[], by: readonly string[]): ReadRow[] => {
+        const shown = (row: ReadRow) => !row.other && first.has(row.values[split] ?? null);
+        const rest = new Map<string, ReadRow[]>();
+        for (const row of rows.filter((row) => !shown(row))) {
+            const key = JSON.stringify(by.map((name) => row.values[name] ?? null));
+            rest.set(key, [...(rest.get(key) ?? []), row]);
+        }
+        const all = [...rest.values()].map((some): ReadRow => {
+            const one = some[0]!;
+            // Alone it is what it is; and a step without a record says why, the same of each of them.
+            const own = some.length === 1 || one.figure?.why === 'not_sampled';
+            return {
+                ...one,
+                values: { ...one.values, [split]: null },
+                ...(own ? {} : { figure: figureOfAll(some, adds) ?? { value: null } }),
+                other: true,
+            };
+        });
+        return [...rows.filter(shown), ...(others ? all : [])];
+    };
+    const { subtotals } = result;
+    return {
+        ...result,
+        rows: together(result.rows, by),
+        ...(subtotals?.[split] ? { subtotals: { ...subtotals, [split]: together(subtotals[split], []) } } : {}),
+        limited: { groups: Math.min(most, chosen.groups.length), of: chosen.of },
+    };
+}
+
 /**
  * An answer for a client from before levels had a past, which would show a figure
  * of another day as if it were of the last one: those are empty. Its rows of
  * values that aren't choices have `otherLabel`, or they would read as empty.
  */
 export function withoutRecorded(result: SpecResult, otherLabel: string): SpecResult {
-    const { totalsRecorded, ungrouped: _, recordedZone: _zone, sampled: _sampled, ...rest } = result;
+    const { totalsRecorded, ungrouped: _, recordedZone: _zone, recordedIn: _in, sampled: _sampled, ...rest } = result;
     const splits = result.columns.flatMap(({ name, role }) => (role === 'group' ? [name] : []));
     const emptied = (values: SpecResult['rows'][number]['values'], recorded: RecordedFigures = {}) => {
         const days = Object.keys(recorded).filter((name) => 'sampledOn' in recorded[name]! && values[name] !== null);

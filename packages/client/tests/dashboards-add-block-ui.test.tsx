@@ -413,7 +413,7 @@ it('gives the focus back to its button when it is closed', async () => {
     await until(() => document.activeElement === button('Add a block'), 'the focus');
 });
 
-it('closes for another person in the shell, with all that was picked', async () => {
+it('starts over when the account changes', async () => {
     const signIn = page();
     await pick();
     signIn('u-bob');

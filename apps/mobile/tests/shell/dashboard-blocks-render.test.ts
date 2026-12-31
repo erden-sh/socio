@@ -641,14 +641,13 @@ describe('a table at a phone’s width (#349)', () => {
                 node.props.testID.endsWith('-label'),
         );
 
-    it('keeps each row’s name on one line, cut with an ellipsis, never broken mid-word', () => {
+    it('shows each row’s name whole where it fits', () => {
         const table = views().find((view) => view.name === 'by_region')!;
         const rows = table.kind === 'table' ? table.table!.rows : [];
         const found = labels(laidOut(table, 323), 'dashboard-row-by_region-');
         expect(found).toHaveLength(rows.length);
         for (const label of found) {
-            expect(label.props.numberOfLines).toBe(1);
-            expect(label.props.ellipsizeMode).toBe('tail');
+            expect(label.props.numberOfLines).toBeUndefined();
         }
     });
 
@@ -719,7 +718,7 @@ describe('a table at a phone’s width (#349)', () => {
         expect(said[0]!.startsWith(partial('Dec 2026'))).toBe(true);
     });
 
-    it('keeps a detail row’s name on one line too, its tag under it', () => {
+    it('shows a detail row’s name whole too, its tag under it', () => {
         const base = views().find((view) => view.name === 'by_region');
         const key = base?.kind === 'table' ? base.table!.rows[1]!.key : '';
         const opened = dashboardBlocks({
@@ -759,8 +758,7 @@ describe('a table at a phone’s width (#349)', () => {
             said.map((row, i) => row.startsWith(`${i === 2 ? partial(names[i]!.slice(0, -1)) : names[i]!}, `)),
         ).toEqual(names.map(() => true));
         for (const label of found) {
-            expect(label.props.numberOfLines).toBe(1);
-            expect(label.props.ellipsizeMode).toBe('tail');
+            expect(label.props.numberOfLines).toBeUndefined();
             expect(hostParent(label).props.className).not.toMatch(/flex-row/);
         }
     });
@@ -899,15 +897,12 @@ describe('figures at the reader’s text size', () => {
         }
     });
 
-    it('stands a name over its figures at large text, whole, and cuts it on one line below that', () => {
-        for (const [scale, lines] of [
-            [1, 1],
-            [3.1, undefined],
-        ] as const) {
+    it('stands a name over its figures at large text, whole', () => {
+        for (const scale of [1, 3.1]) {
             phone.fontScale = scale;
             const renderer = tableOf(COLUMNS);
             for (const id of ['dashboard-row-t-October 2026-label', 'dashboard-detail-t-Front-label']) {
-                expect(hosts(renderer, id)[0]!.props.numberOfLines).toBe(lines);
+                expect(hosts(renderer, id)[0]!.props.numberOfLines).toBeUndefined();
             }
             // Its arrow is as tall as the name.
             const arrow = renderer.root.find((node) => node.props.name === 'chevron-down');
@@ -1042,6 +1037,137 @@ describe('figures at the reader’s text size', () => {
         layOut(renderer, 'dashboard-table-t', ROOM + 60);
         expect(stops()[2]).toBeGreaterThan(x);
         expect(phone.scrolledTo).toEqual([stops()[2]]);
+    });
+
+    describe('a long name', () => {
+        const [EAST, WEST] = ['Acme Distribution of Garden Goods, East', 'Acme Distribution of Garden Goods, West'];
+        const cells = COLUMNS.map(() => ({ text: '$1,000' }));
+        const asks = { key: 'x', column: 'c', title: 'x' };
+        const row = (label: string, more = {}) => ({
+            ...{ key: label, label, partial: false, unverified: false, cells, asks: null, open: false, detail: null },
+            ...more,
+        });
+        const draw = (rows: object[], more = {}, explains: string[] = []) => {
+            const table = {
+                label: 'Customer',
+                columns: COLUMNS,
+                rows,
+                total: null,
+                excluded: null,
+                limited: null,
+                truncated: null,
+            };
+            const base = { name: 't', title: 'T', description: null, kept: null, dates: null, zones: [] };
+            const renderer = render({
+                ...{ ...base, kind: 'table', state: null, unverified: false, explains },
+                table: { ...table, recorded: [], opens: false, ...more },
+            } as unknown as BlockView);
+            layOut(renderer, 'dashboard-table-t');
+            return renderer;
+        };
+        const lines = (renderer: ReactTestRenderer, id: string) =>
+            hosts(renderer, `${id}-label`)[0]!.props.numberOfLines as number | undefined;
+        const tap = (renderer: ReactTestRenderer, id: string) =>
+            act(() =>
+                (hosts(renderer, id).find(({ type }) => String(type) === 'Pressable')!.props.onPress as () => void)(),
+            );
+
+        it('is whole after a tap where rows don’t open, and cut again after the next', () => {
+            const renderer = draw([row(EAST), row(WEST), row('Bob')]);
+            const id = (label: string) => `dashboard-row-t-${label}`;
+            expect(lines(renderer, id(EAST))).toBe(2);
+            tap(renderer, id(EAST));
+            expect(lines(renderer, id(EAST))).toBeUndefined();
+            expect(lines(renderer, id(WEST))).toBe(2);
+            tap(renderer, id(EAST));
+            expect(lines(renderer, id(EAST))).toBe(2);
+            // A screen reader hears it whole, and no button: a tap changes nothing for it.
+            const [button] = hosts(renderer, id(EAST)).filter(({ type }) => String(type) === 'Pressable');
+            expect(button!.props.accessibilityLabel).toMatch(new RegExp(`^${EAST}, `));
+            expect(button!.props.accessibilityRole).toBeUndefined();
+            // One that fits has nothing to show.
+            expect(hosts(renderer, id('Bob')).some(({ type }) => String(type) === 'Pressable')).toBe(false);
+        });
+
+        it('is cut only with an ellipsis and a tap that shows it, however its width was estimated', () => {
+            // From one line to well past two: some of them the phone breaks where the estimate doesn't.
+            const names = ['i', 'n', 'W', 'Ö', '語'].flatMap((letter) =>
+                [4, 8, 10, 12, 16, 20, 24, 30, 40].map((long) => letter.repeat(long)),
+            );
+            const label = (renderer: ReactTestRenderer, id: string) => hosts(renderer, `${id}-label`)[0]!.props;
+            const pressable = (renderer: ReactTestRenderer, id: string) =>
+                hosts(renderer, id).some(({ type }) => String(type) === 'Pressable');
+            const detail = { kind: 'rows', rows: names.map((n) => row(n)), truncated: null, recorded: [] };
+            const plain = draw(names.map((n) => row(n)));
+            const opened = draw(
+                names.map((n) => row(n, { open: true, detail: n === names[0] ? detail : { kind: 'loading' } })),
+                { opens: true },
+            );
+            const cuts = names.map((name) => {
+                const id = `dashboard-row-t-${name}`;
+                const cut = label(plain, id).numberOfLines !== undefined;
+                expect(label(plain, id).ellipsizeMode).toBe(cut ? 'tail' : undefined);
+                expect(pressable(plain, id)).toBe(cut);
+                expect(hosts(opened, `${id}-whole`)).toHaveLength(
+                    label(opened, id).numberOfLines === undefined ? 0 : 1,
+                );
+                const inside = `dashboard-detail-t-${name}`;
+                expect(pressable(opened, `${inside}-name`)).toBe(label(opened, inside).numberOfLines !== undefined);
+                return cut;
+            });
+            expect(new Set(cuts)).toEqual(new Set([true, false]));
+        });
+
+        it('is over what its row opens to, where it is cut', () => {
+            const detail = { kind: 'rows', rows: [row(WEST), row('Front')], truncated: null, recorded: [] };
+            const renderer = draw([row(EAST, { open: true, detail }), row('Bob', { open: true, detail })], {
+                opens: true,
+            });
+            expect(hosts(renderer, `dashboard-row-t-${EAST}-whole`)[0]!.props.children).toBe(EAST);
+            expect(hosts(renderer, 'dashboard-row-t-Bob-whole')).toEqual([]);
+            // One of a detail's is whole after a tap.
+            const id = `dashboard-detail-t-${WEST}`;
+            tap(renderer, `${id}-name`);
+            expect(lines(renderer, id)).toBeUndefined();
+            expect(hosts(renderer, 'dashboard-detail-t-Front-name')).toEqual([]);
+        });
+
+        it('leaves the tap to how the figures are worked out, asked with the whole name', () => {
+            const asked = vi.spyOn(actions, 'explain');
+            const about = { ...asks, title: EAST };
+            const renderer = draw([row(EAST, { asks: about })], {}, ['net']);
+            const [button] = hosts(renderer, `dashboard-row-t-${EAST}`).filter(
+                ({ type }) => String(type) === 'Pressable',
+            );
+            expect(button!.props.accessibilityRole).toBe('button');
+            tap(renderer, `dashboard-row-t-${EAST}`);
+            expect(lines(renderer, `dashboard-row-t-${EAST}`)).toBe(2);
+            // The sheet it opens says that name whole (dashboard-explain-sheet.test.ts).
+            expect(asked.mock.calls).toEqual([['t', 'net', about]]);
+            asked.mockRestore();
+        });
+
+        it('has its figures beside its first line, and a short one stays as it was', () => {
+            const renderer = draw([row(EAST), row('Bob')]);
+            const lineOf = (label: string) => {
+                let node = hosts(renderer, `dashboard-row-t-${label}-label`)[0]!.parent;
+                while (!/gap-2/.test(String(node?.props.className ?? ''))) {
+                    node = node!.parent;
+                }
+                return String(node!.props.className);
+            };
+            expect(lineOf(EAST)).toContain('items-start');
+            expect(lineOf('Bob')).toContain('items-center');
+        });
+
+        it('is whole at the largest text sizes, with nothing to tap', () => {
+            phone.fontScale = 3.1;
+            const renderer = draw([row(EAST)]);
+            expect(lines(renderer, `dashboard-row-t-${EAST}`)).toBeUndefined();
+            expect(hosts(renderer, `dashboard-row-t-${EAST}`).some(({ type }) => String(type) === 'Pressable')).toBe(
+                false,
+            );
+        });
     });
 
     it.each([1, 3.1])('shades the edge while the table goes on behind it, at %s times', (scale) => {

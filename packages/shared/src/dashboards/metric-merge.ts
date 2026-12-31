@@ -73,6 +73,8 @@ export interface ReadResult extends SpecResult {
     groupsOf?: ReadonlyMap<string, SampleOf>;
     /** Why it has no groups at all. */
     ungroupedNote?: SampleNote;
+    /** The zones its figures' days are of, the workspace's for what it is now. */
+    zones?: readonly string[];
 }
 
 /** One read's row: its steps and splits in the merged result's order, apart from its measures, whose names are the metric's own. */
@@ -90,7 +92,7 @@ function figureColumn(metric: string, unit: MetricUnit): SpecColumn {
 }
 
 /** Whether a balance's groups add up to its total: it only adds and takes away sums and counts. */
-const addsUp = ({ kind, value, query }: MetricRead) =>
+export const addsUp = ({ kind, value, query }: MetricRead) =>
     kind === 'balance' &&
     !!terms(value)?.every(({ name }) =>
         (query.measures as readonly BaseMeasure[]).some(
@@ -187,7 +189,7 @@ function compareCells(a: SpecCell, b: SpecCell): number {
     return x < y ? -1 : x > y ? 1 : 0;
 }
 /** Figures, which come as their digits past 2^53: compared whole. */
-function compareFigures(a: SpecCell, b: SpecCell): number {
+export function compareFigures(a: SpecCell, b: SpecCell): number {
     const exact = (cell: SpecCell) => (typeof cell === 'string' && /^-?\d+$/.test(cell) ? BigInt(cell) : Number(cell));
     const [x, y] = [exact(a), exact(b)];
     return x < y ? -1 : x > y ? 1 : 0;
@@ -469,6 +471,7 @@ export function mergeMetricResults(
         }),
     );
     const zone = every.find((result) => result.recordedZone)?.recordedZone;
+    const zones = [...new Set(every.flatMap((result) => result.zones ?? []))].sort();
     return {
         engine: first.engine,
         columns: [
@@ -487,6 +490,7 @@ export function mergeMetricResults(
         ...(totals.recorded ? { totalsRecorded: totals.recorded } : {}),
         ...(ungrouped.length ? { ungrouped: Object.fromEntries(ungrouped) } : {}),
         ...(zone ? { recordedZone: zone } : {}),
+        ...(zones.some((one) => one !== (zone ?? first.timeZone)) ? { recordedIn: zones } : {}),
         ...(every.some(({ sampled }) => sampled) ? { sampled: true as const } : {}),
         ...(unchecked.length ? { amountsUnchecked: unchecked.map(({ metric }) => metric) } : {}),
         ...(first.limited ? { limited: first.limited } : {}),

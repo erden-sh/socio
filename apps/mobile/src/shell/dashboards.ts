@@ -29,6 +29,7 @@ import {
     rowLabel,
     rowPartial,
     shownOf,
+    stepOf,
     tableRowKey,
     chartCell,
     sumOf,
@@ -79,7 +80,7 @@ import {
     saysWhy,
     tileRecorded,
     usesDay,
-    zoneName,
+    zoneNotes,
 } from '@socio/shared/dashboards/recorded-notes';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -625,6 +626,8 @@ export interface TableLayout {
 export interface TableNeeds {
     /** Its longest name, and its longest figure or word of a heading. */
     readonly label: number;
+    /** The longest single word of its names, with what stands beside them. */
+    readonly word?: number;
     readonly figure: number;
     readonly fontScale: number;
 }
@@ -634,6 +637,10 @@ export interface TableNeeds {
  * tag goes under the name, never beside it), so a two-figure table fits a 390-point phone's card.
  */
 export const TABLE_LABEL_MIN = 112;
+/** How far the label column widens for one long word, which would break in the middle otherwise. */
+export const TABLE_WORD_MAX = 148;
+/** The lines a name takes at most beside its figures; past them it is cut. */
+export const TABLE_NAME_LINES = 2;
 /** A figure column where there is room: a figure like "$1,234,567" or "+12.4 pts" at the body size. */
 export const TABLE_FIGURE_MIN = 96;
 /** The narrowest one, where its own figures are short: a heading's word still fits. */
@@ -655,7 +662,8 @@ export function tableLayout(available: number, columns: number, need: TableNeeds
     const beside = available - TABLE_GAP - TABLE_SHADE - least;
     const stacked = stacksAccessory(need.fontScale) || (available > 0 && beside < TABLE_LABEL_MIN);
     const widest = Math.min(need.label, TABLE_LABEL_MIN * need.fontScale, beside);
-    const label = stacked ? available : Math.round(Math.max(TABLE_LABEL_MIN, widest));
+    const word = Math.min(need.word ?? 0, TABLE_WORD_MAX * need.fontScale, beside);
+    const label = stacked ? available : Math.round(Math.max(TABLE_LABEL_MIN, widest, word));
     /** Where the first figure column starts. */
     const start = stacked ? 0 : label + TABLE_GAP;
     const across = (figure: number, count = columns) => count * (figure + TABLE_GAP) - TABLE_GAP;
@@ -698,8 +706,8 @@ interface Base {
     readonly kept: Words | null;
     /** On a dashboard with a date range: the dates it covers when it has its own, or those its figures are checked for. */
     readonly dates: Words | null;
-    /** Whose days its balances are recorded by, where they aren't the dashboard's. */
-    readonly zone: Words | null;
+    /** Whose days its balances are recorded by, where they aren't the dashboard's, or were another zone's before. */
+    readonly zones: readonly Words[];
     /** The metrics it shows that can say how they are worked out, to those who can't read their data too. */
     readonly explains: readonly string[];
 }
@@ -1007,11 +1015,12 @@ type ChartBlock = Extract<DashboardBlock, { type: 'bar' | 'line' }>;
 /** A chart's notes on its balances' past figures, a total's only where nothing else says why it is empty. */
 function chartNotes(block: ChartBlock, result: SpecResult, titles: readonly string[], words: BlockWords) {
     const x = columnOrTime(result, block.x).name;
+    const bucket = stepOf(result, x, block.bucket);
     return recordedNotes(result, {
         columns: [...block.series, ...(block.comparison ? [block.comparison] : [])],
         rowName: (_, i) => titles[i] ?? '',
         ...(result.rows.length ? {} : { total: words.total ?? '—' }),
-        ...(block.bucket ? { bucket: block.bucket } : {}),
+        ...(bucket ? { bucket } : {}),
         ...(columnOf(result, x)?.role === 'group' ? { split: block.xLabel } : {}),
     });
 }
@@ -1060,9 +1069,10 @@ function columnReasons(block: ChartBlock, result: SpecResult, title: string, i: 
 
 function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): ChartView {
     const x = columnOrTime(result, block.x).name;
+    const bucket = stepOf(result, x, block.bucket);
     const input = {
         x,
-        ...(block.bucket ? { bucket: block.bucket } : {}),
+        ...(bucket ? { bucket } : {}),
         series: block.series,
         ...(block.comparison ? { comparison: block.comparison } : {}),
         words,
@@ -1248,7 +1258,8 @@ function detailView(block: TableBlock, detail: RowDetail | undefined, timeZone: 
 /** The column a table's rows are named by. */
 function tableLabel(block: TableBlock, result: SpecResult): LabelColumn {
     const { name, fellBack } = columnOrTime(result, block.label.column);
-    return { column: name, bucket: block.label.bucket ?? (fellBack ? 'day' : undefined), label: block.label.label };
+    const bucket = stepOf(result, name, block.label.bucket) ?? (fellBack ? 'day' : undefined);
+    return { column: name, bucket, label: block.label.label };
 }
 
 function tableView(
@@ -1385,9 +1396,7 @@ function blockView(
             : null,
         dates: (ranged && blockDatesLine(def, name, run.params, figures, input.metrics?.blocks)) || null,
         explains: explainable(input.metrics, name),
-        zone: result?.recordedZone
-            ? webBlocks('recorded.zone', { zone: zoneName(result.recordedZone, result.today) })
-            : null,
+        zones: result ? zoneNotes(result).map(recordedWords) : [],
     };
     const failed: BlockState | null = input.failed !== null && !ran ? { kind: 'error', line: input.failed } : null;
     const state = failed ?? answerState(answer, ran, block.type);

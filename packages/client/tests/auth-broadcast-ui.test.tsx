@@ -6,7 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { Role, State, WorkspaceState } from '@socio/shared/types';
 
+import { ACCOUNT_LOADS, loadForAccount, STEADY_MS } from '../src/shell/account-change';
 import { AUTH_CHANNEL, closeAuthChannel } from '../src/shell/auth-channel';
+import { HEALTH_PATH, waitForServer } from '../src/shell/reconnect';
 
 import { createTestRouter, fetchServices } from './helpers/app-router';
 import { FakeBroadcastChannel } from './helpers/fake-broadcast-channel';
@@ -15,6 +17,17 @@ import { FakeBroadcastChannel } from './helpers/fake-broadcast-channel';
 // imports a stylesheet Node can't load.
 vi.mock('@copilotkit/react-core/v2', () => ({
     CopilotKitProvider: ({ children }: { children: unknown }) => children,
+}));
+
+/**
+ * Each time the tab loaded its address again: what was on screen by then.
+ * jsdom can't load a page, so only that last step is noted instead; the wait
+ * for the server before it is the real one.
+ */
+const loads: string[] = [];
+vi.mock('../src/shell/chunk-reload', async (original) => ({
+    ...(await original<object>()),
+    reloadWhenUp: () => void waitForServer().then(() => loads.push(document.body.textContent ?? '')),
 }));
 
 declare global {
@@ -73,6 +86,8 @@ const workspace = (role: Role): WorkspaceState => ({
 
 let role: Role = 'admin';
 let signedIn = true;
+/** Whether the server says it is up. */
+let up = true;
 let requests: string[] = [];
 const respond = (path: string): [number, unknown] => {
     if (path === '/api/auth/session') {
@@ -128,11 +143,17 @@ beforeEach(() => {
     heard = [];
     other.addEventListener('message', (event) => heard.push((event as MessageEvent).data));
     requests = [];
+    loads.length = 0;
+    sessionStorage.clear();
     signedIn = true;
+    up = true;
     role = 'admin';
     vi.stubGlobal('fetch', async (input: string) => {
         const path = new URL(input, 'http://app.test').pathname;
         requests.push(path);
+        if (path === HEALTH_PATH) {
+            return Response.json({ ok: up, draining: !up });
+        }
         const [status, body] = respond(path);
         return new Response(JSON.stringify(body), {
             status,
@@ -329,4 +350,142 @@ it('tells the other tabs when it signs out and in itself', async () => {
     await until(() => signedInAs('Bob'), 'the shell for bob');
     await until(() => heard.includes('signed-in'), 'signed-in posted');
     expect(heard).toEqual(['signed-out', 'signed-in']);
+    // Signing out and in here is no change under an open page.
+    expect(loads).toEqual([]);
+});
+
+it('takes the page down and loads its address again when another account signed in in another tab', async () => {
+    const router = open('/runs');
+    await until(() => /Recent turns across the team/.test(text()), 'Runs');
+    role = 'member';
+    await wait(3000);
+    await until(() => loads.length === 1, 'the load');
+    // Nothing of the page is left by then, nor anything of it that asks whether to leave.
+    expect(loads[0]).not.toContain('Recent turns');
+    expect(loads[0]).not.toContain('Alice');
+    expect(shellShown()).toBe(false);
+    expect(router.state.location.pathname).toBe('/runs');
+});
+
+it('does the same when the loaders bring the other account', async () => {
+    const router = open('/runs');
+    await until(() => /Recent turns across the team/.test(text()), 'Runs');
+    role = 'member';
+    await act(async () => router.revalidate());
+    await until(() => loads.length === 1, 'the load');
+    expect(loads[0]).not.toContain('Recent turns');
+    expect(shellShown()).toBe(false);
+});
+
+/** What the browser does on a load: a new page, with this tab's `sessionStorage` as it was. */
+function loadPage(path: string) {
+    act(() => root.unmount());
+    root = createRoot(host);
+    return open(path);
+}
+
+it('stays down until the load, whatever arrives before it, and only asks whether the server is up', async () => {
+    const router = open('/runs');
+    await until(() => /Recent turns across the team/.test(text()), 'Runs');
+    // The server is restarting, so the load waits.
+    up = false;
+    role = 'member';
+    await wait(3000);
+    await until(() => requests.includes(HEALTH_PATH), 'the wait for the server');
+    requests = [];
+    // The other tab signs out and in while accounts change; the timer and the focus go on too.
+    other.postMessage('signed-out');
+    other.postMessage('signed-in');
+    act(() => {
+        window.dispatchEvent(new Event('focus'));
+    });
+    await wait(9000);
+    expect(requests.filter((path) => path !== HEALTH_PATH)).toEqual([]);
+    // Data that was already on its way.
+    await act(async () => router.revalidate());
+    await settle();
+    expect(shellShown()).toBe(false);
+    expect(signInShown()).toBe(false);
+    expect(loads).toEqual([]);
+    up = true;
+    await until(() => loads.length === 1, 'the load');
+    expect(shellShown()).toBe(false);
+});
+
+it('loads again for a second change soon after: what the tab kept in memory must not outlive it', async () => {
+    open('/');
+    await until(() => signedInAs('Alice'), 'the shell');
+    role = 'member';
+    await wait(3000);
+    await until(() => loads.length === 1, 'the first load');
+    loadPage('/');
+    await until(() => signedInAs('Bob'), 'the shell for Bob');
+    role = 'admin';
+    await wait(3000);
+    await until(() => loads.length === 2, 'the second load');
+    expect(loads[1]).not.toContain('Bob');
+    expect(shellShown()).toBe(false);
+});
+
+it('stops loading when the answer goes back and forth, and starts over instead', async () => {
+    open('/');
+    await until(() => signedInAs('Alice'), 'the shell');
+    for (let change = 1; change <= 6; change++) {
+        role = role === 'admin' ? 'member' : 'admin';
+        const name = role === 'admin' ? 'Alice' : 'Bob';
+        await wait(3000);
+        if (change <= ACCOUNT_LOADS) {
+            await until(() => loads.length === change, `load ${change}`);
+            loadPage('/');
+        }
+        await until(() => signedInAs(name), `the shell for ${name}`);
+    }
+    expect(loads).toHaveLength(ACCOUNT_LOADS);
+});
+
+it('counts a row by the quiet between changes, and never loads where it can’t count', () => {
+    let count = 0;
+    const go = () => void count++;
+    // Back and forth for ten minutes: three loads in all.
+    for (let at = 0; at < 600_000; at += 5000) {
+        loadForAccount(go, 1_000_000 + at);
+    }
+    expect(count).toBe(ACCOUNT_LOADS);
+    // One account stayed for a minute: the next change loads again.
+    expect(loadForAccount(go, 1_000_000 + 595_000 + STEADY_MS)).toBe(true);
+    vi.stubGlobal('sessionStorage', {
+        getItem: () => {
+            throw new Error('blocked');
+        },
+    });
+    expect(loadForAccount(go)).toBe(false);
+    expect(count).toBe(ACCOUNT_LOADS + 1);
+});
+
+it('leaves the page alone for the same person: a new session, other rights, a server that is away', async () => {
+    let rights: Role = 'admin';
+    let away = false;
+    vi.stubGlobal('fetch', async (input: string) => {
+        if (away) {
+            throw new TypeError('Failed to fetch');
+        }
+        const path = new URL(input, 'http://app.test').pathname;
+        const same = workspace('admin');
+        const [status, body] =
+            path === '/api/workspace' ? [200, { ...same, user: { ...same.user, role: rights } }] : respond(path);
+        return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    });
+    open('/');
+    await until(() => signedInAs('Alice'), 'the shell');
+    other.postMessage('signed-in');
+    await wait(3000);
+    rights = 'member';
+    await wait(3000);
+    away = true;
+    await wait(3000);
+    away = false;
+    await wait(3000);
+    expect(shellShown()).toBe(true);
+    expect(signedInAs('Alice')).toBe(true);
+    expect(loads).toEqual([]);
 });

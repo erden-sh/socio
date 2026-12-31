@@ -10,6 +10,11 @@
         "changed": "Changed <day/>",
         "archived": "Archived",
         "archived-on": "Archived <day/>",
+        "passed": "Newest save checked <checked/>: nothing wrong",
+        "failed_one": "Newest save checked <checked/>: {{count, number}} problem",
+        "failed_other": "Newest save checked <checked/>: {{count, number}} problems",
+        "unfinished": "Newest save checked <checked/>, but the check couldn’t finish",
+        "not-newest": "Newest save not checked yet. Last check <checked/>, of an earlier save",
         "more": "Actions for {{name}}",
         "archive": "Archive",
         "restore": "Restore",
@@ -93,6 +98,11 @@
         "more-rules_one": "{{count, number}} more rule is in the files.",
         "more-rules_other": "{{count, number}} more rules are in the files."
     },
+    "first": {
+        "title": "What does your workspace talk about?",
+        "line": "Start with a word that people understand differently, such as “customer”.",
+        "add": "Add the first word"
+    },
     "write": {
         "change": "Change “{{word}}”",
         "word": "Word",
@@ -113,6 +123,12 @@
         "long-word": "A word can have up to {{max, number}} characters here. Write a longer one in Files.",
         "too-long": "This text is too long to change here. Change it in <file/>.",
         "wait": "That was a lot of saves in a minute. What you typed is still here, and you can save again in a moment.",
+        "add": "Add a word",
+        "added": "Added <word/>.",
+        "twin": "“{{word}}” is in this project already.",
+        "go": "Go to it",
+        "add-in_one": "Add in {{count, number}} second",
+        "add-in_other": "Add in {{count, number}} seconds",
         "save-in_one": "Save in {{count, number}} second",
         "save-in_other": "Save in {{count, number}} seconds",
         "failed": "This couldn’t be saved. Try again in a moment."
@@ -175,6 +191,12 @@
         "not_checked": "Couldn’t check this project: Erden doesn’t work on this server.",
         "nowhere": "Projects can’t be checked here: Erden isn’t installed on this server.",
         "error": "Couldn’t check this project. Try again in a moment.",
+        "kept": "Checked <checked/>, as it was saved <saved/>.",
+        "not-newest": "The newest save hasn’t been checked.",
+        "before-passed": "The last check, <checked/>, found nothing wrong in <to>the save of <saved/></to>.",
+        "before-failed_one": "The last check, <checked/>, found {{count, number}} problem in <to>the save of <saved/></to>.",
+        "before-failed_other": "The last check, <checked/>, found {{count, number}} problems in <to>the save of <saved/></to>.",
+        "before-unfinished": "The last check, <checked/>, of <to>the save of <saved/></to>, couldn’t finish.",
         "notes": "Worth a look",
         "place": "{{file}}, line {{line, number}}"
     },

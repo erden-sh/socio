@@ -161,6 +161,39 @@ describe('the chart’s geometry', () => {
         expect(line.comparison?.kind).toBe('line');
     });
 
+    it('says the year on the first label of each year, whole, inside the chart and apart from the next', () => {
+        const names = ['Jan – Mar', 'Apr – Jun', 'Jul – Sep', 'Oct – Dec'];
+        const quarters = [...names, ...names, ...names];
+        const years = quarters.map((_, i) => String(2024 + Math.floor(i / 4)));
+        const dated = {
+            labels: quarters,
+            titles: quarters.map((name, i) => `${name} ${years[i]}`),
+            years,
+            partial: quarters.map((_, i) => i === 11),
+            series: [{ label: 'Net', values: quarters.map(() => 1) }],
+            column: undefined,
+        };
+        for (const width of [240, 330, 700, 1200]) {
+            const { labels } = chartGeometry(dated, 'bar', false, width);
+            const texts = labels.map(({ text }) => text.replace('*', ''));
+            expect(new Set(texts.filter((text) => / \d{4}$/.test(text))).size, texts.join(', ')).toBeGreaterThan(0);
+            // Read from the left, each label is of one column only.
+            let year = '';
+            const said = texts.map((text) => {
+                year = / (\d{4})$/.exec(text)?.[1] ?? year;
+                return `${text.replace(/ \d{4}$/, '')} ${year}`;
+            });
+            expect(new Set(said).size, said.join(', ')).toBe(said.length);
+            expect(dated.titles).toEqual(expect.arrayContaining(said));
+            let end = 0;
+            for (const { x, text } of labels) {
+                expect(x - labelWidth(text) / 2).toBeGreaterThanOrEqual(end - 0.01);
+                end = x + labelWidth(text) / 2;
+            }
+            expect(end).toBeLessThanOrEqual(width + 0.01);
+        }
+    });
+
     it('skips x labels that would crowd a narrow chart', () => {
         expect(chartGeometry(model, 'bar', true, 600).labels.length).toBeGreaterThan(
             chartGeometry(model, 'bar', true, 200).labels.length,

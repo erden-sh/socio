@@ -49,6 +49,7 @@ import {
     TABLE_FIGURE_MIN,
     TABLE_GAP,
     TABLE_LABEL_MIN,
+    TABLE_WORD_MAX,
     TABLE_SHADE,
     tableLayout,
     tileChange,
@@ -58,6 +59,7 @@ import {
     WINDOW_LAST,
     windowPick,
 } from '../../src/shell/dashboards';
+import { nameLines, textWidth } from '../../src/shell/figure-widths';
 import { detailKey } from '../../src/sync/dashboard-reader';
 import { DashboardSourceError, sourceErrorOf } from '../../src/sync/dashboard-source';
 import { HttpError } from '../../src/sync/errors';
@@ -580,7 +582,7 @@ describe('the blocks', () => {
             title: 'Orders on a map',
             kept: null,
             dates: null,
-            zone: null,
+            zones: [],
             explains: [],
             description: null,
             kind: 'unsupported',
@@ -614,6 +616,41 @@ describe('the blocks', () => {
         expect(kpis.kind === 'tiles' && kpis.state?.kind === 'error' && en(kpis.state.line)).toBe(
             'Couldn’t reach the server. Pull to try again.',
         );
+    });
+});
+
+describe('a step the server chose', () => {
+    const block = salesRun.blocks.by_month as Extract<(typeof salesRun.blocks)[string], { status: 'ok' }>;
+    const { bucket: _, ...chart } = definition.blocks.by_month as Extract<
+        ReadDefinition['blocks'][string],
+        { type: 'bar' }
+    >;
+    const table = {
+        ...{
+            type: 'table' as const,
+            title: 'By month',
+            query: chart.query,
+            label: { column: chart.x!, label: 'Date' },
+        },
+        columns: chart.series,
+    };
+    const shown = (of: object, step: 'month' | 'day') =>
+        byName(
+            blocks(
+                {
+                    ...salesRun,
+                    blocks: { ...salesRun.blocks, by_month: { ...block, result: { ...block.result, step } } },
+                },
+                { definition: { ...definition, blocks: { ...definition.blocks, by_month: of as never } } },
+            ),
+            'by_month',
+        ) as unknown as { chart: { model: { labels: string[] } } };
+
+    it('names the dates in a chart and a table', () => {
+        expect(shown(chart, 'month').chart.model.labels.at(-1)).toBe('Dec');
+        expect(shown(chart, 'day').chart.model.labels.at(-1)).toBe('Dec 1');
+        expect(JSON.stringify(shown(table, 'month'))).toContain('"Dec 2026"');
+        expect(JSON.stringify(shown(table, 'day'))).toContain('"Dec 1, 2026"');
     });
 });
 
@@ -868,6 +905,21 @@ describe('a window setting with no choices', () => {
 
 describe('a table’s columns on a phone (CB-452)', () => {
     const short = { label: 80, figure: 60, fontScale: 1 };
+
+    it('counts the lines a name takes, broken between words, and widens a little for a long word', () => {
+        const size = 15;
+        const width = textWidth('Acme Garden', size);
+        expect(
+            ['Acme', 'Acme Garden', 'Acme Garden Goods', 'Acme Garden Goods for Bob'].map((n) =>
+                nameLines(n, size, width),
+            ),
+        ).toEqual([1, 1, 2, 3]);
+        // A word wider than the column breaks inside.
+        expect(nameLines('Gardensupplies', size, textWidth('Garden', size))).toBeGreaterThan(1);
+        expect(nameLines('', size, width)).toBe(1);
+        const label = (word: number) => tableLayout(326, 5, { label: 400, word, figure: 72, fontScale: 1 }).label;
+        expect([90, 130, 300].map(label)).toEqual([TABLE_LABEL_MIN, 130, TABLE_WORD_MAX]);
+    });
 
     it('shares out the space when every column fits, with no scroll', () => {
         const layout = tableLayout(400, 2, short);

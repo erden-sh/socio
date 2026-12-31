@@ -293,6 +293,31 @@ it('says since when the dashboard uses this version, only where it used another 
     await until(() => panel()!.textContent!.includes(said), 'since when');
 });
 
+it('tells who may move the dashboard of newer versions in one line, and in the panel of its own', async () => {
+    const line = () => document.querySelector('[data-slot="dashboard-newer"]');
+    const LINK = '/dashboards/db1/compare';
+    const shows = async (newer: Array<object | undefined>) => {
+        act(() => root.render(null));
+        const { names } = server.dashboard.dashboard.metrics!;
+        ['net', 'orders', 'rate'].forEach((name, i) => {
+            names[name] = { ...info('Net sales'), ...(newer[i] ? { newer: newer[i] } : {}) } as never;
+        });
+        await page();
+        return line()?.textContent;
+    };
+    expect(await shows([])).toBeUndefined();
+    expect(await shows([{ version: 3 }])).toBe('Net sales has a newer definition. Compare');
+    expect(line()!.querySelector('a')!.getAttribute('href')).toBe(LINK);
+    expect(await shows([{ version: 3 }, { version: 2 }, { version: 4, kept: true }])).toBe(
+        '2 metrics have newer definitions. Compare',
+    );
+    // Kept: no line any more, and the panel still leads there.
+    expect(await shows([{ version: 3, kept: true }])).toBeUndefined();
+    await open();
+    expect(panel()!.textContent).toContain('Version 3 has been published since. Compare');
+    expect(panel()!.querySelector(`a[href="${LINK}"]`)).not.toBeNull();
+});
+
 it('ends the request when the panel closes, and when the page is left', async () => {
     server.explain = () => new Promise(() => {});
     await page();
@@ -772,7 +797,9 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
     // The day and the time are of one zone, also after the workspace has moved to another.
     const utc = { day: '2025-11-30', takenAt: Date.parse('2025-11-30T23:12:00Z'), timeZone: 'UTC' };
     past(utc, 125_050, { timeZone: 'Pacific/Kiritimati', recordedZone: 'Pacific/Kiritimati' });
-    expect(await top()).toContain('Recorded on November 30 at 11:12 PM, with version 2 of this metric.');
+    const moved = await top();
+    expect(moved).toContain('Recorded on November 30 at 11:12 PM, with version 2 of this metric.');
+    expect(moved).toContain('Recorded in UTC.');
     past({ notSampled: { last: '2025-11-03' } }, null);
     expect(await top()).toEqual(['No figure: not recorded at the end of November. Last recorded November 3.', DAYS, 0]);
     past({ notSampled: { why: 'timed_out' } }, null);
@@ -1368,7 +1395,7 @@ it('explains one row of a level’s past by its own record, or says why it has n
     expect(lists().every(({ body }) => body.read === 0)).toBe(true);
 });
 
-it('closes for another person in the shell', async () => {
+it('closes when the account changes', async () => {
     const router = await page();
     await open();
     await until(() => !!panel(), 'the panel');

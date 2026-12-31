@@ -77,6 +77,8 @@ it('says on a tile which day its figure is from, or why there is none', () => {
     expect(why({}, { window: { ...NOVEMBER, from: '2025-01-01', to: '2025-12-31' } })).toBe(
         'Not recorded at the end of 2025.',
     );
+    const quarter = why({}, { window: { ...NOVEMBER, from: '2026-07-01', to: '2026-09-30' } });
+    expect(quarter!.replaceAll(/\s/g, ' ')).toBe('Not recorded at the end of Jul – Sep 2026.');
     expect(why({ why: 'timed_out' })).toBe('Not recorded: reading it took too long.');
     expect(why({ why: 'unit_changed' })).toBe('Not recorded: its unit changed and its owner hasn’t confirmed it.');
     expect(why({ why: 'owner_left' })).toBe('Not recorded: its owner had left.');
@@ -328,10 +330,34 @@ it('says whose days they are only where the dashboard has another zone, and bind
             `Days are in the workspace’s time zone, ${name}.`,
         );
     }
-    draw({ recordedZone: 'UTC' });
+    draw({ timeZone: 'America/New_York', recordedZone: 'UTC' });
     expect(host.querySelector('[data-slot="block-recorded-zone"]')!.textContent).toBe(
         'Days are in the workspace’s time zone, UTC.',
     );
+    // Once the workspace has changed its zone: its own only where a figure is of its days.
+    const lines = () =>
+        [...host.querySelectorAll('[data-slot="block-recorded-zone"]')].map(({ textContent }) => textContent);
+    const [before, now] = ['America/Los_Angeles', 'America/New_York'];
+    const was = 'Some figures were recorded in Pacific Time, the workspace’s time zone at the time.';
+    draw({ timeZone: now, recordedIn: [before] });
+    expect(lines()).toEqual(['Recorded in Pacific Time.']);
+    draw({ timeZone: now, recordedIn: [before, now] });
+    expect(lines()).toEqual([was]);
+    draw({ recordedZone: now, recordedIn: [before] });
+    expect(lines()).toEqual(['Recorded in Pacific Time.']);
+    draw({ recordedZone: now, recordedIn: [before, now] });
+    expect(lines()).toEqual(['Days are in the workspace’s time zone, Eastern Time.', was]);
+    // It may have changed more than once: all are named.
+    const twice = [before, 'America/Chicago'];
+    draw({ timeZone: now, recordedIn: twice });
+    expect(lines()).toEqual(['Recorded in Pacific Time and Central Time.']);
+    draw({ timeZone: now, recordedIn: [...twice, now] });
+    expect(lines()).toEqual([
+        'Some figures were recorded in Pacific Time and Central Time, the workspace’s time zones at the time.',
+    ]);
+    // One name for both says nothing of a change.
+    draw({ timeZone: now, recordedIn: ['America/Detroit'] });
+    expect(lines()).toEqual([]);
 });
 
 // What a reason or a day is of -----------------------------------------------

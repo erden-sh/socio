@@ -1915,7 +1915,7 @@ export class Metrics implements MetricUsesShape {
         );
         const taken = seen
             ? this.formulaTaken(other!)
-            : coded('$', 'same_formula', 'Another published metric already counts the same.');
+            : coded('$', 'same_formula_hidden', 'Another published metric already counts the same.');
         return invalid([{ ...taken, metric }]);
     }
 

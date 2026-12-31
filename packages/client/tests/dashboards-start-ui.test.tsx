@@ -180,7 +180,7 @@ it('offers it only where metrics are on', async () => {
     expect(button('New dashboard')!.getAttribute('aria-haspopup')).toBeNull();
 });
 
-it('shows another person in the shell nothing of what the one before picked', async () => {
+it('starts over when the account changes', async () => {
     await list(['dashboards', 'metrics']);
     await pick();
     expect(text()).toContain('$123');
@@ -214,4 +214,19 @@ it('gives the focus back to what opened it', async () => {
     expect(sheet()!.contains(document.activeElement)).toBe(true);
     act(() => button('Close')!.click());
     await until(() => document.activeElement === opener, 'the focus');
+    // From the menu it is the button the menu is of: its own item is gone by then.
+    const menu = button('New dashboard')!;
+    act(() => {
+        menu.focus();
+        menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    const item = () =>
+        [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+            (one) => one.textContent!.trim() === 'Start from a metric',
+        );
+    await until(item, 'the menu');
+    act(() => item()!.click());
+    await until(() => sheet()?.contains(document.activeElement), 'the panel');
+    act(() => button('Close')!.click());
+    await until(() => document.activeElement === menu, 'the focus again');
 });
