@@ -44,6 +44,7 @@ export function dashboardsService({ db, services }: Pick<ModuleContext, 'db' | '
             spaces: {
                 spaces: () => spaces.spaces(),
                 readsSpace: (userId, spaceId) => spaces.readsSpace(userId, spaceId),
+                readsSpaceAsAdmin: (userId, spaceId) => spaces.readsSpaceAsAdmin(userId, spaceId),
                 editsSpace: (userId, spaceId) => spaces.editsSpace(userId, spaceId),
                 socioReads: (threadId, spaceId, dotId) => conversations.socioReads(threadId, spaceId, dotId),
             },

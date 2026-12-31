@@ -6037,6 +6037,10 @@ export class DataSpace implements DataSpaceShape {
         const { queryTimeoutMs, analyticsQueryTimeoutMs } = this.limits;
         return Math.max(queryTimeoutMs, analyticsQueryTimeoutMs + ANALYTICS_KILL_MS);
     }
+    /** The most rows one spec's query on an analytical table keeps. */
+    analyticsRowCap() {
+        return this.limits.analyticsQueryMaxRows;
+    }
     /** The time limit of one spec's query, on whichever engine it is longer (ms). */
     readLimitMs() {
         return Math.max(this.limits.queryTimeoutMs, this.limits.analyticsQueryTimeoutMs);

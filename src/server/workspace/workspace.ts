@@ -624,6 +624,9 @@ export class WorkspaceStore<W extends WorkspaceStoreTypes = WorkspaceStoreTypes>
     readsSpace(...args: Parameters<SpacesShape['readsSpace']>) {
         return this.slices.spaces.readsSpace(...args);
     }
+    readsSpaceAsAdmin(...args: Parameters<SpacesShape['readsSpaceAsAdmin']>) {
+        return this.slices.spaces.readsSpaceAsAdmin(...args);
+    }
     editsSpace(...args: Parameters<SpacesShape['editsSpace']>) {
         return this.slices.spaces.editsSpace(...args);
     }

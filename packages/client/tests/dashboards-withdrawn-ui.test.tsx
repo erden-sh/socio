@@ -1,0 +1,312 @@
+// @vitest-environment jsdom
+/** A dashboard taken back while it is open: its page notices, drops the figures and says what may have happened. */
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
+import type { WorkspaceState } from '@socio/shared/types';
+
+import { refreshShown } from '../src/lib/change-channel';
+import { CompareVersions } from '../src/modules/dashboards/CompareVersions';
+import { DashboardEditor } from '../src/modules/dashboards/DashboardEditor';
+import { DashboardPage, STILL_SHARED_MS } from '../src/modules/dashboards/DashboardPage';
+import { forgetListPrefs } from '../src/modules/dashboards/list-prefs';
+import { PublishReview } from '../src/modules/dashboards/PublishReview';
+import { ShellContext, type Shell } from '../src/shell/shell-context';
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+const shellReads = vi.fn();
+const shell = {
+    workspace: {
+        user: { id: 'u-bob', name: 'Bob', role: 'member' },
+        flags: { on: ['dashboards'] },
+        spaces: [],
+        dots: [],
+    } as unknown as WorkspaceState,
+    refresh: () => shellReads(),
+} as unknown as Shell;
+
+const stored = (more: object = {}) =>
+    Response.json({
+        schema: 1,
+        dashboard: {
+            id: 'db1',
+            title: 'Acme sales',
+            spaceId: 'team',
+            ownerUserId: 'u-ada',
+            status: 'published',
+            version: 3,
+            updatedAt: 1,
+            canEdit: false,
+            canPublish: false,
+            definition: salesDashboard,
+            ...more,
+        },
+        state: null,
+    });
+/** English readers see the server's own words. */
+const WORDS = 'This dashboard isn’t available. It may have been deleted, or it isn’t shared with you.';
+const withdrawn = () => Response.json({ error: WORDS, code: 'dashboards.not_found' }, { status: 404 });
+
+let root: Root;
+let dashboard: () => Response | Promise<Response>;
+let run: () => unknown;
+let runs: number;
+let asked: number;
+/** The page's own question, as its timer asks it. */
+let tick: (() => void) | undefined;
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    dashboard = () => stored();
+    run = () => salesRun;
+    asked = 0;
+    runs = 0;
+    tick = undefined;
+    const real = globalThis.setInterval;
+    vi.stubGlobal('setInterval', ((run: () => void, ms: number) => {
+        if (ms === STILL_SHARED_MS) {
+            tick = run;
+        }
+        return real(run, ms);
+    }) as typeof setInterval);
+    vi.stubGlobal('fetch', async (input: string) => {
+        const { pathname } = new URL(input, 'http://app.test');
+        if (/\/dashboards\/db1(\/review)?$/.test(pathname)) {
+            asked += 1;
+            return dashboard();
+        }
+        if (pathname.endsWith('/run')) {
+            runs += 1;
+            const answer = await run();
+            return answer instanceof Response ? answer : Response.json(answer);
+        }
+        return Response.json({});
+    });
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    document.body.replaceChildren();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    forgetListPrefs();
+});
+
+async function until(check: () => boolean, what: string) {
+    for (let i = 0; i < 300; i++) {
+        if (check()) {
+            return;
+        }
+        await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    throw new Error(`Timed out waiting for ${what}: ${document.body.textContent}`);
+}
+function render(page: ReactNode) {
+    const router = createMemoryRouter([{ path: '*', element: page }], { initialEntries: ['/dashboards/db1'] });
+    act(() =>
+        root.render(
+            <ShellContext.Provider value={shell}>
+                <RouterProvider router={router} />
+            </ShellContext.Provider>,
+        ),
+    );
+}
+const figures = () => !!document.querySelector('[data-block="by_region"] tbody tr');
+const open = async () => {
+    render(<DashboardPage id="db1" />);
+    await until(figures, 'the figures');
+};
+/** Nothing of the dashboard, what may have happened, and the one way on. */
+const saysGone = async () => {
+    await until(() => !!document.querySelector('[role="alert"]'), 'the words');
+    expect(document.querySelector('[role="alert"]')!.textContent).toBe(WORDS);
+    expect(document.querySelectorAll('[data-block]')).toHaveLength(0);
+    expect(document.body.textContent).not.toMatch(/Acme|431,060|1,418,240/);
+    const link = [...document.querySelectorAll('a')].find((one) => one.textContent!.includes('Back to Dashboards'));
+    expect(link!.getAttribute('href')).toBe('/dashboards');
+    expect(document.body.textContent).not.toContain('Try again');
+};
+
+it('asks at least twice a minute while it is in view, and drops everything once it is taken back', async () => {
+    expect(STILL_SHARED_MS).toBeLessThan(30_000);
+    await open();
+    const before = asked;
+    await act(async () => tick!());
+    expect(asked).toBe(before + 1);
+    expect(figures()).toBe(true);
+    dashboard = withdrawn;
+    await act(async () => tick!());
+    await saysGone();
+});
+
+it('asks at once when its tab comes back, and not while nobody sees it', async () => {
+    await open();
+    const before = asked;
+    const view = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await act(async () => tick!());
+    expect(asked).toBe(before);
+    view.mockReturnValue('visible');
+    dashboard = withdrawn;
+    // What the shell does then (use-tab-refresh.ts).
+    await act(() => refreshShown());
+    await saysGone();
+    // Shared again: the next time the tab comes back, it is there.
+    dashboard = () => stored();
+    await act(() => refreshShown());
+    await until(figures, 'the figures again');
+});
+
+it('takes a session that ended for no dashboard taken back: the shell goes to the sign-in page', async () => {
+    await open();
+    shellReads.mockClear();
+    dashboard = () => Response.json({ error: 'Sign in first.', code: 'auth.required' }, { status: 401 });
+    await act(async () => tick!());
+    await until(() => !figures(), 'the figures gone');
+    expect(shellReads).toHaveBeenCalledOnce();
+    expect(document.body.textContent).not.toMatch(/isn’t available|Back to Dashboards|Acme/);
+    // One that was taken back is no reason to look at the session.
+    dashboard = withdrawn;
+    await act(() => refreshShown());
+    expect(shellReads).toHaveBeenCalledOnce();
+});
+
+it.each([
+    ['the server fails', () => new Response('no', { status: 500 })],
+    ['too much is asked for', () => Response.json({ error: 'Later.', code: 'http.rate_limited' }, { status: 429 })],
+    ['there is no network', () => Promise.reject(new TypeError('Failed to fetch'))],
+])('keeps its figures when %s', async (_why, answer) => {
+    await open();
+    dashboard = answer;
+    await act(async () => tick!());
+    await act(() => refreshShown());
+    expect(figures()).toBe(true);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+const clickOn = (text: string) =>
+    act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes(text))!.click());
+
+it('never shows the figures of a run that was out when it was taken back', async () => {
+    await open();
+    let answer!: (value: unknown) => void;
+    run = () => new Promise((resolve) => (answer = resolve));
+    clickOn('Refresh');
+    await until(() => runs === 2, 'the run');
+    dashboard = withdrawn;
+    await act(async () => tick!());
+    await saysGone();
+    await act(async () => answer(salesRun));
+    await saysGone();
+    expect(runs).toBe(2);
+});
+
+it('asks once more when a late “no” is older than a “yes”, and goes by that', async () => {
+    await open();
+    const late: Array<(value: Response) => void> = [];
+    const held = () => new Promise<Response>((resolve) => late.push(resolve));
+    // Asked while it was taken back, and answered only after it was shared again and asked anew.
+    dashboard = held;
+    await act(async () => tick!());
+    dashboard = () => stored();
+    await act(async () => tick!());
+    const before = asked;
+    await act(async () => late[0]!(withdrawn()));
+    expect(asked).toBe(before + 1);
+    expect(figures()).toBe(true);
+    // A run the same: it is run again.
+    run = held;
+    clickOn('Refresh');
+    await until(() => runs === 2, 'the run');
+    await act(async () => tick!());
+    run = () => salesRun;
+    await act(async () => late[1]!(withdrawn()));
+    await until(() => runs === 3, 'the run again');
+    expect(figures()).toBe(true);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    // The older question can have reached the server last: then the "no" is the newer one.
+    dashboard = held;
+    await act(async () => tick!());
+    dashboard = () => stored();
+    await act(async () => tick!());
+    dashboard = withdrawn;
+    await act(async () => late[2]!(withdrawn()));
+    await saysGone();
+});
+
+it('loads a newer version again when that was refused before a newer “yes”', async () => {
+    await open();
+    let late!: (value: Response) => void;
+    // A save in between makes the page load it again; taken back and shared again meanwhile.
+    run = () => ({ ...salesRun, version: 4 });
+    dashboard = () => new Promise((resolve) => (late = resolve));
+    const before = asked;
+    clickOn('Refresh');
+    await until(() => asked === before + 1, 'the load');
+    dashboard = () => stored({ version: 4 });
+    await act(async () => tick!());
+    await act(async () => late(withdrawn()));
+    await until(() => asked === before + 3 && figures(), 'the load again');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('takes no late answer from before it was shared again', async () => {
+    await open();
+    const late: Array<(value: Response) => void> = [];
+    dashboard = () => new Promise((resolve) => late.push(resolve));
+    await act(async () => tick!());
+    dashboard = withdrawn;
+    await act(async () => tick!());
+    await saysGone();
+    dashboard = () => stored();
+    await act(() => refreshShown());
+    await until(figures, 'the figures again');
+    await act(async () => late[0]!(withdrawn()));
+    expect(figures()).toBe(true);
+});
+
+it('keeps what it shows when someone saved it in between, until the next refresh', async () => {
+    await open();
+    dashboard = () => stored({ version: 4, definition: { ...salesDashboard, title: 'Acme sales (new)' } });
+    await act(async () => tick!());
+    expect(figures()).toBe(true);
+    expect(document.body.textContent).not.toContain('(new)');
+    expect(runs).toBe(1);
+    run = () => ({ ...salesRun, version: 4 });
+    clickOn('Refresh');
+    await until(() => document.body.textContent!.includes('Acme sales (new)') && figures(), 'the new version');
+});
+
+it.each([
+    ['page', DashboardPage],
+    ['editor', DashboardEditor],
+    ['review', PublishReview],
+    ['newer versions', CompareVersions],
+])('says the same of one that was never there: its %s', async (_name, Page) => {
+    dashboard = withdrawn;
+    render(<Page id="db1" />);
+    await saysGone();
+});
+
+it('offers to try again when loading it failed', async () => {
+    dashboard = () => new Response('no', { status: 500 });
+    render(<DashboardPage id="db1" />);
+    await until(() => !!document.querySelector('[role="alert"]'), 'the words');
+    dashboard = () => stored();
+    expect(document.body.textContent).not.toContain('Back to Dashboards');
+    act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes('Try again'))!.click());
+    await until(figures, 'the figures');
+});
