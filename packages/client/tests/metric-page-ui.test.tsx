@@ -176,7 +176,13 @@ it('names the dashboards that use it, on the page and before archiving', async (
     await click('Show all 10');
     expect(rows()).toHaveLength(10);
     await click('Archive…');
-    expect(text()).toContain('In use on Dashboard 1, Dashboard 2, Dashboard 3, and 7 more.');
+    const asked = document.querySelector('[data-slot="metric-archive"]')!;
+    expect([...asked.querySelectorAll('li')].map((one) => one.textContent)).toEqual([
+        'Dashboard 1',
+        'Dashboard 2',
+        'Dashboard 3',
+    ]);
+    expect(asked.textContent).toContain('And 7 more');
     await click('Archive');
     // Asked for again with the next answer, as its figure is.
     await until(() => text().includes('None that you can open.'), 'that there are none');

@@ -7,7 +7,7 @@ import { formatFigure } from '@socio/shared/dashboards/blocks';
 import { unitColumn } from '@socio/shared/dashboards/explain-lines';
 import { datesText } from '@socio/shared/dashboards/range-lines';
 import type { QueryWindow, SpecProblem } from '@socio/shared/dataset-query/spec';
-import { dateTimeFormat, daysText, listFormat } from '@socio/shared/locale';
+import { dateTimeFormat, daysText } from '@socio/shared/locale';
 import {
     METRIC_ROUTE_CODES,
     type MetricFigure,
@@ -39,8 +39,6 @@ export const METRIC_RANGE: QueryWindow = { last_n: { count: 90, unit: 'day' } };
 
 /** How many dashboards the question before archiving names. */
 const NAMED = 3;
-const lists = listFormat();
-const listed = (names: string[]) => lists.format(names);
 
 type Metric = MetricResponse['metric'];
 type Refusal = { error: unknown; problems?: readonly SpecProblem[] };
@@ -168,11 +166,7 @@ function Whole({
     const shown = versions.find(({ version }) => version === metric.version);
     const using = uses.dashboards ?? [];
     const others = using.length - NAMED;
-    /** The dashboards the question before archiving names. */
-    const named = [
-        ...using.slice(0, NAMED).map(({ title }) => title),
-        ...(others > 0 ? [t('dashboards.metrics:archive.more', { count: others })] : []),
-    ];
+    const named = using.slice(0, NAMED);
     /** Whether the page is still open: who left it meanwhile is told in a message instead. */
     const here = useRef(true);
     useEffect(() => {
@@ -282,9 +276,21 @@ function Whole({
                     variant="default"
                     onClose={() => setAsking(false)}
                     onConfirm={() => change('archive')}
+                    field={
+                        !!named.length && (
+                            <div className="grid gap-1 text-sm [overflow-wrap:anywhere]">
+                                <p className="font-medium">{t('dashboards.metrics:uses.title')}</p>
+                                <ul className="grid list-disc gap-1 pl-5">
+                                    {named.map(({ id, title }) => (
+                                        <li key={id}>{title}</li>
+                                    ))}
+                                </ul>
+                                {others > 0 && <p>{t('dashboards.metrics:archive.more', { count: others })}</p>}
+                            </div>
+                        )
+                    }
                 >
                     {t('dashboards.metrics:archive.line')}
-                    {!!named.length && ` ${t('dashboards.metrics:archive.uses', { dashboards: listed(named) })}`}
                     {metric.kind === 'balance' && ` ${t('dashboards.metrics:archive.balance')}`}
                 </ConfirmDelete>
             )}

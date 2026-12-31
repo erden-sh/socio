@@ -27,9 +27,8 @@
         "open": "Archive…",
         "title": "Archive {{label}}?",
         "line": "Nobody can add it to a dashboard or a ratio any more. Dashboards that use it still show it. You can restore it at any time.",
-        "uses": "In use on {{dashboards}}.",
-        "more_one": "{{count, number}} more",
-        "more_other": "{{count, number}} more",
+        "more_one": "And {{count, number}} more",
+        "more_other": "And {{count, number}} more",
         "balance": "Its value is recorded each night only while a published dashboard or ratio uses it. Nights without it stay missing.",
         "action": "Archive"
     },
