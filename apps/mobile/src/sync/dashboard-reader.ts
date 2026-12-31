@@ -508,12 +508,21 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     }
 
     /**
-     * The server's answer with this visit's toggled tables' open rows, as the screen shows them, but for a
-     * table that isn't the same in it: which rows are open there is the server's to say.
+     * Whether this visit's toggles of a table count in the server's answer. In another version only those that
+     * still wait for the server, of a table that is the same in it: what it has, it says itself.
      */
-    const withToggled = (response: DashboardResponse): DashboardResponse => {
+    function stillToggled(block: string, next: DashboardResponse): boolean {
         const shown = state.dashboard;
-        const same = [...toggled].filter((block) => shown === null || sameTable(shown, response, block));
+        if (shown === null || shown.dashboard.version === next.dashboard.version) {
+            return true;
+        }
+        const waiting = pendingOpen.has(block) || Object.hasOwn(copies.held(id)?.unsaved ?? {}, block);
+        return waiting && sameTable(shown, next, block);
+    }
+
+    /** The server's answer with this visit's toggled tables' open rows, as the screen shows them. */
+    const withToggled = (response: DashboardResponse): DashboardResponse => {
+        const same = [...toggled].filter((block) => stillToggled(block, response));
         return same.length === 0
             ? response
             : {
@@ -730,10 +739,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
     }
 
-    /** Before `next` shows: what was toggled in a table that isn't the same in it goes, and isn't sent. */
+    /** Before `next` shows: toggles that don't count in it go, and aren't sent. */
     function forgetOtherRows(next: DashboardResponse) {
-        const shown = state.dashboard;
-        const others = shown === null ? [] : [...toggled].filter((block) => !sameTable(shown, next, block));
+        const others = [...toggled].filter((block) => !stillToggled(block, next));
         for (const block of others) {
             toggled.delete(block);
             pendingOpen.delete(block);
