@@ -63,6 +63,7 @@ import {
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     specSegments,
+    type BehindAsked,
     type DateBucket,
     type ExactGroup,
     type EveryGroup,
@@ -1462,13 +1463,15 @@ export class DashboardRuns {
         );
     }
 
-    /** Does `work` in `RUN_MS`: past it, its queries answer that the engine is busy. */
-    async within<How extends RunHow, T>(how: How, work: (how: How) => Promise<T>): Promise<T> {
+    /** Does `work` in `RUN_MS`, or in `ms`: past it, its queries answer that the engine is busy, or `why`. */
+    async within<How extends RunHow, T>(
+        how: How,
+        work: (how: How) => Promise<T>,
+        ms = Math.max(RUN_MS, this.ports.specs.readLimitMs?.() ?? 0),
+        why = engineBusy,
+    ): Promise<T> {
         const late = new AbortController();
-        const timer = setTimeout(
-            () => late.abort(engineBusy()),
-            Math.max(RUN_MS, this.ports.specs.readLimitMs?.() ?? 0),
-        );
+        const timer = setTimeout(() => late.abort(why()), ms);
         const signal = how.signal ? AbortSignal.any([how.signal, late.signal]) : late.signal;
         try {
             return await work({ ...how, signal });
@@ -1673,8 +1676,8 @@ export class DashboardRuns {
      * The rows one of a metric's reads makes its figure of (`RowsBehind`):
      * read as the block's figure is, by the same query's dates, filter and
      * settings, as the person asking, in one read. `exact`: only those of one
-     * place in the block. `lacking`: only those without an amount for one of these. A figure's
-     * total is never these rows added up.
+     * place in the block. `lacking`: only those without an amount for one of these; what
+     * else is asked is decided over all of them. A figure's total is never these rows added up.
      */
     async rowsBehind(
         who: string | DataReader,
@@ -1683,7 +1686,10 @@ export class DashboardRuns {
         values: ParamValues,
         ctx: ResolveContext,
         how: RunHow,
-        { exact, lacking }: { exact?: RowGroup[] | undefined; lacking?: readonly string[] | undefined } = {},
+        {
+            exact,
+            ...of
+        }: BehindAsked & { exact?: RowGroup[] | undefined; lacking?: readonly string[] | undefined } = {},
     ): Promise<{ status: 'ok'; result: RowsBehind } | NotRun> {
         const {
             groupBy: _,
@@ -1694,7 +1700,7 @@ export class DashboardRuns {
         const answer = await this.within(how, (within) =>
             this.query(who, def, { ...query, ...(time ? { time: { field: time.field } } : {}) }, values, ctx, within, {
                 ...(exact ? { exact } : {}),
-                figure: behindFigure(read.value, ROWS_BEHIND_LIMIT, lacking),
+                figure: behindFigure(read.value, ROWS_BEHIND_LIMIT, of),
             }),
         );
         return answer.status === 'ok' ? { status: 'ok', result: rowsBehind(answer.result) } : answer;

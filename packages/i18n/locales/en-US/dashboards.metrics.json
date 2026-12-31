@@ -40,7 +40,10 @@
         "version-before": "Shows version {{version, number}}, counted the way it was before {{day}}",
         "all_one": "Show all {{count, number}}",
         "all_other": "Show all {{count, number}}",
-        "error": "Couldn’t load them."
+        "error": "Couldn’t load them.",
+        "still": "<board>{{title}}</board> {{changes}}.",
+        "still-others_one": "<board>{{title}}</board> {{changes}}, as does {{count, number}} more dashboard.",
+        "still-others_other": "<board>{{title}}</board> {{changes}}, as do {{count, number}} more dashboards."
     },
     "draft": {
         "first": "This metric is a draft",

@@ -321,8 +321,9 @@ it('tells titles that are people or files apart by their names', async () => {
     // One file twice: then the key tells them apart.
     await store(one.id);
     const same = await listed();
-    expect(same).toMatchObject({ also: { field: 'region' } });
     expect(same).not.toHaveProperty('title');
+    // The one file they all have says nothing of any of them.
+    expect(same).not.toHaveProperty('also');
 });
 
 it.each([
@@ -359,10 +360,115 @@ it.each([
     const id = await f.make(['open_orders'], { metric: 'open_orders' });
     const listed = (await f.rows(id, 'open_orders')) as ExplainedRows;
     // Never the weights, though each has its own.
-    expect(listed).toMatchObject({ title: { field: column.name, kind }, also: { field: 'status' } });
+    expect(listed).toMatchObject({ title: { field: column.name, kind } });
+    expect(listed.numbered).toBe(kind === 'number' ? true : undefined);
+    // Nor the status, which all of them have.
+    expect(listed).not.toHaveProperty('also');
     expect(listed.rows.map(({ values }) => values)).toEqual(
-        expect.arrayContaining([1, 2, 3].map((i) => ({ [column.name]: value(i), status: 'placed' }))),
+        expect.arrayContaining([1, 2, 3].map((i) => ({ [column.name]: value(i) }))),
     );
+});
+
+it('says when and about whom a level’s rows are, the oldest first by a date that all of them have', async () => {
+    const f = await world();
+    await f.share(f.sales, false);
+    const names = ['id', 'status', 'sent_on', 'ordered_on', 'updated_on', 'customer', 'note'];
+    await f.data.write(f.socio, f.sales, {
+        op: 'create_table',
+        input: { table: 'orders', columns: names.map((name) => ({ name, type: 'TEXT', primaryKey: name === 'id' })) },
+    } as never);
+    for (const name of ['sent_on', 'ordered_on', 'updated_on']) {
+        const date = { schema: 1, kind: 'date', settings: {}, baseVersion: 0 } as const;
+        expect((await f.data.saveFieldSetting('alice', f.sales, 'orders', name, date)).ok).toBe(true);
+    }
+    const put = (id: string, ordered_on: string | null, more: object = {}) =>
+        f.data.write(f.socio, f.sales, {
+            ...{ op: 'upsert', table: 'orders', key: ['id'] },
+            rows: [{ id, status: 'open', ordered_on, updated_on: '2025-12-01', customer: 'Ada', ...more }],
+        } as never);
+    await put('o1', '2025-11-20', { note: 'Ada called' });
+    await put('o2', '2025-11-05', { customer: 'Bob' });
+    await put('o3', '2025-11-12', { customer: null, sent_on: '2025-11-13' });
+    await put('o4', '2025-11-01', { status: 'sent' });
+    await published(f, {
+        ...{ schema: 1, metric: 'open_orders', label: 'Open orders', meaning: 'Not sent yet.', kind: 'balance' },
+        source: { dataset: f.sales, table: 'orders' },
+        measures: [{ name: 'open', op: 'count', where: { field: 'status', op: 'is', value: 'open' } }],
+        value: 'open',
+    } as never);
+    const id = await f.make(['open_orders'], { metric: 'open_orders' });
+    const listed = async () => (await f.rows(id, 'open_orders', { fresh: true })) as ExplainedRows;
+    const first = await listed();
+    // Not the day they were sent, which only one has, and nothing of the status they share or of a note.
+    expect(first).toMatchObject({ about: { field: 'customer' }, dates: [{ field: 'ordered_on' }], oldestFirst: true });
+    expect(first).not.toHaveProperty('also');
+    expect(first.rows.map(({ values }) => values)).toEqual([
+        { id: 'o2', customer: 'Bob', ordered_on: '2025-11-05' },
+        { id: 'o3', customer: null, ordered_on: '2025-11-12' },
+        { id: 'o1', customer: 'Ada', ordered_on: '2025-11-20' },
+    ]);
+    // Too long a list to decide that over all of it: the rows all the same, in no order it names.
+    const rowsBehind = f.dashboards['runs'].rowsBehind.bind(f.dashboards['runs']);
+    const slow = vi
+        .spyOn(f.dashboards['runs'], 'rowsBehind')
+        .mockImplementation(async (...asked) =>
+            asked.at(-1) && 'oldest' in (asked.at(-1) as object)
+                ? { status: 'error', code: 'dataspace.query_timeout' }
+                : rowsBehind(...asked),
+        );
+    const plain = await listed();
+    expect(slow).toHaveBeenCalledTimes(2);
+    expect(plain.rows).toHaveLength(3);
+    expect(plain.dates).toEqual([]);
+    expect(plain).not.toHaveProperty('oldestFirst');
+    // An analytical table's query may take as long as all of this has: deciding gets only a part of that.
+    slow.mockClear();
+    slow.mockImplementation((...asked) => {
+        const [, , , , , how, of] = asked;
+        return of && 'oldest' in of
+            ? new Promise((resolve) => {
+                  const { signal } = how as { signal: AbortSignal };
+                  const stop = () => {
+                      const { code } = signal.reason as { code: 'dataspace.query_timeout' };
+                      resolve({ status: 'error', code });
+                  };
+                  signal.addEventListener('abort', stop, { once: true });
+              })
+            : rowsBehind(...asked);
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+        const late = listed();
+        await vi.waitFor(() => expect(slow).toHaveBeenCalledTimes(1));
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect((await late).rows).toHaveLength(3);
+        expect(slow).toHaveBeenCalledTimes(2);
+        // Nothing more is asked for someone who has left.
+        const gone = new AbortController();
+        const left = f.dashboards.explainRows(
+            'alice',
+            id,
+            { block: 'b', metric: 'open_orders', fresh: true } as never,
+            gone.signal,
+        );
+        await vi.waitFor(() => expect(slow).toHaveBeenCalledTimes(3));
+        gone.abort();
+        await left.catch(() => undefined);
+        expect(slow).toHaveBeenCalledTimes(3);
+    } finally {
+        vi.useRealTimers();
+    }
+    slow.mockRestore();
+    // One of them without that day: by the next that all of them have, which the panel names.
+    await put('o1', null);
+    expect(await listed()).toMatchObject({ dates: [{ field: 'updated_on' }], oldestFirst: true });
+    // By none, and about nobody: as before.
+    await put('o1', null, { updated_on: 'soon', customer: null });
+    await put('o2', '2025-11-05', { customer: '' });
+    const none = await listed();
+    expect(none.dates).toEqual([]);
+    expect(none).not.toHaveProperty('oldestFirst');
+    expect(none).not.toHaveProperty('about');
 });
 
 it('names a row by its key when its title is an empty list, and by a file’s name', async () => {

@@ -33,6 +33,12 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Dashboards: a tile says which days it is compared with.** "↑ 8.7% vs Jul 5 – Oct 2" instead of "vs previous" or "vs previous month", so it shows when a month so far stands beside a whole one. Words that a dashboard's author wrote stay, and no figure changes. Where metrics are on, "How it's worked out" names those days too, with their figure.
 
+- **A dashboard over a table can be saved with "compare".** `"compare": "previous"` in a block's query puts each figure beside the one before: for a month so far, as many days of the month before; for the last 90 days, the 90 days before those. `"previous_year"` takes the same dates a year earlier. Until now such a block could only be previewed. Dashboards that name their comparison windows stay as they are.
+
+### Upgrading
+
+- Once someone has saved a dashboard with "compare" over a table, don't go back further than v0.81.0. That release opens and runs such a dashboard, but refuses to save or publish it until "compare" is taken out. No migration, and no settings to add or change.
+
 ## v0.81.3 (2026-12-31)
 
 Promoting a mini app never loses its tables, and a dashboard that was taken back disappears from pages that are open. Pages that couldn't finish loading try again by themselves, and dashboards say more clearly which days a figure covers.

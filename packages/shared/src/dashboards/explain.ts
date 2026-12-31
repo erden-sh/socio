@@ -19,6 +19,7 @@ import type { AmountUnit, MetricUnit } from '../metrics/units.js';
 import { type BlockAnswer, drawnAt } from './api.js';
 import { dashboardName, type DASHBOARDS_SCHEMA } from './definition.js';
 import { paramValues } from './params.js';
+import type { CountChanges } from './recount.js';
 
 export const dashboardExplainBody = z
     .object({
@@ -54,7 +55,7 @@ export type ExplainedWords = Omit<ExplainedMetric, 'unit'> &
         /** The day since which the dashboard uses this version, when it used another one before. */
         since?: string;
         /** The newest version published since, when it came out, where it counts otherwise and the person reads its data. */
-        recounted?: { version: number; publishedAt: number };
+        recounted?: { version: number; publishedAt: number; changes?: CountChanges };
     };
 
 /** One of the sums or counts a figure is made of. */
@@ -173,12 +174,21 @@ export interface ExplainedRows extends Pick<RowsBehind, 'truncated' | 'timeZone'
      * apart; absent when that is its key, or nothing.
      */
     title?: ExplainedField;
+    /** That column holds numbers that tell rows apart, as "Order 1042": no amounts, so they are shown as they are. */
+    numbered?: true;
     /** Beside that: the title several of them have. */
     also?: ExplainedField;
     /** What tells a row without a title apart; empty for a table without a key. */
     key: ExplainedField[];
-    /** The dates a row may count on, of which it has the first that isn't empty; none for a level. */
+    /** Who or what company a row is about, where a column says so and what names the row doesn't. */
+    about?: ExplainedField;
+    /**
+     * The dates a row may count on, of which it has the first that isn't empty. A level counts on none: for
+     * its rows, the first date of theirs that all of them have.
+     */
     dates: ExplainedField[];
+    /** The rows go by that date, the oldest first: a level's, where what has been there longest matters most. */
+    oldestFirst?: true;
     rows: ExplainedRow[];
     /** The people its titles and keys name, by id. */
     users?: SpecResult['users'];
