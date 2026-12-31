@@ -196,21 +196,12 @@ it('stops only the chart a range is too long for, says what to do, and leaves th
     answer = (params) => {
         const run = ran(params);
         const code = 'dataspace.spec_too_many_buckets' as const;
-        const by_month = {
-            status: 'error',
-            code,
-            message: 'Too many days for one block: at most 400.',
-            step: 'day',
-        } as const;
+        const by_month = { status: 'error', code, message: 'Too many days for one block.', step: 'day' } as const;
         return Response.json({ ...run, blocks: { ...run.blocks, by_month } });
     };
     await choose('Last 12 months');
     await until(() => runs.length === 2 && still() === undefined, 'the run');
     expect(blockText('by_month')).toContain('Too many days for this chart. Choose a shorter range.');
-    // They may edit it: how many it takes is said too.
-    expect(document.querySelector('[data-block="by_month"] [data-slot="block-error-hint"]')?.textContent).toBe(
-        'Too many days for one block: at most 400.',
-    );
     expect(document.querySelector('[data-block="by_month"] .chart-legend')).toBeNull();
     expect(document.querySelectorAll('.block-state[data-state="error"]')).toHaveLength(1);
     // Everything else has the new range's figures.

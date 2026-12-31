@@ -235,11 +235,11 @@ it('says why a block has no figures in a reader’s words, and what the server s
     const block = () => document.querySelector('[data-block="by_region"]')!;
     const hint = () => block().querySelector('[data-slot="block-error-hint"]')?.textContent;
     const saved = (await server.dashboard()) as DashboardResponse;
-    const shows = async (code: DashboardRunCode, canEdit: boolean, message = sql) => {
+    const shows = async (code: DashboardRunCode, canEdit: boolean, message = sql, step?: 'day') => {
         server.dashboard = () => ({ ...saved, dashboard: { ...saved.dashboard, canEdit } });
         server.run = () => ({
             ...salesRun,
-            blocks: { ...salesRun.blocks, by_region: { status: 'error', code, message } },
+            blocks: { ...salesRun.blocks, by_region: { status: 'error', code, message, ...(step ? { step } : {}) } },
         });
         act(() => root.render(null));
         render('/dashboards/db1');
@@ -251,6 +251,13 @@ it('says why a block has no figures in a reader’s words, and what the server s
         expect(hint()).toBeUndefined();
         expect(await shows(code, true)).toContain('It took too long to read.');
         expect(hint()).toBe(sql);
+    }
+    // One that names the step that is too short for the dates has words of its own.
+    const days = 'Too many days for one block: at most 400.';
+    for (const canEdit of [false, true]) {
+        const said = await shows('dataspace.spec_too_many_buckets', canEdit, days, 'day');
+        expect(said).toContain('Too many rows for this table. Choose a shorter range.');
+        expect(hint()).toBe(canEdit ? days : undefined);
     }
     const off = 'Analytical tables are off on this server (DATA_ANALYTICS_MODE=off).';
     expect(await shows('dataspace.analytics_off', false, off)).toMatch(/The data it reads is turned off right now\.$/);
