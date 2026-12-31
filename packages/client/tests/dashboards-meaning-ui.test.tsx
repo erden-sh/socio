@@ -126,6 +126,22 @@ it('has a button on each card whose figures it can say something of, and says it
     ]);
 });
 
+it('says what kind of money it is in plain words, under what it means', async () => {
+    for (const [basis, said] of [
+        ['pipeline', 'Pipeline: deals that may still be won.'],
+        ['booked', 'Booked: orders placed, paid or not.'],
+        ['billed', 'Billed: invoices sent, paid or not.'],
+        ['collected', 'Collected: what was actually paid, not just ordered or invoiced.'],
+        ['run_rate', 'Run rate: recurring income as it is now, per month or year.'],
+    ] as const) {
+        render({ meanings: { tiles: { net: { ...NET, basis } } } });
+        await act(async () => buttons()[0]!.click());
+        expect(box()).toEqual([['Net sales', 'Payments received minus refunds.', said, 'Defined by Ada']]);
+        await act(async () => buttons()[0]!.click());
+        await focusIsBackOn(buttons()[0]!);
+    }
+});
+
 it('says why the figure may be another elsewhere, by day and by name, and no more', async () => {
     const at = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
     const earlier = new Date(2020, 0, 5, 12).getTime();

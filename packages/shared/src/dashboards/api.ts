@@ -35,6 +35,7 @@ import type { SpecResult } from '../dataset-query/result.js';
 import type { DateBucket, SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
 import type { NewerPart, UnrecordedMetric } from '../metrics/api.js';
+import type { MoneyBasis } from '../metrics/definition.js';
 import type { MetricUnit } from '../metrics/units.js';
 
 import { dashboardName, DASHBOARD_LIMITS, DASHBOARDS_SCHEMA } from './definition.js';
@@ -324,6 +325,8 @@ export interface DashboardMetricsInfo {
 /** What a figure is, in its owner's sentence, and the owner's name where the workspace still knows them. */
 export interface FigureMeaning {
     meaning: string;
+    /** The kind of money it is, for an amount of money. */
+    basis?: MoneyBasis;
     owner?: string;
     /**
      * The dashboard counts it as before: when another way to count it came out, and who published that, where the
