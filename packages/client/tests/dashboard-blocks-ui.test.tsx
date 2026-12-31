@@ -6,6 +6,7 @@ import { getI18n } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+    DashboardBlocks,
     BarChart,
     Callout,
     ChecksCard,
@@ -17,6 +18,8 @@ import {
     TextBlock,
     Tiles,
 } from '@socio/plugin-ui/blocks';
+import { tableRowKey } from '@socio/shared/dashboards/blocks';
+import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import {
     bookingsBySpace,
     bookingsChecks,
@@ -35,7 +38,7 @@ import {
     truncatedTable,
     westByCategory,
 } from '@socio/shared/dashboards/fixtures';
-import type { SpecCell } from '@socio/shared/dataset-query/result';
+import type { SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { activeLocale, setActiveLocale } from '@socio/shared/locale';
 
 // Dashboard blocks (CB-452): every block in each of its states passes axe
@@ -833,7 +836,7 @@ describe('charts', () => {
                         { column: 'net', label: 'Net' },
                         { column: 'net', label: 'Change', show: 'change', comparison: 'net:previous_year' },
                     ]}
-                    {...(step ? { detailBucket: step } : {})}
+                    {...(step ? { detailBucket: () => step } : {})}
                     loadDetail={async () => opened}
                 />,
             );
@@ -842,6 +845,75 @@ describe('charts', () => {
                 cell.textContent!.replaceAll(/\s/g, ' '),
             );
             expect(names).toEqual(['Dec 7 – 13, 2026', said]);
+        },
+    );
+
+    it.each(['week', 'month', 'quarter', 'year'] as const)(
+        'never names an opened row by the %s its table is by, whatever the rows are of',
+        async (parent) => {
+            const measure = { name: 'n', measure: 'n', kind: 'number', role: 'measure' } as const;
+            const time = { name: 'time', kind: 'date', role: 'time' } as const;
+            const shipped = { name: 'shipped', field: 'shipped', kind: 'date', role: 'group' } as const;
+            const opened = async (
+                query: object,
+                columns: SpecResult['columns'],
+                values: SpecRow['values'],
+                label?: string,
+            ) => {
+                const definition = {
+                    ...{ schema: 1, title: 'T', sources: { s: { dataset: 'd', table: 't' } } },
+                    layout: { rows: [{ blocks: ['t'] }] },
+                    blocks: {
+                        t: {
+                            ...{ type: 'table', title: 'T', columns: [{ column: 'n', label: 'N' }] },
+                            query: {
+                                ...{ source: 's', measures: [{ name: 'n', op: 'count' }] },
+                                time: { field: 'day', bucket: parent },
+                            },
+                            label: { column: 'time', label: 'When', bucket: parent },
+                            detail: {
+                                query: { source: 's', measures: [{ name: 'n', op: 'count' }], ...query },
+                                ...(label ? { label: { column: label, label: 'Day' } } : {}),
+                            },
+                        },
+                    },
+                };
+                const whole = result([time, measure], [{ values: { time: '2026-10-01', n: 3 } }]);
+                const run = {
+                    params: {},
+                    timeZone: 'UTC',
+                    at: 1,
+                    checks: [],
+                    blocks: { t: { status: 'ok', result: whole } },
+                };
+                const view = render(
+                    <DashboardBlocks
+                        key={JSON.stringify([query, label])}
+                        def={readDashboardDefinition(definition)!}
+                        run={run as never}
+                        open={{ t: [tableRowKey(whole, whole.rows[0]!, 'time')] }}
+                        onOpen={() => undefined}
+                        loadDetail={async () => result([...columns, measure], [{ values }])}
+                    />,
+                );
+                await act(async () => undefined);
+                return view.querySelector('tr[data-detail] th')!.textContent!.replaceAll(/\s/g, ' ');
+            };
+            const [byDay, byWeek] = ['day', 'week'].map((bucket) => ({ time: { field: 'day', bucket } }));
+            const on = { time: '2026-12-07', shipped: '2026-12-08', n: 1 };
+            expect(await opened(byDay!, [time], on)).toBe('Dec 7, 2026');
+            expect(await opened(byWeek!, [time], on)).toBe('Dec 7 – 13, 2026');
+            // By another date beside its weeks: each column by its own.
+            const both = { ...byWeek, groupBy: [{ field: 'shipped' }] };
+            expect(await opened(both, [shipped, time], on, 'shipped')).toBe('Dec 8, 2026');
+            expect(await opened(both, [shipped, time], on, 'time')).toBe('Dec 7 – 13, 2026');
+            expect(await opened(both, [shipped, time], on)).toBe('Dec 8, 2026');
+            // And by that date's own step.
+            const months = { groupBy: [{ field: 'shipped', bucket: 'month' }] };
+            expect(await opened(months, [shipped], { shipped: '2026-12-01', n: 1 })).toBe('Dec 2026');
+            // A list of rows has no step.
+            const field = { ...shipped, role: 'field' } as const;
+            expect(await opened({ measures: undefined }, [field], on)).toBe('Dec 8, 2026');
         },
     );
 

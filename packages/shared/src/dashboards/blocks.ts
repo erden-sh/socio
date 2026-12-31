@@ -6,6 +6,7 @@ import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../da
  * the web's blocks (`@socio/plugin-ui`) and Socio Mobile read figures,
  * changes, chart series and check states the same way.
  */
+import { DATE_BUCKETS } from '../dataset-query/spec.js';
 import { isChecked } from '../dataset-views/format.js';
 import { dateTimeFormat, daysText, numberFormat, quarterText } from '../locale.js';
 
@@ -98,6 +99,24 @@ export function stepOf(
     own: Bucket | undefined,
 ): Bucket | undefined {
     return own ?? (columnOf(result, column)?.role === 'time' ? result.step : undefined);
+}
+
+/**
+ * The step of the dates in `column` of what `query` answers, where it has one: the query's own for its time
+ * column, and a grouping's own for that. None of another column's.
+ */
+export function stepIn(query: object, column: Pick<SpecColumn, 'name' | 'role' | 'field'>): Bucket | undefined {
+    const { time, groupBy = [] } = query as { time?: { bucket?: unknown }; groupBy?: readonly unknown[] };
+    const steps =
+        column.role === 'time'
+            ? [time?.bucket]
+            : column.role === 'group'
+              ? (groupBy as Array<{ field?: string; bucket?: unknown }>)
+                    // A list of rows names each step of one field apart ("shipped:month").
+                    .filter(({ field, bucket }) => [field, `${field}:${String(bucket)}`].includes(column.name))
+                    .map(({ bucket }) => bucket)
+              : [];
+    return DATE_BUCKETS.find((bucket) => steps.includes(bucket));
 }
 
 /**

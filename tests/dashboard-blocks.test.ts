@@ -7,6 +7,7 @@ import {
     chartCell,
     type Bucket,
     bucketLabel,
+    stepIn,
     cellText,
     change,
     chartModel,
@@ -483,4 +484,23 @@ it('sums up checks by their worst state', () => {
     expect(worstStatus([{ status: 'pass' }, { status: 'unknown' }])).toBe('unknown');
     expect(worstStatus([{ status: 'unknown' }, { status: 'fail' }])).toBe('fail');
     expect(worstStatus([])).toBeNull();
+});
+
+it('gives each column of dates its own step, and none another’s', () => {
+    const query = {
+        time: { field: 'day', bucket: 'week' },
+        groupBy: [{ field: 'shipped', bucket: 'month' }, { field: 'paid' }, { field: 'amount', bucket: { step: 10 } }],
+    };
+    const of = (name: string, role: SpecColumn['role'], asked: object = query) => stepIn(asked, { name, role });
+    expect([of('time', 'time'), of('shipped', 'group'), of('paid', 'group')]).toEqual(['week', 'month', undefined]);
+    expect([of('amount', 'group'), of('n', 'measure'), of('shipped', 'field')]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+    ]);
+    // A list of rows, by two steps of one field.
+    const twice = { groupBy: ['year', 'month'].map((bucket) => ({ field: 'day', bucket })) };
+    expect([of('day:year', 'group', twice), of('day:month', 'group', twice)]).toEqual(['year', 'month']);
+    // Not said yet, as an "auto" step isn't, and nothing at all.
+    expect([of('time', 'time', { time: { bucket: 'auto' } }), of('time', 'time', {})]).toEqual([undefined, undefined]);
 });

@@ -6,10 +6,10 @@ import {
     chartX,
     formatMoment,
     formatShare,
+    stepIn,
     stepOf,
     tableRowKey,
     tileFigure,
-    type Bucket,
 } from '@socio/shared/dashboards/blocks';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
@@ -25,7 +25,7 @@ import { blockDates, checksOtherDates } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
 import { missingAmounts } from '@socio/shared/dashboards/recorded-notes';
 import { todayIn } from '@socio/shared/dataset-query/dates';
-import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
 
 import { BlockCard, BlockState, type BlockStatus } from './Block';
@@ -418,7 +418,6 @@ function OneBlock({
         }
         case 'table': {
             const detail = block.detail;
-            const detailStep = detail && (detail.query as { time?: { bucket?: Bucket } }).time?.bucket;
             const bucket = result && stepOf(result, block.label.column, block.label.bucket);
             const unverified = blockUnverified(block, figures);
             // Unverified figures left out of the total show only when the definition asks;
@@ -448,7 +447,7 @@ function OneBlock({
                                   loadDetail: async (row: SpecRow) =>
                                       shape(await props.loadDetail(name, row, block.label.column)),
                                   ...(detail.label ? { detailLabel: detail.label } : {}),
-                                  ...(detailStep ? { detailBucket: detailStep } : {}),
+                                  detailBucket: (column: SpecColumn) => stepIn(detail.query, column),
                                   expanded: props.open[name] ?? [],
                                   onExpandedChange: (keys: string[]) => props.onOpen(name, keys),
                               }
