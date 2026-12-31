@@ -15,6 +15,7 @@ import {
     type MetricResponse,
     type MetricWords,
 } from '@socio/shared/metrics/api';
+import type { DraftComparison } from '@socio/shared/metrics/compare-draft';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -25,12 +26,13 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { usePeopleNames } from '../dataspace/views/people';
 
+import { Basis } from './Basis';
 import { METRICS_PATH } from './DashboardsNav';
 import { Refused, useMetricChange } from './metric-change';
 import { useMetricExplain } from './metric-explain';
 import { METRIC_RANGE } from './metric-range';
 import { goneLabel, MetricDataGone } from './MetricDataGone';
-import { MetricDraft, type DraftChange, type OnRefused } from './MetricDraft';
+import { MetricDraft, useDraftComparison, type DraftChange, type OnRefused } from './MetricDraft';
 import { MetricUsesList, MetricUsesNamed, useMetricUses, type MetricUses } from './MetricUses';
 import { MetricVersions } from './MetricVersions';
 import { NewerPartsLine } from './NewerPartsLine';
@@ -191,7 +193,17 @@ function Whole({
     const unpublished = metric.status === 'draft' && metric.unseenVersion === undefined;
     const [asking, setAsking] = useState(false);
     const { busy, refused, change: changed } = useMetricChange(metric.metric, metric.label, onStale);
-    const basis = metric.unit.unit === 'money' ? metric.unit.basis : undefined;
+    const drafted = metric.draftVersion !== undefined && ownerId === me;
+    const draft = useDraftComparison(metric, drafted, onStale, onRefused);
+    /** What the draft would replace, of the answer that has both: one figure on the page, never two of two moments. */
+    const beside =
+        drafted && metric.status === 'published' && !metric.unitChanged
+            ? draft.now && !draft.newer
+                ? besideDraft(metric, draft.now.comparison)
+                : ('waiting' as const)
+            : undefined;
+    /** The list below says when each came out. */
+    const listed = versions.filter(({ status }) => status === 'published').length > 1;
     const shown = versions.find(({ version }) => version === metric.version);
     /** `body`: what the person decided by. */
     const change = async (
@@ -213,10 +225,11 @@ function Whole({
 
     return (
         <div className="grid gap-5 [overflow-wrap:anywhere]">
-            {(basis || metric.status === 'draft') && (
-                <p className="flex flex-wrap gap-2">
-                    {metric.status === 'draft' && <Badge variant="outline">{t('dashboards:list.draft')}</Badge>}
-                    {basis && <Badge variant="secondary">{t(`dashboards:explain.basis.${basis}`)}</Badge>}
+            <p>{metric.meaning}</p>
+            {/* Its owner's box says so. */}
+            {metric.status === 'draft' && !drafted && (
+                <p>
+                    <Badge variant="outline">{t('dashboards:list.draft')}</Badge>
                 </p>
             )}
             <Refused refused={refused} />
@@ -244,11 +257,10 @@ function Whole({
             )}
             {/* A draft's own figure is the one its owner decides by, below. */}
             {metric.status === 'published' && (
-                <Figure metric={metric} mine={ownerId === me} onStale={onStale} onRefused={onRefused} />
+                <Figure {...{ metric, beside, onStale, onRefused }} mine={ownerId === me} />
             )}
-            <p>{metric.meaning}</p>
             <div className="grid gap-1 text-sm text-muted-foreground empty:hidden">
-                {shown?.publishedAt !== undefined && (
+                {!listed && shown?.publishedAt !== undefined && (
                     <p>
                         {t('dashboards.metrics:version', { version: shown.version })}{' '}
                         <LocalTime value={shown.publishedAt} format={dayOf} />
@@ -260,9 +272,10 @@ function Whole({
                     <p>{t('dashboards.metrics:owner.ask', { name: owner })}</p>
                 )}
             </div>
-            {metric.draftVersion !== undefined && ownerId === me && (
+            {drafted && (
                 <MetricDraft
-                    metric={metric}
+                    {...{ metric, draft }}
+                    alone={typeof beside === 'object'}
                     busy={busy}
                     onStale={onStale}
                     onRefused={onRefused}
@@ -274,7 +287,7 @@ function Whole({
                     }
                 />
             )}
-            <MetricUsesList uses={uses} version={metric.version} noHidden={unpublished} />
+            <MetricUsesList uses={uses} version={metric.version} />
             <MetricVersions metric={metric.metric} versions={versions} answer={metric} onRefused={onRefused} />
             {/* One never published is discarded instead. */}
             {metric.canArchive && !unpublished && (
@@ -303,6 +316,22 @@ function Whole({
     );
 }
 
+/** What is published now, as the draft's box compares with it; nothing where that has no figure of it. */
+function besideDraft(metric: Metric, comparison: DraftComparison | null | undefined): MetricFigure | undefined {
+    const { published, range, at } = comparison ?? {};
+    const figure = published?.figure;
+    // One of now and one of the last 90 days: the box says both, with the dates.
+    const apart = metric.kind === 'balance' && !!range;
+    if (!published?.unit || published.version !== metric.version || !figure || !('value' in figure) || apart) {
+        return undefined;
+    }
+    return {
+        ...{ value: figure.value, range: range ?? null, timeZone: '', at: at! },
+        ...(figure.empty ? { empty: figure.empty } : {}),
+        metric: { ...metric, unit: published.unit },
+    };
+}
+
 function Notice({ title, children }: { title: string; children: React.ReactNode }) {
     return (
         <section className="grid justify-items-start gap-2 rounded-xl border bg-muted/50 px-4 py-3 text-sm">
@@ -319,11 +348,14 @@ function Notice({ title, children }: { title: string; children: React.ReactNode 
  */
 function Figure({
     metric,
+    beside,
     mine,
     onStale,
     onRefused,
 }: {
     metric: Metric;
+    /** Its figure as the draft's box has it, or that this is on its way: then it isn't asked for by itself. */
+    beside: MetricFigure | 'waiting' | undefined;
     mine: boolean;
     onStale: () => void;
     onRefused: OnRefused;
@@ -331,11 +363,12 @@ function Figure({
     const { t } = useTranslation(['dashboards.metrics', 'dashboards.add', 'dashboards']);
     const said = useRangeWords();
     const [read, setRead] = useState<{ of: Metric; figure: MetricFigure | { failure: unknown } }>();
-    const figure = read?.of === metric ? read.figure : undefined;
+    const own = read?.of === metric ? read.figure : undefined;
+    const figure = beside === 'waiting' ? undefined : (beside ?? own);
     const level = metric.kind === 'balance';
     const known = !!metric.unitChanged;
     useEffect(() => {
-        if (known) {
+        if (known || beside) {
             return;
         }
         const ended = new AbortController();
@@ -349,7 +382,7 @@ function Figure({
             },
         );
         return () => ended.abort();
-    }, [metric, level, known, onRefused]);
+    }, [metric, level, known, beside, onRefused]);
     // Saved again since the page was read: that is read again before a figure is shown. Only its owner has
     // a revision, and only they see a draft; what others see stays as it was published.
     const counted = figure && 'metric' in figure ? figure.metric.revision : undefined;
@@ -406,8 +439,9 @@ function Figure({
                 {value === null ? (
                     <p>{t(`dashboards:explain.empty.${figure.empty ?? 'unknown'}`)}</p>
                 ) : (
-                    <p className="text-4xl font-semibold tabular-nums">
+                    <p className="flex flex-wrap items-center gap-3 text-4xl font-semibold tabular-nums">
                         {formatFigure(value, unitColumn(figure.metric.unit))}
+                        <Basis unit={figure.metric.unit} />
                     </p>
                 )}
                 <p className="text-sm text-muted-foreground">

@@ -86,7 +86,7 @@ export function MetricDataGone({
                     {what === 'remove' ? t('dashboards.metrics:remove.open') : t('dashboards.metrics:archive.open')}
                 </Button>
             </section>
-            <MetricUsesList uses={uses} version={gone.version} noHidden />
+            <MetricUsesList uses={uses} version={gone.version} />
             {asked && what === 'archive' && (
                 <ConfirmDelete
                     slot="metric-archive"
