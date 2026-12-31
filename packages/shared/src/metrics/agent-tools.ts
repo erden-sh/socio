@@ -88,6 +88,7 @@ export const METRIC_FORMAT = {
         `basis, for money only: ${MONEY_BASES.map((basis) => `${basis} (${MONEY_WORDS[basis]})`).join(', ')}. If two fit, ask in these words, not by name: “What was actually paid, or all orders placed?”`,
         'value: one measure, or add, sub or mul of measures and numbers. where and when are preview_query’s conditions.',
         'label and each exclusion’s label are read by people: say what is left out in plain words.',
+        'better: "up", "down" or "none", which way is good. Without it, a change has no color. Ask if it isn’t plain, and tell the person which you wrote.',
     ],
 } as const;
 
@@ -115,9 +116,11 @@ export const METRIC_TOOLS = {
             metric: metricName.describe('Its name, from list_metrics.'),
             version: z.number().int().min(1).optional().describe('The published one when absent.'),
             block: z
-                .enum(['figure', 'time', 'split'])
+                .enum(['figure', 'compared', 'time', 'split'])
                 .optional()
-                .describe('Also write its dashboard block: one figure, over time, or split by the field in splitBy.'),
+                .describe(
+                    'Also write its dashboard block: one figure, that compared with the period before, over time, or split by the field in splitBy.',
+                ),
             splitBy: z.string().min(1).max(128).optional().describe('With block "split": one of its dimensions.'),
             opensOn: range
                 .optional()

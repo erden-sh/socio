@@ -3,8 +3,8 @@
  * for a person who picks a metric on the page and for the recipe agents
  * follow, so both end up with the same block.
  *
- * - `metricChoices` says how a metric may be shown: its figure, over time, or
- *   split by one of its own dimensions.
+ * - `metricChoices` says how a metric may be shown: its figure, that beside the
+ *   period before, over time, or split by one of its own dimensions.
  * - `addMetricBlock` is the dashboard with that block in a new last row. The
  *   block follows the dashboard's date range, and gives a dashboard without
  *   one its range; the blocks already there keep their dates.
@@ -45,14 +45,14 @@ export interface MetricChoices {
     kind: MetricKind;
     label: string;
     dates: MetricDates;
-    /** Whether it may be shown over time. */
+    /** Whether it may be shown over time, and beside the period before: a level's past isn't known. */
     overTime: boolean;
     /** Whether its groups add up to the whole, so that each has a share of it. */
     addsUp: boolean;
     splits: MetricSplit[];
 }
-/** What was chosen: one figure, its steps over time, or a field to split it by. */
-export type MetricShow = 'figure' | 'time' | { split: string };
+/** What was chosen: one figure, that beside the period before, its steps over time, or a field to split it by. */
+export type MetricShow = 'figure' | 'compared' | 'time' | { split: string };
 
 /** The dates a range starts at on a dashboard that had none. */
 export const FIRST_RANGE = { last_n: { count: 90, unit: 'day' } } as const satisfies QueryWindow;
@@ -217,6 +217,14 @@ export function addMetricBlock(
                     { column: name },
                     ...(metric.addsUp ? [{ column: name, label: words.share, show: 'share' }] : []),
                 ],
+            };
+        }
+        if (show === 'compared' && range) {
+            return {
+                type: 'tiles',
+                title: titled(label),
+                query: { ...query, compare: 'previous' },
+                tiles: [{ measure: name, comparison: `${name}:previous`, showPrevious: true }],
             };
         }
         return { type: 'tiles', title: titled(label), query, tiles: [{ measure: name }] };

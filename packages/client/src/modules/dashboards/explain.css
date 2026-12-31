@@ -142,6 +142,9 @@
     display: grid;
     gap: 16px;
 }
+.explain-listed > h3 {
+    margin-bottom: -8px;
+}
 .explain-tab {
     padding-top: 8px;
 }
@@ -235,6 +238,11 @@
     text-decoration: underline;
     text-underline-offset: 3px;
     cursor: pointer;
+}
+/* Over a list, at its start. */
+.explain-listed > .explain-more {
+    justify-self: start;
+    margin-top: 0;
 }
 @media (pointer: coarse) {
     .explain-more {
