@@ -17,6 +17,7 @@
  * - `POST /metrics/:name/discard` (`discardMetricBody`): a draft thrown away (`MetricDiscarded`).
  * - `PUT /metrics/:name/newer-parts` (`keepPartsBody`): a ratio's owner stays with its parts as they are (`MetricNewerParts`).
  * - `POST /metrics/:name/newer-parts/compare`: its figures with those parts as they are and newer (`ComparePartsResponse`).
+ * - `POST /metrics/:name/newer-parts/publish` (`publishPartsBody`): a version over them, saved and published at once.
  * - `POST /metrics/:name/take-over`: an admin's, for a metric whose owner has left.
  * - `GET /metrics/data-gone` (`MetricsDataGone`) and `POST /metrics/:name/remove` (`archiveMetricBody`,
  *   `MetricRemoved`): metrics whose data was deleted, for their owner and admins (`MetricDataGone`).
@@ -362,6 +363,20 @@ export const keepPartsBody = z
     })
     .strict();
 export type KeepPartsBody = z.infer<typeof keepPartsBody>;
+
+/**
+ * The comparison the owner decides by (`PartsComparison.of`), and by part the newer
+ * version the ratio takes. Where that comparison isn't what is so now, nothing is published.
+ */
+export const publishPartsBody = z
+    .object({
+        of: z.string().min(1).max(64),
+        take: z
+            .record(metricPin.shape.metric, version)
+            .refine((o) => [1, 2].includes(Object.keys(o).length), 'Take one or both of its parts.'),
+    })
+    .strict();
+export type PublishPartsBody = z.infer<typeof publishPartsBody>;
 
 export interface MetricNewerParts {
     schema: typeof METRICS_SCHEMA;

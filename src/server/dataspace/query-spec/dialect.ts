@@ -58,6 +58,16 @@ export interface Dialect {
     lower(c: string, type: string): string;
     /** The same of a text, writing `c` once: for one that is long or costly to work out. */
     lowerOnce(c: string): string;
+    /**
+     * The name of the person whose id is `id`, a text; the id itself for one who isn't among `people`, which has
+     * some. `join`: puts a join after the table the rows come from, and answers the number that sets its columns apart.
+     */
+    nameOf(
+        id: string,
+        people: ReadonlyArray<{ id: string; name: string }>,
+        bind: (value: string) => string,
+        join: (sql: (n: number) => string) => number,
+    ): string;
     /** Text compared by its bytes. */
     binary(c: string): string;
     /** Whether folded text ends with a bound value. */

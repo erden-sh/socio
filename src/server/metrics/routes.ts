@@ -19,6 +19,7 @@ import {
     listMetricsQuery,
     METRIC_ROUTE_CODES,
     publishMetricBody,
+    publishPartsBody,
     queryMetricBody,
     saveMetricBody,
     takeOverMetricBody,
@@ -142,6 +143,13 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
     app.post(
         '/metrics/:name/newer-parts/compare',
         answer((c, userId) => service.compareParts(userId, c.req.param('name')!, c.req.raw.signal)),
+    );
+    app.post(
+        '/metrics/:name/newer-parts/publish',
+        limit,
+        answer(async (c, userId) =>
+            service.publishParts(userId, c.req.param('name')!, await body(c, publishPartsBody)),
+        ),
     );
     app.post(
         '/metrics/:name/remove',

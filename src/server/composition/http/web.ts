@@ -25,6 +25,7 @@ import { requestUserResolver } from '../../auth/request-user.js';
 import { DataspaceViews } from '../../dataspace/contract.js';
 import type { DocsCatalogShape } from '../../docs/contract.js';
 import { mountDocsExports } from '../../docs/http.js';
+import { Flags } from '../../flags/contract.js';
 import { InferenceViews } from '../../inference/contract.js';
 import { IssuesViews } from '../../issues/contract.js';
 import { SqliteBoardService } from '../../issues/layer.js';
@@ -158,6 +159,7 @@ export async function mountPages(
                 views,
                 auth,
                 docs,
+                flags: Context.get(services, Flags),
                 i18n: {
                     catalog: processI18nCatalog(),
                     preference: (userId) => Context.get(services, LegacyWorkspace).preferences(userId).locale,

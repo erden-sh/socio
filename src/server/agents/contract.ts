@@ -59,6 +59,8 @@ import type {
 } from '@socio/shared/metrics/agent-tools';
 import type { User } from '@socio/shared/types';
 
+import type { ReaderHas } from '../docs/contract.js';
+
 // ── Plain types ──────────────────────────────────────────────────────────
 
 /**
@@ -152,17 +154,21 @@ export interface AgentMetricWrites {
     proposeUnit(reader: AgentReader, input: ProposeUnitInput): Promise<object>;
 }
 
-/** The same audience-filtered catalog used by the web documentation. */
+/** The same catalog used by the web documentation, by the reader's role and flags. */
 export interface AgentDocsCatalog {
-    list(role?: User['role']): Array<{
+    list(
+        role?: User['role'],
+        has?: ReaderHas,
+    ): Array<{
         title: string;
         description: string;
         url: string;
     }>;
-    markdown(url: string, role?: User['role']): string | null;
+    markdown(url: string, role?: User['role'], has?: ReaderHas): string | null;
     search(
         query: string,
         role?: User['role'],
+        has?: ReaderHas,
     ): Promise<
         Array<{
             id: string;

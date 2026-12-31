@@ -22,6 +22,7 @@
 import { Context } from 'effect';
 
 import type { DocsScreen, DocsTree } from '@socio/shared/docs';
+import type { FlagKey } from '@socio/shared/flags';
 import type { Role } from '@socio/shared/types';
 
 // ── Plain types and constants ────────────────────────────────────────────
@@ -56,11 +57,15 @@ export interface DocsSearchResult {
     table?: string;
 }
 
+/** Whether a feature flag is on for the reader, for the guides that need one (`flagged.ts`). */
+export type ReaderHas = (flag: FlagKey) => boolean;
+
 // ── Docs ─────────────────────────────────────────────────────────────────
 
 /**
  * The compiled documentation, filtered by the reader's role on every call
- * (no role reads as a member). It is built once before serving; `web` reads
+ * (no role reads as a member), and by `has`: without it, no guide that needs
+ * a flag is there. It is built once before serving; `web` reads
  * pages, navigation, Markdown, search and `llms.txt` from it, and `agents`
  * reads `list`, `markdown` and `search` (its `AgentDocsCatalog` is a slice
  * of this shape, and `Ports.docs` is typed with that slice).
@@ -69,17 +74,17 @@ export interface DocsCatalogShape {
     /** A SHA-256 of the files the catalog was built from. */
     readonly digest: string;
     /** A guide and the reader's navigation, or null if it isn't theirs to open. */
-    screen(url: string, role?: Role): DocsScreen | null;
+    screen(url: string, role?: Role, has?: ReaderHas): DocsScreen | null;
     /** The reader's navigation alone, for a page that isn't theirs to open. */
-    tree(role?: Role): DocsTree;
+    tree(role?: Role, has?: ReaderHas): DocsTree;
     /** The reader's guides. */
-    list(role?: Role): DocsPageSummary[];
+    list(role?: Role, has?: ReaderHas): DocsPageSummary[];
     /** A guide's Markdown source, or null if it isn't theirs to open. */
-    markdown(url: string, role?: Role): string | null;
+    markdown(url: string, role?: Role, has?: ReaderHas): string | null;
     /** `llms.txt` (an index) or `llms-full.txt` (every guide in full) for the reader. */
-    llms(full: boolean, role?: Role): string;
+    llms(full: boolean, role?: Role, has?: ReaderHas): string;
     /** Up to 20 hits; queries are at most 128 characters, eight at a time. */
-    search(query: string, role?: Role): Promise<DocsSearchResult[]>;
+    search(query: string, role?: Role, has?: ReaderHas): Promise<DocsSearchResult[]>;
 }
 
 export class Docs extends Context.Service<Docs, DocsCatalogShape>()('socio/docs/Docs') {}

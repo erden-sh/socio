@@ -123,8 +123,9 @@ export function DashboardEditor({ id }: { id?: string }) {
             return;
         }
         setBusy(true);
-        // Checked as a save over this one; only a server that sent `metrics` takes the name.
-        const over = id && loaded?.metrics ? { dashboard: id } : {};
+        // Checked as a save over this one, by a server that takes the name: one from before `checkedAsSaved` did
+        // only where it sent `metrics`.
+        const over = id && (loaded?.checkedAsSaved || loaded?.metrics) ? { dashboard: id } : {};
         const answer = await send<DashboardValidation>('/dashboards/validate', 'POST', { ...body, ...over });
         setBusy(false);
         if (answer.ok) {

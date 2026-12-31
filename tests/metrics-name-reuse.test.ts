@@ -171,6 +171,17 @@ it('leaves a ratio without its part: not its wording, nor what counts the same, 
     await f.service.publish('bob', 'his_rate', { version: 1, baseRevision: 1 });
     await expect(f.service.open('bob', 'refund_rate')).rejects.toMatchObject(NOT_FOUND);
 
+    // Its other part has a newer version: taking that would put Bob's in the place of the one that is gone.
+    const { revision } = (await f.repo.get('refunds'))!;
+    const south = [{ label: 'South', when: { field: 'region', op: 'is', value: 'south' } }];
+    const other = { version: 1, baseRevision: revision, definition: { ...refunds(f.ledger), exclude: south } };
+    await f.service.save('alice', 'refunds', other);
+    await f.service.publish('alice', 'refunds', { version: 2, baseRevision: revision + 1 });
+    expect(await f.service.newerParts('alice', ['refund_rate'])).toEqual({});
+    expect((await f.service.compareParts('alice', 'refund_rate')).comparison).toBeNull();
+    const taken = { of: 'x', take: { refunds: 2 } };
+    await expect(f.service.publishParts('alice', 'refund_rate', taken)).rejects.toMatchObject({ status: 409 });
+
     const gone = (await f.service.openGone('alice', 'refund_rate'))!.dataGone;
     expect(gone).toMatchObject({ metric: 'refund_rate', version: 1 });
     // New words for it would be a published ratio over another metric: it is its next version, which counts the same as his.
@@ -181,8 +192,9 @@ it('leaves a ratio without its part: not its wording, nor what counts the same, 
     expect(saved.metric).toMatchObject({ version: 2, status: 'draft' });
     await f.service.publish('alice', 'refund_rate', { version: 2, baseRevision: saved.metric.revision! });
     const { refund_rate: parts } = await f.service.newerParts('alice', ['refund_rate']);
-    expect(parts).toMatchObject([{ metric: 'gross_sales', newer: 3 }]);
-    expect(parts![0]).not.toHaveProperty('kept');
+    const now = parts!.find(({ metric }) => metric === 'gross_sales');
+    expect(now).toMatchObject({ newer: 3 });
+    expect(now).not.toHaveProperty('kept');
 });
 
 it('keeps no nightly value of it, nor who was told that it stopped', async () => {

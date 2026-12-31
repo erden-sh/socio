@@ -294,6 +294,7 @@
         "no_block": "There is no block “{{name}}”.",
         "block_placed_twice": "“{{name}}” is already in row {{row, number}}.",
         "block_not_in_layout": "“{{name}}” isn’t in the layout.",
+        "check_dates": "“{{check}}” checks every date, and “{{block}}”, which it marks, follows the date range. Give the check “time” and the same “window”, or a window of its own.",
         "no_check": "There is no check “{{name}}”.",
         "not_query_block": "“{{name}}” isn’t a block with a query.",
         "shared_chain": "“{{name}}” reads another block’s query; name that block instead.",

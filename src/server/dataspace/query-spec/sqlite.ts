@@ -158,6 +158,8 @@ export const SQLITE: Dialect = {
     isNumber: (c) => `typeof(${c}) IN ('integer', 'real')`,
     lower: (c) => `lower(${c})`,
     lowerOnce: (c) => `lower(${c})`,
+    nameOf: (id, people, bind) =>
+        `(CASE ${id} ${people.map((p) => `WHEN ${bind(p.id)} THEN ${bind(p.name)}`).join(' ')} ELSE ${id} END)`,
     binary: (c) => `${c} COLLATE BINARY`,
     endsWith: (low, p) => `length(${low}) >= length(${p}) AND substr(${low}, -length(${p})) = ${p}`,
     noItems: (c) => noItems(c),

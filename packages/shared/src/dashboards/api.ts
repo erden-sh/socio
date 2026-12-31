@@ -319,6 +319,11 @@ export interface DashboardResponse {
          * some. A run that has figures for one (`unlockedSince`) means that has changed: read it again.
          */
         locked?: string[];
+        /**
+         * To who edits it (`DASHBOARD_EDIT_FORM`): `POST /dashboards/validate` takes this dashboard's id from
+         * them, and then checks as a save over it does. An older server refuses the key.
+         */
+        checkedAsSaved?: true;
     };
     state: DashboardState | null;
 }
@@ -442,7 +447,10 @@ export interface DashboardConflict {
     current: DashboardResponse['dashboard'];
 }
 
-export const validateDashboardBody = z.object({ definition: z.unknown() }).strict();
+/** `dashboard`: the one it would be saved over, whose metrics may be archived since, and whose checks aren't asked for dates while they stay as they are. */
+export const validateDashboardBody = z
+    .object({ definition: z.unknown(), dashboard: z.string().min(1).max(64).optional() })
+    .strict();
 
 /** `POST /dashboards/validate`; a refused save answers `dashboards.invalid` with the same `problems`. */
 export interface DashboardValidation {
