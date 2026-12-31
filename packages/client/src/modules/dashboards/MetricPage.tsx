@@ -232,7 +232,13 @@ function Whole({
                     )}
                 </Notice>
             )}
-            <Figure key={`${metric.version}`} metric={metric} mine={ownerId === me} />
+            {/* A draft changes within its version: another definition asks for its own figure. */}
+            <Figure
+                key={JSON.stringify([metric.version, metric.definition])}
+                metric={metric}
+                mine={ownerId === me}
+                onStale={onStale}
+            />
             <p>{metric.meaning}</p>
             <div className="grid gap-1 text-sm text-muted-foreground">
                 {shown?.publishedAt !== undefined && (
@@ -282,7 +288,7 @@ function Notice({ title, children }: { title: string; children: React.ReactNode 
 }
 
 /** What it is over the last 90 days, or now for a level; or why there is no figure. */
-function Figure({ metric, mine }: { metric: Metric; mine: boolean }) {
+function Figure({ metric, mine, onStale }: { metric: Metric; mine: boolean; onStale: () => void }) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards.add', 'dashboards']);
     const said = useRangeWords();
     const [figure, setFigure] = useState<MetricFigure | { failure: unknown }>();
@@ -303,11 +309,18 @@ function Figure({ metric, mine }: { metric: Metric; mine: boolean }) {
         );
         return () => ended.abort();
     }, [name, version, level, known, tries]);
+    // It was saved again since the page was read: the page is read again before a figure is shown.
+    const newer = !!figure && 'metric' in figure && (figure.metric.revision ?? 0) > (metric.revision ?? 0);
+    useEffect(() => {
+        if (newer) {
+            onStale();
+        }
+    }, [newer, onStale]);
     const failure = figure && 'failure' in figure ? figure.failure : undefined;
     if (known || (failure instanceof ApiError && failure.code === METRIC_ROUTE_CODES.unitChanged)) {
         return <p>{t(mine ? 'dashboards.add:row.unit-changed-own' : 'dashboards.add:row.unit-changed')}</p>;
     }
-    if (!figure) {
+    if (!figure || newer) {
         return <Skeleton aria-hidden="true" className="h-14 w-44" />;
     }
     if ('failure' in figure) {
@@ -331,7 +344,9 @@ function Figure({ metric, mine }: { metric: Metric; mine: boolean }) {
             {value === null ? (
                 <p>{t(`dashboards:explain.empty.${figure.empty ?? 'unknown'}`)}</p>
             ) : (
-                <p className="text-4xl font-semibold tabular-nums">{formatFigure(value, unitColumn(metric.unit))}</p>
+                <p className="text-4xl font-semibold tabular-nums">
+                    {formatFigure(value, unitColumn(figure.metric.unit))}
+                </p>
             )}
             <p className="text-sm text-muted-foreground">
                 {level
