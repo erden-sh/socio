@@ -266,15 +266,31 @@ const newerOf = ({ canEdit }: Pick<DashboardSummary, 'canEdit'>, reading: Metric
 
 /** What everyone is told beside the figures (`DashboardNotes`); `unrecorded` is this person's to know. */
 function notesOf(
-    { info: { names, blocks, details }, expanded }: MetricReading,
+    { info: { names, blocks, details }, expanded, used }: MetricReading,
     unrecorded: readonly UnrecordedMetric[],
+    personName: (userId: string) => string | undefined,
 ): DashboardNotes {
     const def = readDashboardDefinition(expanded.definition);
     const uses = (name: string, metric: string) => {
         const info = names[name];
         return name === metric || (!!info && 'parts' in info && !!info.parts?.some((part) => part.metric === metric));
     };
+    const meaningOf = ({ metric, standing }: UsedMetric) => {
+        const owner = personName(standing.ownerUserId);
+        return { meaning: metric.definition.meaning, ...(owner ? { owner } : {}) };
+    };
+    const meanings = Object.entries(blocks).flatMap(([block, shown]) => {
+        const own = shown.flatMap((name) => {
+            const metric = details?.[block]?.includes(name) ? undefined : used.get(name);
+            return metric ? [[name, metric] as const] : [];
+        });
+        // Over one they can't read it shows no figure at all.
+        return own.length && own.every(([, { reads }]) => reads)
+            ? [[block, Object.fromEntries(own.map(([name, metric]) => [name, meaningOf(metric)]))] as const]
+            : [];
+    });
     return {
+        ...(meanings.length ? { meanings: Object.fromEntries(meanings) } : {}),
         dateless: def ? Object.keys(blocks).filter((name) => !blockHasWindow(def, name)) : [],
         ...(unrecorded.length
             ? {
@@ -389,6 +405,8 @@ export interface DashboardsPorts {
     has?: (userId: string) => boolean;
     /** The metrics a definition may name, for the people who have them. Without it, nobody does. */
     metrics?: DashboardMetrics;
+    /** What the workspace calls a person, also one who left it. Without it, nobody is named. */
+    personName?: (userId: string) => string | undefined;
     /** The workspace's zone, for a definition in `workspace` time. */
     workspaceTimeZone: () => string;
     now?: () => number;
@@ -836,7 +854,7 @@ export class Dashboards {
                   ...dashboard,
                   definition: shown,
                   ...(locked.length ? { locked } : {}),
-                  ...(reading ? { notes: notesOf(reading, unrecorded) } : {}),
+                  ...(reading ? { notes: notesOf(reading, unrecorded, (id) => this.ports.personName?.(id)) } : {}),
                   ...(reading && this.hasMetrics(userId)
                       ? {
                             metrics: {

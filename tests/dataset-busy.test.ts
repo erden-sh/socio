@@ -14,6 +14,7 @@ import { dataTools } from '../src/server/dataspace/tools.js';
 import { jobCheckpointRoutes } from '../src/server/schedules/checkpoint-routes.js';
 
 import { cleanup, world } from './helpers/plugin-world.js';
+import { moved } from './support/move-tables.js';
 
 /*
  * A dataset's file held by another connection (analytics-85): what each
@@ -181,13 +182,16 @@ it('leaves no copy behind when tables can’t leave a busy dataset', async () =>
     };
     const names = () => data.datasetsFor('alice').map((d) => d.name);
     const before = names();
-    const release = hold(path);
-    const move = () => data.moveToNewDataset('alice', id, { name: 'Moved', tables: ['orders'] });
-    expect(move).toThrow(BUSY.error);
+    const release = hold(path, 'whole');
+    const move = () => moved(data.moveToNewDataset('alice', id, { name: 'Moved', tables: ['orders'] }));
+    await expect(move()).rejects.toThrow(BUSY.error);
     release();
     expect(names()).toEqual(before);
     expect(tables()).toBe(1);
-    expect(move().name).toBe('Moved');
+    // Somebody who only reads keeps no move from being made: the tables leave once they are done.
+    const done = hold(path);
+    setTimeout(done, 1_500);
+    expect((await move()).name).toBe('Moved');
     expect(tables()).toBe(0);
 });
 
