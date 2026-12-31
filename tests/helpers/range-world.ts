@@ -31,6 +31,7 @@ export async function rangeWorld(cleanup: Array<() => unknown>, rows: Json[], zo
             on: () => true,
             used: (...asked) => f.service.used(...asked),
             unrecorded: (...asked) => f.service.unrecorded(...asked),
+            newerParts: (...asked) => f.service.newerParts(...asked),
             kept: (...asked) => f.service.kept(...asked),
             publishWith: (...asked) => f.service.publishWith(...asked),
             publishProblems: (...asked) => f.service.publishProblems(...asked),

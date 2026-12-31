@@ -39,7 +39,7 @@ export async function expectMetricCaller(
     ] as const;
     // `used` and `kept` believe their caller that the reader may see a dashboard (`through: 'dashboard'`), and show
     // what they say of a metric without the data: only the dashboard's own code, which checked, may ask them.
-    // `unrecorded` tells a person of their own metrics, never someone who acts for them.
+    // `unrecorded` and `newerParts` tell a person of their own metrics, never someone who acts for them.
     const personal = [
         'publish',
         'publishWith',
@@ -49,6 +49,8 @@ export async function expectMetricCaller(
         'versionId',
         'used',
         'unrecorded',
+        'newerParts',
+        'keepParts',
         'kept',
     ] as const;
     // The type has them all, so a method added to the service is put on one side or the other;

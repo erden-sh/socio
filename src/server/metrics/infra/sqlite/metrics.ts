@@ -14,12 +14,13 @@ import {
     type StoredMetricWithVersions,
 } from '../../domain/repositories.js';
 
-import { metricFreedNames, metricRevisions, metrics, metricVersions } from './schema.js';
+import { metricFreedNames, metricKeptParts, metricRevisions, metrics, metricVersions } from './schema.js';
 
 const m = metrics;
 const v = metricVersions;
 const r = metricRevisions;
 const freed = metricFreedNames;
+const kept = metricKeptParts;
 /** A version reads as its newest save. */
 const newest = sql`${r.revision} = (SELECT max(newer.revision) FROM metric_revisions AS newer
     WHERE newer.metric = ${r.metric} AND newer.version = ${r.version})`;
@@ -352,6 +353,37 @@ export class SqliteMetrics implements MetricRepository {
             .where(and(eq(m.ownerUserId, ownerUserId), sql`(${part('numerator')} OR ${part('denominator')})`))
             .orderBy(m.name)
             .all();
+    }
+
+    async keptParts(ownerUserId: string) {
+        return this.db
+            .select({ metric: kept.metric, part: kept.part, version: kept.version })
+            .from(kept)
+            .where(eq(kept.ownerUserId, ownerUserId))
+            .all();
+    }
+
+    keepParts(metric: string, ownerUserId: string, parts: ReadonlyArray<[string, number | null]>) {
+        return this.write('keep a ratio’s parts', async () => {
+            for (const [part, version] of parts) {
+                if (version === null) {
+                    await this.db
+                        .delete(kept)
+                        .where(and(eq(kept.metric, metric), eq(kept.ownerUserId, ownerUserId), eq(kept.part, part)))
+                        .run();
+                } else {
+                    await this.db
+                        .insert(kept)
+                        .values({ metric, ownerUserId, part, version })
+                        .onConflictDoUpdate({
+                            target: [kept.metric, kept.ownerUserId, kept.part],
+                            // A late request for an older one takes nothing back.
+                            set: { version: sql`max(${kept.version}, excluded.version)` },
+                        })
+                        .run();
+                }
+            }
+        });
     }
 
     archive(name: string, archived: boolean, by: string, at: number, baseRevision: number) {

@@ -15,6 +15,7 @@ import {
     archiveMetricBody,
     createMetricBody,
     discardMetricBody,
+    keepPartsBody,
     listMetricsQuery,
     METRIC_ROUTE_CODES,
     publishMetricBody,
@@ -122,6 +123,11 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
         '/metrics/:name/publish',
         limit,
         answer(async (c, userId) => service.publish(userId, c.req.param('name')!, await body(c, publishMetricBody))),
+    );
+    app.put(
+        '/metrics/:name/newer-parts',
+        limit,
+        answer(async (c, userId) => service.keepParts(userId, c.req.param('name')!, await body(c, keepPartsBody))),
     );
     app.post(
         '/metrics/:name/take-over',

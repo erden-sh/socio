@@ -7,7 +7,8 @@ import { MODULE_IDS } from '@socio/shared/modules';
  * metrics tables (`project.ts`).
  *
  * - `erden_projects`: one row per project. `revision` counts every change.
- * - `erden_project_saves`: who made each revision, and when.
+ * - `erden_project_saves`: who made each revision, and when. `did` says what
+ *   one without files did; null where it had files, or nobody noted it.
  * - `erden_project_files`: a file as one save left it, `text` null when that
  *   save took it out. A project at a revision has each file's newest row up to
  *   it, so a save stores only what it changed, and nothing is overwritten.
@@ -58,6 +59,11 @@ export const erdenSchema: SchemaSet = {
         problems TEXT NOT NULL,
         notes TEXT NOT NULL
       );`,
+        },
+        {
+            version: 3,
+            name: 'what a save without files did',
+            up: 'ALTER TABLE erden_project_saves ADD COLUMN did TEXT;',
         },
     ],
 };

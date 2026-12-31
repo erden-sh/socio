@@ -59,6 +59,7 @@ async function fixture(rows: Json[] = []) {
             on: (userId) => flag.on && !flag.without.includes(userId),
             used: (...asked) => f.service.used(...asked),
             unrecorded: (...asked) => f.service.unrecorded(...asked),
+            newerParts: (...asked) => f.service.newerParts(...asked),
             kept: (...asked) => f.service.kept(...asked),
             publishWith: async (...asked) => {
                 await meanwhile.run?.();

@@ -8,6 +8,7 @@ import type { ToolDefinition } from '@copilotkit/runtime/v2';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
+import { AppSessionLinks } from '@socio/data/app-session-links';
 import { sqliteData, transaction } from '@socio/data/open';
 import { personSeedOf } from '@socio/data/person-seed';
 import { ACTOR_ENVELOPE_HEADER } from '@socio/foundation/apps/envelope';
@@ -343,6 +344,8 @@ export const PLUGIN_READY_WAIT = { timeoutMs: 120_000, intervalMs: 2_000 };
  */
 export class PluginService implements PluginsShape, PluginHostShape {
     private repo: SqlitePlugins;
+    /** The Socio session each code and session was opened from. */
+    private links: AppSessionLinks;
     private catalog = new Map<string, PluginManifest>();
     /** The catalog entries skipped (`parseCatalogDocument`), for the Plugins page. */
     private problems: CatalogProblem[] = [];
@@ -468,6 +471,7 @@ export class PluginService implements PluginsShape, PluginHostShape {
     ) {
         options.sync?.();
         this.repo = new SqlitePlugins(sqliteData(db));
+        this.links = new AppSessionLinks(db);
         this.identities = new PluginIdentities(db);
         this.history = new PluginHistory(db);
         this.releaseNotes = new PluginReleaseNotes(db, {
@@ -608,6 +612,11 @@ export class PluginService implements PluginsShape, PluginHostShape {
     /** The app wires the auth provider's current accounts, never workspace history. */
     useActiveUsers(users: () => User[]) {
         this.options.users = users;
+    }
+
+    /** Which Socio sessions are live: a plugin's session ends with the one it was opened from. */
+    useSessions(live: (sessionId: string) => boolean) {
+        this.links.useSessions(live);
     }
 
     /** A person's display name among the active accounts, else their id (socio-62: who set a setting). */
@@ -2713,7 +2722,8 @@ export class PluginService implements PluginsShape, PluginHostShape {
         return this.identities.currentIssue(pluginId);
     }
 
-    async launch(id: string, userId: string, next = '/') {
+    /** `sessionId`: the Socio session it is opened from, which the plugin's session ends with. */
+    async launch(id: string, userId: string, next = '/', sessionId?: string) {
         const settings = this.options.settings;
         const row = this.get(id);
         if (row?.enabled && row.mode === 'bundled') {
@@ -2731,13 +2741,18 @@ export class PluginService implements PluginsShape, PluginHostShape {
         }
         const code = randomBytes(24).toString('base64url');
         const now = Date.now();
+        const expiresAt = now + Math.min(settings.codeTtlMs, 60_000);
+        // The link first: no code is ever stored without it.
+        if (sessionId) {
+            await this.links.add(pluginHash(code), sessionId, expiresAt, now);
+        }
         await this.repo.putCode({
             hash: pluginHash(code),
             pluginId: id,
             userId,
             next: frameNext(row, safeNext(next)),
             createdAt: now,
-            expiresAt: now + Math.min(settings.codeTtlMs, 60_000),
+            expiresAt,
         });
         const origin = appOrigin(settings, id);
         return `${origin}/__cb/auth?code=${encodeURIComponent(code)}`;
@@ -2750,6 +2765,13 @@ export class PluginService implements PluginsShape, PluginHostShape {
         }
         const value = randomBytes(32).toString('base64url');
         const now = Date.now();
+        if (!this.links.holds(pluginHash(code), now, now)) {
+            return undefined;
+        }
+        const sessionId = this.links.sessionOf(pluginHash(code));
+        if (sessionId) {
+            await this.links.add(pluginHash(value), sessionId, now + settings.sessionTtlMs, now);
+        }
         const redeemed = await this.repo.redeemSession({
             codeHash: pluginHash(code),
             pluginId: id,
@@ -2780,7 +2802,8 @@ export class PluginService implements PluginsShape, PluginHostShape {
             !found ||
             found.row.pluginId !== id ||
             found.row.expiresAt <= Date.now() ||
-            found.row.generation !== found.generation
+            found.row.generation !== found.generation ||
+            !this.links.holds(found.row.hash, found.row.createdAt)
         ) {
             return undefined;
         }
@@ -2807,7 +2830,8 @@ export class PluginService implements PluginsShape, PluginHostShape {
             !found ||
             found.row.pluginId !== id ||
             found.row.expiresAt <= Date.now() ||
-            found.row.generation !== found.generation
+            found.row.generation !== found.generation ||
+            !this.links.holds(found.row.hash, found.row.createdAt)
         ) {
             return undefined;
         }

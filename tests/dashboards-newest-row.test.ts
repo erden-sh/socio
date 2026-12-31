@@ -55,6 +55,7 @@ async function world(rows: Json[] = ROWS, extra: Json | ((sales: string) => Json
             on: () => true,
             used: (...asked) => f.service.used(...asked),
             unrecorded: async () => [],
+            newerParts: async () => ({}),
             kept: (...asked) => f.service.kept(...asked),
             publishWith: (...asked) => f.service.publishWith(...asked),
             publishProblems: (...asked) => f.service.publishProblems(...asked),
