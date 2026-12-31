@@ -114,7 +114,7 @@ it('adds the figure up, and says where it reads, what it leaves out and who defi
     expect(read(state, 'net', ready(figure([readOf()])))).toEqual([
         ...['Net sales', 'Collected', '$1,251', DAYS, 'What Net sales means.'],
         ...['Payments (126 rows): $1,500.50', 'Refunds (12 rows): -$250.00', '= Net sales: $1,250.50'],
-        ...[...about, left, 'Defined by: Ada'],
+        ...[...about, left, 'Owned by: Ada'],
     ]);
     // Narrowed by its block, over days that aren't over, and with another arithmetic than a sum.
     const filter = { all: [{ field: 'region', op: 'is', value: 'North' }] } as never;
@@ -138,7 +138,7 @@ it('says when a balance was recorded, or why it wasn’t, and never works one ou
         'Recorded on November 28 at 11:12 PM, with version 2 of this metric.',
         'November 29 and 30 weren’t recorded, so this is the last figure before them.',
         'Days are in the workspace’s time zone, Eastern Time.',
-        ...['What Open orders means.', DATA, 'Defined by: Ada'],
+        ...['What Open orders means.', DATA, 'Owned by: Ada'],
     ]);
     // The workspace has changed its zone since.
     const moved = figure([level], { timeZone: 'America/Los_Angeles', recordedZone: 'America/Los_Angeles' });
@@ -165,7 +165,7 @@ it('works a ratio out from its two parts, one of them recorded, and says who def
     expect(read(state, 'net', ready(figure(parts, { value: 0.5, missing })))!.slice(4)).toEqual([
         ...['Refunds (4 rows): $50.00', 'Divided by Payments (3 rows): $100.00', '= Refund rate: 50%'],
         'Payments: 1 row has no amount, so it isn’t counted there.',
-        ...['Refunds', DATA, 'Payments', DATA, 'Defined by: Bob', 'Defined by: Ada'],
+        ...['Refunds', DATA, 'Payments', DATA, 'Owned by: Bob', 'Owned by: Ada'],
     ]);
     const recorded = { day: '2026-11-28', takenAt: Date.parse('2026-11-28T23:12:00Z'), timeZone: 'UTC' };
     const over = [part('Refunds', 5_000), part('Stock', 10_000, { recorded, measures: [] })];
@@ -184,9 +184,9 @@ it('gives someone without access the name, meaning, owner and version alone, bef
     const said = [
         ...['Refund rate'],
         'The data behind this figure is no longer available, or you don’t have access to it, so the figure and its formula aren’t shown. Ada defined it.',
-        ...['What Refund rate means.', 'Defined by: Ada', 'Version: 2'],
-        ...['Refunds', 'Money given back.', 'Defined by: Ada', 'Version: 1'],
-        ...['Divided by Payments', 'Money received.', 'Defined by: Bob', 'Version: 3'],
+        ...['What Refund rate means.', 'Owned by: Ada', 'Version: 2'],
+        ...['Refunds', 'Money given back.', 'Owned by: Ada', 'Version: 1'],
+        ...['Divided by Payments', 'Money received.', 'Owned by: Bob', 'Version: 3'],
     ];
     expect(read(state, 'net', ready({ status: 'no_access', source: 'd1' }))).toEqual(said);
     expect(read(state, 'net', null)).toEqual(said);
