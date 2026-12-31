@@ -5,6 +5,7 @@
  */
 import { afterEach, expect, it, vi } from 'vitest';
 
+import blocks from '@socio/i18n/locales/en-US/blocks.json' with { type: 'json' };
 import { METRIC_FORMAT, METRIC_UNTRUSTED } from '@socio/shared/metrics/agent-tools';
 import { checkMetricDefinition, MONEY_BASES } from '@socio/shared/metrics/definition';
 
@@ -76,7 +77,9 @@ it('gives the format when there is no definition, with examples that pass', asyn
     // A person is asked about each kind of money, and about the date, in words they know.
     const rules = METRIC_FORMAT.rules.join('\n');
     for (const basis of MONEY_BASES) {
-        expect(rules).toMatch(new RegExp(`\\b${basis} \\([a-z ,]+\\)`));
+        // The same as they read beside a figure of it: "Collected: what was actually paid, …".
+        const said = blocks.meaning.kind[basis].replace(/^[^:]+: (.*)\.$/, '$1');
+        expect(rules).toContain(`${basis} (${said})`);
     }
     expect(rules).toContain('If the table has several and the person didn’t say which, ask');
     expect(rules).toContain('which way is good. Ask if it isn’t plain');

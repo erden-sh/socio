@@ -2,18 +2,22 @@
 import axe from 'axe-core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { getI18n } from 'react-i18next';
+import { getI18n, setI18n } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { toast } from 'sonner';
-import { describe, afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { describe, afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
+import { I18nextProvider } from '@socio/i18n/react';
+import ROUTES from '@socio/i18n/route-namespaces.json';
 import type { MetricSummary } from '@socio/shared/metrics/api';
 import type { WorkspaceState } from '@socio/shared/types';
 
+import { pageInstance } from '../src/i18n/page-instance';
 import MetricRoute, { handle as metricHandle } from '../src/modules/dashboards/Metric.route';
 import { ShellContext, type CrumbContext, type Shell } from '../src/shell/shell-context';
 
 import { net } from './helpers/add-block';
+import { rawKeysIn } from './setup/raw-keys';
 
 // A metric by itself: what it is, and for who may, archiving, restoring and
 // taking it over.
@@ -95,7 +99,7 @@ async function until(check: () => unknown, what: string) {
     }
     throw new Error(`Never came: ${what}\n${text()}`);
 }
-const show = async (at: string, shows: string) => {
+const show = async (at: string, shows: string, i18n = getI18n()) => {
     const router = createMemoryRouter(
         [
             { path: '/dashboards', element: <p>The dashboards</p> },
@@ -112,9 +116,13 @@ const show = async (at: string, shows: string) => {
     };
     act(() =>
         root.render(
-            <ShellContext.Provider value={{ workspace: workspace as unknown as WorkspaceState } as unknown as Shell}>
-                <RouterProvider router={router} />
-            </ShellContext.Provider>,
+            <I18nextProvider i18n={i18n}>
+                <ShellContext.Provider
+                    value={{ workspace: workspace as unknown as WorkspaceState } as unknown as Shell}
+                >
+                    <RouterProvider router={router} />
+                </ShellContext.Provider>
+            </I18nextProvider>,
         ),
     );
     await until(() => text().includes(shows), shows);
@@ -382,7 +390,10 @@ it('puts a draft beside what is published, and publishes it by what was looked a
     expect(panel()).not.toContain('$100');
     expect(panel()).not.toContain('For the last 90 days');
     const above = host.querySelector('[data-slot="metric-figure"]')!.textContent;
-    expect(above).toContain('$100Collected');
+    expect(above).toContain('$100');
+    // The kind of money stands once, with what the metric means.
+    expect(text().split('Collected')).toHaveLength(2);
+    expect(text()).toContain('Collected: what was actually paid, not just ordered or invoiced.');
     expect(above).toMatch(/For the last 90 days, Oct 2\s–\sDec 30, 2026/);
     expect(posted('POST /api/metrics/net/query')).toEqual([]);
     const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
@@ -506,6 +517,8 @@ it('leaves the page of one never published once it is discarded', async () => {
     await until(() => text().includes('$90'), 'its figure');
     // One figure, the one they decide by.
     expect(posted('POST /api/metrics/net/query')).toEqual([]);
+    // Its kind of money stands with what it means, and not beside the figure too.
+    expect(text().split('Collected')).toHaveLength(2);
     expect(text()).not.toContain('What changed');
     // Nobody else can use it, and it is thrown away rather than archived.
     expect(text()).not.toContain('Dashboards you can’t see');
@@ -593,7 +606,7 @@ it('says how its figure is worked out in the panel dashboards have, and how a dr
     await click('How it’s worked out');
     await until(() => !!panel()?.textContent.includes('Shop data, table transactions'), 'where it reads');
     expect(panel()!.textContent).toContain('Test orders');
-    expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesCollectedVersion 3');
+    expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesVersion 3');
     // The figure on the page, as of when both were read, so nothing says that it changed.
     expect(posted(at)).toEqual([{ version: 3, at: 88 }]);
     expect(panel()!.textContent).not.toContain('This is now');
@@ -607,7 +620,7 @@ it('says how its figure is worked out in the panel dashboards have, and how a dr
     // As of when the comparison was read: at another time the last 90 days are others.
     expect(posted(at).at(-1)).toEqual({ version: 4, at: 88 });
     // Both open from this page: it says which one it is.
-    expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesCollectedVersion 4, draft');
+    expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesVersion 4, draft');
 });
 
 it('reads the page again when a draft is in another unit than the page says', async () => {
@@ -761,6 +774,25 @@ it('says why there is no figure, and asks again when it failed', async () => {
     server['GET /api/metrics/none'] = () => refuse(500, 'x');
     await show('/metrics/none', 'No.');
     expect(button('Try again')).toBeDefined();
+});
+
+it('has its words with it when it is opened by its address, whatever becomes of other dictionaries', async () => {
+    const routes = ROUTES as unknown as Record<string, string[]>;
+    const brought = [...routes.root!, ...routes['dashboards:metric']!];
+    // A page's own instance takes the place of the one the other tests have.
+    const shared = getI18n();
+    onTestFinished(() => setI18n(shared));
+    const read = (ns: string) => shared.getResourceBundle('en-US', ns) as object;
+    const page = pageInstance({
+        locale: 'en-US',
+        dir: 'ltr',
+        manifest: { release: '', locales: {} },
+        resources: { 'en-US': structuredClone(Object.fromEntries(brought.map((ns) => [ns, read(ns)]))) },
+        offered: ['en-US'],
+    });
+    await show('/metrics/net', '$105,829', page);
+    expect(text()).toContain('Collected: what was actually paid, not just ordered or invoiced.');
+    expect(rawKeysIn(host)).toEqual([]);
 });
 
 it('says the same of an address that leads nowhere as without metrics, and the way to the dashboards', async () => {

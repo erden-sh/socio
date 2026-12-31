@@ -264,7 +264,8 @@ it('opens to the figure and what it means, and gives the focus back', async () =
     // Dates are written with thin spaces.
     const text = panel()!.textContent!.replaceAll(/\s/g, ' ');
     expect(panel()!.querySelector('.explain-figure')!.textContent).toBe('$1,251');
-    expect(text).toContain('Collected');
+    expect(text).toContain('What Net sales means.Collected: what was actually paid, not just ordered or invoiced.');
+    expect(text.split('Collected')).toHaveLength(2);
     expect(text).toContain('Nov 1 – 30, 2025');
     expect(text).toContain('What Net sales means.');
     expect(text).not.toContain('This is now');
@@ -756,16 +757,13 @@ it('says which day a level is from, that a period isn’t over, and which rows l
     expect(panel()!.textContent).toContain('As of Dec 1, 2025');
     expect(panel()!.textContent).toContain('Charges: 2 rows have no amount, so they aren’t counted there.');
     expect(panel()!.textContent).toContain('Refunds: 1 row has no amount, so it isn’t counted there.');
-    // In this order: what it means, its arithmetic, and right under it the rows its counts leave out.
+    // In this order: what it means, the kind of money, its arithmetic, and right under it the rows its counts leave out.
     const parts = () => [...panel()!.querySelectorAll('.explain-figure, .explain-empty, .explain p, table, dl')];
     const at = (words: string) => parts().findIndex((part) => part.textContent!.includes(words));
     await until(() => parts().some((part) => part.tagName === 'DL'), 'the details');
     const table = parts().findIndex((part) => part.tagName === 'TABLE');
-    expect([at('What Net sales means.'), at('Charges: 2 rows'), at('Refunds: 1 row')]).toEqual([
-        table - 1,
-        table + 1,
-        table + 2,
-    ]);
+    const order = ['What Net sales means.', 'Collected: what was', 'Charges: 2 rows', 'Refunds: 1 row'];
+    expect(order.map(at)).toEqual([table - 2, table - 1, table + 1, table + 2]);
     // Once the day is over they aren't still going on, though they were when the page was loaded.
     await escape();
     await until(() => !panel(), 'the panel closed');

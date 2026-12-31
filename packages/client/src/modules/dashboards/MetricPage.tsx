@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { useTranslation } from '@socio/i18n/react';
-import { useRangeWords } from '@socio/plugin-ui/blocks';
+import { KindOfMoney, useRangeWords } from '@socio/plugin-ui/blocks';
 import { formatFigure } from '@socio/shared/dashboards/blocks';
 import { unitColumn } from '@socio/shared/dashboards/explain-lines';
 import { datesText } from '@socio/shared/dashboards/range-lines';
@@ -26,7 +26,6 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { usePeopleNames } from '../dataspace/views/people';
 
-import { Basis } from './Basis';
 import { METRICS_PATH } from './DashboardsNav';
 import { Refused, useMetricChange } from './metric-change';
 import { useMetricExplain } from './metric-explain';
@@ -229,7 +228,10 @@ function Whole({
 
     return (
         <div className="grid gap-5 [overflow-wrap:anywhere]">
-            <p>{metric.meaning}</p>
+            <div className="grid gap-1">
+                <p>{metric.meaning}</p>
+                {metric.unit?.unit === 'money' && <KindOfMoney basis={metric.unit.basis} />}
+            </div>
             {/* Its owner's box says so. */}
             {metric.status === 'draft' && !drafted && (
                 <p>
@@ -443,9 +445,8 @@ function Figure({
                 {value === null ? (
                     <p>{t(`dashboards:explain.empty.${figure.empty ?? 'unknown'}`)}</p>
                 ) : (
-                    <p className="flex flex-wrap items-center gap-3 text-4xl font-semibold tabular-nums">
+                    <p className="text-4xl font-semibold tabular-nums">
                         {formatFigure(value, unitColumn(figure.metric.unit))}
-                        <Basis unit={figure.metric.unit} />
                     </p>
                 )}
                 <p className="text-sm text-muted-foreground">

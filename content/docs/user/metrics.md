@@ -34,13 +34,13 @@ It looks for a metric that already fits, tries the definition on your data and s
 - **The unit.** If nobody has said what a column holds, such as US dollars or cents, you are asked.
 - **The kind of money,** for an amount of money. The choices are in the table below.
 
-| Kind          | Example                                                    |
-| ------------- | ---------------------------------------------------------- |
-| **Pipeline**  | Deals that may still be won                                |
-| **Booked**    | Orders or contracts agreed                                 |
-| **Billed**    | Invoices sent                                              |
-| **Collected** | Payments received                                          |
-| **Run rate**  | Recurring income as it is now, as a monthly or yearly rate |
+| Kind          | What it is                                           |
+| ------------- | ---------------------------------------------------- |
+| **Pipeline**  | Deals that may still be won                          |
+| **Booked**    | Orders placed, paid or not                           |
+| **Billed**    | Invoices sent, paid or not                           |
+| **Collected** | What was actually paid, not just ordered or invoiced |
+| **Run rate**  | Recurring income as it is now, per month or year     |
 
 The kind is shown with the figure, so booked and collected money aren't taken for each other.
 

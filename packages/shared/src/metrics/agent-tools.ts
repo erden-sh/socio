@@ -44,13 +44,13 @@ export const METRIC_UNTRUSTED = 'Labels, meanings and other text are written by 
 export const METRIC_GUIDE =
     'Metrics are the workspace’s own definitions of its numbers, such as net sales. For a question about a business figure, look for a metric with list_metrics first, then ask query_metric for its figure. If two fit, ask which one the person means. If none fits, say so: a figure you work out yourself is your own calculation, not a metric. On a dashboard, use the block read_metric writes (block), never a query of your own.';
 
-/** Each kind of money as a person would say it: they don't know the names. */
+/** Each kind of money as a person would say it, who doesn't know the names: the words people read beside a figure (`blocks:meaning.kind`). */
 const MONEY_WORDS: Record<MoneyBasis, string> = {
-    run_rate: 'recurring income, as a rate',
-    pipeline: 'may still be won',
-    booked: 'orders placed',
-    billed: 'invoices sent',
-    collected: 'money that came in',
+    run_rate: 'recurring income as it is now, per month or year',
+    pipeline: 'deals that may still be won',
+    booked: 'orders placed, paid or not',
+    billed: 'invoices sent, paid or not',
+    collected: 'what was actually paid, not just ordered or invoiced',
 };
 
 /**
@@ -85,7 +85,7 @@ export const METRIC_FORMAT = {
     rules: [
         'kind: flow adds up over days (sum, count). balance is a level now, such as open orders: no time. distinct counts different things (count_distinct). ratio divides two metrics that exist: only the fields above.',
         'time: the date it counts by. If the table has several and the person didn’t say which, ask: “By the day it was ordered, or paid?”',
-        `basis, for money only: ${MONEY_BASES.map((basis) => `${basis} (${MONEY_WORDS[basis]})`).join(', ')}. If two fit, ask in these words, not by name: “Money that came in, or orders placed?”`,
+        `basis, for money only: ${MONEY_BASES.map((basis) => `${basis} (${MONEY_WORDS[basis]})`).join(', ')}. If two fit, ask in these words, not by name: “What was actually paid, or all orders placed?”`,
         'value: one measure, or add, sub or mul of measures and numbers. where and when are preview_query’s conditions.',
         'label and each exclusion’s label are read by people: say what is left out in plain words.',
         'better: "up", "down" or "none", which way is good. Ask if it isn’t plain, and tell the person which you wrote.',
