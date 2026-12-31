@@ -311,6 +311,8 @@ export interface SpacesShape {
      * `SpaceAccess.reads`, the one rule).
      */
     readsSpace(userId: string, spaceId: string): boolean;
+    /** Whether they read it only because workspace admins read every Space: it is for its people, and they aren't one. */
+    readsSpaceAsAdmin(userId: string, spaceId: string): boolean;
     /**
      * Whether a person may edit a Space now (`SpaceAccess.canEdit`: a
      * workspace admin, or a member with the editor role).
