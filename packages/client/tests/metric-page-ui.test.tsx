@@ -1,0 +1,237 @@
+// @vitest-environment jsdom
+import axe from 'axe-core';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { getI18n } from 'react-i18next';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { MetricSummary } from '@socio/shared/metrics/api';
+import type { WorkspaceState } from '@socio/shared/types';
+
+import MetricRoute, { handle as metricHandle } from '../src/modules/dashboards/Metric.route';
+import { ShellContext, type CrumbContext, type Shell } from '../src/shell/shell-context';
+
+import { net } from './helpers/add-block';
+
+// A metric by itself: what it is, and for who may, archiving, restoring and
+// taking it over.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+const booked = { unit: 'money', basis: 'booked', currency: 'USD', minorUnits: true } as const;
+const mine: MetricSummary = { ...net, ownerUserId: 'u-ada', canEdit: true, canArchive: true, revision: 5 };
+const { canArchive: _, ...rest } = mine;
+const archived: MetricSummary = { ...rest, canEdit: false, archivedAt: 1, canRestore: true, revision: 6 };
+const open: MetricSummary = { ...mine, metric: 'open', label: 'Open orders', kind: 'balance', unit: booked };
+const whole = (metric: MetricSummary, more: object = {}) => ({
+    ...{ schema: 1, metric: { ...metric, definition: {}, ...more }, wordings: [] },
+    versions: [
+        { version: metric.version, status: 'published', savedAt: 1, savedBy: 'u-ada', publishedAt: 1_794_500_000_000 },
+    ],
+});
+const outline = {
+    metric: 'net',
+    version: 3,
+    label: 'Net sales',
+    meaning: 'Payments minus refunds.',
+    ownerUserId: 'u-bob',
+};
+
+let host: HTMLDivElement;
+let root: Root;
+let sent: Array<{ at: string; query: URLSearchParams; body: unknown }>;
+/** What each path answers, by its method. */
+let server: Record<string, (query: URLSearchParams) => unknown>;
+let flags: string[];
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    [sent, flags] = [[], ['dashboards', 'metrics']];
+    server = {
+        'GET /api/metrics/net': () => whole(mine),
+        'POST /api/metrics/net/query': () => ({
+            ...{ metric: mine, value: 10_582_900, at: 1, timeZone: 'UTC' },
+            range: { from: '2026-10-02', to: '2026-12-30' },
+        }),
+        'POST /api/people/lookup': () => ({
+            schema: 1,
+            users: { 'u-bob': { name: 'Bob', avatar: null, active: true } },
+        }),
+    };
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+        const [path = '', query = ''] = url.split('?');
+        const at = `${init.method ?? 'GET'} ${path}`;
+        const asked = new URLSearchParams(query);
+        sent.push({ at, query: asked, body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined });
+        const answer = await server[at]?.(asked);
+        return answer instanceof Response ? answer : Response.json(answer ?? {});
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+});
+
+const text = () => document.body.textContent ?? '';
+async function until(check: () => unknown, what: string) {
+    for (let i = 0; i < 300; i++) {
+        if (check()) {
+            return;
+        }
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+    }
+    throw new Error(`Never came: ${what}\n${text()}`);
+}
+const show = async (at: string, shows: string) => {
+    const router = createMemoryRouter(
+        [
+            { path: '/dashboards', element: <p>The dashboards</p> },
+            { path: '/metrics/:id', element: <MetricRoute /> },
+        ],
+        { initialEntries: [at] },
+    );
+    const workspace = { user: { id: 'u-ada' }, spaces: [], dots: [], flags: { on: flags } };
+    act(() =>
+        root.render(
+            <ShellContext.Provider value={{ workspace: workspace as unknown as WorkspaceState } as unknown as Shell}>
+                <RouterProvider router={router} />
+            </ShellContext.Provider>,
+        ),
+    );
+    await until(() => text().includes(shows), shows);
+    return router;
+};
+const button = (name: string) => [...document.querySelectorAll('button')].find((one) => one.textContent === name);
+const click = (name: string) => act(async () => button(name)!.click());
+const posted = (at: string) => sent.filter((one) => one.at === at).map(({ body }) => body);
+const refuse = (status: number, code: string, more: object = {}) =>
+    Response.json({ error: 'No.', code, ...more }, { status });
+
+it('says what a metric is, whose, and what it is now', async () => {
+    await show('/metrics/net', '$105,829');
+    expect(text()).toContain('Net sales');
+    expect(text()).toContain('Owned by you');
+    expect(text()).toContain('Payments minus refunds.');
+    expect(text()).toMatch(/For the last 90 days, Oct 2\s–\sDec 30, 2026/);
+    expect(text()).toMatch(/Version 3, published Nov \d+, 2026/);
+    expect(posted('POST /api/metrics/net/query')).toEqual([
+        { version: 3, range: { last_n: { count: 90, unit: 'day' } } },
+    ]);
+    const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
+    expect(violations.map(({ id }) => id)).toEqual([]);
+});
+
+it('archives it once the person agrees, and restores it', async () => {
+    server['POST /api/metrics/net/archive'] = () => whole(archived);
+    server['POST /api/metrics/net/restore'] = () => whole({ ...mine, revision: 7 });
+    await show('/metrics/net', '$105,829');
+    await click('Archive…');
+    await until(() => text().includes('Archive Net sales?'), 'the question');
+    expect(text()).toContain('Dashboards that use it still show it.');
+    expect(text()).not.toContain('recorded each night');
+    await click('Cancel');
+    expect(posted('POST /api/metrics/net/archive')).toEqual([]);
+    await click('Archive…');
+    await click('Archive');
+    await until(() => button('Restore'), 'the way back');
+    expect(posted('POST /api/metrics/net/archive')).toEqual([{ baseRevision: 5 }]);
+    expect(button('Archive…')).toBeUndefined();
+    await click('Restore');
+    await until(() => button('Archive…'), 'its page as before');
+    expect(posted('POST /api/metrics/net/restore')).toEqual([{ baseRevision: 6 }]);
+});
+
+it('says what archiving means for a level, whose figure is of now', async () => {
+    server['GET /api/metrics/open'] = () => whole(open);
+    server['POST /api/metrics/open/query'] = () => ({
+        metric: open,
+        value: 4_197_000,
+        range: null,
+        timeZone: 'UTC',
+        at: 1,
+    });
+    await show('/metrics/open', '$41,970');
+    expect(text()).toContain('Now');
+    expect(posted('POST /api/metrics/open/query')).toEqual([{ version: 3 }]);
+    await click('Archive…');
+    expect(text()).toContain('recorded each night only while a published dashboard uses it');
+});
+
+it('shows it as it is now when someone changed it, and why it can’t come back', async () => {
+    server['POST /api/metrics/net/archive'] = () => {
+        server['GET /api/metrics/net'] = () => whole({ ...archived, label: 'Net sales, renamed' });
+        return refuse(409, 'metrics.conflict');
+    };
+    const problem = { code: 'same_formula', path: '$', message: 'x', params: { name: 'other', label: 'Net sales' } };
+    server['POST /api/metrics/net/restore'] = () => refuse(400, 'metrics.invalid', { problems: [problem] });
+    await show('/metrics/net', '$105,829');
+    await click('Archive…');
+    await click('Archive');
+    await until(() => text().includes('Net sales, renamed'), 'what it is now');
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    await click('Restore');
+    await until(() => text().includes('Nothing was changed:'), 'the reason');
+    expect(text()).toContain('counts the same as the metric “other”');
+    expect(button('Restore')!.disabled).toBe(false);
+});
+
+it('lets an admin take over one nobody can change', async () => {
+    server['GET /api/metrics/net'] = () => whole({ ...net, canTakeOver: true });
+    server['POST /api/metrics/net/take-over'] = () => whole(mine);
+    await show('/metrics/net', 'Nobody can change this metric');
+    await until(() => text().includes('Owned by Bob'), 'its owner');
+    expect(text()).toContain('Bob has left or can’t read its data any more.');
+    expect(text()).not.toContain('Ask Bob');
+    expect(button('Archive…')).toBeUndefined();
+    await click('Take over');
+    await until(() => text().includes('Owned by you'), 'the new owner');
+    expect(posted('POST /api/metrics/net/take-over')).toEqual([undefined]);
+    expect(button('Take over')).toBeUndefined();
+});
+
+it('says whom to ask about someone else’s, with nothing to press', async () => {
+    server['GET /api/metrics/net'] = () => whole(net);
+    await show('/metrics/net', 'Ask Bob if something should change.');
+    await until(() => text().includes('$105,829'), 'its figure');
+    expect(host.querySelectorAll('button')).toHaveLength(0);
+});
+
+it('tells who can’t read its data only what it means and whose it is', async () => {
+    server['GET /api/metrics/net'] = () => ({ schema: 1, outline });
+    await show('/metrics/net', 'You don’t have access to its data');
+    await until(() => text().includes('Owned by Bob'), 'its owner');
+    expect(text()).toContain('Payments minus refunds.');
+    expect(posted('POST /api/metrics/net/query')).toEqual([]);
+});
+
+it('says why there is no figure, and asks again when it failed', async () => {
+    server['POST /api/metrics/net/query'] = () => refuse(500, 'x');
+    await show('/metrics/net', 'Couldn’t work out its figure.');
+    server['POST /api/metrics/net/query'] = () => refuse(409, 'metrics.unit_changed');
+    await click('Try again');
+    await until(() => text().includes('Its unit changed.'), 'the reason');
+    server['GET /api/metrics/none'] = () => refuse(404, 'metrics.not_found');
+    act(() => root.unmount());
+    root = createRoot(host);
+    await show('/metrics/none', 'No.');
+    expect(button('Try again')).toBeDefined();
+});
+
+it('isn’t there without metrics, and says where it is', async () => {
+    flags = ['dashboards'];
+    await show('/metrics/net', 'The dashboards');
+    expect(sent).toEqual([]);
+    const context = { params: { id: 'net' }, t: getI18n().t, title: { key: 'net', title: 'Net sales' } };
+    expect(metricHandle.crumb!(context as unknown as CrumbContext)).toEqual([
+        { label: 'Dashboards', to: '/dashboards' },
+        { label: 'Net sales' },
+    ]);
+});

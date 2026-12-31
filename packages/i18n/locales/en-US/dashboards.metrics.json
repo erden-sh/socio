@@ -1,0 +1,41 @@
+{
+    "title": "Metric",
+    "loading": "Loading the metric…",
+    "load-error": "Couldn’t load this metric.",
+    "error": "Couldn’t save that.",
+    "not-changed": "Nothing was changed:",
+    "figure-error": "Couldn’t work out its figure.",
+    "now": "Now",
+    "dates": "For {{dates}}, {{days}}",
+    "version": "Version {{version, number}}, published",
+    "draft-waiting": "Version {{version, number}} is a draft only you can see.",
+    "no-data": "You don’t have access to its data, so there’s no figure here. Its owner can tell you more.",
+    "owner": {
+        "you": "Owned by you",
+        "name": "Owned by {{name}}",
+        "ask": "Ask {{name}} if something should change."
+    },
+    "archive": {
+        "open": "Archive…",
+        "title": "Archive {{label}}?",
+        "line": "Nobody can add it to a dashboard or a ratio any more. Dashboards that use it still show it. You can restore it at any time.",
+        "balance": "Its value is recorded each night only while a published dashboard uses it. Nights without it stay missing.",
+        "action": "Archive"
+    },
+    "archived": {
+        "title": "Archived",
+        "line": "Nobody can add it to a dashboard or a ratio. Dashboards that use it still show it.",
+        "restore": "Restore"
+    },
+    "take-over": {
+        "title": "Nobody can change this metric",
+        "line": "Its owner has left or can’t read its data any more. If you take it over, it’s yours: you can change, publish and archive it. Its figures and dashboards stay as they are. If its owner left a draft, you get that too.",
+        "line-name": "{{name}} has left or can’t read its data any more. If you take it over, it’s yours: you can change, publish and archive it. Its figures and dashboards stay as they are. If {{name}} left a draft, you get that too.",
+        "action": "Take over"
+    },
+    "done": {
+        "archive": "Archived.",
+        "restore": "Restored. It can be added to dashboards again.",
+        "take-over": "It’s yours now."
+    }
+}
