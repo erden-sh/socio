@@ -10,6 +10,7 @@ import { formatDays } from '@socio/shared/dashboards/blocks';
 import type { DashboardExplainResponse, ExplainedFigure, ExplainedRecorded } from '@socio/shared/dashboards/explain';
 import type { WorkspaceState } from '@socio/shared/types';
 
+import { refreshShown } from '../src/lib/change-channel';
 import { DashboardPage } from '../src/modules/dashboards/DashboardPage';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
@@ -264,7 +265,8 @@ it('opens to the figure and what it means, and gives the focus back', async () =
     // Dates are written with thin spaces.
     const text = panel()!.textContent!.replaceAll(/\s/g, ' ');
     expect(panel()!.querySelector('.explain-figure')!.textContent).toBe('$1,251');
-    expect(text).toContain('Collected');
+    expect(text).toContain('What Net sales means.Collected: what was actually paid, not just ordered or invoiced.');
+    expect(text.split('Collected')).toHaveLength(2);
     expect(text).toContain('Nov 1 – 30, 2025');
     expect(text).toContain('What Net sales means.');
     expect(text).not.toContain('This is now');
@@ -484,6 +486,31 @@ it('stays when a block asked for before access came back is refused', async () =
         });
     });
     expect(host.querySelector('.tile-value')!.textContent).toBe('$1,251');
+});
+
+it('closes the panel when the data of a figure is taken back, and not when nothing changed', async () => {
+    await page();
+    await open();
+    await act(() => refreshShown());
+    expect(panel()).not.toBeNull();
+    const { dashboard } = server.dashboard as DashboardResponse;
+    server.dashboard = { ...server.dashboard, dashboard: { ...dashboard, unread: ['total'] } } as never;
+    server.run = new Promise(() => undefined) as never;
+    await act(() => refreshShown());
+    expect(panel()).toBeNull();
+    expect(document.body.textContent).not.toMatch(/1,251/);
+});
+
+it('closes the panel then too when its block shows no figure of its own just now', async () => {
+    const { blocks } = server.run;
+    server.run = { ...server.run, blocks: { ...blocks, total: { status: 'error', code: 'dataspace.analytics_busy' } } };
+    await page();
+    await open();
+    await until(() => lines().length > 0, 'the figure in the panel');
+    const { dashboard } = server.dashboard as DashboardResponse;
+    server.dashboard = { ...server.dashboard, dashboard: { ...dashboard, unread: ['total'] } } as never;
+    await act(() => refreshShown());
+    await until(() => !panel(), 'the panel closed');
 });
 
 it('keeps the page when only the figure is refused', async () => {
@@ -756,16 +783,13 @@ it('says which day a level is from, that a period isn’t over, and which rows l
     expect(panel()!.textContent).toContain('As of Dec 1, 2025');
     expect(panel()!.textContent).toContain('Charges: 2 rows have no amount, so they aren’t counted there.');
     expect(panel()!.textContent).toContain('Refunds: 1 row has no amount, so it isn’t counted there.');
-    // In this order: what it means, its arithmetic, and right under it the rows its counts leave out.
+    // In this order: what it means, the kind of money, its arithmetic, and right under it the rows its counts leave out.
     const parts = () => [...panel()!.querySelectorAll('.explain-figure, .explain-empty, .explain p, table, dl')];
     const at = (words: string) => parts().findIndex((part) => part.textContent!.includes(words));
     await until(() => parts().some((part) => part.tagName === 'DL'), 'the details');
     const table = parts().findIndex((part) => part.tagName === 'TABLE');
-    expect([at('What Net sales means.'), at('Charges: 2 rows'), at('Refunds: 1 row')]).toEqual([
-        table - 1,
-        table + 1,
-        table + 2,
-    ]);
+    const order = ['What Net sales means.', 'Collected: what was', 'Charges: 2 rows', 'Refunds: 1 row'];
+    expect(order.map(at)).toEqual([table - 2, table - 1, table + 1, table + 2]);
     // Once the day is over they aren't still going on, though they were when the page was loaded.
     await escape();
     await until(() => !panel(), 'the panel closed');
@@ -1475,4 +1499,69 @@ it('closes when the account changes', async () => {
     await until(() => !!panel(), 'the panel');
     await page('u-bob', router);
     expect(panel()).toBeNull();
+});
+
+it('says which days the figure is compared with, and their figure', async () => {
+    const compared = (before: number | null) => {
+        const { blocks } = server.dashboard.dashboard.definition as unknown as {
+            blocks: Record<string, { tiles: Array<Record<string, unknown>> }>;
+        };
+        blocks.total!.tiles[0]!.comparison = 'net:previous';
+        const shown = run(125_050);
+        const total = shown.blocks.total as unknown as { result: Record<string, unknown> };
+        const of = result(125_050);
+        total.result = {
+            ...of,
+            columns: [...of.columns, { ...money('net:previous'), window: 'previous_period' }],
+            totals: { ...of.totals, 'net:previous': before },
+            window: { label: 'previous_month', from: '2025-11-01', to: '2025-11-30', partial: false },
+            windows: [{ label: 'previous_period', from: '2025-10-01', to: '2025-10-31', partial: false }],
+        };
+        server.run = shown;
+    };
+    const says = async () => {
+        await page();
+        await open();
+        await until(() => !!panel()!.querySelector('.explain-figure'), 'the figure');
+        return panel()!.textContent!;
+    };
+    compared(100_000);
+    expect(await says()).toContain(`Compared with ${formatDays('2025-10-01', '2025-10-31')}: $1,000`);
+    act(() => root.unmount());
+    root = createRoot(host);
+    compared(null);
+    expect(await says()).toContain(`Nothing to compare with in ${formatDays('2025-10-01', '2025-10-31')}.`);
+});
+
+it.each([
+    ['first', 0],
+    ['second', 1],
+])('says it of the tile that was clicked, where only the %s of two of one metric is compared', async (_, at) => {
+    const { blocks } = server.dashboard.dashboard.definition as unknown as {
+        blocks: Record<string, { tiles: object[] }>;
+    };
+    const [tile] = blocks.total!.tiles;
+    const two = [0, 1].map((i) => ({
+        ...tile,
+        label: `Net ${i}`,
+        ...(i === at ? { comparison: 'net:previous' } : {}),
+    }));
+    blocks.total!.tiles = two;
+    const total = server.run.blocks.total as unknown as { result: Record<string, unknown> };
+    const of = result(125_050);
+    total.result = {
+        ...of,
+        columns: [...of.columns, { ...money('net:previous'), window: 'previous_period' }],
+        totals: { ...of.totals, 'net:previous': 100_000 },
+        window: { label: 'previous_month', from: '2025-11-01', to: '2025-11-30', partial: false },
+        windows: [{ label: 'previous_period', from: '2025-10-01', to: '2025-10-31', partial: false }],
+    };
+    await page();
+    for (const [i] of two.entries()) {
+        await open(i);
+        await until(() => !!panel()?.querySelector('.explain-figure'), 'the figure');
+        expect(panel()!.textContent!.includes('Compared with')).toBe(i === at);
+        await escape();
+        await until(() => !panel(), 'it to close');
+    }
 });

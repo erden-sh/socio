@@ -25,6 +25,13 @@
         "title": "What it means",
         "name": "What it means: {{label}}",
         "owner": "Defined by {{name}}",
+        "kind": {
+            "pipeline": "Pipeline: deals that may still be won.",
+            "booked": "Booked: orders placed, paid or not.",
+            "billed": "Billed: invoices sent, paid or not.",
+            "collected": "Collected: what was actually paid, not just ordered or invoiced.",
+            "run_rate": "Run rate: recurring income as it is now, per month or year."
+        },
         "recounted": "On {{day}}, {{name}} published a new way to count this. This dashboard keeps counting it the way it did before, until one of its editors changes that.",
         "recounted-unnamed": "On {{day}}, a new way to count this was published. This dashboard keeps counting it the way it did before, until one of its editors changes that."
     },
