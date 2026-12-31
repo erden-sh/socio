@@ -94,5 +94,18 @@
         "only": "It now adds up only the verified rows: those where {{to}}.",
         "other": "It now adds up only the rows where {{to}}. Before, it was those where {{from}}.",
         "all": "It now adds up all rows, not only those where {{from}}."
+    },
+    "parts": {
+        "loading": "Working out the figures…",
+        "nothing": "This ratio already uses the newest versions of its parts that you can read.",
+        "description": "{{label}} uses metrics that have a newer definition. Compare its figures as it is with how they’d be with the newer ones.",
+        "uses": "{{ratio}} uses version {{version, number}}. The newest is version {{newer, number}}.",
+        "now": "As it is",
+        "with": "With version {{version, number}}",
+        "both": "Both together",
+        "with-both": "With both",
+        "note": "{{side}}: {{note}}",
+        "as-of": "Uses how much there is now.",
+        "cant": "It can’t be published this way:"
     }
 }
