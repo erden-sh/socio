@@ -56,6 +56,8 @@ interface Asked {
     kind?: MetricSummary['kind'];
     range: QueryWindow;
     timeZone?: string;
+    /** Which save was listed, for its owner: a draft may be another by the next list, so its figure is too. */
+    revision?: number;
 }
 
 async function read({ metric, version, kind, range, timeZone }: Asked, ended: AbortSignal) {
@@ -90,7 +92,7 @@ async function read({ metric, version, kind, range, timeZone }: Asked, ended: Ab
  */
 export function useListedFigure(
     reads: FigureReads,
-    { metric, kind, version: listed }: Pick<MetricSummary, 'metric' | 'kind' | 'version'>,
+    { metric, kind, version: listed, revision }: Pick<MetricSummary, 'metric' | 'kind' | 'version' | 'revision'>,
     version: number,
     range: QueryWindow,
     timeZone: string | undefined,
@@ -107,7 +109,7 @@ export function useListedFigure(
         return () => observer.disconnect();
     }, []);
     const key = JSON.stringify({
-        ...{ metric, version, range, timeZone },
+        ...{ metric, version, range, timeZone, revision },
         ...(version === listed ? { kind } : {}),
     } satisfies Asked);
     const [, answered] = useState(0);

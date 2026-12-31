@@ -141,6 +141,33 @@ it('says of a draft saved again meanwhile what its figure counts', async () => {
     expect(text()).not.toContain('Counted in cents.');
 });
 
+it('asks for the figure of a draft again when the list has a later save of it', async () => {
+    const saved = (revision: number, meaning: string): MetricSummary => ({
+        ...{ ...mine, status: 'draft', version: 1, revision, meaning },
+    });
+    let now = saved(5, 'With test orders.');
+    server['GET /api/metrics'] = () => ({ schema: 1, metrics: [now] });
+    server['POST /api/metrics/net/query'] = () => ({ metric: now, value: now.revision! * 100, range: null, at: 1 });
+    const router = await show('/dashboards/metrics', '$5');
+    now = saved(6, 'Without test orders.');
+    await act(() => router.navigate('/dashboards/metrics?archived='));
+    await until(() => text().includes('$6'), 'the figure of the later save');
+    expect(text()).toContain('Without test orders.');
+});
+
+it('doesn’t say that nothing matches before the other list is there', async () => {
+    let answer!: (list: object) => void;
+    server['GET /api/metrics'] = (query) =>
+        query.has('archived') ? { schema: 1, metrics: [] } : new Promise((resolve) => (answer = resolve));
+    await show('/dashboards/metrics?archived=', 'No archived metrics.');
+    await click('In use');
+    await until(() => sent.some((one) => one.at === 'GET /api/metrics' && !one.query.has('archived')), 'the question');
+    expect(text()).not.toMatch(/No metric|No archived/);
+    expect(host.querySelector('[aria-busy="true"]')).not.toBeNull();
+    await act(async () => answer({ schema: 1, metrics: [mine] }));
+    await until(() => text().includes('Net sales'), 'the list');
+});
+
 it('shows the archived ones apart, at an address of their own', async () => {
     server['GET /api/metrics'] = (query) => ({ schema: 1, metrics: query.has('archived') ? [] : [mine] });
     const router = await show('/dashboards/metrics', 'Net sales');
