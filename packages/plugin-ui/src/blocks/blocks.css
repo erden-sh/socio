@@ -200,7 +200,7 @@
     }
     /* Two of them never share a place to tap. */
     .block-note:has(button) + .block-note:has(button) {
-        margin-top: 28px;
+        margin-top: 30px;
     }
 }
 
