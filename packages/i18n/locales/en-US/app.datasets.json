@@ -282,6 +282,7 @@
         "unsupported-file": "Datasets take images (PNG, JPEG, GIF, WebP) and PDFs.",
         "quota-full": "This workspace’s data is full. Ask your admin.",
         "database-error": "A value clashes with one of this table’s rules. Change it, then save again.",
+        "dataset-busy": "This data is in use right now, so your change wasn’t saved. Try again in a moment.",
         "network": "Couldn’t reach the server. Check your connection and try again.",
         "rate-limited": "Too many at once. Wait a minute, then try again.",
         "rate-limited-wait_one": "Too many at once. Try again in {{count, number}} second.",

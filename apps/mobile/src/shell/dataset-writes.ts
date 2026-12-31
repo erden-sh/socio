@@ -65,6 +65,7 @@ export const REFUSAL_COPY: Readonly<Record<ViewWriteCode | LocalWriteCode, Words
     [VIEW_WRITE_CODES.unsupportedFile]: datasets('writes.unsupported-file'),
     [VIEW_WRITE_CODES.quotaFull]: datasets('writes.quota-full'),
     [VIEW_WRITE_CODES.databaseError]: datasets('writes.database-error'),
+    [VIEW_WRITE_CODES.datasetBusy]: datasets('writes.dataset-busy'),
     [LOCAL_WRITE_CODES.network]: datasets('writes.network'),
     [LOCAL_WRITE_CODES.rateLimited]: datasets('writes.rate-limited'),
     [LOCAL_WRITE_CODES.notServed]: datasets('writes.not-served'),

@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Fixed
+
+- **A change to a dataset that's in use says so.** When someone or something was reading the same dataset, a change could fail after two seconds with "The dataset's database refused this", and the phone said that a value clashed with one of the table's rules. Now both say that the data is in use and to try again in a moment. Plugins, scripts and intake tokens get `503` with `Retry-After` and the code `dataspace.dataset_busy` instead of a `400`, so they know that nothing was saved and can send it again.
+
 ## v0.81.1 (2026-12-30)
 
 Switching accounts now starts every open tab afresh for the new account, and signing out of Socio also signs you out of the apps and plugins you opened from it. Dashboards name quarters by their months, show very large whole numbers, and work with tables named like "q0" on SQLite.

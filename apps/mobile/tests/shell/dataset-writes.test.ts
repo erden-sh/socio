@@ -79,6 +79,9 @@ describe('refusals in plain words', () => {
         expect(en(said(VIEW_WRITE_CODES.databaseError))).toBe(
             'A value clashes with one of this table’s rules. Change it, then save again.',
         );
+        expect(en(said(VIEW_WRITE_CODES.datasetBusy))).toBe(
+            'This data is in use right now, so your change wasn’t saved. Try again in a moment.',
+        );
         expect(en(said(VIEW_WRITE_CODES.readOnly))).toBe('You can read this dataset but not change it.');
         expect(en(said(VIEW_WRITE_CODES.tooManyRows, { code: 'too_many_rows', rows: 2500, limit: 1000 }))).toBe(
             'This view has 2,500 rows; an export takes at most 1,000. Narrow its filter, then export again.',
