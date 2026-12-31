@@ -101,11 +101,7 @@ export function LosesFigures({ uses: { found, failed, loading } }: { uses: Datas
     }
     const { dashboards = [], metrics = [] } = found ?? {};
     return (
-        <div
-            data-slot="dataset-uses"
-            aria-busy={loading}
-            className="grid gap-1 text-sm text-muted-foreground [overflow-wrap:anywhere]"
-        >
+        <div data-slot="dataset-uses" aria-busy={loading} className="grid gap-1 text-sm text-muted-foreground">
             {loading && <Reading />}
             {failed && <p>{t('dataspace.dialogs:uses.failed')}</p>}
             {(dashboards.length > 0 || metrics.length > 0) && (
@@ -188,7 +184,7 @@ export const LeaveSpaceDialog = onDemand(
         };
         return (
             <AlertDialog open onOpenChange={(open) => !open && !busy && onClose()}>
-                <AlertDialogContent data-slot="dataset-leaves">
+                <AlertDialogContent data-slot="dataset-leaves" className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
                     <AlertDialogHeader>
                         <AlertDialogTitle>
                             {to === null
@@ -207,7 +203,7 @@ export const LeaveSpaceDialog = onDemand(
                         <div
                             data-slot="dataset-uses"
                             aria-busy={loading}
-                            className="grid gap-1 text-sm text-muted-foreground [overflow-wrap:anywhere]"
+                            className="grid gap-1 text-sm text-muted-foreground"
                         >
                             {loading && <Reading />}
                             {failed && <p>{t('dataspace.dialogs:uses.failed')}</p>}

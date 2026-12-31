@@ -974,7 +974,7 @@ const DeleteDatasetDialog = onDemand(
         const context = plugin ? (shared ? 'workspace-shared' : 'workspace') : shared ? 'shared' : undefined;
         return (
             <AlertDialog open onOpenChange={(open) => !open && onClose()}>
-                <AlertDialogContent>
+                <AlertDialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
                     <AlertDialogHeader>
                         <AlertDialogTitle>{t('dataspace.dialogs:delete-dataset.title', { name })}</AlertDialogTitle>
                         <AlertDialogDescription>
