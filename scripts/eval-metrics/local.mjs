@@ -84,6 +84,18 @@ const answers = async (url, ended) => {
     throw new Error(`${url} didn’t answer`);
 };
 
+/** How the model is asked, for the report: two runs compare only when this is the same. */
+const settingsText = ({ standIn, flags, pause }) =>
+    [
+        `model: ${standIn ? `stand-in (${standIn})` : process.env.OPENAI_MODEL}`,
+        `context window: ${process.env.MODEL_CONTEXT_WINDOW ?? '200000'}`,
+        `API: ${process.env.OPENAI_WIRE_API || 'responses (the default)'}`,
+        `answer limit: ${process.env.MODEL_MAX_COMPLETION_TOKENS || '2200 (the default)'}`,
+        `title options: ${process.env.TITLE_MODEL_OPTIONS || 'none'}`,
+        `flags beside metrics, dashboards and datasets-in-spaces: ${flags.join(', ') || 'none'}`,
+        `pause: ${pause / 1000} s`,
+    ].join('\n');
+
 /** One run of the cases on a server of its own. `used` is what its finished turns sent and got, for the limit. */
 async function once({ standIn, cases, today, mostTokens, pause, slowestStart, flags }) {
     const folder = mkdtempSync(join(tmpdir(), 'metric-eval-'));
@@ -106,7 +118,7 @@ async function once({ standIn, cases, today, mostTokens, pause, slowestStart, fl
             model.OPENAI_BASE_URL = `http://127.0.0.1:${port}/v1`;
             model.OPENAI_MODEL = 'fake-model';
             model.OPENAI_API_KEY = 'unused';
-            model.MODEL_CONTEXT_WINDOW = '200000';
+            model.MODEL_CONTEXT_WINDOW ??= '200000';
             await answers(`${model.OPENAI_BASE_URL}/models`, ended);
         }
         careful = await carefulModel({
@@ -236,11 +248,10 @@ async function main() {
     }
     const today = new Date().toISOString().slice(0, 10);
     const passed = new Map();
+    console.log(`${settingsText(options)}\n`);
     for (let run = 1; run <= options.repeat; run++) {
         const { results, used, timings } = await once({ ...options, today });
-        console.log(
-            `run ${run} of ${options.repeat}, ${options.standIn ? `stand-in (${options.standIn})` : process.env.OPENAI_MODEL}`,
-        );
+        console.log(`run ${run} of ${options.repeat}`);
         console.log(metricReport(results).text);
         console.log(`${timingText(timings)}\n`);
         if (used.stopped) {
