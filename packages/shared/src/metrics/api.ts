@@ -295,13 +295,15 @@ export type DiscardMetricBody = z.infer<typeof discardMetricBody>;
 
 /**
  * By a ratio's part, the newer version its owner was told of and doesn't take now.
- * They are told again of one after it. `null` takes that back.
+ * They are told again of one after it. `null` takes that back. `of`: the comparison
+ * they decide by (`PartsComparison.of`); once it isn't what is so now, nothing is kept.
  */
 export const keepPartsBody = z
     .object({
         keep: z
             .record(metricPin.shape.metric, version.nullable())
             .refine((o) => Object.keys(o).length <= 2, 'A ratio has two parts.'),
+        of: z.string().max(64).optional(),
     })
     .strict();
 export type KeepPartsBody = z.infer<typeof keepPartsBody>;
