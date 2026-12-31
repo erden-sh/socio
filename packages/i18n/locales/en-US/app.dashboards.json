@@ -51,7 +51,7 @@
         "source-unavailable": "This block reads data the server can’t read yet.",
         "query-failed": "Couldn’t read this block’s figures.",
         "too-many-to-sort": "There are too many rows here to sort, so the first ones shown could be wrong. Narrow them down on the web, for example with a filter.",
-        "figure-gone": "What this block shows isn’t there any more. Open the dashboard on the web to choose something else.",
+        "figure-gone": "The metric this block shows is gone. Open the dashboard on the web to choose something else.",
         "figure-changed": "What these amounts are in has changed. They aren’t shown until the person who defined them confirms it.",
         "spec-problems": "This block’s query no longer fits its data. Open the dashboard on the web to fix it.",
         "table-missing": "The table this block reads is gone.",

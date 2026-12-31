@@ -58,6 +58,7 @@ it('gives a version with its unit and standing, and a ratio with its two parts',
         readsParts: [],
         archived: false,
         reads: true,
+        madeAt: expect.any(Number),
     });
     expect(nothing).toBeUndefined();
     expect(ratio!.metric).toEqual({

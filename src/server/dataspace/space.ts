@@ -4898,6 +4898,10 @@ export class DataSpace implements DataSpaceShape {
             return false;
         }
     }
+    /** Whether a dataset was deleted, or purged since (`DataSpecsShape.datasetGone`). */
+    datasetGone(datasetId: string) {
+        return this.row(datasetId) === undefined;
+    }
     /** Whether a person may be told who else reads a dataset (`DataSpecsShape.readersKnown`). */
     readersKnown(userId: string, datasetId: string) {
         if (!this.readsDataset(userId, datasetId)) {

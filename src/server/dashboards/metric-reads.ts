@@ -181,7 +181,7 @@ const failed = (code: DashboardRunCode, message?: string): NotRun => ({
 });
 
 /** A block whose metric isn't there any more. */
-const gone = () => failed(DASHBOARD_RUN_CODES.figureGone, 'What this block shows isn’t there any more.');
+const gone = () => failed(DASHBOARD_RUN_CODES.figureGone, 'The metric this block shows is gone.');
 
 /**
  * `d`, which `reader` may open, with its metrics filled in; undefined for a form

@@ -19,6 +19,8 @@
  * - `POST /metrics/:name/newer-parts/compare`: its figures with those parts as they are and newer (`ComparePartsResponse`).
  * - `POST /metrics/:name/newer-parts/publish` (`publishPartsBody`): a version over them, saved and published at once.
  * - `POST /metrics/:name/take-over`: an admin's, for a metric whose owner has left.
+ * - `GET /metrics/data-gone` (`MetricsDataGone`) and `POST /metrics/:name/remove` (`archiveMetricBody`,
+ *   `MetricRemoved`): metrics whose data was deleted, for their owner and admins (`MetricDataGone`).
  *
  * Who: a definition is read by whoever reads its data (a ratio's, by whoever
  * reads both its parts'). Someone who only sees a published dashboard that uses
@@ -91,6 +93,10 @@ export const METRIC_ROUTE_CODES = {
     notYours: 'metrics.not_yours',
     /** 409: that version is published: nothing discards it. */
     published: 'metrics.published',
+    /** 409: the data it counts was deleted, so it can't be brought back into use. */
+    dataGone: 'metrics.data_gone',
+    /** 409: only an archived metric whose data was deleted is removed for good. */
+    notRemovable: 'metrics.not_removable',
     /** 403: an agent or a socio tried to discard a draft someone else saved too. */
     notItsDraft: 'metrics.not_its_draft',
     /** 429: agents already hold `max` never-published metrics for the person. */
@@ -271,6 +277,52 @@ export interface MetricOutline {
     outline: MetricWords;
 }
 
+/**
+ * A metric whose data was deleted: every version's dataset is gone, a ratio's when a part's is.
+ * Its owner is told of it, and an admin of a published one: nobody else could see
+ * it any more, and an admin may never have read its data, so nothing here says
+ * what it counts. The buttons go by what it says one can do.
+ */
+export interface MetricDataGone {
+    metric: string;
+    ownerUserId: string;
+    /** What a change names as `baseRevision`. */
+    revision: number;
+    /**
+     * Which metric of that name it is, once published: an admin's change of someone else's says it
+     * (`ArchiveMetricBody.id`), as the name, and the revision, may be another's by then.
+     */
+    id?: string;
+    /** Its newest version, which a save over other data starts from. */
+    version: number;
+    status: MetricVersion['status'];
+    archivedAt?: number;
+    /** Published dashboards use it: once it is removed, they say that it is gone. */
+    onDashboards?: true;
+    canArchive?: true;
+    /** An admin who isn't its owner: as its owner, they can save a version over other data. */
+    canTakeOver?: true;
+    /** Removed for good, which frees its name: an archived one, or one that was never published. */
+    canRemove?: true;
+    /** For its owner, of one they saved last themselves: what it was. */
+    definition?: unknown;
+}
+/** `GET /metrics/:name` of one. */
+export interface MetricGone {
+    schema: typeof METRICS_SCHEMA;
+    dataGone: MetricDataGone;
+}
+/** `GET /metrics/data-gone`: by name, without their definitions. */
+export interface MetricsDataGone {
+    schema: typeof METRICS_SCHEMA;
+    metrics: MetricDataGone[];
+}
+/** The name is free again. */
+export interface MetricRemoved {
+    schema: typeof METRICS_SCHEMA;
+    removed: string;
+}
+
 /** A new metric. */
 export const createMetricBody = z.object({ definition: z.unknown() }).strict();
 export type CreateMetricBody = z.infer<typeof createMetricBody>;
@@ -355,7 +407,16 @@ export interface MetricDiscarded {
     dashboards: MetricDashboard[];
 }
 
-export const archiveMetricBody = z.object({ baseRevision }).strict();
+export const archiveMetricBody = z
+    .object({
+        baseRevision,
+        /** `MetricDataGone.id`: whoever isn't its owner has to say it. */
+        id: z.string().min(1).max(64).optional(),
+    })
+    .strict();
+/** With `id` where its data was deleted, as in `archiveMetricBody`. */
+export const takeOverMetricBody = archiveMetricBody.pick({ id: true }).strict();
+export type TakeOverMetricBody = z.infer<typeof takeOverMetricBody>;
 export type ArchiveMetricBody = z.infer<typeof archiveMetricBody>;
 
 /** The unit of a definition that saves, or its problems. A refused save answers `metrics.invalid` with the same `problems`. */
