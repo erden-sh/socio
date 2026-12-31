@@ -333,16 +333,19 @@
 // hydrated) before it clicks, so a click never lands on server-rendered
 // markup that React hasn't attached to yet.
 // Exits non-zero on a failed step, a browser console error (a `[hydration]`
-// mismatch always), or any browser request or WebSocket to a host other
-// than the app's origin and loopback (where the test fixtures listen). Those
-// are blocked as well as reported, in every browser context, so nothing
-// leaves: CopilotKit's inspector, for one, would post to
-// telemetry.copilotkit.ai (SECURITY.md, "Vendor telemetry").
+// mismatch always), a page that didn't start by itself on a network that lost
+// nothing, or any browser request or WebSocket to a host other than the app's
+// origin and loopback (where the test fixtures listen). Those are blocked
+// as well as reported, in every browser context, so nothing leaves:
+// CopilotKit's inspector, for one, would post to telemetry.copilotkit.ai
+// (SECURITY.md, "Vendor telemetry"). What the network itself lost is reported
+// at the end and fails nothing; after a failure, every failed and open request.
 import { chromium } from 'playwright';
 
 import { UPSTREAM_BOARD_URL } from '@socio/shared/updates/upstream';
 
 import { deleteConversations, operatorUser, parseArgs, signIn as apiSignIn, testUsers } from './lib/brain-client.mjs';
+import { NETWORK_TROUBLE, SmokeNetwork } from './lib/smoke-network.mjs';
 
 const args = parseArgs(process.argv.slice(2));
 // --insecure: accept a self-signed proxy certificate (homelab TLS only), in
@@ -358,6 +361,7 @@ const locale = args.locale;
 const appOrigin = new URL(base).origin;
 
 const foreign = new Set();
+const network = new SmokeNetwork();
 // Where the browser may go: the app's origin (and its WebSockets), and
 // loopback, where the fake model, fake ChatGPT and stand-in computers
 // listen. data: and blob: URLs never leave the browser.
@@ -390,6 +394,7 @@ const guardEgress = async (context) => {
             foreign.add(url.origin.replace(/^ws(s?):/, 'http$1:'));
         }
     };
+    network.watch(context);
     context.on('request', (request) => record(request.url()));
     context.on('page', (tab) => tab.on('websocket', (socket) => record(socket.url())));
     return context;
@@ -477,8 +482,9 @@ try {
                 return;
             }
             // The host's interfaces changed under Chromium (containers starting
-            // and stopping on the Docker host); not the app's doing.
-            if (/net::ERR_NETWORK_CHANGED/.test(text)) {
+            // and stopping on the Docker host): not the app's doing, so it's
+            // reported at the end as the network's (lib/smoke-network.mjs).
+            if (NETWORK_TROUBLE.test(text)) {
                 return;
             }
             // A step that expects a refusal (the data scenario's DELETE query).
@@ -738,6 +744,7 @@ try {
         // Before any app code: the page is dark from public/theme-init.js alone
         // (no app code, so nothing hydrates).
         const bare = await context.newPage();
+        network.leave(bare);
         await bare.route(/\/assets\/.*\.js$/, (route) => route.abort());
         await bare.goto(base);
         const first = await bare.evaluate(() => ({
@@ -5525,6 +5532,7 @@ try {
     failed = true;
     step(`FAILED: ${error instanceof Error ? error.message : String(error)}`);
 } finally {
+    network.stop();
     await browser.close();
     // Each of them runs, whatever the one before left.
     for (const clean of [stopOwnTurns, cleanUp, cleanUpSocios]) {
@@ -5812,9 +5820,17 @@ async function cleanUp() {
     }
 }
 step(`requests to other origins: ${JSON.stringify([...foreign])}`);
+// A page that didn't start by itself, on a network that lost nothing, is the app's fault.
+if (network.restarts.length && !network.trouble.length) {
+    errors.push('a page did not start by itself, and the network was fine');
+}
 step(`console errors: ${JSON.stringify(errors)}`);
-if (failed || foreign.size || errors.length) {
+const failing = failed || foreign.size > 0 || errors.length > 0;
+for (const line of network.lines(failing)) {
+    step(line);
+}
+if (failing) {
     step('result: FAIL');
     process.exit(1);
 }
-step('result: PASS');
+step(`result: PASS${network.trouble.length ? ', with network failures (above)' : ''}`);
