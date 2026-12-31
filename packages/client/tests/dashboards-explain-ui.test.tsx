@@ -1217,6 +1217,41 @@ it('opens the rows without an amount from the page’s line, goes to them, and s
     }
 });
 
+it('opens the rows of the one part of a ratio its line is of, and of both parts when asked for all', async () => {
+    const lacks = [
+        { metric: 'refunds', measure: 'charges', rows: 1, question: 'top', part: 0 },
+        { metric: 'sales', measure: 'charges', rows: 2, question: 'bottom', part: 1 },
+    ];
+    const { total } = server.run.blocks as Record<string, { result: object }>;
+    Object.assign(total!.result, { totalsMissing: { net: lacks } });
+    const [read] = figure().reads;
+    const missing = lacks.map(({ metric, measure, rows }) => ({ metric, measure, rows }));
+    const reads = missing.map((one, i) => ({ ...read!, label: ['Refunds', 'Sales'][i]!, missing: [one] }));
+    server.explain = () =>
+        explained(figure({ value: 1, reads, missing, definition: { ...definition, kind: 'ratio' } as never }));
+    const row = { values: { id: 'p9' }, brings: { charges: null }, counted: false };
+    server.rows = () => rowsOf({ ...noRows, rows: [row], total: { rows: 1, counted: 0 } }, explainedAt);
+    await page();
+    const buttons = host.querySelectorAll<HTMLButtonElement>(
+        '[data-block="total"] [data-slot="block-recorded"] button',
+    );
+    expect(buttons).toHaveLength(2);
+    await act(async () => buttons[1]!.click());
+    await until(() => !!panel()?.querySelector('.explain-rows'), 'the rows');
+    expect(lists().map(({ body }) => [body.read, body.lacking])).toEqual([[1, true]]);
+    const all = [...panel()!.querySelectorAll('button')].find((one) => one.textContent === 'Show all rows')!;
+    await act(async () => all.click());
+    await until(() => lists().length === 3, 'both lists');
+    expect(
+        lists()
+            .slice(1)
+            .map(({ body }) => [body.read, body.lacking]),
+    ).toEqual([
+        [0, undefined],
+        [1, undefined],
+    ]);
+});
+
 it('names a row by the number that tells it apart, with the title several have beside it', async () => {
     const field = (name: string, label: string, kind: string) => ({
         ...{ field: name, label, kind, fallback: kind, settings: {} },

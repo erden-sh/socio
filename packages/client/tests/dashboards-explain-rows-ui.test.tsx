@@ -168,14 +168,14 @@ it('asks for only the rows without an amount, and says how many there are', asyn
     await until(() => !host.querySelector('[aria-busy]'), 'the rows');
     expect(asked[0]!.body).toMatchObject({ block: 'total', lacking: true, read: 0 });
     expect(says()).toBe('2 rows have no amount.');
-    expect(cells().map(([, amount]) => amount)).toEqual(['Charges No amount', 'Refunds No amount']);
+    expect(cells().map(([, amount]) => amount)).toEqual(['Charges: no amount', 'Refunds: no amount']);
     // One that holds one of its amounts and not the other is one of them: it says which.
     answer = () =>
         listed([row({ customer: 'Dee' }, { charges: '500', refunds: null })], { total: { rows: 1, counted: 1 } });
     start(net, false, true, true);
     await until(() => asked.length === 2 && !host.querySelector('[aria-busy]'), 'the row with one of two');
     expect(says()).toBe('1 row has no amount.');
-    expect(cells()[0]![1]).toMatch(/refunds No amount$/i);
+    expect(cells()[0]![1]).toMatch(/^Charges .*Refunds: no amount$/);
     answer = () => listed(without, { truncated: true, total: { rows: 1_240, counted: 0 } });
     start(net, false, true, true);
     await until(() => asked.length === 3 && !host.querySelector('[aria-busy]'), 'the first of many');

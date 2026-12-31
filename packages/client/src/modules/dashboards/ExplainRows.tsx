@@ -215,16 +215,19 @@ function Amounts({ row, read, apart }: { row: ExplainedRow; read: ExplainedRead;
     return (
         <td>
             {rowAmounts(read, row, apart).map(({ label, value, unit }) => {
-                const amount =
-                    value === null ? (
-                        <span className="explain-key">{t('dashboards:explain.rows.no-amount')}</span>
-                    ) : (
-                        formatExact(value, unitColumn(unit))
+                if (value === null) {
+                    return (
+                        <div key={label ?? ''} className="explain-key">
+                            {label
+                                ? t('dashboards:explain.rows.no-amount-of', { label })
+                                : t('dashboards:explain.rows.no-amount')}
+                        </div>
                     );
+                }
                 return (
                     <div key={label ?? ''}>
                         {label && <span className="explain-key">{label} </span>}
-                        {amount}
+                        {formatExact(value, unitColumn(unit))}
                     </div>
                 );
             })}
