@@ -87,7 +87,7 @@ async function setup() {
         await opened.db.close();
         rmSync(directory, { recursive: true, force: true });
     });
-    return { source: createLiveDashboardSource({ fetch: request }), copies };
+    return { source: createLiveDashboardSource({ fetch: request }), copies, request };
 }
 
 describe.skipIf(seeded === undefined)('dashboards against a seeded server', () => {
@@ -178,7 +178,52 @@ describe.skipIf(seeded === undefined)('dashboards against a seeded server', () =
                 { timeout: 10_000 },
             )
             .toBe('accrual');
-        await source.saveState(seeded!.personalId, { params: { basis: 'cash' }, open: { by_region: [] } });
+        const { version } = reader.state().dashboard!.dashboard;
+        await source.saveState(seeded!.personalId, { params: { basis: 'cash' }, open: { by_region: [] } }, version);
+    });
+
+    it('keeps an open row over a new version of its table, and ignores a save from the version before', async () => {
+        const { source, copies, request } = await setup();
+        const id = seeded!.personalId;
+        const read = async () => {
+            const answer = await source.read(id, null);
+            if (answer.status !== 'fresh') {
+                throw new Error('A read without a tag is always fresh.');
+            }
+            return answer.response;
+        };
+        const open = async () => (await read()).state?.open?.by_region ?? [];
+        const save = async (baseVersion: number, definition: unknown) => {
+            const saved = await request(`/api/dashboards/${id}`, { method: 'PUT', json: { baseVersion, definition } });
+            expect(saved.status).toBe(200);
+        };
+        const { dashboard } = await read();
+        await source.saveState(id, { open: { by_region: [] } }, dashboard.version);
+        const reader = createDashboardReader({ source, copies, id });
+        await reader.open();
+        const answer = reader.state().run!.blocks.by_region;
+        const row = answer?.status === 'ok' ? tableRowKey(answer.result, answer.result.rows[0]!, 'region') : '';
+        expect(row).toContain('"');
+        reader.toggleRow('by_region', row);
+        reader.close();
+        await expect.poll(open, { timeout: 10_000 }).toEqual([row]);
+
+        // Another title: a new version, with the same table in it.
+        await save(dashboard.version, { ...(dashboard.definition as object), title: 'Acme sales, renamed' });
+        const next = (await read()).dashboard.version;
+        expect(next).toBe(dashboard.version + 1);
+        expect(await open()).toEqual([row]);
+        // What a phone sends that still shows the version before changes nothing.
+        await source.saveState(id, { open: { by_region: [] } }, dashboard.version);
+        expect(await open()).toEqual([row]);
+        const again = createDashboardReader({ source, copies, id });
+        await again.open();
+        expect(again.state().open.by_region).toEqual([row]);
+        again.close();
+
+        await source.saveState(id, { open: { by_region: [] } }, next);
+        expect(await open()).toEqual([]);
+        await save(next, dashboard.definition);
     });
 
     it('answers no_access for the block over Ben’s payouts, and draws the rest', async () => {

@@ -47,7 +47,8 @@ export const DASHBOARD_PATHS = {
     run: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/run?${DASHBOARD_DATED_LEVELS}`,
     detail: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/detail?${DASHBOARD_DATED_LEVELS}`,
     explain: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/explain?${DASHBOARD_DATED_LEVELS}`,
-    state: (id: string) => `/api/dashboards/${encodeURIComponent(id)}/state`,
+    /** `version`: the dashboard's that the open rows are of, for the server not to keep them for another table. */
+    state: (id: string, version: number) => `/api/dashboards/${encodeURIComponent(id)}/state?version=${version}`,
     audience: (id: string, as?: DashboardAudienceAs) =>
         `/api/dashboards/${encodeURIComponent(id)}/audience${
             as === undefined ? '' : as === 'published' ? '?as=published' : `?space=${encodeURIComponent(as.space)}`
@@ -199,7 +200,7 @@ export interface DashboardSource {
     /** People's names by id, without those the workspace doesn't know. */
     names(ids: readonly string[]): Promise<Record<string, string>>;
     /** Saves the person's remembered parameters and open rows; resolves once the server took them. */
-    saveState(id: string, body: DashboardStateBody): Promise<void>;
+    saveState(id: string, body: DashboardStateBody, version: number): Promise<void>;
     /**
      * How many people see it now, for someone who may change it, or would see it (`as`). A server from
      * before `published` answers for now: its owner alone.
@@ -284,8 +285,8 @@ export function createLiveDashboardSource({ fetch, signal }: LiveDashboardSource
             const { users } = peopleLookup.parse(await request(PEOPLE_LOOKUP_PATH, { method: 'POST', json }));
             return Object.fromEntries(Object.entries(users).map(([id, { name }]) => [id, name]));
         },
-        async saveState(id, body) {
-            await request(DASHBOARD_PATHS.state(id), { method: 'PUT', json: body });
+        async saveState(id, body, version) {
+            await request(DASHBOARD_PATHS.state(id, version), { method: 'PUT', json: body });
         },
         async audience(id, as) {
             const path = DASHBOARD_PATHS.audience(id, as);

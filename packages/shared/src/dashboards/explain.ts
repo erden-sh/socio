@@ -134,6 +134,8 @@ export interface DashboardExplainResponse {
     version: number;
     /** Null when the metric isn't there any more. */
     metric: ExplainedWords | null;
+    /** Of a metric by itself: what its amounts are in, a draft's as its columns say now. Its rows and its query are asked for with it. */
+    units?: string;
     /** The figure, or why there is none, as the block says it. */
     answer: ExplainedFigure | Exclude<BlockAnswer, { status: 'ok' }>;
 }
@@ -194,7 +196,12 @@ export interface DashboardExplainRowsResponse {
  */
 export const metricExplainBody = dashboardExplainBody
     .pick({ at: true, fresh: true })
-    .extend({ version: z.number().int().min(1), read: dashboardExplainRowsBody.shape.read })
+    .extend({
+        version: z.number().int().min(1),
+        /** The rows and the query of a figure whose amounts were in these (`DashboardExplainResponse.units`): in others they aren't of it. */
+        units: z.string().max(2_000).optional(),
+        read: dashboardExplainRowsBody.shape.read,
+    })
     .strict();
 export type MetricExplainBody = z.input<typeof metricExplainBody>;
 
