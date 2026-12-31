@@ -10,6 +10,7 @@ import { formatDays } from '@socio/shared/dashboards/blocks';
 import type { DashboardExplainResponse, ExplainedFigure, ExplainedRecorded } from '@socio/shared/dashboards/explain';
 import type { WorkspaceState } from '@socio/shared/types';
 
+import { refreshShown } from '../src/lib/change-channel';
 import { DashboardPage } from '../src/modules/dashboards/DashboardPage';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
@@ -485,6 +486,31 @@ it('stays when a block asked for before access came back is refused', async () =
         });
     });
     expect(host.querySelector('.tile-value')!.textContent).toBe('$1,251');
+});
+
+it('closes the panel when the data of a figure is taken back, and not when nothing changed', async () => {
+    await page();
+    await open();
+    await act(() => refreshShown());
+    expect(panel()).not.toBeNull();
+    const { dashboard } = server.dashboard as DashboardResponse;
+    server.dashboard = { ...server.dashboard, dashboard: { ...dashboard, unread: ['total'] } } as never;
+    server.run = new Promise(() => undefined) as never;
+    await act(() => refreshShown());
+    expect(panel()).toBeNull();
+    expect(document.body.textContent).not.toMatch(/1,251/);
+});
+
+it('closes the panel then too when its block shows no figure of its own just now', async () => {
+    const { blocks } = server.run;
+    server.run = { ...server.run, blocks: { ...blocks, total: { status: 'error', code: 'dataspace.analytics_busy' } } };
+    await page();
+    await open();
+    await until(() => lines().length > 0, 'the figure in the panel');
+    const { dashboard } = server.dashboard as DashboardResponse;
+    server.dashboard = { ...server.dashboard, dashboard: { ...dashboard, unread: ['total'] } } as never;
+    await act(() => refreshShown());
+    await until(() => !panel(), 'the panel closed');
 });
 
 it('keeps the page when only the figure is refused', async () => {
