@@ -29,10 +29,48 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Summary
+
+Exporting a large dataset and changing one that's in use no longer hold up everyone else, and both say what is happening. Signing in through a provider brings you back to the page you opened, and dashboards explain in plain words why a block can't be shown.
+
+- Exporting a large dataset no longer holds up everyone else on the server
+- A change to a dataset that's in use says so and can be tried again
+- Signing in through a provider brings you back to the page you opened
+- A dashboard block that can't be shown says why in plain words
+
 ### Fixed
 
 - **A change to a dataset that's in use says so.** When someone or something was reading the same dataset, a change could fail after two seconds with "database is locked", and the phone said that a value clashed with one of the table's rules. Now both say that the data is in use and to try again in a moment, and a changed cell on the web has **Try again**. Plugins, scripts and intake tokens get `503` with `Retry-After` and the code `dataspace.dataset_busy` instead of a `400`, so they know that nothing was saved and can send it again.
-- Exporting a large dataset as CSV or SQLite no longer holds up everyone else on the server until the file is ready. The button says when the export waits for others, when the file is being prepared, and when it can't be made.
+
+- **Exporting a large dataset as CSV or SQLite no longer holds up everyone else on the server** until the file is ready. The button says when the export waits for others, when the file is being prepared, and when it can't be made.
+
+- **Giving a person's data to someone else says when that data is in use.** Nothing is moved then, and the admin is asked to try again in a moment. Before, they only saw a general error.
+
+- **Signing in through a provider brings you back to the page you opened,** not to the home page.
+
+- **A dashboard block that can't be shown says why in plain words,** and suggests a shorter date range where that helps. People who can edit the dashboard also see the technical reason.
+
+- **Dashboards no longer say you lack access when data was deleted.** Where a figure can't be shown, they now say "This data is no longer available, or you don't have access to it." On the web with this release, on the phone with the next app.
+
+- **One dataset that can't be read no longer takes a whole plugin page down.** Only the blocks over it say that they can't be shown.
+
+- **Opening a table row on a dashboard shows up to 500 of its rows,** and says how many there are when there are more. On large analytical tables it used to load up to 10,000.
+
+- **Sorting a large analytical table by a person works with thousands of people.** With 2,000 people and 3 million rows it takes about a third of the time, and tables twice that size no longer run out of time.
+
+- **A number marked "Partial" says which days it covers,** such as "December 1 – 31, so far." On the web with this release, on the phone with the next app.
+
+- **Rows you left open in a dashboard table don't open other rows** after someone changes what the table lists, for example by region instead of by month.
+
+- **A dashboard's check needs dates when the block it marks follows the date range.** Saving a new or changed check without them is refused and says what to add. Dashboards you already have aren't affected.
+
+### Upgrading
+
+- Scripts, plugins and intake tokens that write to datasets should treat `503` with `Retry-After` (`dataspace.dataset_busy`) as "try again"; it used to be a `400`.
+
+- Metrics 7 adds a table, `metric_lost_versions`, an empty column, `unseenTo`, on `metrics`, and a trigger that records a metric's old versions when its owner changes. It applies by itself at start, nothing existing changes, and v0.81.1 runs on it unchanged, so a rollback is safe. No settings to add or change.
+
+- Metrics and Erden projects are still in development: leave `metrics` and `erden-projects` off.
 
 ## v0.81.1 (2026-12-30)
 
