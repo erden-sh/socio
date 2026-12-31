@@ -62,11 +62,12 @@ type WholeDashboard = Pick<ExpandedDashboard, 'definition'> & Partial<Pick<Expan
 
 /**
  * The checks to ask dates of. Only one over a table of the block it marks:
- * another table may have no dates. `before`: the definition saved last, whose
- * checks aren't asked about while they and the figures they mark stay as they
- * are. Another version of a metric changes neither: people are asked to move
- * to it, which can't fail on a check nobody touched. `def` and `before` are as
- * they are written; `whole` is `def` with its metrics written out.
+ * another table may have no dates. `before`: the definition saved last. Its
+ * checks aren't asked about until the check itself, or what the block it marks
+ * counts (its query, its tables, their filters), is changed. Choosing other
+ * dates, a time zone or a metric's newer version isn't such a change: a save
+ * mustn't fail on a check nobody touched. `def` and `before` are as they are
+ * written; `whole` is `def` with its metrics written out.
  */
 export function undatedGuards(
     def: DashboardDefinition,

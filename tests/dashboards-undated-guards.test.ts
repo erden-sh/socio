@@ -120,3 +120,18 @@ it('lets a dashboard move to another version of its metrics', () => {
         undatedGuards(def, before, whole).length;
     expect([found(next), found(next, old.def), found(other, old.def)]).toEqual([1, 0, 1]);
 });
+
+it('takes no choice of dates, time zone or value for a change', () => {
+    const region = { name: 'region', label: 'Region', kind: 'text', default: 'North' };
+    const where = { field: 'region', op: 'is', value: { $param: 'region' } };
+    const blocks = { b: block({ source: 's', time, window: RANGE, where }) };
+    const old = of(share(), blocks, { parameters: [range, region], timeZone: 'America/New_York' });
+    expect(asked(old)).toEqual(['c b']);
+    expect(asked({ ...old, timeZone: 'America/Chicago' }, old)).toEqual([]);
+    const parameters = (...list: object[]) => of(share(), blocks, { parameters: list, timeZone: old.timeZone });
+    expect(asked(parameters({ ...range, default: 'last_month' }, region), old)).toEqual([]);
+    expect(asked(parameters(range, { ...region, default: 'South' }), old)).toEqual([]);
+    // Which parameter the filter takes is the query's.
+    const other = { b: block({ source: 's', time, window: RANGE, where: { ...where, value: 'North' } }) };
+    expect(asked(of(share(), other, { parameters: [range, region], timeZone: old.timeZone }), old)).toEqual(['c b']);
+});
