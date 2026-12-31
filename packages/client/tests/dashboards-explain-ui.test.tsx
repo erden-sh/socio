@@ -1067,8 +1067,14 @@ it.each([
     [
         'its own name where it has no label',
         { datedBy: ['paid_on', 'made_on'], dateLabels: { made_on: 'Ordered' } },
-        'paid_onOrdered, the first that has a date',
+        'paid_on, Ordered, the first that has a date',
         ['paid_on'],
+    ],
+    [
+        'its own name where it has no label, last',
+        { datedBy: ['paid_on', 'made_on'], dateLabels: { paid_on: 'Paid' } },
+        'Paid, made_on, the first that has a date',
+        ['made_on'],
     ],
 ])('names the date a figure goes by with %s', async (_, more, words, names) => {
     const whole = figure();

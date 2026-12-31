@@ -732,13 +732,11 @@ function Read({
                     <Row label={t('dashboards:explain.dated-by')}>
                         {read.datedBy.map((column) => {
                             const label = read.dateLabels?.[column];
-                            return label ? (
+                            return (
                                 <span key={column}>
-                                    {label}
+                                    {label ?? <code>{column}</code>}
                                     {read.datedBy.length > 1 && ', '}
                                 </span>
-                            ) : (
-                                <code key={column}>{column}</code>
                             );
                         })}
                         {read.datedBy.length > 1 && <span>{t('dashboards:explain.dated-first')}</span>}
