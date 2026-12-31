@@ -103,7 +103,7 @@ import {
 } from '@socio/shared/metrics/figure';
 import { metricQuery } from '@socio/shared/metrics/query';
 import { behindFigure } from '@socio/shared/metrics/rows-behind';
-import { noteOfBoth, type MetricSampleState, type SampleNote } from '@socio/shared/metrics/samples';
+import { noteOfBoth, type MetricSampleState, type SampleNote, type UntriedLevel } from '@socio/shared/metrics/samples';
 import type { VersionedMetric } from '@socio/shared/metrics/turtle';
 import {
     checkMetricUnits,
@@ -185,6 +185,8 @@ export interface MetricsPorts {
     >;
     /** The version ids published dashboards use, which stay recorded. */
     pinnedVersions: () => Promise<string[]>;
+    /** Whether a person has metrics: only what they own is recorded then. Without it nothing is said of a level's first night. */
+    enabled?: (userId: string) => boolean;
     /** Whether an active person is a workspace admin. */
     isAdmin: (userId: string) => boolean;
     /** The workspace's audit: a metric taken over from someone who left. */
@@ -1234,6 +1236,7 @@ export class Metrics implements MetricUsesShape {
                 { versionId, datasetId: (def.source as { dataset: string }).dataset },
                 { range, bucket: how.bucket, today: how.past },
                 now,
+                () => this.untried({ metric: def.metric, versionId }),
             );
             const partial = containsDay(range, how.past) ? { partial: true as const } : {};
             return {
@@ -1645,9 +1648,11 @@ export class Metrics implements MetricUsesShape {
             const samples = (await this.ports.samples.between(of, range.from, range.to)).filter(
                 ({ datasetId }) => datasetId === dataset,
             );
-            const { first } = await this.ports.samples.span(of);
-            return { samples, ...(first === undefined ? {} : { first }) };
+            const { first, latest } = await this.ports.samples.span(of);
+            const untried = latest ? undefined : await (untriedOnce ??= this.untried(use));
+            return { samples, ...(first === undefined ? {} : { first }), ...(untried ? { untried } : {}) };
         };
+        let untriedOnce: Promise<UntriedLevel | undefined> | undefined;
         const sampled = new Map(splitsOf(this.ports.specs, reader, definition).map((split) => [split.field, split]));
         const options = optionsOf(this.ports.specs, reader, definition);
         const [split, ...more] = splits;
@@ -1670,6 +1675,31 @@ export class Metrics implements MetricUsesShape {
                   }),
         };
         return (await readable()) ? kept : undefined;
+    }
+
+    /** Whether a level no night of which was tried is recorded from now on, as the sampler decides it (`MetricSampler`). */
+    private async untried({
+        metric: name,
+        versionId,
+    }: Pick<LevelAsk['use'], 'metric' | 'versionId'>): Promise<UntriedLevel | undefined> {
+        const metric = await this.ports.repo.get(name);
+        const version = metric?.versions.find(({ id }) => id === versionId);
+        if (!metric || !version || !this.ports.enabled) {
+            return undefined;
+        }
+        if (!isPublished(version)) {
+            return 'draft';
+        }
+        const pinned = new Set(await this.ports.pinnedVersions());
+        if (!recordedLevels(await this.ports.repo.all(), pinned).has(versionId!)) {
+            return metric.archivedAt === null ? 'old_version' : undefined;
+        }
+        const { ownerUserId: userId } = metric;
+        if (!this.ports.enabled(userId) || !this.ports.specs.activePeople().includes(userId)) {
+            return undefined;
+        }
+        const [owned] = await this.used({ kind: 'user', userId }, [{ metric: name, version: version.version }], 'data');
+        return owned && !owned.unitChanged ? 'starts' : undefined;
     }
 
     /** The version a use means, when this server can read its definition and it isn't someone else's draft. */
