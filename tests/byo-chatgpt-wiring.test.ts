@@ -649,7 +649,7 @@ it('keeps several ChatGPT connections per person, each with its own sign-in, lab
         expect(JSON.stringify(views)).not.toContain(secret);
     }
     expect(fake.state.issued.length).toBeGreaterThan(0);
-    expect(tokenIn(JSON.stringify(views), fake.state.issued)).toBeUndefined();
+    expect(tokenIn(views, fake.state.issued)).toBeUndefined();
     // Account → Inference still shows the default connection.
     expect((await bob<UserInferenceState>('/me/inference')).body.kinds).toEqual([
         expect.objectContaining({ id: CHATGPT_KIND, state: 'connected' }),

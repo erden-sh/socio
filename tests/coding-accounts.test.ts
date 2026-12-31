@@ -192,7 +192,7 @@ it('lists Claude and Codex accounts together, and signs a Codex account in with 
         expect(seen.join('\n')).not.toContain(secret);
     }
     expect(fake.state.issued.length).toBeGreaterThan(0);
-    expect(tokenIn(seen.join('\n'), fake.state.issued)).toBeUndefined();
+    expect(tokenIn(seen, fake.state.issued)).toBeUndefined();
     // Removing it revokes its refresh token, then deletes it.
     const revoked = fake.state.revoked.length;
     expect(await alice('DELETE', `/${id}`)).toMatchObject({ status: 200, body: { deleted: true } });

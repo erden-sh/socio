@@ -32,7 +32,7 @@ import { metricAgentTools } from '../src/server/metrics/module.js';
 
 import { boardOf } from './helpers/board.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
-import { asFigure } from './support/figures.js';
+import { hasFigure } from './support/figures.js';
 
 type Json = Record<string, unknown>;
 const SECRET = 'secret-0123456789abcdef-metric-runs';
@@ -571,10 +571,10 @@ it('gives who can’t read one of the metrics the blocks without it, and says wh
         rate: refused('Refund rate'),
         sales: { result: { totals: { sales: 2400 } } },
     });
-    const alices = JSON.stringify((await run(f.alice, id)).blocks);
+    const alices = (await run(f.alice, id)).blocks;
     for (const figure of [260, 0.125]) {
-        expect(alices).toMatch(asFigure(figure));
-        expect(JSON.stringify(blocks)).not.toMatch(asFigure(figure));
+        expect([figure, hasFigure(alices, figure)]).toEqual([figure, true]);
+        expect([figure, hasFigure(blocks, figure)]).toEqual([figure, false]);
     }
 });
 

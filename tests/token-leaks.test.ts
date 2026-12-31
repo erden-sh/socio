@@ -29,10 +29,16 @@ describe('tokenIn', () => {
             answer({ headers: [`Bearer ${token}`] }),
             answer({ url: `https://example.com/?token=${token}` }),
             answer({}, `codex:${token}`),
+            answer({ note: `Signed in:\n${token}` }),
+            answer({ note: `Token\t${token}` }),
+            answer({ [token]: true }),
+            // An answer's JSON as a text in another, and several answers.
+            JSON.stringify({ detail: answer({ note: `\n${token}` }) }),
+            [answer(), answer({ note: `\n${token}` })],
         ];
-        for (const text of leaks) {
-            expect(tokenIn(text, [])).toBe(kind);
-            expect(tokenIn(text, [token])).toBe('an issued token');
+        for (const shown of leaks) {
+            expect(tokenIn(shown, [])).toBe(kind);
+            expect(tokenIn(shown, [token])).toBe('an issued token');
         }
         // Run into other letters, only its own value tells it.
         expect(tokenIn(answer({ label: `x${token}` }), [token])).toBe('an issued token');

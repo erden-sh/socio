@@ -25,7 +25,7 @@ import { Flags } from '../src/server/flags/contract.js';
 import { metricAgentTools } from '../src/server/metrics/module.js';
 
 import { makeTestRuntime } from './helpers/test-runtime.js';
-import { asFigure } from './support/figures.js';
+import { hasFigure } from './support/figures.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -159,7 +159,7 @@ it('asks the person on a card, with a made-up number, and saves it as them once 
     // Nothing of it holds a value from the data: not the request, its audit, the chat's answer or the note.
     const stored = f.workspace.db.prepare('SELECT * FROM approval_requests').all();
     const audit = f.workspace.db.prepare('SELECT * FROM approval_audit').all();
-    expect(JSON.stringify([asked, view, done, stored, audit])).not.toMatch(asFigure(CANARY));
+    expect(hasFigure([asked, view, done, stored, audit], CANARY)).toBe(false);
 });
 
 it('says the same in its words as in its English', () => {

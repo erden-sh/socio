@@ -41,7 +41,7 @@ import { DashboardRuns } from '../src/server/dashboards/runs.js';
 
 import { unreadIn0780, V0_78_0 } from './helpers/dashboard-releases.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
-import { asFigure } from './support/figures.js';
+import { hasFigure } from './support/figures.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -1138,8 +1138,8 @@ it('sends someone who can’t read the data none of how its blocks are worked ou
     }
     const hers = JSON.stringify([alices, await read(f.alice, '?form=edit')]);
     for (const figure of [12345, 98765, 55555, 0.25]) {
-        expect(hers, String(figure)).toMatch(asFigure(figure));
-        expect(told).not.toMatch(asFigure(figure));
+        expect([figure, hasFigure(hers, figure)]).toEqual([figure, true]);
+        expect([figure, hasFigure(told, figure)]).toEqual([figure, false]);
     }
     // Its author's words, its layout and what it holds of data he reads are as they were.
     const shown = bobs.dashboard.definition as typeof definition;
