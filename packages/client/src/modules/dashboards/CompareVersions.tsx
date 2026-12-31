@@ -221,6 +221,7 @@ export function CompareVersions({ id }: { id: string }) {
         pressed.current.set(metric, press);
         const answer = await send<DashboardResponse>(`${path}/newer?${DASHBOARD_EDIT_FORM}`, 'PUT', {
             keep: { [metric]: kept ? version : null },
+            version: dashboard.version,
         });
         if (!answer.ok) {
             toast.error(errorText(answer.error, t('dashboards.newer:keep-error')));

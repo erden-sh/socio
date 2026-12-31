@@ -634,6 +634,11 @@ export class Dashboards {
         );
     }
 
+    /** Which newer versions of a metric people chose not to be told of, dropped as it is removed (`MetricDashboardsShape`). */
+    forgetMetric(metric: string) {
+        return this.ports.repo.forgetKept(metric);
+    }
+
     /** The titles of the dashboards the person sees that read the column, themselves or through a metric, by title. */
     async using(userId: string, at: { dataset: string; table: string; column: string }) {
         const reader = readerOf(userId);
@@ -780,18 +785,25 @@ export class Dashboards {
      * `PUT /dashboards/:id/newer`: the person stays on the versions the dashboard uses, and isn't told again of
      * those newer ones. What names no such version of its metrics changes nothing.
      */
-    async keepVersions(userId: string, id: string, { keep }: KeepVersionsBody): Promise<DashboardResponse> {
-        const d = await this.editable(userId, id);
-        const used = await this.usedNow(userId, savedMetrics(d));
-        const told = used.flatMap(({ standing: { metric }, newer }) => {
-            const version = Object.hasOwn(keep, metric) ? keep[metric]! : undefined;
-            return version === null || (version !== undefined && newer !== undefined && version <= newer)
-                ? [[metric, version] as const]
-                : [];
+    async keepVersions(userId: string, id: string, { keep, version }: KeepVersionsBody): Promise<DashboardResponse> {
+        await this.editable(userId, id);
+        // With the write: in between, the metric could be removed and the dashboard get another of its name.
+        await this.ports.repo.together(async () => {
+            const d = await this.editable(userId, id);
+            if (version !== undefined && version !== d.version) {
+                return;
+            }
+            const used = await this.usedNow(userId, savedMetrics(d));
+            const told = used.flatMap(({ standing: { metric }, newer }) => {
+                const version = Object.hasOwn(keep, metric) ? keep[metric]! : undefined;
+                return version === null || (version !== undefined && newer !== undefined && version <= newer)
+                    ? [[metric, version] as const]
+                    : [];
+            });
+            if (told.length) {
+                await this.ports.repo.keepFrom(id, userId, Object.fromEntries(told), this.now());
+            }
         });
-        if (told.length) {
-            await this.ports.repo.keepFrom(id, userId, Object.fromEntries(told), this.now());
-        }
         return (await this.read(userId, id)).answer;
     }
 
@@ -2245,7 +2257,11 @@ export class Dashboards {
         }
         const { metric, version } = used.standing;
         // Someone may have saved it since it was read.
-        const saves = await this.ports.repo.metricVersions(id, metric, at);
+        const saves = (await this.ports.repo.metricVersions(id, metric, at)).map(({ savedAt, uses }) => ({
+            savedAt,
+            // Before the metric was made, its name was another's.
+            uses: savedAt < used.madeAt ? null : uses,
+        }));
         const before = saves.findIndex(({ uses }) => uses !== version);
         const moved = before > 0 && saves.slice(before).some(({ uses }) => uses !== null && uses !== version);
         return moved ? todayIn(zone, saves[before - 1]!.savedAt) : undefined;

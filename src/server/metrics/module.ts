@@ -66,6 +66,7 @@ export function metricsService({
             enabled: (userId) => services.get(Flags).enabled('metrics', userId),
             onDashboard: (reader, { versionId }) => services.get(MetricDashboards).shows(reader, versionId),
             draftDashboards: (...asked) => services.get(MetricDashboards).drafts(...asked),
+            forgetOnDashboards: (metric) => services.get(MetricDashboards).forget(metric),
             isAdmin: (userId) =>
                 !people.isDeactivated(userId) &&
                 people.users().some((user) => user.id === userId && user.role === 'admin'),

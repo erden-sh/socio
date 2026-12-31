@@ -11,6 +11,7 @@ import { dateTimeFormat, daysText } from '@socio/shared/locale';
 import {
     METRIC_ROUTE_CODES,
     type MetricFigure,
+    type MetricGone,
     type MetricOutline,
     type MetricResponse,
     type MetricWords,
@@ -57,9 +58,16 @@ export function MetricPage({ name }: { name: string }) {
     const load = useCallback(() => {
         reading.current?.abort();
         const ended = (reading.current = new AbortController());
-        api<MetricResponse | MetricOutline>(at, 'GET', undefined, ended.signal).then(
+        api<MetricResponse | MetricOutline | MetricGone>(at, 'GET', undefined, ended.signal).then(
             (answer) => {
-                if (!ended.signal.aborted) {
+                if (ended.signal.aborted) {
+                    return;
+                }
+                if ('dataGone' in answer) {
+                    // Its data was deleted. What its owner and admins may do then isn't on this page yet.
+                    setFound(undefined);
+                    setFailure(new ApiError('', 404, METRIC_ROUTE_CODES.notFound));
+                } else {
                     setFailure(undefined);
                     setFound(answer);
                 }
@@ -169,7 +177,7 @@ function Whole({
         setRefused(undefined);
         const body = what === 'take-over' ? undefined : { baseRevision: metric.revision };
         const path = `/metrics/${encodeURIComponent(metric.metric)}/${what}`;
-        const answer = await send<MetricResponse>(path, 'POST', body);
+        const answer = await send<MetricResponse | MetricGone>(path, 'POST', body);
         const { label } = metric;
         if (answer.ok) {
             toast.success(t(`dashboards.metrics:done.${what}`, { label }));
@@ -182,7 +190,11 @@ function Whole({
         setBusy(false);
         setAsking(false);
         if (answer.ok) {
-            onChanged(answer.data);
+            if ('dataGone' in answer.data) {
+                onStale();
+            } else {
+                onChanged(answer.data);
+            }
             return;
         }
         const { error, problems } = answer;
