@@ -8,7 +8,7 @@ import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-quer
 
 import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
-import { type Line, say, type Translate } from '../../src/i18n/words';
+import { type Line, say, type Translate, type Words } from '../../src/i18n/words';
 import { DashboardBlock } from '../../src/screens/dashboard-blocks';
 import { type BlockView, dashboardBlocks } from '../../src/shell/dashboards';
 import { detailKey } from '../../src/sync/dashboard-reader';
@@ -167,6 +167,39 @@ it('says a tile’s day and that of what it is compared with, or why there is no
         '—',
         'No figures in this period',
     ]);
+});
+
+it('says why the other values have no figure where theirs don’t add up: under a table, and of a tapped bar', () => {
+    const line = 'There’s no figure for Other values, because these figures can’t be added up.';
+    const region = { name: 'region', kind: 'select', role: 'group' } as SpecColumn;
+    const result = (open: number | null) =>
+        answer(
+            [region, OPEN],
+            [{ values: { region: 'North', open: 32 } }, { values: { region: null, open }, other: true }],
+            {
+                sampled: true,
+            },
+        );
+    // Beside another figure it says of which.
+    const ofOpen = line.replace('Other values', 'Open, Other values');
+    expect(read('table', result(null)).filter((text) => text.includes('added up'))).toEqual([ofOpen]);
+    expect(read('table', result(8)).join()).not.toContain('added up');
+    const bars = { ...BLOCKS.compared, x: 'region', xLabel: 'Region', bucket: undefined, comparison: undefined };
+    const chartOf = (open: number | null) => {
+        const { bucket: _, comparison: _before, ...block } = bars;
+        const view = dashboardBlocks({
+            definition: { ...definition, blocks: { b: block }, layout: { rows: [{ blocks: ['b'] }] } } as never,
+            run: {
+                ...{ schema: 1, version: 1, params: {}, timeZone: 'UTC', checks: [], at: 1 },
+                blocks: { b: { status: 'ok', result: result(open) } },
+            } as never,
+            ...{ failed: null, now: 1, open: {}, details: {}, words: VALUE_WORDS },
+        })[0] as BlockView & { chart: { recorded: Words[]; summary: Words; columns: { reasons: Words[] }[] } };
+        const { recorded, summary, columns } = view.chart;
+        return { under: recorded.map(en), tapped: columns.map(({ reasons }) => reasons.map(en)), summary: summary.key };
+    };
+    expect(chartOf(null)).toEqual({ under: [line], tapped: [[], [line]], summary: 'app.dashboards:chart.summary' });
+    expect(chartOf(8)).toMatchObject({ under: [], tapped: [[], []] });
 });
 
 it('lists the days of a chart’s points and the months without one, and says why where there is none', () => {

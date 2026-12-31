@@ -9,6 +9,7 @@ import { sqliteData } from '@socio/data/open';
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { firstOfLevel } from '@socio/shared/dashboards/level-results';
 import type { ReadResult } from '@socio/shared/dashboards/metric-merge';
+import { recordedNotes } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 import type { SampleGroup } from '@socio/shared/metrics/samples';
 
@@ -994,6 +995,13 @@ it('ranks a level’s past beside a metric counted over the same dates by whiche
     ]);
 });
 
+/** What a block says of its missing figures, its others called that. */
+const whyOf = (result: SpecResult) =>
+    recordedNotes(result, {
+        columns: [{ column: 'open_orders', label: 'Open orders' }],
+        rowName: ({ values, other }) => (other ? 'Other values' : String(values.region)),
+    }).reasons;
+
 it('gives the others of an average no figure, and never what their averages add up to', async () => {
     const f = await world('UTC', { averaged: true });
     const averages = [
@@ -1003,11 +1011,22 @@ it('gives the others of an average no figure, and never what their averages add 
     ];
     await f.keep('2026-11-30', averages);
     await f.keep('2026-11-30', 230);
-    const { rows, totals } = await f.result(await f.make({ ...open, window: NOVEMBER, ...LARGEST_AND_REST }));
+    const past = await f.result(await f.make({ ...open, window: NOVEMBER, ...LARGEST_AND_REST }));
+    const { rows, totals } = past;
     expect(rows.map((row) => [regionOf(row), row.values.open_orders])).toEqual([
         ['s', 400],
         ['others', null],
     ]);
+    // The answer has no reason for it, which an app from before would have no words for: the apps tell it.
+    expect(rows[1]).not.toHaveProperty('empty');
+    expect(whyOf(past)).toEqual([{ key: 'not-added-up', values: { others: ['Other values'] } }]);
+    // Of a night before the last too, whose day the row has.
+    expect(
+        whyOf({
+            ...past,
+            rows: rows.map((row) => ({ ...row, recorded: { open_orders: { sampledOn: '2026-11-28' } } })),
+        }),
+    ).toEqual(whyOf(past));
     expect(totals).toEqual({ open_orders: 230 });
     // Read from the table, they are worked out from their own rows: 200 and 40.
     const now = await f.result(await f.make({ ...open, window: OCTOBER_ON, ...LARGEST_AND_REST }));
@@ -1015,6 +1034,7 @@ it('gives the others of an average no figure, and never what their averages add 
         ['n', 500],
         ['others', 120],
     ]);
+    expect(whyOf(now)).toEqual([]);
 });
 
 it('adds up the others of a night only where that is what they come to together', () => {

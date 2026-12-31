@@ -329,6 +329,50 @@ function emptyReasons(
     });
 }
 
+type OthersOf = Partial<Pick<SpecResult, 'sampled' | 'amountsUnchecked'>>;
+/**
+ * Whether a row of the other values together has no figure since theirs don't add up, such as averages or
+ * distinct counts. The answer gives no reason for it, so that no app from before is sent one it has no words
+ * for. Beside levels' past figures nothing else is empty without one, but a metric whose amounts couldn't be
+ * counted, which `amountsUnchecked` names.
+ */
+export const isNotAddedUp = (
+    { sampled, amountsUnchecked }: OthersOf,
+    { other, values, empty, recorded }: SpecRow,
+    column: string,
+): boolean =>
+    !!sampled &&
+    !!other &&
+    values[column] === null &&
+    !empty?.[column] &&
+    !(recorded?.[column] && 'notSampled' in recorded[column]) &&
+    !amountsUnchecked?.includes(column);
+
+/** That the other values together have no figure in these `columns`, unless they have one at another time. */
+function notAddedUp(
+    result: Pick<SpecResult, 'rows'> & OthersOf,
+    columns: ReadonlyMap<string, string>,
+    lineNames: readonly string[],
+): RecordedText[] {
+    const lines = result.rows.flatMap((row, line) => (row.other ? [{ row, line }] : []));
+    const lack = [...columns].filter(
+        ([column]) =>
+            lines.some(({ row }) => isNotAddedUp(result, row, column)) &&
+            lines.every(({ row }) => (row.values[column] ?? null) === null),
+    );
+    const others = lack.flatMap(([column, label]) =>
+        lines
+            .filter(({ row }) => isNotAddedUp(result, row, column))
+            .map(({ line }) =>
+                lack.length < columns.size
+                    ? text('named', { first: label, second: lineNames[line]! })
+                    : lineNames[line]!,
+            ),
+    );
+    const once = new Map(others.map((name) => [JSON.stringify(name), name]));
+    return once.size ? [text('not-added-up', { others: atMost([...once.values()]) })] : [];
+}
+
 /** A tile's own note and that of what it is compared with, over the dates its figure is of; and why it has none. */
 export function tileRecorded(
     result: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'totalsRecorded' | 'window' | 'windows' | 'today'> &
@@ -411,6 +455,7 @@ function addUpTo(figures: readonly number[], whole: number): boolean {
 export function recordedNotes(
     result: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'today'> &
         FigureReasons &
+        OthersOf &
         Partial<Pick<SpecResult, 'totalsRecorded' | 'ungrouped' | 'window' | 'windows' | 'truncated'>>,
     shown: {
         columns: readonly RecordedColumn[];
@@ -576,7 +621,10 @@ export function recordedNotes(
             result.columns.some(({ name, window }) => name === column && window !== undefined) ? [] : [[column, label]],
         ),
     );
-    reasons.push(...emptyReasons(result, own, lineNames, total !== undefined && !!totals, bucket));
+    reasons.push(
+        ...emptyReasons(result, own, lineNames, total !== undefined && !!totals, bucket),
+        ...notAddedUp(result, own, lineNames),
+    );
     /** The columns whose rows, of another day than their total, don't add up to it, where they otherwise would. */
     const apart = columns.filter(({ column, dated }) => {
         const whole = totals?.[column];

@@ -154,6 +154,37 @@ const byRegion = (rows: SpecRow[], more: Partial<SpecResult> = {}) =>
         />,
     );
 
+it('says once that the other values have no figure since theirs don’t add up, and nothing where they have one', () => {
+    const others = (open: number | null, more: Partial<SpecRow> = {}) => ({
+        ...{ values: { region: null, open }, other: true as const },
+        ...more,
+    });
+    const north = { values: { region: 'North', open: 50_000 } };
+    const line = 'There’s no figure for Other values, because these figures can’t be added up.';
+    const said = (row: SpecRow, more: Partial<SpecResult> = {}) => {
+        byRegion([north, row], { sampled: true, ...more });
+        return notes();
+    };
+    expect(said(others(null))).toEqual([line]);
+    expect(cells()[1]).toEqual(['Other values', '—']);
+    // A figure that adds up, or is today's; a row without a value; one with a reason of its own.
+    expect(said(others(2000))).toEqual([]);
+    expect(said({ values: { region: null, open: null } })).toEqual([]);
+    expect(said(others(null, { empty: { open: 'no_level' } }))).toEqual([
+        'No figure for Other values: no row says how much there is.',
+    ]);
+    expect(said(others(null, { empty: { open: 'not_sampled' }, recorded: none({ why: 'timed_out' }) }))).toEqual([
+        'Not recorded for Other values: reading it took too long.',
+    ]);
+    // Of figures that aren't recorded ones, or whose amounts nobody could count, it isn't known.
+    expect(said(others(null), { sampled: undefined })).toEqual([]);
+    expect(said(others(null), { amountsUnchecked: ['open'] })).toEqual([]);
+    // A chart says it under itself.
+    const props = { title: 'By region', x: 'region', xLabel: 'Region', series: chart.series };
+    render(<BarChart {...props} result={answer([REGION, OPEN], [north, others(null)], { sampled: true })} />);
+    expect(notes()).toEqual([line]);
+});
+
 it('tells the values that aren’t choices from the empty ones, and says the day in a table', () => {
     const recorded = on('2026-11-28');
     byRegion(
