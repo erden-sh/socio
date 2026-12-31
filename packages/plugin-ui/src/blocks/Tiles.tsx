@@ -44,6 +44,8 @@ export interface TileProps {
     checked?: boolean;
     /** Why the period is partial ("2 of 31 days"), shown on the sub-line. */
     partialLine?: string;
+    /** Which moment the figure is of, when it isn't its dates' ("Now"). */
+    asOf?: string;
     /** Instead of the figure: loading, an error, no access, or nothing in the period. */
     state?: BlockStatus;
     /** A small button in its corner (`ExplainButton`). */
@@ -181,6 +183,11 @@ export function StatTile(props: TileProps) {
                                 )}
                             </p>
                         )
+                    )}
+                    {props.asOf && (
+                        <p className="tile-line" data-slot="block-dates">
+                            {props.asOf}
+                        </p>
                     )}
                     {[props.partialLine ? undefined : soFar, recorded.on, recorded.against].map(
                         (note) =>

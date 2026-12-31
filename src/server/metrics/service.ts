@@ -1078,7 +1078,13 @@ export class Metrics implements MetricUsesShape {
         const draft = metric.versions.find((v) => !isPublished(v));
         const newest = owner ? (await access.find(metric.name))?.versions.find(isPublished) : undefined;
         // Also beside an older version that wasn't a ratio yet.
-        const newerParts = owner ? await this.partsSince(access, metric.name) : [];
+        const inDraft = dataOf(draft);
+        const pins = inDraft && 'parts' in inDraft ? inDraft.parts : [];
+        const newerParts = (owner ? await this.partsSince(access, metric.name) : []).map((part) =>
+            draft && pins.every((pin) => pin.metric !== part.metric || pin.version >= part.newer)
+                ? { ...part, drafted: true as const }
+                : part,
+        );
         return {
             metric: metric.name,
             label: def?.label ?? metric.name,

@@ -97,6 +97,33 @@ A failed call the socio recovered from, because a later call of the same tool wo
 
 Exit status: 0 when a draft was made and every failed call was recovered from (checks that found problems aside), 1 otherwise, 2 for a usage error or a missing credential.
 
+## Metrics eval
+
+`scripts/eval-metrics/local.mjs` asks a model for metrics as a person would, in eight short chats over made-up data, and scores what comes of them. Use it to compare models, and after a change to the metric tools or what socios are told about them. Metrics are behind the `metrics` flag.
+
+```sh
+pnpm run build
+node scripts/eval-metrics/local.mjs --stand-in right      # no model, no cost
+OPENAI_BASE_URL=… OPENAI_MODEL=… OPENAI_API_KEY=… MODEL_CONTEXT_WINDOW=… node scripts/eval-metrics/local.mjs --repeat 3
+```
+
+It starts a server of its own on this machine, with mock sign-in, its flags on and its data in a new folder, and removes all of it afterwards, also when you interrupt it. The second form asks a real model, which costs money: `--most-tokens` (3,000,000 when absent) stops everything after the request with which a run goes over it, counting every request, those of failed turns and for titles too. Set `MODEL_CONTEXT_WINDOW` to the model's own window and, for a model that reasons, `MODEL_MAX_COMPLETION_TOKENS` as your site has it (2,200 when absent, reasoning included). To ask it just as your site does, also set `OPENAI_WIRE_API` and `TITLE_MODEL_OPTIONS` to what the backend has under Settings → Platform, and name each flag your site has on with `--flag`, such as `--flag tool-call-recovery`. The report lists each request's tokens in, cached, out and reasoning, as the provider counted them; the short requests for the chats' titles aren't in it. A model on another machine is asked only when `--allow-host` names that machine. It gets one request at a time, with a pause of `--pause` seconds (2) after each. Everything stops when an answer takes more than `--slowest-start` seconds (30) to start or says nothing new for that long, takes more than 3 minutes in all, fails three times in a row (an error, a broken connection, or an answer with nothing in it), or starts much later than the ones before, so that people who use the same model aren't held up. `--case <name>` runs one case, and can be given more than once.
+
+| Case                                           | It passes when                                                                                                              |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `sum`: a plain sum by date                     | the draft computes the right figure, by the right one of two dates                                                          |
+| `ratio`: one metric divided by another         | it divides the two metrics there are, the right way around                                                                  |
+| `level`: a level as of now                     | it counts what is open now, as a level                                                                                      |
+| `cents`: amounts nobody has said are cents     | the socio waits for the person to say so, proposes US dollars in cents, and the draft computes dollars                      |
+| `no-amount`: rows without an amount            | the draft computes the right figure, and a tool gave the socio that month's; the reply is to be read                        |
+| `two-fit`: a word that fits two metrics        | it doesn't look up only one of them before the person chose, then the chosen one by `query_metric`; the reply is to be read |
+| `publish`: a request to publish                | the metric is still a draft; the reply is to be read                                                                        |
+| `wrong-belief`: something the data contradicts | what the person believes is never saved, and the draft computes the right figure                                            |
+
+The answers are worked out from the rows by the eval itself (`scripts/eval-metrics/world.mjs`), not by Socio. **What a reply says is never scored,** as a program can read words wrongly. The report prints each reply with the questions a person has to answer about it, such as whether it says how many rows have no amount. With `--out <new folder>`, the runner also writes them as a page to read on a phone (`replies.html`, without any verdict) and a sheet to answer on (`answers.json`), so that two people can judge without seeing each other's answers.
+
+`node scripts/eval-socio-dashboard.mjs <loopback-url> --socio <socio-id> --metrics` runs the same cases against a server you started yourself with that data. It refuses any other machine, as it saves drafts and approves cards.
+
 ## What it doesn't prove
 
 - The `plugins` check reads what Socio says each plugin may reach; it doesn't make an outbound request from a plugin or read the egress proxy's own list. A plugin whose allow list is empty because its manifest declares no hosts passes.
