@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 
 import { serve } from '@hono/node-server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -597,6 +597,10 @@ describe('promotion', () => {
         expect(decided.status).toBe('approved');
         expect(decided.outcome).toMatch(/Promoted “Tracker”/);
         expect(f.platform.apps.get(tracker.id)!.status).toBe('promoted');
+        // Its tables left, and nothing of the move is still open (analytics-90).
+        const scratch = f.platform.data.scratch('alice', f.dot.id, false)!;
+        expect(f.platform.data.detailFor('alice', scratch.id).tables.map((t) => t.name)).toEqual(['notes']);
+        expect(f.workspace.db.prepare('SELECT count(*) AS n FROM data_table_moves').get()).toEqual({ n: 0 });
         // A promoted app is no longer registered or unregistered like an ephemeral one.
         expect(await f.tools().app_register({ name: 'Tracker', port: 3001 })).toMatchObject({
             error: expect.stringMatching(/promoted/),
@@ -606,6 +610,29 @@ describe('promotion', () => {
         });
         // Its port is free in the computer again.
         expect(await f.tools().app_register({ name: 'Other', port: 3000 })).toMatchObject({ status: 'approved' });
+    });
+
+    it('refuses a manifest that names the scratch dataset twice, before anything moves (analytics-90)', async () => {
+        const f = await f0();
+        const tracker = await f.register();
+        await f.seed();
+        const { id } = f.platform.data.scratch('alice', f.dot.id, false)!;
+        await f.pack({
+            datasets: [
+                { id: 'scratch', access: 'write', tables: ['prices'] },
+                { id, access: 'read', tables: ['notes'] },
+            ],
+        });
+        // Packaging calls both `scratch`: one name, so one choice for the two.
+        const plan = (await (await f.api('alice', `/apps/${tracker.id}/promotion`)).json()) as PromotionPlan;
+        expect(plan.datasets.map(({ ref }) => ref)).toEqual(['scratch', 'scratch']);
+        const refused = await f.api('alice', `/apps/${tracker.id}/promote`, 'POST', {
+            version: 1,
+            datasets: [{ ref: 'scratch', choice: 'move', name: 'Prices' }],
+        });
+        expect([refused.status, (await refused.json()).code]).toEqual([409, 'apps.scratch_named_twice']);
+        expect(f.platform.data.detailFor('alice', id).tables).toHaveLength(2);
+        expect(f.platform.apps.get(tracker.id)!.status).toBe('packaged');
     });
 
     it('needs the runtime to promote', async () => {
@@ -642,6 +669,81 @@ describe('promotion on a company socio (CB-354)', () => {
             .detailFor('alice', id)
             .tables.map((t) => t.name)
             .sort();
+
+    /** All of a dataset's file, to the letter. */
+    const contents = (path: string) => {
+        const db = new DatabaseSync(path, { readOnly: true });
+        try {
+            const schema = db.prepare('SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY name').all();
+            const tables = schema.filter(({ type, sql }) => type === 'table' && sql).map(({ name }) => String(name));
+            return JSON.stringify([schema, tables.map((name) => db.prepare(`SELECT * FROM "${name}"`).all())]);
+        } finally {
+            db.close();
+        }
+    };
+
+    it('leaves everything as it was when the promotion fails after the move (analytics-90)', async () => {
+        const { f, tracker, shared } = await companyFixture();
+        const path = f.platform.data.datasetPath(shared);
+        const files = () => readdirSync(dirname(path)).filter((name) => name.endsWith('.sqlite'));
+        const before = [contents(path), files(), f.platform.data.datasetsFor('alice').length];
+        const { db } = f.workspace;
+        db.exec("CREATE TRIGGER no_grants BEFORE INSERT ON app_grants BEGIN SELECT RAISE(ABORT, 'refused'); END");
+        const promote = () =>
+            f.api('alice', `/apps/${tracker.id}/promote`, 'POST', {
+                version: 1,
+                datasets: [{ ref: 'scratch', choice: 'move', name: 'Prices' }],
+            });
+        expect((await promote()).status).toBe(500);
+        expect([contents(path), files(), f.platform.data.datasetsFor('alice').length]).toEqual(before);
+        expect(db.prepare('SELECT count(*) AS n FROM data_table_moves').get()).toEqual({ n: 0 });
+        // Written to at once, and promoted after all.
+        const actor = { kind: 'dot' as const, userId: 'alice', dotId: f.dot.id };
+        await f.platform.data.write(actor, undefined, { op: 'insert', table: 'notes', rows: [{ text: 'later' }] });
+        db.exec('DROP TRIGGER no_grants');
+        expect((await promote()).status).toBe(200);
+        expect(tablesOf(f, shared.id)).toEqual(['notes']);
+        expect(db.prepare('SELECT count(*) AS n FROM data_table_moves').get()).toEqual({ n: 0 });
+    });
+
+    it.each(['unchanged', 'written'])(
+        'finishes a move after a stop between its two commits; the old dataset %s since (analytics-90)',
+        async (how) => {
+            const { f, tracker, shared } = await companyFixture();
+            const { data } = f.platform;
+            // The source's process ends with the server, before it hears that the promotion is saved.
+            const prepare = data.moveSharedToWorkspaceDataset.bind(data);
+            vi.spyOn(data, 'moveSharedToWorkspaceDataset').mockImplementationOnce(async (...asked) => {
+                const move = await prepare(...asked);
+                // What undoes the source's half, and nothing else.
+                return { ...move, done: () => move.undo().catch(() => undefined) };
+            });
+            const promoted = await f.api('alice', `/apps/${tracker.id}/promote`, 'POST', {
+                version: 1,
+                datasets: [{ ref: 'scratch', choice: 'move', name: 'Prices' }],
+            });
+            expect(promoted.status).toBe(200);
+            const moved = data.datasetsFor('alice').find((dataset) => dataset.name === 'Prices')!;
+            // In both: nothing is lost.
+            expect([tablesOf(f, moved.id), tablesOf(f, shared.id)]).toEqual([['prices'], ['notes', 'prices']]);
+            if (how === 'written') {
+                const actor = { kind: 'dot' as const, userId: 'alice', dotId: f.dot.id };
+                await data.write(actor, undefined, { op: 'insert', table: 'notes', rows: [{ text: 'later' }] });
+            }
+            const done = how === 'written' ? { finished: 0, kept: 1 } : { finished: 1, kept: 0 };
+            expect(await data.finishMoves()).toEqual(done);
+            expect(tablesOf(f, shared.id)).toEqual(how === 'written' ? ['notes', 'prices'] : ['notes']);
+            expect(tablesOf(f, moved.id)).toEqual(['prices']);
+            expect(await data.finishMoves()).toEqual({ finished: 0, kept: 0 });
+            // What a stop left of a copy goes too, once no move can still be making it.
+            const left = join(dirname(dirname(data.datasetPath(shared))), '..', '_moves', 'old');
+            mkdirSync(left, { recursive: true });
+            await data.finishMoves();
+            expect(existsSync(left)).toBe(true);
+            await data.finishMoves(Date.now() + 40 * 60_000);
+            expect(existsSync(left)).toBe(false);
+        },
+    );
 
     it('shows and moves the socio’s shared dataset, not the person’s own scratch', async () => {
         const { f, tracker, shared } = await companyFixture();
