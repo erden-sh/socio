@@ -219,14 +219,16 @@ export async function readMetrics(
      * them beside an empty other half would read as none of it.
      */
     const runOf = (names: readonly string[], plan: MetricPlan | MetricsMissing) => {
+        // The first it names that is gone or can't be read: which of the two isn't told by which one is named.
+        const beyond = without === outOfReach ? names.filter((name) => !metrics.get(name)?.reads) : [];
+        if (beyond.length) {
+            return outOfReach(beyond);
+        }
         if ('missing' in plan) {
             return without(plan.missing);
         }
         const uses = names.map((name) => metrics.get(name)!);
         if (!uses.every((use) => use.reads)) {
-            if (without === outOfReach) {
-                return outOfReach(names.filter((name) => !metrics.get(name)!.reads));
-            }
             // As any block over a table they can't read, but by the metric's name: which table it is isn't said.
             return {
                 status: 'no_access' as const,

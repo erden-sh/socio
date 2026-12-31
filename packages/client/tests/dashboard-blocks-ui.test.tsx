@@ -804,6 +804,47 @@ describe('charts', () => {
         ]);
     });
 
+    it.each([
+        ['days', 'day', '2026-12-08', undefined, 'Dec 8, 2026'],
+        ['weeks', 'week', '2026-12-07', undefined, 'Dec 7 – 13, 2026'],
+        ['weeks, one of them not whole', 'week', '2026-11-30', 5, 'Nov 30 – Dec 6, 2026Partial, 5 of 7 days'],
+        ['months', 'month', '2026-12-01', undefined, 'Dec 2026'],
+        // Of a query that reads the year before, as the figure beside this one does.
+        ['weeks of the earlier period', 'week', '2025-12-08', undefined, 'Dec 8 – 14, 2025'],
+        // From a page that doesn't say which: never as a longer period than the day it names.
+        ['steps nobody said', undefined, '2026-12-08', undefined, 'Dec 8, 2026'],
+    ] as const)(
+        'names a week’s opened rows by their own steps, not by its: %s',
+        async (_name, step, day, cut, said) => {
+            const measure = { name: 'net', measure: 'net', kind: 'number', role: 'measure' } as const;
+            const before = { ...measure, name: 'net:previous_year', window: 'previous_year' } as const;
+            const time = { name: 'time', kind: 'date', role: 'time' } as const;
+            const row = { time: '2026-12-07', net: 3, 'net:previous_year': 2 };
+            const opened = result(
+                [time, measure],
+                [{ values: { time: day, net: 3 }, ...(cut ? { partial: true, cut: [{ days: cut, of: 7 }] } : {}) }],
+            );
+            const view = render(
+                <DataTable
+                    title="Net"
+                    result={result([time, measure, before], [{ values: row }])}
+                    label={{ column: 'time', label: 'Week', bucket: 'week' }}
+                    columns={[
+                        { column: 'net', label: 'Net' },
+                        { column: 'net', label: 'Change', show: 'change', comparison: 'net:previous_year' },
+                    ]}
+                    {...(step ? { detailBucket: step } : {})}
+                    loadDetail={async () => opened}
+                />,
+            );
+            await act(async () => view.querySelector<HTMLButtonElement>('.block-fold')!.click());
+            const names = [...view.querySelectorAll('tbody th')].map((cell) =>
+                cell.textContent!.replaceAll(/\s/g, ' '),
+            );
+            expect(names).toEqual(['Dec 7 – 13, 2026', said]);
+        },
+    );
+
     it('says a choice’s label, a person’s name and "No value", in tables, their details and charts', async () => {
         const net = { name: 'net', measure: 'net', kind: 'number', role: 'measure' } as const;
         const options = [{ id: 'north', label: 'North' }];

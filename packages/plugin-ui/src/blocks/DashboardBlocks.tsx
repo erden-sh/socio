@@ -2,7 +2,15 @@ import type { ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { BlockAnswer, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
-import { chartX, formatMoment, formatShare, stepOf, tableRowKey, tileFigure } from '@socio/shared/dashboards/blocks';
+import {
+    chartX,
+    formatMoment,
+    formatShare,
+    stepOf,
+    tableRowKey,
+    tileFigure,
+    type Bucket,
+} from '@socio/shared/dashboards/blocks';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
@@ -410,6 +418,7 @@ function OneBlock({
         }
         case 'table': {
             const detail = block.detail;
+            const detailStep = detail && (detail.query as { time?: { bucket?: Bucket } }).time?.bucket;
             const bucket = result && stepOf(result, block.label.column, block.label.bucket);
             const unverified = blockUnverified(block, figures);
             // Unverified figures left out of the total show only when the definition asks;
@@ -439,6 +448,7 @@ function OneBlock({
                                   loadDetail: async (row: SpecRow) =>
                                       shape(await props.loadDetail(name, row, block.label.column)),
                                   ...(detail.label ? { detailLabel: detail.label } : {}),
+                                  ...(detailStep ? { detailBucket: detailStep } : {}),
                                   expanded: props.open[name] ?? [],
                                   onExpandedChange: (keys: string[]) => props.onOpen(name, keys),
                               }

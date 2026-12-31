@@ -39,7 +39,7 @@ const result = {
     warnings: [],
 };
 
-const lines = (range: string, dateless?: string[], answer: object = { status: 'ok', result }) => {
+const lines = (range: unknown, dateless?: string[], answer: object = { status: 'ok', result }) => {
     const host = document.createElement('div');
     document.body.append(host);
     act(() => root?.unmount());
@@ -74,6 +74,8 @@ const lines = (range: string, dateless?: string[], answer: object = { status: 'o
 it('says so under its figure and under a text that quotes it, and more where the dates leave today out', () => {
     expect(lines('ytd', ['open'])).toEqual(['Now', 'Now']);
     expect(lines('previous_month', ['open'])).toEqual(['Now, not for the dates above', 'Now, not for the dates above']);
+    // December 31 is today there, and no longer in UTC.
+    expect(lines({ between: ['2026-12-01', '2026-12-31'] }, ['open'])).toEqual(['Now', 'Now']);
     // Nothing to say it of.
     expect(lines('previous_month', ['open'], { status: 'no_access', source: 'open_orders' })).toEqual([]);
 });

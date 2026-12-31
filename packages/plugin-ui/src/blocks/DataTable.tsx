@@ -15,6 +15,7 @@ import {
     tableRowKey,
     type Better,
     type Bucket,
+    type LabelSize,
 } from '@socio/shared/dashboards/blocks';
 import {
     recordedDay,
@@ -59,7 +60,12 @@ export interface TableColumn {
 type TableResult = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'excluded' | 'truncated' | 'listedOf'> &
     Partial<Pick<SpecResult, 'limited' | 'totalsRecorded' | 'users' | 'ungrouped' | 'window' | 'windows' | 'today'>> &
     FigureReasons;
-type LabelColumn = TableColumn & { bucket?: Bucket };
+type LabelColumn = TableColumn & {
+    bucket?: Bucket;
+    /** The bucket is another query's: a day is named as that day, not as the start of a period. */
+    unsure?: boolean;
+};
+const sizeOf = ({ unsure }: LabelColumn): LabelSize => (unsure ? 'full' : 'period');
 type CellOf = (
     source: TableResult,
     row: Pick<SpecRow, 'values' | 'recorded'>,
@@ -78,6 +84,8 @@ export interface DataTableProps {
     loadDetail?: (row: SpecRow) => Promise<TableResult>;
     /** The detail's own row label (the nested grouping). */
     detailLabel?: TableColumn;
+    /** The step of the detail's own dates, whatever the table's is. */
+    detailBucket?: Bucket;
     /** Which rows are open, by key; kept by the host across refreshes. Uncontrolled without it. */
     expanded?: readonly string[];
     onExpandedChange?: (keys: string[]) => void;
@@ -177,7 +185,7 @@ export function DataTable(props: DataTableProps) {
                           { column, label, dated: show !== 'change' && show !== 'share' },
                           ...(show === 'change' && comparison ? [{ column: comparison, label, dated: false }] : []),
                       ]),
-                      rowName: (row) => rowLabel(source, row, of, 'period', values),
+                      rowName: (row) => rowLabel(source, row, of, sizeOf(of), values),
                       ...(of.bucket ? { bucket: of.bucket } : {}),
                       ...(of.label && columnOf(source, of.column)?.role === 'group' ? { split: of.label } : {}),
                       // A detail shows its rows alone.
@@ -344,6 +352,7 @@ export function DataTable(props: DataTableProps) {
                                                 detail={detail}
                                                 columns={columns}
                                                 label={props.detailLabel}
+                                                bucket={props.detailBucket}
                                                 parentLabel={label}
                                                 notesOf={notesOf}
                                                 cell={cell}
@@ -415,6 +424,7 @@ function DetailRows({
     detail,
     columns,
     label,
+    bucket,
     parentLabel,
     notesOf,
     cell,
@@ -426,7 +436,8 @@ function DetailRows({
     id: string;
     detail: Detail;
     columns: TableColumn[];
-    label: LabelColumn | undefined;
+    label: TableColumn | undefined;
+    bucket: Bucket | undefined;
     parentLabel: LabelColumn;
     notesOf: (source: TableResult, of: LabelColumn, detail: true) => RecordedNotes;
     cell: CellOf;
@@ -444,8 +455,10 @@ function DetailRows({
     // Without a label of its own, the detail is labeled by its first column that isn't a figure.
     const first = detail.status === 'ready' && detail.result.columns.find((column) => column.role !== 'measure')?.name;
     // Nobody gave that one a label: it has the parent's only when it is the parent's column.
-    const named: LabelColumn =
+    const called: LabelColumn =
         label ?? (first && first !== parentLabel.column ? { ...parentLabel, column: first, label: '' } : parentLabel);
+    // Its rows are of its own steps: a week opens to days.
+    const named: LabelColumn = bucket ? { ...called, bucket } : { ...called, unsure: true };
     const {
         notes: recorded,
         reasons,
@@ -485,7 +498,7 @@ function DetailRows({
                 >
                     <th scope="row">
                         <span className="row-label">
-                            {rowLabel(detail.result, row, named, 'period', values)}
+                            {rowLabel(detail.result, row, named, sizeOf(named), values)}
                             {rowPartial(row) && <Mark tone="partial">{partialMark(shortCut(row))}</Mark>}
                             {row.unverified && <Mark tone="warning">{t('blocks:mark.unverified')}</Mark>}
                         </span>

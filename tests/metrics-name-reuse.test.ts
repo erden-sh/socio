@@ -51,7 +51,7 @@ const board = (version = 1, blocks: Record<string, unknown> = { sales: block }) 
     schema: 1,
     title: 'Acme',
     sources: {},
-    metrics: { gross_sales: { version } },
+    metrics: { gross_sales: { version }, ...('both' in blocks ? { refunds: { version: 1 } } : {}) },
     layout: { rows: Object.keys(blocks).map((name) => ({ blocks: [name] })) },
     blocks,
 });
@@ -175,6 +175,33 @@ it.each([
         explained: has ? refused : 'dashboards.not_found',
     });
     expect(await toldOf(false, 'bob')).toEqual(gone);
+});
+
+it('names the same metric of a block over several, whichever of them is gone and which can’t be read', async () => {
+    const both = {
+        type: 'bar',
+        title: 'Both',
+        query: { metrics: ['refunds', 'gross_sales'], window: 'this_month', bucket: 'day' },
+        xLabel: 'Day',
+        series: [{ column: 'refunds' }, { column: 'gross_sales' }],
+    };
+    const turned = { ...both, query: { ...both.query, metrics: ['gross_sales', 'refunds'] } };
+    readers.add('bob');
+    const told = async (removed: boolean, readsRefunds: boolean) => {
+        const f = await world(removed, { both, turned });
+        if (!removed) {
+            await f.share(f.sales, false);
+        }
+        await f.share(f.ledger, readsRefunds);
+        const { blocks } = await f.dashboards.run('bob', f.id, {});
+        return Object.values(blocks).map((answer) => (answer as { source?: string }).source ?? answer.status);
+    };
+    // Neither can be read, or one of them is gone.
+    expect(await told(false, false)).toEqual(['refunds', 'gross_sales']);
+    expect(await told(true, false)).toEqual(['refunds', 'gross_sales']);
+    // Refunds can be.
+    expect(await told(false, true)).toEqual(['gross_sales', 'gross_sales']);
+    expect(await told(true, true)).toEqual(['gross_sales', 'gross_sales']);
 });
 
 it.each(['removed', 'taken back'])('tells a reader the same when it is %s while it is read', async (change) => {
