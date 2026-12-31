@@ -8,6 +8,8 @@ declare global {
     interface Window {
         /** Set by start-check.js: the app's own code runs now. */
         __socioStarted?: () => void;
+        /** Set by start-check.js: does `work` now, or once a page that was being left is still here. */
+        __socioWhenStaying?: (work: () => void) => void;
     }
 }
 
@@ -29,6 +31,13 @@ export const ServerNonce = createContext<string | undefined>(undefined);
  * a button, and takes that back when the app starts after all. "Once" is
  * chunk-reload.ts's own mark (`CHUNK_RELOAD_KEY`, 30 s, one tab), so the two
  * never take turns.
+ *
+ * A page that is being left loses the files still under way, and in Firefox and
+ * Safari hears of it, while a reload would cancel the leaving: the person lands
+ * on the old page again (socio-269). So for every reload here, the app's
+ * (chunk-reload.ts) and React Router's own, a lost file doesn't count for 10 s
+ * after `beforeunload`; if the page is still here then, it counts again.
+ * React Router's is stopped through the Navigation API, where the browser has it.
  *
  * Safari needs two things more. It doesn't say when the app's first script is
  * lost, only that its preload was: with one lost, a page that hasn't started 3 s

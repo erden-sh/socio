@@ -5,7 +5,9 @@
  * that window is a real error and reaches the error boundary. While the
  * server is away (a deploy's restart, CB-108) the import fails too: the
  * reload waits for it to answer, so the tab never lands on the proxy's
- * error page.
+ * error page. While the page is being left, a failed import says nothing
+ * (the browser cancels it), and a reload would cancel the leaving: it waits
+ * until the page turns out to stay (StartCheck.tsx, `__socioWhenStaying`).
  */
 import { waitForServer } from './reconnect';
 
@@ -13,13 +15,17 @@ import { waitForServer } from './reconnect';
 export const CHUNK_RELOAD_KEY = 'socio:chunk-reload-at';
 export const CHUNK_RELOAD_WINDOW_MS = 30_000;
 
-/** Reloads the page once the server is up (`waitForServer`). */
-export const reloadWhenUp = () => void waitForServer().then(() => location.reload());
+/** Does `work` now, or once a page that was being left is still here. */
+const whenStaying = (work: () => void) => (window.__socioWhenStaying ?? ((now) => now()))(work);
+
+/** Reloads the page once the server is up (`waitForServer`), and never while it is being left. */
+export const reloadWhenUp = () => void waitForServer().then(() => whenStaying(() => location.reload()));
 
 /**
  * Reloads (`go`) unless this tab already did in the last 30 s. Returns
- * whether it reloaded. Without storage (blocked), it never reloads: the
- * guard against a reload loop can't be kept.
+ * whether it reloads: at once, or, on a page that is being left, later if it
+ * stays. Without storage (blocked), it never reloads: the guard against a
+ * reload loop can't be kept.
  */
 export function reloadOnce(
     go: () => void = reloadWhenUp,
@@ -33,11 +39,19 @@ export function reloadOnce(
         if (last && now - last >= 0 && now - last < CHUNK_RELOAD_WINDOW_MS) {
             return false;
         }
-        store.setItem(CHUNK_RELOAD_KEY, String(now));
+        let later = false;
+        whenStaying(() => {
+            if (later) {
+                reloadOnce(go, storage);
+                return;
+            }
+            store.setItem(CHUNK_RELOAD_KEY, String(now));
+            go();
+        });
+        later = true;
     } catch {
         return false;
     }
-    go();
     return true;
 }
 

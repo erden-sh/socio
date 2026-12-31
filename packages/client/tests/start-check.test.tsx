@@ -33,10 +33,14 @@ function load({
     health = HEALTHY as (url?: string) => Promise<unknown>,
     storage = new Map<string, string>(),
     words = {} as Record<string, string>,
+    api = true,
 } = {}) {
     const listeners = new Map<string, (event: unknown) => void>();
     const reload = vi.fn();
-    const page = {} as { __socioStarted: () => void };
+    const navigated = {
+        addEventListener: (_: string, heard: (event: unknown) => void) => listeners.set('navigate', heard),
+    };
+    const page = { navigation: api ? navigated : undefined } as unknown as { __socioStarted: () => void };
     const run = new Function(
         'document',
         'window',
@@ -90,6 +94,13 @@ function load({
         loseImport: (message: string) => listeners.get('unhandledrejection')!({ reason: new TypeError(message) }),
         hear: (type: string, event: unknown) => listeners.get(type)!(event),
         type: () => listeners.get('input')!({}),
+        leave: () => listeners.get('beforeunload')!({}),
+        /** A reload or a navigation as the Navigation API tells it; returns whether it was stopped. */
+        navigate: (navigationType: string, userInitiated = false) => {
+            const preventDefault = vi.fn();
+            listeners.get('navigate')!({ navigationType, userInitiated, cancelable: true, preventDefault });
+            return preventDefault.mock.calls.length > 0;
+        },
         start: () => page.__socioStarted(),
         settle: () => vi.advanceTimersByTimeAsync(0),
     };
@@ -419,4 +430,78 @@ it('leaves other failures alone', async () => {
     page.hear('unhandledrejection', {});
     await vi.advanceTimersByTimeAsync(20_000);
     expect([page.reload.mock.calls.length, notice()]).toEqual([0, null]);
+});
+
+// Leaving a page that still loads (socio-269): the browser cancels its files, and a reload would cancel the leaving.
+it.each<[string, (page: ReturnType<typeof load>) => void]>([
+    ['a script', (page) => page.lose()],
+    ['an import', (page) => page.loseImport('Importing a module script failed.')],
+    ['a preload, on a page that has loaded', (page) => (page.loseFile('/assets/a.js'), page.hear('load', {}))],
+])('lets the person go when %s is lost on the way out', async (_, lose) => {
+    const page = load();
+    page.leave();
+    lose(page);
+    await vi.advanceTimersByTimeAsync(9_999);
+    // Nothing asked, shown or noted: the next page in this tab still has its reload.
+    expect([page.fetched.mock.calls.length, page.reload.mock.calls.length, notice(), page.storage.size]).toEqual([
+        0,
+        0,
+        null,
+        0,
+    ]);
+    // Still here: it was a download, or they stayed. Now the lost file counts.
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect([page.reload.mock.calls.length, page.storage.size]).toEqual([1, 1]);
+});
+
+it.each(['/healthz', '/assets/a.js'])('lets the person go when they leave while it asks for %s', async (asked) => {
+    let answer = () => {};
+    const page = load({
+        health: (url) => (url === asked ? new Promise((resolve) => (answer = () => resolve(HEALTHY()))) : HEALTHY()),
+    });
+    page.loseFile('/assets/a.js');
+    page.lose();
+    await page.settle();
+    page.leave();
+    answer();
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect([page.reload.mock.calls.length, notice(), page.storage.size]).toEqual([0, null, 0]);
+    // Still here: what it heard before doesn't count, it asks again.
+    const before = page.fetched.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(1);
+    answer();
+    await page.settle();
+    answer();
+    await page.settle();
+    expect(page.fetched.mock.calls.slice(before).map(([url]) => url)).toEqual(['/healthz', '/assets/a.js']);
+    expect(page.reload).toHaveBeenCalledTimes(1);
+});
+
+it('stops a reload by code on the way out, and does it once the page stays', async () => {
+    const page = load();
+    expect([page.navigate('reload'), page.navigate('push', true)]).toEqual([false, false]);
+    page.leave();
+    // The person's own reload and any other address go through.
+    expect([page.navigate('reload', true), page.navigate('push', true), page.navigate('replace')]).toEqual([
+        false,
+        false,
+        false,
+    ]);
+    expect(page.navigate('reload')).toBe(true);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(page.reload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect([page.reload.mock.calls.length, page.navigate('reload')]).toEqual([1, false]);
+});
+
+it('works without the Navigation API, and counts from the last time the page was being left', async () => {
+    const page = load({ api: false });
+    page.leave();
+    await vi.advanceTimersByTimeAsync(6_000);
+    page.lose();
+    page.leave();
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(page.reload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(page.reload).toHaveBeenCalledTimes(1);
 });

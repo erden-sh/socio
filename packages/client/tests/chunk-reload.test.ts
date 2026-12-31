@@ -7,9 +7,13 @@ import {
     importOrReload,
     installChunkReload,
     reloadOnce,
+    reloadWhenUp,
 } from '../src/shell/chunk-reload';
 
-afterEach(() => sessionStorage.clear());
+afterEach(() => {
+    sessionStorage.clear();
+    delete window.__socioWhenStaying;
+});
 
 const memory = () => {
     const items = new Map<string, string>();
@@ -84,4 +88,35 @@ it('reloads once on vite:preloadError and lets a second one throw', () => {
     sessionStorage.clear();
     expect(fire()).toBe(false);
     expect(go).toHaveBeenCalledTimes(1);
+});
+
+// The page is being left (start-check.js says so, and when it turned out to stay).
+function leave() {
+    const waiting: Array<() => void> = [];
+    window.__socioWhenStaying = (work) => void waiting.push(work);
+    return () => {
+        window.__socioWhenStaying = (work) => work();
+        waiting.splice(0).forEach((work) => work());
+    };
+}
+
+it('counts no lost import while the page is being left, and reloads once if it stays', async () => {
+    const go = vi.fn();
+    const stay = leave();
+    // No error screen on the way out either.
+    expect(await settled(importOrReload(failed, go))).toBe('pending');
+    expect(await settled(importOrReload(failed, go))).toBe('pending');
+    // The next page in this tab still has its reload.
+    expect([go.mock.calls.length, sessionStorage.getItem(CHUNK_RELOAD_KEY)]).toEqual([0, null]);
+    stay();
+    expect([go.mock.calls.length, Number(sessionStorage.getItem(CHUNK_RELOAD_KEY)) > 0]).toEqual([1, true]);
+});
+
+it('doesn’t reload a page that is left while it waits for the server', async () => {
+    vi.stubGlobal('fetch', async () => Response.json({ ok: true }));
+    const waiting = vi.fn();
+    window.__socioWhenStaying = waiting;
+    reloadWhenUp();
+    await vi.waitFor(() => expect(waiting).toHaveBeenCalledTimes(1));
+    vi.unstubAllGlobals();
 });

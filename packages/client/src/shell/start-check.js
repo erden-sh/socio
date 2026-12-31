@@ -6,6 +6,34 @@
     var lost = [];
     var notice;
     var warning;
+    var leftAt = -Infinity;
+    // How long the page still counts as being left, in ms.
+    function leaving() {
+        return Math.max(0, leftAt + 10000 - performance.now());
+    }
+    // While the page is being left, the browser cancels the files under way, so a lost one says
+    // nothing, and a reload would cancel the leaving. `work` waits until the page is still here
+    // 10 seconds later (it was a download, or the person stayed). A page that is gone never does it.
+    function whenStaying(work) {
+        if (leaving()) {
+            setTimeout(whenStaying, leaving(), work);
+        } else {
+            work();
+        }
+    }
+    window.__socioWhenStaying = whenStaying;
+    addEventListener('beforeunload', function () {
+        leftAt = performance.now();
+    });
+    // For a reload that doesn't ask: React Router's own, when a route's file is lost.
+    if (window.navigation) {
+        window.navigation.addEventListener('navigate', function (event) {
+            if (event.navigationType === 'reload' && !event.userInitiated && event.cancelable && leaving()) {
+                event.preventDefault();
+                whenStaying(reload);
+            }
+        });
+    }
     function shift(transform) {
         var root = document.getElementById('root');
         if (root) {
@@ -106,10 +134,20 @@
                 if (over || notice) {
                     return;
                 }
+                if (leaving()) {
+                    return whenStaying(function () {
+                        ask(until);
+                    });
+                }
                 var left = until - performance.now();
                 // Gone: the page is older than the server, and a new page helps. Only from the
                 // last check, because it can also come from the older of two servers.
                 if (!typed && (found === 'there' || (found === 'gone' && left <= 0))) {
+                    try {
+                        sessionStorage.setItem('socio:chunk-reload-at', String(Date.now()));
+                    } catch {
+                        return show();
+                    }
                     console.warn('[start-check] a file of the page was lost; reloading once');
                     reload();
                 } else if (typed || left <= 0) {
@@ -123,6 +161,9 @@
         if (over || tried) {
             return;
         }
+        if (leaving()) {
+            return whenStaying(failed);
+        }
         tried = true;
         if (typed) {
             return show();
@@ -132,7 +173,6 @@
             if (last && Date.now() - last < 30000) {
                 return show();
             }
-            sessionStorage.setItem('socio:chunk-reload-at', String(Date.now()));
         } catch {
             return show();
         }
