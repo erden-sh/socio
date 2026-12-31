@@ -1,6 +1,6 @@
 import { useTranslation } from '@socio/i18n/react';
 import type { NoteText } from '@socio/shared/dashboards/blocks';
-import { zoneNotes, type RecordedText } from '@socio/shared/dashboards/recorded-notes';
+import { whenNotes, type RecordedText } from '@socio/shared/dashboards/recorded-notes';
 
 type Said = NoteText | RecordedText;
 
@@ -32,9 +32,9 @@ export function RecordedLines({ notes }: { notes: readonly RecordedText[] }) {
 }
 
 /** Under a block whose levels are recorded by another zone's days than its own, or were before. */
-export function RecordedZone({ result }: { result: Parameters<typeof zoneNotes>[0] }) {
+export function RecordedZone({ result }: { result: Parameters<typeof whenNotes>[0] }) {
     const said = useNoteWords('recorded');
-    return zoneNotes(result).map((note) => (
+    return whenNotes(result).map((note) => (
         <p key={note.key} className="block-note" data-slot="block-recorded-zone">
             {said(note)}
         </p>

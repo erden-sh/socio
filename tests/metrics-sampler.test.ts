@@ -40,6 +40,8 @@ async function world(rows: Array<Record<string, unknown>> = ROWS) {
     const off = new Set<string>();
     const log: string[] = [];
     const run = vi.fn(f.specs.run);
+    /** What a read is counted with, for a test with few of them; and what happens while the minute's reads are used up. */
+    const set: { paceMs?: number; paused?: () => void } = {};
     const sampler = () =>
         new MetricSampler({
             metrics: f.service,
@@ -51,6 +53,11 @@ async function world(rows: Array<Record<string, unknown>> = ROWS) {
             workspaceTimeZone: () => clock.zone,
             log: (line) => log.push(line),
             now: () => clock.now,
+            pause: async (ms) => {
+                clock.now += ms;
+                set.paused?.();
+            },
+            ...(set.paceMs ? { paceMs: set.paceMs } : {}),
         });
     const level = (extra: Record<string, unknown> = {}) => {
         const { time: _, exclude: _e, ...rest } = flowMetric(f.sales, 'open_orders', { kind: 'balance' });
@@ -63,7 +70,7 @@ async function world(rows: Array<Record<string, unknown>> = ROWS) {
             figure ? figure.value : (groups?.map(({ group, value }) => [group, value]) ?? state),
         ]);
     const id = (metric: string) => f.service.versionId('alice', { metric, version: 1 });
-    return { ...f, samples, clock, pins, off, log, run, sampler, level, day, id };
+    return { ...f, samples, clock, pins, off, log, run, sampler, level, day, id, set };
 }
 
 it.each([
@@ -504,11 +511,12 @@ it('looks at each level once to know what is left, however many owners and datas
     const looks = vi.spyOn(f.service, 'used');
     const sampler = f.sampler();
     f.run.mockRejectedValue(new DataError('Wait.', 429, 'dataspace.query_rate_limited'));
-    await sampler.tick();
-    // One table of each dataset is asked, and looked at before that; the rest wait.
-    expect(f.run).toHaveBeenCalledTimes(2);
-    expect(looks).toHaveBeenCalledTimes(levels + 2);
-    f.run.mockImplementation(f.specs.run);
+    f.set.paused = () => {
+        // One table of each dataset is asked, and looked at before that; the rest wait.
+        expect(f.run).toHaveBeenCalledTimes(2);
+        expect(looks).toHaveBeenCalledTimes(levels + 2);
+        f.run.mockImplementation(f.specs.run);
+    };
     await sampler.tick();
     expect(await f.day()).toHaveLength(levels);
     const entries = ['alice', 'bob'].flatMap((id) =>
@@ -519,6 +527,94 @@ it('looks at each level once to know what is left, however many owners and datas
     );
     expect(entries).toHaveLength(4);
     expect(entries.every((detail) => detail!.includes('up to 3 figures'))).toBe(true);
+});
+
+/** Twelve levels with a split each, and an engine that takes `perMinute` reads in any 60 seconds. */
+async function busy(perMinute: number) {
+    const f = await world();
+    for (let i = 0; i < 12; i++) {
+        await stored(
+            f,
+            f.level({ metric: `level_${i}`, dimensions: ['is_test'], value: { mul: ['open', i + 1] } }),
+            'alice',
+        );
+        await publishAsIs(f, `level_${i}`);
+    }
+    const began: Array<{ at: number; split: boolean }> = [];
+    f.specs.scheduledRoomIn = () => Math.max(0, (began.at(-perMinute)?.at ?? -Infinity) + MINUTE - f.clock.now);
+    f.run.mockImplementation((...asked) => {
+        if (f.specs.scheduledRoomIn() > 0) {
+            throw new DataError('Wait.', 429, 'dataspace.query_rate_limited');
+        }
+        began.push({ at: f.clock.now, split: !!(asked[1] as { spec: { groupBy?: unknown } }).spec.groupBy });
+        f.clock.now += 300;
+        return f.specs.run(...asked);
+    });
+    return { ...f, began };
+}
+
+it('goes on as soon as the minute’s reads have room again, all in one tick', async () => {
+    const f = await busy(5);
+    await f.sampler().tick();
+    expect(await f.day()).toHaveLength(24);
+    // Five a minute for 24 reads: the last of them in the fifth minute.
+    expect(f.clock.now - NIGHT).toBeLessThan(5 * MINUTE);
+    expect(f.began.map(({ split }) => split)).toEqual([...Array(12).fill(false), ...Array(12).fill(true)]);
+});
+
+it('stops waiting for room when it leads no more', async () => {
+    const f = await busy(5);
+    const sampler = new MetricSampler({
+        ...{ metrics: f.service, repo: f.repo, samples: f.samples, pinnedVersions: async () => [] },
+        specs: { ...f.specs, run: f.run },
+        ...{ enabled: () => true, workspaceTimeZone: () => 'UTC', log: () => {}, now: () => f.clock.now },
+    });
+    const ticking = sampler.tick();
+    await vi.waitFor(() => expect(f.began).toHaveLength(5));
+    await sampler.stop();
+    await ticking;
+    expect(f.began).toHaveLength(5);
+});
+
+it('starts before the last hour where there is more than fits in it: the last splits, and the whole figures in it', async () => {
+    // Counted with four minutes a read, 24 take 96; they take a little less.
+    const f = await busy(1);
+    f.specs.scheduledRoomIn = () => Math.max(0, (f.began.at(-1)?.at ?? -Infinity) + 3.5 * MINUTE - f.clock.now);
+    f.set.paceMs = 4 * MINUTE;
+    const sampler = f.sampler();
+    const end = at('2026-12-01T00:00:00Z');
+    const until = async (time: number) => {
+        while (f.clock.now < time) {
+            await sampler.tick();
+            f.clock.now += MINUTE;
+        }
+    };
+    f.clock.now = end - 7 * 60 * MINUTE;
+    await until(end - 97 * MINUTE);
+    expect(f.began).toEqual([]);
+    await until(end - 60 * MINUTE);
+    const early = f.began.length;
+    expect(early).toBeGreaterThanOrEqual(9);
+    expect(early).toBeLessThan(12);
+    expect(f.began.every(({ split }) => split)).toBe(true);
+    // Of the day it is still, and the last ones first.
+    expect((await f.samples.ofDay('2026-11-30')).map(({ versionId }) => versionId)).toContain(await f.id('level_11'));
+    await until(end - MINUTE);
+    expect(f.began.slice(early, early + 12).every(({ split }) => !split)).toBe(true);
+    expect(await f.day()).toHaveLength(24);
+    expect(f.log).toEqual([]);
+});
+
+it('goes over to the whole figures as the last hour begins, however many splits are left', async () => {
+    const f = await busy(100);
+    f.set.paceMs = 30 * MINUTE;
+    f.clock.now = at('2026-11-30T22:59:59Z');
+    await f.sampler().tick();
+    const early = f.began.findIndex(({ split }) => !split);
+    expect(early).toBeGreaterThan(0);
+    expect(early).toBeLessThan(6);
+    expect(f.began.slice(early, early + 12).every(({ split }) => !split)).toBe(true);
+    expect(await f.day()).toHaveLength(24);
 });
 
 it('adds up the values that aren’t choices as one group, with nothing of what or how many they were', async () => {

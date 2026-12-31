@@ -192,8 +192,12 @@ const recordedIn = (figures: RecordedFigures) =>
  * row's position. `otherValuesRows`: the rows of the values that aren't on the
  * field's list, whose empty cell would read as "no value". `recordedInZones`: the
  * zones the days are of, where the workspace has changed its own since.
+ * `groupsRecordedEarly`: when the groups were read, for days that weren't about to end.
  */
-function recordedOf({ rows, totalsRecorded, ungrouped, recordedZone, recordedIn: zones }: SpecResult, shown: number) {
+function recordedOf(
+    { rows, totalsRecorded, ungrouped, recordedZone, recordedIn: zones, recordedEarly }: SpecResult,
+    shown: number,
+) {
     const some = rows.slice(0, shown);
     const inRows = some.flatMap(({ recorded }, i) => (recorded ? [[i, recordedIn(recorded)] as const] : []));
     const others = some.flatMap(({ other }, i) => (other ? [i] : []));
@@ -203,6 +207,17 @@ function recordedOf({ rows, totalsRecorded, ungrouped, recordedZone, recordedIn:
         ...(ungrouped ? { groupsNotRecorded: recordedIn(ungrouped) } : {}),
         ...(recordedZone ? { recordedByDaysIn: recordedZone } : {}),
         ...(zones ? { recordedInZones: zones } : {}),
+        ...(recordedEarly
+            ? {
+                  groupsRecordedEarly: recordedEarly.map(({ day, takenAt, timeZone }) => ({
+                      day,
+                      at: new Date(takenAt).toISOString(),
+                      timeZone,
+                  })),
+                  groupsRecordedEarlyNote:
+                      'The groups of these days were read before the day ended, so they aren’t its closing figures and may not add up to the total. Say so if you give one.',
+              }
+            : {}),
         ...(others.length ? { otherValuesRows: others } : {}),
     };
 }
