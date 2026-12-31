@@ -232,13 +232,7 @@ function Whole({
                     )}
                 </Notice>
             )}
-            {/* A draft changes within its version: another definition asks for its own figure. */}
-            <Figure
-                key={JSON.stringify([metric.version, metric.definition])}
-                metric={metric}
-                mine={ownerId === me}
-                onStale={onStale}
-            />
+            <Figure metric={metric} mine={ownerId === me} onStale={onStale} />
             <p>{metric.meaning}</p>
             <div className="grid gap-1 text-sm text-muted-foreground">
                 {shown?.publishedAt !== undefined && (
@@ -287,30 +281,34 @@ function Notice({ title, children }: { title: string; children: React.ReactNode 
     );
 }
 
-/** What it is over the last 90 days, or now for a level; or why there is no figure. */
+/**
+ * What it is over the last 90 days, or now for a level; or why there is no
+ * figure. A figure belongs to one answer about the metric: a draft's formula or
+ * unit may change within its version, so another answer asks for its own.
+ */
 function Figure({ metric, mine, onStale }: { metric: Metric; mine: boolean; onStale: () => void }) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards.add', 'dashboards']);
     const said = useRangeWords();
-    const [figure, setFigure] = useState<MetricFigure | { failure: unknown }>();
-    const [tries, setTries] = useState(0);
-    const { metric: name, version, kind } = metric;
-    const level = kind === 'balance';
+    const [read, setRead] = useState<{ of: Metric; figure: MetricFigure | { failure: unknown } }>();
+    const figure = read?.of === metric ? read.figure : undefined;
+    const level = metric.kind === 'balance';
     const known = !!metric.unitChanged;
     useEffect(() => {
         if (known) {
             return;
         }
         const ended = new AbortController();
-        setFigure(undefined);
-        const body = { version, ...(level ? {} : { range: METRIC_RANGE }) };
-        api<MetricFigure>(`/metrics/${encodeURIComponent(name)}/query`, 'POST', body, ended.signal).then(
-            (answer) => !ended.signal.aborted && setFigure(answer),
-            (failure: unknown) => !ended.signal.aborted && setFigure({ failure }),
+        const body = { version: metric.version, ...(level ? {} : { range: METRIC_RANGE }) };
+        api<MetricFigure>(`/metrics/${encodeURIComponent(metric.metric)}/query`, 'POST', body, ended.signal).then(
+            (answer) => !ended.signal.aborted && setRead({ of: metric, figure: answer }),
+            (failure: unknown) => !ended.signal.aborted && setRead({ of: metric, figure: { failure } }),
         );
         return () => ended.abort();
-    }, [name, version, level, known, tries]);
-    // It was saved again since the page was read: the page is read again before a figure is shown.
-    const newer = !!figure && 'metric' in figure && (figure.metric.revision ?? 0) > (metric.revision ?? 0);
+    }, [metric, level, known]);
+    // Saved again since the page was read: that is read again before a figure is shown. Only its owner has
+    // a revision, and only they see a draft; what others see stays as it was published.
+    const counted = figure && 'metric' in figure ? figure.metric.revision : undefined;
+    const newer = counted !== undefined && metric.revision !== undefined && counted > metric.revision;
     useEffect(() => {
         if (newer) {
             onStale();
@@ -331,7 +329,11 @@ function Figure({ metric, mine, onStale }: { metric: Metric; mine: boolean; onSt
                     variant="outline"
                     size="sm"
                     className="max-[700px]:min-h-11"
-                    onClick={() => setTries((n) => n + 1)}
+                    // The metric too: why there is no figure may be that it changed.
+                    onClick={() => {
+                        setRead(undefined);
+                        onStale();
+                    }}
                 >
                     {t('dashboards:page.retry')}
                 </Button>

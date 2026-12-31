@@ -216,6 +216,34 @@ it('never shows a draft’s figure beside another definition, or in another unit
     expect(sent.filter((one) => one.at === 'GET /api/metrics/net')).toHaveLength(3);
 });
 
+it('asks for its figure again with every answer about it, though the definition reads the same', async () => {
+    const saved = (revision: number, minorUnits: boolean): MetricSummary => ({
+        ...{ ...mine, status: 'draft', version: 1, revision },
+        unit: { unit: 'money', basis: 'collected', currency: 'USD', minorUnits },
+    });
+    let now = saved(1, true);
+    server['GET /api/metrics/net'] = () => whole(now);
+    server['POST /api/metrics/net/query'] = () => ({ metric: now, value: 100, range: null, at: 1 });
+    await show('/metrics/net', '$1');
+    // The column is in dollars since, and the same definition was saved again.
+    server['POST /api/metrics/net/archive'] = () => {
+        now = saved(2, false);
+        return refuse(409, 'metrics.conflict');
+    };
+    await click('Archive…');
+    await click('Archive');
+    await until(() => text().includes('$100'), 'the figure in dollars');
+});
+
+it('reads the metric again when its figure is refused, as they may not read its data any more', async () => {
+    server['POST /api/metrics/net/query'] = () => refuse(403, 'metrics.no_data');
+    await show('/metrics/net', 'Couldn’t work out its figure.');
+    server['GET /api/metrics/net'] = () => ({ schema: 1, outline });
+    await click('Try again');
+    await until(() => text().includes('You don’t have access to its data'), 'what they may still see');
+    expect(button('Archive…')).toBeUndefined();
+});
+
 it('tells who left the page meanwhile how it went, by the metric’s name', async () => {
     const told = vi.spyOn(toast, 'error').mockReturnValue('');
     let answer!: (response: Response) => void;
