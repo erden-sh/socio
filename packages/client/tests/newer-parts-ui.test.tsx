@@ -339,7 +339,13 @@ it('says so to anyone but the owner, and isn’t there without metrics', async (
     act(() => root.unmount());
     root = createRoot(host);
     await open(['dashboards']);
-    expect(host.textContent).toBe('Dashboards');
+    const without = host.textContent;
+    expect(without).toContain('This page isn’t available to you.Back to Dashboards');
+    act(() => root.unmount());
+    root = createRoot(host);
+    answers.POST = refusal('metrics.not_found', 404);
+    await open();
+    expect(host.textContent).toBe(without);
 });
 
 it('publishes exactly the versions ticked, with nothing ticked at first', async () => {

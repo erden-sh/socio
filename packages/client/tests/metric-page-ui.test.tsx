@@ -737,16 +737,28 @@ it('says why there is no figure, and asks again when it failed', async () => {
     server['POST /api/metrics/net/query'] = () => refuse(409, 'metrics.unit_changed');
     await click('Try again');
     await until(() => text().includes('Its unit changed.'), 'the reason');
-    server['GET /api/metrics/none'] = () => refuse(404, 'metrics.not_found');
     act(() => root.unmount());
     root = createRoot(host);
+    server['GET /api/metrics/none'] = () => refuse(500, 'x');
     await show('/metrics/none', 'No.');
     expect(button('Try again')).toBeDefined();
 });
 
-it('isn’t there without metrics, and says where it is', async () => {
-    flags = ['dashboards'];
-    await show('/metrics/net', 'The dashboards');
+it('says the same of an address that leads nowhere as without metrics, and the way to the dashboards', async () => {
+    server['GET /api/metrics/none'] = () => refuse(404, 'metrics.not_found');
+    await show('/metrics/none', 'This page isn’t available to you.');
+    const page = host.innerHTML;
+    expect(host.querySelector('h1')!.textContent).toBe('Dashboards');
+    expect(host.querySelector('a[href="/dashboards"]')!.textContent).toBe('Back to Dashboards');
+    expect(button('Try again')).toBeUndefined();
+    const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
+    expect(violations.map(({ id }) => id)).toEqual([]);
+    act(() => root.unmount());
+    root = createRoot(host);
+    [flags, sent] = [['dashboards'], []];
+    // One that is there: nothing is asked, so nothing can tell.
+    await show('/metrics/net', 'This page isn’t available to you.');
+    expect(host.innerHTML).toBe(page);
     expect(sent).toEqual([]);
     const context = { params: { id: 'net' }, t: getI18n().t, title: { key: 'net', title: 'Net sales' } };
     expect(metricHandle.crumb!(context as unknown as CrumbContext)).toEqual([

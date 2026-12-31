@@ -36,6 +36,7 @@ import { MetricDraft, useDraftComparison, type DraftChange, type OnRefused } fro
 import { MetricUsesList, MetricUsesNamed, useMetricUses, type MetricUses } from './MetricUses';
 import { MetricVersions } from './MetricVersions';
 import { NewerPartsLine } from './NewerPartsLine';
+import { isNoMetric, PageUnavailable } from './PageUnavailable';
 
 import { ConfirmDelete } from '@/components/confirm-delete';
 import { Badge } from '@/components/ui/badge';
@@ -113,6 +114,9 @@ export function MetricPage({ name }: { name: string }) {
     };
     useCrumbTitle(name, title ?? '');
     const uses = useMetricUses(name, found);
+    if (isNoMetric(failure)) {
+        return <PageUnavailable />;
+    }
     return (
         <WorkspacePage
             slot="metric-page"
