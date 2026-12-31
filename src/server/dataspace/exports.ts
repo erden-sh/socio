@@ -59,6 +59,12 @@ function workerEntry() {
     const built = fileURLToPath(new URL('./export-worker.js', import.meta.url));
     return existsSync(built) ? built : fileURLToPath(new URL('./export-worker.ts', import.meta.url));
 }
+const noSpace = () =>
+    new DataError(
+        'There isn’t enough free disk space on the server to export this. Ask an admin.',
+        503,
+        'dataspace.export_no_space',
+    );
 const failed = () => new DataError('The export failed. Try again.', 503, 'dataspace.export_failed');
 
 export class DatasetExports {
@@ -151,15 +157,13 @@ export class DatasetExports {
         if (ended.aborted) {
             throw failed();
         }
-        // The copy and what is made of it are there together for a moment; text may be longer than its table.
-        const size = statSync(ask.path).size;
+        // The copy, with what is only beside the file in WAL, and what is made of it are there together
+        // for a moment. How long text gets isn't known yet: its process looks as it writes.
+        const beside = statSync(`${ask.path}-wal`, { throwIfNoEntry: false })?.size ?? 0;
+        const size = statSync(ask.path).size + beside;
         mkdirSync(this.options.dir, { recursive: true, mode: 0o700 });
-        if (this.options.freeBytes(this.options.dir) < size * (ask.format === 'csv' ? 3 : 2) + RESERVE) {
-            throw new DataError(
-                'There isn’t enough free disk space on the server to export this. Ask an admin.',
-                503,
-                'dataspace.export_no_space',
-            );
+        if (this.options.freeBytes(this.options.dir) < size * 2 + RESERVE) {
+            throw noSpace();
         }
         mkdirSync(folder, { mode: 0o700 });
         const entry = this.options.entry ?? workerEntry();
@@ -180,7 +184,7 @@ export class DatasetExports {
         );
         ended.addEventListener('abort', stop, { once: true });
         try {
-            let reply: { ok: boolean; busy?: boolean; error?: string } | undefined;
+            let reply: { ok: boolean; busy?: boolean; full?: boolean; error?: string } | undefined;
             await new Promise<void>((resolve) => {
                 child.on('message', (said: typeof reply) => {
                     reply = said;
@@ -195,6 +199,7 @@ export class DatasetExports {
                     target: join(folder, 'file'),
                     format: ask.format,
                     table: ask.table,
+                    reserve: RESERVE,
                 };
                 // One that is gone already says so by its exit.
                 child.send(job, () => undefined);
@@ -211,6 +216,9 @@ export class DatasetExports {
             }
             if (reply?.busy) {
                 throw datasetBusy();
+            }
+            if (reply?.full) {
+                throw noSpace();
             }
             if (reply?.error) {
                 console.error(`Data space: an export of dataset ${ask.datasetId} failed: ${reply.error}`);

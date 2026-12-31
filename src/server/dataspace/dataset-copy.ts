@@ -3,7 +3,8 @@
  * and writes whole files, for seconds on a large dataset, so it runs in a
  * process of its own (`export-worker.ts`), never on the server's thread.
  */
-import { closeSync, constants, copyFileSync, openSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, openSync, rmSync, statfsSync, statSync, writeSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 import { csvRow } from '@socio/shared/text/csv';
@@ -51,8 +52,13 @@ export function copyDataset(source: string, target: string) {
     }
 }
 
+/** What an export writes next would use the disk space that has to stay free. */
+export class NoSpace extends Error {}
+/** Asked before `bytes` more are written; throws `NoSpace`. */
+type Room = (bytes: number) => void;
+
 /** A table of a copy as CSV (RFC 4180; BLOBs as base64; what a spreadsheet would run as a formula starts with an apostrophe). */
-export function writeCsv(copy: string, table: string, target: string) {
+export function writeCsv(copy: string, table: string, target: string, room: Room) {
     const db = new DatabaseSync(copy, { readOnly: true, allowExtension: false });
     const out = openSync(target, 'wx', 0o600);
     try {
@@ -62,6 +68,8 @@ export function writeCsv(copy: string, table: string, target: string) {
         let text = `${csvRow(statement.columns().map((column) => column.name))}\r\n`;
         const flush = () => {
             const bytes = Buffer.from(text);
+            // Text can be several times as long as its table: only writing it tells.
+            room(bytes.length);
             // A write may take only a part of it.
             for (let at = 0; at < bytes.length;) {
                 at += writeSync(out, bytes, at);
@@ -82,7 +90,9 @@ export function writeCsv(copy: string, table: string, target: string) {
 }
 
 /** A copy as a file to take away: the dataset's tables only, without the engine's own tables and triggers. It changes the copy. */
-export function writeSqlite(copy: string, target: string) {
+export function writeSqlite(copy: string, target: string, room: Room) {
+    room(statSync(copy).size);
+
     const db = new DatabaseSync(copy, { allowExtension: false });
     try {
         // The copy goes away whatever happens to it.
@@ -121,16 +131,32 @@ export interface ExportJob {
     format: ExportFormat;
     /** Which table, for CSV. */
     table?: string | undefined;
+    /** Bytes of the disk that stay free. */
+    reserve: number;
 }
 
+const freeOn = (file: string) => {
+    const { bavail, bsize } = statfsSync(dirname(file));
+    return bavail * bsize;
+};
+
 /** Makes an export: the dataset is held for its copy alone, and `copied` says when it no longer is. */
-export function makeExport({ source, copy, target, format, table }: ExportJob, copied?: () => void) {
+export function makeExport(
+    { source, copy, target, format, table, reserve }: ExportJob,
+    copied?: () => void,
+    free: (file: string) => number = freeOn,
+) {
+    const room: Room = (bytes) => {
+        if (free(target) - bytes < reserve) {
+            throw new NoSpace('Too little disk space is left.');
+        }
+    };
     copyDataset(source, copy);
     copied?.();
     if (format === 'csv') {
-        writeCsv(copy, table!, target);
+        writeCsv(copy, table!, target, room);
     } else {
-        writeSqlite(copy, target);
+        writeSqlite(copy, target, room);
     }
     rmSync(copy, { force: true });
 }

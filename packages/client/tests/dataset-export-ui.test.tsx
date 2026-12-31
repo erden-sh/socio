@@ -124,6 +124,15 @@ it('goes on while its person looks at something else in Socio, says so when they
     await later();
     await act(async () => root.render(page));
     expect(button().textContent).toContain('Preparing the file…');
+    // Another dataset's button has nothing to do with it.
+    await act(async () =>
+        root.render(
+            <DatasetExport datasetId="d 2" table="orders">
+                Export CSV
+            </DatasetExport>,
+        ),
+    );
+    expect(button().textContent).toContain('Export CSV');
     await act(async () => root.render(null));
     answers = ['ready'];
     await later();
