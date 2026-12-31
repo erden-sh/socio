@@ -24,6 +24,7 @@ function chart(values: number[], kind: 'bar' | 'line') {
     const model: ChartModel = {
         labels,
         titles: labels,
+        periods: labels,
         series: [{ label: 'S1', values }],
         partial: labels.map(() => false),
         unverified: labels.map(() => false),

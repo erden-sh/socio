@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
-import { ChecksCard } from '@socio/plugin-ui/blocks';
+import { ChecksCard, useRangeWords } from '@socio/plugin-ui/blocks';
 import {
     DASHBOARD_ROUTE_CODES,
     type DashboardResponse,
@@ -13,7 +13,9 @@ import {
     type ReviewedPart,
 } from '@socio/shared/dashboards/api';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { datesText } from '@socio/shared/dashboards/range-lines';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
+import { daysText } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
@@ -24,15 +26,16 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { usePeopleNames } from '../dataspace/views/people';
 
+import { Basis } from './Basis';
 import { LoadFailed } from './LoadFailed';
 import { useMetricExplain } from './metric-explain';
+import { METRIC_RANGE } from './metric-range';
 import { CompareLink } from './NewerVersions';
 import { useProblemLine } from './problem-line';
 import { PublishAudience } from './PublishAudience';
 import { ReviewFigure } from './ReviewFigure';
 import { send } from './send';
 import { ShareDashboard } from './ShareDashboard';
-import { useUnitWords } from './unit-words';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -252,6 +255,7 @@ function Review({ id }: { id: string }) {
                     key={one.metric}
                     dashboardId={id}
                     metric={one}
+                    brief={live.includes(one)}
                     was={was(one)}
                     onStale={load}
                     onAgain={() => void again()}
@@ -294,29 +298,6 @@ function Review({ id }: { id: string }) {
                         </ul>
                     </Section>
                 )}
-                {review.checks.length > 0 && (
-                    <div data-slot="review-checks" className="grid gap-2">
-                        <ChecksCard title={t('dashboards:review.checks')} checks={checks} />
-                        {onlyMark.length > 0 && (
-                            <p className="text-muted-foreground">
-                                {t('dashboards:review.only-mark', { count: onlyMark.length })}
-                            </p>
-                        )}
-                    </div>
-                )}
-                {fresh.length > 0 && (
-                    <Section slot="review-new" title={t('dashboards:review.new')}>
-                        {list(fresh)}
-                        <p data-slot="review-stays" className="rounded-md bg-muted px-3 py-2">
-                            {t('dashboards:review.stays')}
-                        </p>
-                    </Section>
-                )}
-                {live.length > 0 && (
-                    <Section slot="review-live" title={t('dashboards:review.live')}>
-                        {list(live)}
-                    </Section>
-                )}
                 <Section
                     slot="review-audience"
                     title={t('dashboards:review.audience')}
@@ -332,16 +313,34 @@ function Review({ id }: { id: string }) {
                             }}
                         />
                     )}
-                    {review.spaceId !== null && (metrics.length > 0 || menus) && (
-                        <p className="text-muted-foreground">
-                            {!menus
-                                ? t('dashboards:review.all-read')
-                                : metrics.length > 0
-                                  ? t('dashboards:review.all-both')
-                                  : t('dashboards:review.all-choices')}
-                        </p>
+                    {review.spaceId !== null && menus && (
+                        <p className="text-muted-foreground">{t('dashboards:review.all-choices')}</p>
                     )}
                 </Section>
+                {review.checks.length > 0 && (
+                    <div data-slot="review-checks" className="grid gap-2">
+                        <ChecksCard title={t('dashboards:review.checks')} checks={checks} />
+                        {onlyMark.length > 0 && (
+                            <p className="text-muted-foreground">
+                                {t('dashboards:review.only-mark', { count: onlyMark.length })}
+                            </p>
+                        )}
+                    </div>
+                )}
+                <FigureDates of={metrics} />
+                {fresh.length > 0 && (
+                    <Section slot="review-new" title={t('dashboards:review.new')}>
+                        {list(fresh)}
+                        <p data-slot="review-stays" className="rounded-md bg-muted px-3 py-2">
+                            {t('dashboards:review.stays')}
+                        </p>
+                    </Section>
+                )}
+                {live.length > 0 && (
+                    <Section slot="review-live" title={t('dashboards:review.live')}>
+                        {list(live)}
+                    </Section>
+                )}
                 <p role="status" className="sr-only">
                     {checkedAgain > 0 && !busy && !refused && (blocked ?? t('dashboards:review.ready'))}
                 </p>
@@ -435,16 +434,36 @@ function Changed() {
     return <Badge variant="secondary">{t('dashboards:review.changed')}</Badge>;
 }
 
-/** What it says, its unit and whose it is; a ratio with those of its parts the person may read. `how` opens how its figure is worked out. */
+/** The days the figures below are of, once for all of them; one that is of now says so itself. */
+function FigureDates({ of }: { of: readonly ReviewedMetric[] }) {
+    const { t } = useTranslation(['dashboards']);
+    const said = useRangeWords();
+    const [days] = of.flatMap(({ figure }) => (figure && 'range' in figure && figure.range ? [figure.range] : []));
+    return days ? (
+        <p className="text-muted-foreground">
+            {t('dashboards:review.figure.dates', {
+                dates: said(datesText(METRIC_RANGE)),
+                days: daysText(days.from, days.to),
+            })}
+        </p>
+    ) : null;
+}
+
+/**
+ * What goes live: what it says and its figure, a ratio with those of its parts the person may read.
+ * `brief`: one that is published already, which nothing is decided of here: its name and its figure.
+ */
 function Metric({
     dashboardId,
     metric,
+    brief,
     was,
     onStale,
     onAgain,
 }: {
     dashboardId: string;
     metric: ReviewedMetric;
+    brief: boolean;
     /** What they had looked at in its place, once that isn't what is there: nothing, for one that wasn't. */
     was: { metric: ReviewedMetric | undefined } | undefined;
     /** It isn't any more what the page shows. */
@@ -455,7 +474,9 @@ function Metric({
     const { t } = useTranslation(['dashboards']);
     // Marked where it is: on the part that changed, not on the ratio too.
     const own = ({ parts: _, saved: _saved, figure: _figure, ...rest }: ReviewedMetric) => rest;
-    const changed = was && changeOf(was.metric && own(was.metric), own(metric));
+    const itself = was && changeOf(was.metric && own(was.metric), own(metric));
+    // Of one said briefly, a part that changed is how it is worked out.
+    const changed = itself ?? (brief && was && !same(was.metric?.parts, metric.parts) ? 'how' : undefined);
     const figure = metric.figure && 'value' in metric.figure ? metric.figure : undefined;
     const how = useMetricExplain({
         metric: { ...metric, revision: metric.saved },
@@ -474,7 +495,7 @@ function Metric({
         <li data-metric={metric.metric} className="grid gap-2 border-t pt-4 first:border-t-0 first:pt-0">
             <div className="flex items-start justify-between gap-3 max-[700px]:flex-col max-[700px]:gap-0">
                 <div className="grid min-w-0 gap-2">
-                    <Words of={metric} changed={changed} />
+                    <Words of={metric} changed={changed} brief={brief && changed !== 'any'} />
                     {/* Its unit is told to who reads its data. */}
                     {metric.unit && <ReviewFigure metric={metric} onAgain={onAgain} />}
                 </div>
@@ -488,7 +509,7 @@ function Metric({
                     <CompareLink dashboardId={dashboardId} />
                 </p>
             )}
-            {metric.parts && (
+            {!brief && metric.parts && (
                 <ul className="mt-1 grid gap-3 border-l-2 pl-3">
                     {metric.parts.map((part) => (
                         // A part is its place: both may be one metric.
@@ -528,39 +549,34 @@ function Words({
     changed,
     dividedBy = false,
     isNew = false,
+    brief = false,
 }: {
     of: ReviewedPart;
     changed?: 'how' | 'any' | undefined;
     dividedBy?: boolean;
     isNew?: boolean;
+    /** Its name alone. */
+    brief?: boolean;
 }) {
     const { t } = useTranslation(['dashboards']);
-    const owner = usePeopleNames([of.ownerUserId], {})[of.ownerUserId]?.name;
-    const unit = useUnitWords();
+    const me = useShell().workspace.user.id;
+    const others = of.ownerUserId !== me && !brief;
+    const owner = usePeopleNames(others ? [of.ownerUserId] : [], {})[of.ownerUserId]?.name;
     return (
         <div className="grid min-w-0 gap-1 [overflow-wrap:anywhere]">
             <p className="flex flex-wrap items-center gap-2 font-medium">
                 {dividedBy ? t('dashboards:explain.divided-by', { label: of.label }) : of.label}
+                {of.unit && !brief && <Basis unit={of.unit} />}
                 {isNew && <Badge variant="outline">{t('dashboards:review.is-new')}</Badge>}
                 {changed && <Changed />}
             </p>
             {changed === 'how' && <p>{t('dashboards:review.changed-how')}</p>}
-            {of.meaning && <p className="text-muted-foreground">{of.meaning}</p>}
-            <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground empty:hidden">
-                {/* That it is a count, its figure says. */}
-                {of.unit && of.unit.unit !== 'count' && (
-                    <div className="flex gap-1">
-                        <dt>{t('dashboards:review.unit.label')}</dt>
-                        <dd className="text-foreground">{unit(of.unit)}</dd>
-                    </div>
-                )}
-                {owner && (
-                    <div className="flex gap-1">
-                        <dt>{t('dashboards:explain.owner')}</dt>
-                        <dd className="text-foreground">{owner}</dd>
-                    </div>
-                )}
-            </dl>
+            {!brief && of.meaning && <p className="text-muted-foreground">{of.meaning}</p>}
+            {others && owner && (
+                <p className="text-xs text-muted-foreground">
+                    {t('dashboards:explain.owner')} <span className="text-foreground">{owner}</span>
+                </p>
+            )}
         </div>
     );
 }

@@ -82,7 +82,7 @@ const valueOf = (def: ReadDefinition, name: string, params: ParamValues): ParamV
  * query goes through this once, whole (`queryOf`, `sideScope`), before
  * anything in it is read.
  */
-function filled(def: ReadDefinition, node: unknown, params: ParamValues): unknown {
+export function filled(def: ReadDefinition, node: unknown, params: ParamValues): unknown {
     if (Array.isArray(node)) {
         return node.map((item) => filled(def, item, params));
     }
@@ -294,22 +294,25 @@ export function guardDates(def: ReadDefinition, name: string, params: ParamValue
 
 /**
  * The dates of the figures a text quotes (`refs`, its bindings that have a
- * value): undefined when they all follow the range or have no dates to say
- * (`dateless`: a block that has none), `mixed` when they don't share the
- * same dates.
+ * value): undefined when they all follow the range, `now` when they are all
+ * levels as they are now (`dateless`: a block of them), `mixed` when they
+ * don't share the same dates.
  */
 export function quotedDates(
     def: ReadDefinition,
     refs: readonly string[],
     params: ParamValues,
     dateless: (block: string) => boolean = () => false,
-): Exclude<Dates, 'range'> | 'mixed' | undefined {
-    const found = new Map<string, Dates>();
+): Exclude<Dates, 'range'> | 'mixed' | 'now' | undefined {
+    const found = new Map<string, Dates | 'now'>();
     for (const ref of refs) {
         const binding = parseBinding(ref);
         const check = binding?.kind === 'check' ? def.checks?.find(({ name }) => name === binding.check) : undefined;
-        const query =
-            binding?.kind === 'tile' && !dateless(binding.block) ? queryOf(def, binding.block, params) : undefined;
+        if (binding?.kind === 'tile' && dateless(binding.block)) {
+            found.set('now', 'now');
+            continue;
+        }
+        const query = binding?.kind === 'tile' ? queryOf(def, binding.block, params) : undefined;
         const scope =
             binding?.kind === 'check'
                 ? check && checkScope(def, check, params, binding.figure)

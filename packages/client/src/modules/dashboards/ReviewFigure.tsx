@@ -1,13 +1,9 @@
 import { useTranslation } from '@socio/i18n/react';
-import { useNoteWords, useRangeWords } from '@socio/plugin-ui/blocks';
+import { useNoteWords } from '@socio/plugin-ui/blocks';
 import type { ReviewedMetric } from '@socio/shared/dashboards/api';
 import { formatFigure } from '@socio/shared/dashboards/blocks';
 import { unitColumn } from '@socio/shared/dashboards/explain-lines';
-import { datesText } from '@socio/shared/dashboards/range-lines';
 import { missingAmounts } from '@socio/shared/dashboards/recorded-notes';
-import { daysText } from '@socio/shared/locale';
-
-import { METRIC_RANGE } from './metric-range';
 
 import { Button } from '@/components/ui/button';
 
@@ -17,7 +13,6 @@ import { Button } from '@/components/ui/button';
  */
 export function ReviewFigure({ metric, onAgain }: { metric: ReviewedMetric; onAgain: () => void }) {
     const { t } = useTranslation(['dashboards']);
-    const range = useRangeWords();
     const note = useNoteWords('recorded');
     const { figure, unit } = metric;
     if (!figure || !unit) {
@@ -52,16 +47,7 @@ export function ReviewFigure({ metric, onAgain }: { metric: ReviewedMetric; onAg
             ) : (
                 <p className="text-2xl font-semibold tabular-nums">{formatFigure(value, unitColumn(unit))}</p>
             )}
-            <p className="text-xs text-muted-foreground">
-                {metric.level
-                    ? t('dashboards:review.figure.now')
-                    : figure.range
-                      ? t('dashboards:review.figure.dates', {
-                            dates: range(datesText(METRIC_RANGE)),
-                            days: daysText(figure.range.from, figure.range.to),
-                        })
-                      : range(datesText(METRIC_RANGE))}
-            </p>
+            {metric.level && <p className="text-xs text-muted-foreground">{t('dashboards:review.figure.now')}</p>}
             {without.map((one) => (
                 <p key={one.key}>{note(one)}</p>
             ))}

@@ -268,6 +268,7 @@ it('opens to the figure and what it means, and gives the focus back', async () =
     expect(text).toContain('Nov 1 – 30, 2025');
     expect(text).toContain('What Net sales means.');
     expect(text).not.toContain('This is now');
+    expect(panel()!.querySelector('a[href="/metrics/net"]')!.textContent).toBe('About Net sales');
     const { violations } = await axe.run(panel()!, { rules: { 'color-contrast': { enabled: false } } });
     expect(violations.map((one) => one.id)).toEqual([]);
     await escape();
@@ -1163,6 +1164,22 @@ it('shows the arithmetic of a figure that is 0 beside another metric, and no cou
     expect(panel()!.querySelector('.explain-lacking')!.textContent).toBe(
         'Some rows may have no amount. They weren’t counted.',
     );
+});
+
+it('names a row by the number that tells it apart, with the title several have beside it', async () => {
+    const field = (name: string, label: string, kind: string) => ({
+        ...{ field: name, label, kind, fallback: kind, settings: {} },
+    });
+    const rows = [1042, 1043].map((no) => ({
+        ...{ values: { order_no: no, status: 'placed' }, brings: { net: '5' }, counted: true },
+    }));
+    const named = { title: field('order_no', 'Order', 'number'), also: field('status', 'Status', 'text') };
+    server.rows = () => rowsOf({ ...noRows, ...named, rows, total: { rows: 2, counted: 2 } }, explainedAt);
+    await page();
+    await openRow(0);
+    await until(() => !!panel()?.querySelector('.explain-rows tbody th'), 'its rows');
+    const names = [...panel()!.querySelectorAll('.explain-rows tbody th')].map((one) => one.textContent);
+    expect(names).toEqual(['Order 1042placed', 'Order 1043placed']);
 });
 
 it('works the figure out again, once, when its rows can’t be read any more', async () => {

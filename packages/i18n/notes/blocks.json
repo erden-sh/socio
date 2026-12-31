@@ -24,6 +24,7 @@
     "explain.keys": "Said by screen readers of a chart whose columns can be asked about.",
     "explain.name": "Accessible name of that button, so that screen readers tell the cards' buttons apart. {{label}} is the card's title (\"Net sales\"), written by the dashboard's author.",
     "mark.partial": "Small pill beside a figure, a chart column or a table row whose period isn't whole: it includes today, or the chosen dates start or end inside it.",
+    "mark.partial-days": "Like mark.partial, beside the name of a period (\"Dec 28, 2026 – Jan 3, 2027\"), with how many of its days count: {{done}} days of {{count}}. Keep it short: it is a small pill.",
     "mark.unverified": "Small pill beside a figure that includes rows not yet verified (for example, not yet matched to a payout). Such figures are left out of totals.",
     "mark.checked": "Small pill beside a number tile whose figure passed its data checks.",
     "mark.error": "Small pill beside a number tile's label when its figure failed to load.",

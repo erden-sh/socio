@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -22,6 +23,8 @@ import { api } from '../../lib/api';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { AboutMetric } from './AboutMetric';
+import { metricPath } from './DashboardsNav';
 import { useDifference } from './difference';
 import { isOver, Problems, usePublishParts } from './publish-parts';
 import { VersionChanges } from './VersionChanges';
@@ -145,6 +148,9 @@ export function NewerParts({ name }: { name: string }) {
                 ) : (
                     <div className="grid gap-3 text-sm">
                         <p>{t('dashboards.newer:parts.nothing')}</p>
+                        <Link to={metricPath(name)} className="font-medium underline underline-offset-4">
+                            {t('dashboards.newer:parts.back')}
+                        </Link>
                     </div>
                 )}
             </WorkspacePage>
@@ -202,6 +208,7 @@ export function NewerParts({ name }: { name: string }) {
         <WorkspacePage {...page} description={t('dashboards.newer:parts.description', { label, count: parts.length })}>
             <div className="grid max-w-3xl gap-4 text-sm">
                 {since}
+                <AboutMetric metric={name} label={label} />
                 {publish.draft}
                 {unsteady && (
                     <div className="grid justify-items-start gap-2">
@@ -280,6 +287,7 @@ function Part({
                 <p className="text-muted-foreground">
                     {t('dashboards.newer:parts.uses', { ratio: comparison.label, version, newer })}
                 </p>
+                <AboutMetric metric={part.metric} label={label} />
             </div>
             <WayFigures
                 comparison={comparison}
