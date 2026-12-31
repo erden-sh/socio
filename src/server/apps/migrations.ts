@@ -16,7 +16,9 @@ import { MODULE_IDS } from '@socio/shared/modules';
  * promoted app's token may use, and which of them its promotion created.
  * `app_attempts` (migration 4) keeps each build and start attempt's log;
  * `app_launch_codes` (migration 6) the one-time launch codes, hashed;
- * `app_health` (migration 8) each app's self-healing state (CB-291).
+ * `app_health` (migration 8) each app's self-healing state (CB-291);
+ * `app_session_links` (migration 9) the Socio session behind each app and
+ * plugin session.
  */
 export const appsSchema: SchemaSet = {
     id: MODULE_IDS.apps,
@@ -102,6 +104,19 @@ export const appsSchema: SchemaSet = {
             name: 'app health',
             phase: 'expand',
             up: "CREATE TABLE app_health(appId TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'healthy' CHECK(state IN ('healthy','recovering','degraded','failed')), reason TEXT, attempts INTEGER NOT NULL DEFAULT 0, episode TEXT, nextAttemptAt INTEGER, lastRecoveryAt INTEGER, lastRecoveryReason TEXT, lastError TEXT, escalatedAt INTEGER, tokenHashes TEXT NOT NULL DEFAULT '[]', tokenRepair TEXT, leaseUntil INTEGER, leaseClaim TEXT, updatedAt INTEGER NOT NULL)",
+        },
+        {
+            // The Socio session each app or plugin session was opened from
+            // (`AppSessionLinks`, @socio/data), by the code's or session's hash.
+            // A table of its own: the previous release inserts launch codes by
+            // position, so their table can't take a column while both run. It
+            // ignores this one, and its sessions, with no link, run out.
+            version: 9,
+            name: 'app session links',
+            phase: 'expand',
+            up: `CREATE TABLE app_session_links(hash TEXT PRIMARY KEY, sessionId TEXT NOT NULL, expiresAt INTEGER NOT NULL);
+CREATE INDEX app_session_links_session ON app_session_links(sessionId);
+CREATE INDEX app_session_links_expiry ON app_session_links(expiresAt);`,
         },
     ],
 };

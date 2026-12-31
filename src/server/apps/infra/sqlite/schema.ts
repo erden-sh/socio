@@ -141,6 +141,17 @@ export const appHealth = sqliteTable('app_health', {
     updatedAt: ms().notNull(),
 });
 
+/**
+ * The Socio session each app or plugin session was opened from (apps 9), by
+ * the code's or session's hash; `AppSessionLinks` (@socio/data) reads and
+ * writes it.
+ */
+export const appSessionLinks = sqliteTable('app_session_links', {
+    hash: str().primaryKey(),
+    sessionId: str().notNull(),
+    expiresAt: ms().notNull(),
+});
+
 /** Every table the apps module owns, for the drift test. */
 export const appsTables = [
     apps,
@@ -151,4 +162,5 @@ export const appsTables = [
     appLaunchCodes,
     appActorKeys,
     appHealth,
+    appSessionLinks,
 ] as const;

@@ -1,4 +1,4 @@
-import { Database, LayoutDashboard, LayoutGrid, List, Plus, Search, Sparkles } from 'lucide-react';
+import { ChartNoAxesColumn, Database, LayoutDashboard, LayoutGrid, List, Plus, Search, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -12,6 +12,7 @@ import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
+import { useFlag } from '../../shell/flags';
 import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
@@ -20,9 +21,16 @@ import { onDashboardSaved } from './events';
 import { ago } from './format';
 import { readListView, readRecent, writeListView, type DashboardListView } from './list-prefs';
 import { useNewDashboard } from './new-dashboard';
+import { StartDashboard } from './StartDashboard';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -57,6 +65,10 @@ export function DashboardList() {
     const { workspace } = useShell();
     const person = workspace.user.id;
     const newDashboard = useNewDashboard();
+    const metrics = useFlag('metrics');
+    /** What opened "Start from a metric", and for whom: it starts over when the account changes. */
+    const [starting, setStarting] = useState<{ by: HTMLElement; person: string }>();
+    const newButton = useRef<HTMLButtonElement>(null);
     const [list, setList] = useState<DashboardListItem[]>();
     const [error, setError] = useState<unknown>();
     const [datasetNames, setDatasetNames] = useState<ReadonlyMap<string, string>>(new Map());
@@ -119,6 +131,7 @@ export function DashboardList() {
         setQuery('');
         setWhere(EVERYWHERE);
         setStatus('all');
+        setStarting(undefined);
         void readList();
         return () => {
             // Unmounted: no answer asked for until now applies.
@@ -220,12 +233,41 @@ export function DashboardList() {
                             {t('dashboards:ask.advanced')}
                         </Link>
                     </Button>
-                    <Button onClick={newDashboard} data-part="dashboard-new">
-                        <Plus /> {t('dashboards:list.new')}
-                    </Button>
+                    {metrics ? (
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button ref={newButton} data-part="dashboard-new">
+                                    <Plus /> {t('dashboards:list.new')}
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" collisionPadding={16}>
+                                <DropdownMenuItem className="max-[700px]:min-h-11" onSelect={newDashboard}>
+                                    <Sparkles /> {t('dashboards:list.empty-ask')}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    className="max-[700px]:min-h-11"
+                                    onSelect={() => setStarting({ by: newButton.current!, person })}
+                                >
+                                    <ChartNoAxesColumn /> {t('dashboards:list.from-metric')}
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    ) : (
+                        <Button onClick={newDashboard} data-part="dashboard-new">
+                            <Plus /> {t('dashboards:list.new')}
+                        </Button>
+                    )}
                 </>
             }
         >
+            {metrics && (
+                <StartDashboard
+                    key={person}
+                    opener={starting?.person === person ? starting.by : undefined}
+                    onClose={() => setStarting(undefined)}
+                    onLate={readList}
+                />
+            )}
             {error ? (
                 <p role="alert" className="text-sm text-destructive">
                     {errorText(error, t('dashboards:list.error'))}
@@ -237,7 +279,10 @@ export function DashboardList() {
                     <Skeleton className="h-56" />
                 </div>
             ) : !list.length ? (
-                <NoDashboards onAsk={newDashboard} />
+                <NoDashboards
+                    onAsk={newDashboard}
+                    {...(metrics ? { onStart: (by: HTMLElement) => setStarting({ by, person }) } : {})}
+                />
             ) : (
                 // A size container: the toolbar follows the list's own width (a docked
                 // side panel narrows it), not the window's.
@@ -509,8 +554,8 @@ function DashboardCard({
     );
 }
 
-/** A workspace without dashboards for the person: what one is, and how to start. */
-function NoDashboards({ onAsk }: { onAsk: () => void }) {
+/** A workspace without dashboards for the person: what one is, and how to start (`onStart`: from a metric, where there are any). */
+function NoDashboards({ onAsk, onStart }: { onAsk: () => void; onStart?: (by: HTMLElement) => void }) {
     const { t } = useTranslation(['dashboards']);
     return (
         <div
@@ -529,6 +574,11 @@ function NoDashboards({ onAsk }: { onAsk: () => void }) {
                 <Button onClick={onAsk} data-part="dashboard-empty-ask">
                     <Sparkles /> {t('dashboards:list.empty-ask')}
                 </Button>
+                {onStart && (
+                    <Button variant="outline" onClick={(event) => onStart(event.currentTarget)}>
+                        <ChartNoAxesColumn /> {t('dashboards:list.from-metric')}
+                    </Button>
+                )}
             </div>
             <a
                 href="/docs/dashboards"
