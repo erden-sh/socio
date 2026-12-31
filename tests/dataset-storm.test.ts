@@ -267,12 +267,22 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                 known.kept.add(from + i);
             }
         };
-        const longRead = (path: string, signal?: AbortSignal) =>
+        const batch = (path: string, mine: number) => {
+            const sql = `INSERT INTO t (id, note) VALUES (${mine}, '${'b'.repeat(upTo(20_000))}')`;
+            const options = { writer: 'a', allowDelete: false, timeoutMs: TIMEOUT_MS };
+            return engine.batch(path, [[{ sql, params: [] }]], ROOM, options);
+        };
+        const remove = (known: Known) => {
+            engine.remove(known.path);
+            paths.add(known.path);
+            known.gone = true;
+        };
+        const longRead = (path: string, signal?: AbortSignal, timeoutMs = TIMEOUT_MS) =>
             engine.query(
                 path,
                 'SELECT count(*) FROM t a, t b, t c, t d WHERE length(a.note || b.note || c.note || d.note) = 1',
                 [],
-                { ...caps, ...(signal ? { signal } : {}) },
+                { ...caps, timeoutMs, ...(signal ? { signal } : {}) },
             );
         const act = () => {
             const which = upTo(live.length);
@@ -283,18 +293,11 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                 here('write', path, () => write(known));
             } else if (dice < 50) {
                 const mine = (id += 10);
-                const sql = `INSERT INTO t (id, note) VALUES (${mine}, '${'b'.repeat(upTo(20_000))}')`;
-                const batch = () =>
-                    engine.batch(path, [[{ sql, params: [] }]], ROOM, {
-                        writer: 'a',
-                        allowDelete: false,
-                        timeoutMs: TIMEOUT_MS,
-                    });
                 start(
                     there(
                         'batch',
                         TIMEOUT_MS,
-                        () => batch().then(() => known.kept.add(mine)),
+                        () => batch(path, mine).then(() => known.kept.add(mine)),
                         (code) => UNSURE.has(code) && known.unsure.add(mine),
                     ),
                 );
@@ -352,9 +355,7 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                 });
             } else if (dice < 97) {
                 here('delete', path, () => {
-                    engine.remove(path);
-                    paths.add(path);
-                    known.gone = true;
+                    remove(known);
                     live[which] = make();
                 });
             } else if (dice < 99) {
@@ -375,20 +376,40 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                     .then(() => there('leave', 60_000, () => engine.wal.leave(known.path))),
             );
         };
-        // More long reads than there are processes, one after another: the later ones never get one in time.
+        // Reads with twice the time have every process: the others never get one, and end when their own time is up.
         const crowd = (known: Known) => {
-            for (let i = 0; i < 14; i++) {
-                start(pause(i * 200).then(() => there('crowd', TIMEOUT_MS, () => longRead(known.path))));
+            for (let i = 0; i < 8; i++) {
+                const limit = i < 4 ? 2 * TIMEOUT_MS : TIMEOUT_MS;
+                start(there('crowd', limit, () => longRead(known.path, undefined, limit)));
             }
+        };
+        // Deleted while a batch and a compaction have started and may not have opened its file yet, and while a
+        // switch waits for its turn.
+        const goneAtOnce = async () => {
+            const known = make();
+            for (let i = 0; i < 2; i++) {
+                here('write', known.path, () => write(known));
+            }
+            start(there('batch', TIMEOUT_MS, () => batch(known.path, (id += 10))));
+            start(there('compact', TIMEOUT_MS, () => engine.vacuum(known.path, TIMEOUT_MS)));
+            if (setting === 'wal') {
+                start(engine.wal.switchSoon(known.path, 'delete').catch(() => undefined));
+            }
+            await pause(upTo(40));
+            here('delete', known.path, () => remove(known));
         };
         const begun = performance.now();
         const until = begun + FOR_MS;
-        let [nextOut, nextCrowd] = [begun + 200, begun + (LONG ? 1_500 : Infinity)];
+        let [nextOut, nextGone, nextCrowd] = [begun + 200, begun + 300, begun + (LONG ? 1_500 : Infinity)];
         try {
             while (performance.now() < until) {
                 if (performance.now() > nextOut) {
                     nextOut += 700;
                     lastOut(live[0]!);
+                }
+                if (performance.now() > nextGone) {
+                    nextGone += 400;
+                    start(goneAtOnce());
                 }
                 if (performance.now() > nextCrowd) {
                     nextCrowd += 20_000;
