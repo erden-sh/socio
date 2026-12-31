@@ -5,7 +5,12 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DASHBOARD_RUN_CODES, type DashboardResponse, type DashboardRunResponse } from '@socio/shared/dashboards/api';
+import {
+    DASHBOARD_RUN_CODES,
+    type DashboardResponse,
+    type DashboardRunCode,
+    type DashboardRunResponse,
+} from '@socio/shared/dashboards/api';
 import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import type { WorkspaceState } from '@socio/shared/types';
 
@@ -223,6 +228,46 @@ it('cancels a run’s request when a setting changes meanwhile, and when the pag
     expect(document.body.textContent).not.toContain('Couldn’t run this dashboard.');
     act(() => root.render(null));
     expect(canceled()).toEqual([true, true]);
+});
+
+it('says why a block has no figures in a reader’s words, and what the server said to who can edit it', async () => {
+    const sql = 'The query ran longer than 30 s and was stopped. Narrow it (WHERE on the partition column, LIMIT).';
+    const block = () => document.querySelector('[data-block="by_region"]')!;
+    const hint = () => block().querySelector('[data-slot="block-error-hint"]')?.textContent;
+    const saved = (await server.dashboard()) as DashboardResponse;
+    const shows = async (code: DashboardRunCode, canEdit: boolean, message = sql, step?: 'day') => {
+        server.dashboard = () => ({ ...saved, dashboard: { ...saved.dashboard, canEdit } });
+        server.run = () => ({
+            ...salesRun,
+            blocks: { ...salesRun.blocks, by_region: { status: 'error', code, message, ...(step ? { step } : {}) } },
+        });
+        act(() => root.render(null));
+        render('/dashboards/db1');
+        await until(() => !!block()?.querySelector('[data-state="error"]'), 'the refusal');
+        return block().querySelector('[data-state="error"]')!.textContent!;
+    };
+    for (const code of ['dataspace.query_timeout', 'dataspace.analytics_query_timeout'] as const) {
+        expect(await shows(code, false)).toMatch(/It took too long to read\.$/);
+        expect(hint()).toBeUndefined();
+        expect(await shows(code, true)).toContain('It took too long to read.');
+        expect(hint()).toBe(sql);
+    }
+    // One that names the step that is too short for the dates has words of its own.
+    const days = 'Too many days for one block: at most 400.';
+    for (const canEdit of [false, true]) {
+        const said = await shows('dataspace.spec_too_many_buckets', canEdit, days, 'day');
+        expect(said).toContain('Too many rows for this table. Choose a shorter range.');
+        expect(hint()).toBe(canEdit ? days : undefined);
+    }
+    const off = 'Analytical tables are off on this server (DATA_ANALYTICS_MODE=off).';
+    expect(await shows('dataspace.analytics_off', false, off)).toMatch(/The data it reads is turned off right now\.$/);
+    for (const code of [
+        'dataspace.spec_problems',
+        'dataspace.dataset_table_missing',
+        'dataspace.query_rate_limited',
+    ] as const) {
+        expect(await shows(code, false), code).not.toContain(sql);
+    }
 });
 
 it('keeps the figures through a refresh that finds the data busy, and says so once, over the blocks', async () => {
