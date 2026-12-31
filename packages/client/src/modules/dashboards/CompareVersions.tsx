@@ -20,23 +20,13 @@ import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { type Compared, ComparedMetric } from './ComparedMetric';
+import { type Dashboard, newerIn, useMoveVersions, writtenOf } from './move-versions';
 import { send } from './send';
 import './compare.css';
 
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
-type Dashboard = DashboardResponse['dashboard'];
-/** As it was written, with the versions its metrics are at. */
-type Written = { metrics: Record<string, { version: number }>; blocks: Record<string, { title?: string }> };
-const writtenOf = (dashboard: Dashboard) => dashboard.definition as unknown as Written;
-/** Its metrics that have a newer version. */
-const newerIn = (dashboard: Dashboard) =>
-    Object.entries(dashboard.metrics?.names ?? {}).flatMap(([name, info]) =>
-        'newer' in info && info.newer
-            ? [[name, { ...info, newer: info.newer } as DashboardMetricInfo & { newer: { version: number } }] as const]
-            : [],
-    );
 /** The newest version of each of them. */
 const versionsOf = (dashboard: Dashboard) =>
     Object.fromEntries(newerIn(dashboard).map(([name, { newer }]) => [name, newer.version]));
@@ -52,7 +42,9 @@ const isOf = (
 
 /**
  * A dashboard's metrics that have a newer version: both figures for the dates
- * its blocks show, and what the definitions count differently.
+ * its blocks show, what the definitions count differently, and one save that
+ * moves it to those the person ticks. What is saved is what they compared: when
+ * the dashboard or a version isn't that any more, nothing is, and they look again.
  *
  * Others change it meanwhile. So an answer, whichever one, changes only what it
  * was asked about, and only while the page shows what it was asked for: each
@@ -166,6 +158,7 @@ export function CompareVersions({ id }: { id: string }) {
         void load();
         return () => showing.current?.abort();
     }, [load]);
+    const move = useMoveVersions(dashboard, compared, showing, load);
     useCrumbTitle(id, dashboard?.title ?? '');
 
     const page = { slot: 'dashboard-compare', module: MODULE_IDS.dashboards, title: t('dashboards.newer:title') };
@@ -206,6 +199,8 @@ export function CompareVersions({ id }: { id: string }) {
     }
     const again = async (metric: string) => {
         const { signal } = showing.current!;
+        // They choose once they see it again.
+        move.tick(metric, false);
         const found = await compare(metric, signal);
         if (signal.aborted) {
             return;
@@ -242,6 +237,9 @@ export function CompareVersions({ id }: { id: string }) {
             await load();
             return;
         }
+        if (kept) {
+            move.tick(metric, false);
+        }
         const [is, told] = [now, after].map((one) => one.metrics?.names[metric]);
         if (is && told && 'newer' in told) {
             const names = { ...now.metrics!.names, [metric]: { ...is, newer: told.newer } as DashboardMetricInfo };
@@ -251,17 +249,22 @@ export function CompareVersions({ id }: { id: string }) {
     return (
         <WorkspacePage {...page} description={t('dashboards.newer:description', { title: dashboard.title })}>
             <div className="grid max-w-3xl gap-4 text-sm">
+                {move.stuck}
                 {all.map(([metric, info]) => (
                     <ComparedMetric
                         key={metric}
                         info={info}
                         compared={compared[metric]}
                         titleOf={(block) => writtenOf(dashboard).blocks[block]?.title ?? block}
+                        ticked={move.ticked.has(metric)}
+                        disabled={move.disabled}
+                        busy={move.busy}
+                        onTick={(is) => move.tick(metric, is)}
                         onKeep={(kept, version) => void keep(metric, version, kept)}
                         onRetry={() => void again(metric)}
                     />
                 ))}
-                <div>{back}</div>
+                {move.save(back)}
             </div>
         </WorkspacePage>
     );

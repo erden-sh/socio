@@ -23,6 +23,7 @@ import { LocalTime } from '../../lib/local-time';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
+import { FirstWord } from './AddWord';
 import { CheckResult, NoCheck, useCheck } from './CheckResult';
 import { ProjectEditor } from './ProjectEditor';
 import { ProjectWords } from './ProjectWords';
@@ -65,6 +66,8 @@ export function ProjectPage({ id }: { id: string }) {
     /** What someone who edits started from. */
     const [started, setStarted] = useState<ErdenProject>();
     const editing = !save && search.has('edit');
+    /** The first word of a project, once it is written here, for as long as this part of the page shows. */
+    const [first, setFirst] = useState<{ iri: string; key: string }>();
     /** What the page showed when someone began to change a word: whatever is read meanwhile waits until they are done. */
     const [held, setHeld] = useState<{ save: string; shown: typeof shown }>();
     // Back in this tab: whatever changed meanwhile shows; to who edits, once they are done.
@@ -100,8 +103,15 @@ export function ProjectPage({ id }: { id: string }) {
     const known = now?.project;
     const { project, error } = now?.save === save ? now : {};
     useCrumbTitle(id, known?.name ?? '');
+    const onWriting = (writing: boolean) => {
+        setHeld(writing ? { save, shown: now } : undefined);
+        if (!writing) {
+            again();
+        }
+    };
     const files = project ? erdenFilesInOrder(project.files) : [];
-    const asked = search.get('file') ?? '';
+    // The first word shows as one, also where the address still names a file that was there.
+    const asked = first?.key === key ? '' : (search.get('file') ?? '');
     const file = files.includes(asked) ? asked : files[0];
     /** The same page with another file or save, the rest of the address as it is. */
     const to = (change: { file?: string; save?: string; edit?: string; line?: string }) => {
@@ -196,8 +206,9 @@ export function ProjectPage({ id }: { id: string }) {
                     {editable && (
                         <Button variant="outline" asChild>
                             <Link to={to({ edit: '1', file: file ?? '' })}>
-                                <Pencil /> {/* Each word has a pencil of its own there. */}
-                                {!asked && file ? t('erden:edit.edit-files') : t('erden:edit.edit')}
+                                <Pencil />{' '}
+                                {/* Over the words, each has a pencil of its own; with none yet, one can be added. */}
+                                {asked && file ? t('erden:edit.edit') : t('erden:edit.edit-files')}
                             </Link>
                         </Button>
                     )}
@@ -261,6 +272,17 @@ export function ProjectPage({ id }: { id: string }) {
                         />
                         {!project ? (
                             <Skeleton className="h-72" />
+                        ) : !file && editable ? (
+                            <FirstWord
+                                project={id}
+                                onWriting={onWriting}
+                                onAdded={({ iri, project: added }) => {
+                                    setFirst({ iri, key });
+                                    setHeld(undefined);
+                                    setShown({ save, project: added });
+                                    setSavedAs(added.revision);
+                                }}
+                            />
                         ) : !file ? (
                             <p className="rounded-xl border border-dashed px-6 py-10 text-center text-sm text-muted-foreground">
                                 {t('erden:project.no-files')}
@@ -298,12 +320,8 @@ export function ProjectPage({ id }: { id: string }) {
                                         write={
                                             editable
                                                 ? {
-                                                      onWriting: (writing) => {
-                                                          setHeld(writing ? { save, shown: now } : undefined);
-                                                          if (!writing) {
-                                                              again();
-                                                          }
-                                                      },
+                                                      first: first?.key === key ? first.iri : undefined,
+                                                      onWriting,
                                                       onSaved: (now) => {
                                                           setShown({ save, project: now });
                                                           setSavedAs(now.revision);

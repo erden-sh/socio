@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { BlockAnswer, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
-import { chartX, formatMoment, formatShare, tableRowKey, tileFigure } from '@socio/shared/dashboards/blocks';
+import { chartX, formatMoment, formatShare, stepOf, tableRowKey, tileFigure } from '@socio/shared/dashboards/blocks';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
@@ -355,6 +355,8 @@ function OneBlock({
         case 'line': {
             const Chart = block.type === 'bar' ? BarChart : LineChart;
             const unverified = blockUnverified(block, figures);
+            const x = xOf(result, block.x);
+            const bucket = result ? stepOf(result, x, block.bucket) : block.bucket;
             const shown =
                 result && once(result, `chart:${unverified}`, () => (unverified ? markUnverified(result) : result));
             return (
@@ -363,16 +365,16 @@ function OneBlock({
                         title={block.title}
                         {...(block.description ? { description: block.description } : {})}
                         result={shown}
-                        x={xOf(result, block.x)}
+                        x={x}
                         xLabel={block.xLabel}
-                        {...(block.bucket ? { bucket: block.bucket } : {})}
+                        {...(bucket ? { bucket } : {})}
                         series={block.series}
                         {...(block.comparison ? { comparison: block.comparison } : {})}
                         {...corner(
                             block.title,
                             block.series.map(({ column }) => column),
                         )}
-                        {...rows({ column: xOf(result, block.x), label: block.xLabel }, block.series)}
+                        {...rows({ column: x, label: block.xLabel }, block.series)}
                         {...(block.type === 'bar' && block.stacked !== undefined ? { stacked: block.stacked } : {})}
                         {...(state ? { state } : {})}
                     />
@@ -382,6 +384,7 @@ function OneBlock({
         }
         case 'table': {
             const detail = block.detail;
+            const bucket = result && stepOf(result, block.label.column, block.label.bucket);
             const unverified = blockUnverified(block, figures);
             // Unverified figures left out of the total show only when the definition asks;
             // a block whose unverifiedWhen check isn't passing marks every row.
@@ -398,7 +401,7 @@ function OneBlock({
                         result={
                             result && once(result, `table:${unverified}:${!!block.showExcluded}`, () => shape(result))
                         }
-                        label={block.label}
+                        label={bucket ? { ...block.label, bucket } : block.label}
                         columns={block.columns}
                         {...corner(
                             block.title,
