@@ -1,5 +1,5 @@
 {
-    "release": "v0.81.2",
+    "release": "v0.81.3",
     "checksums": {
         "actors 1": "9fc7cb2d0be2e471",
         "agent-grants 1": "a35fe99c70199332",
@@ -102,6 +102,7 @@
         "data 22": "404b70d501fafdd5",
         "data 23": "4156cbe9e3d3f10d",
         "data 24": "b71fa5b58f665035",
+        "data 25": "927a6d3b15f354bf",
         "dispatch 1": "1d89ed0c3f6653e9",
         "dispatch 2": "df47e824bc2c001c",
         "dispatch 3": "f4feaed95260354c",

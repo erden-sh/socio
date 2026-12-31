@@ -29,10 +29,42 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.81.3 (2026-12-31)
+
+Promoting a mini app never loses its tables, and a dashboard that was taken back disappears from pages that are open. Pages that couldn't finish loading try again by themselves, and dashboards say more clearly which days a figure covers.
+
+- Promoting a mini app never loses its tables
+- A dashboard that was taken back disappears from open pages
+- A page that couldn't finish loading tries again or says so
+- Very large analytical tables open much faster
+
 ### Fixed
 
-- A page that couldn't finish loading, for example because the network changed, tries again by itself or says so.
 - **Promoting a mini app never loses its tables.** Its data was taken out of the socio's scratch dataset before the promotion was saved, so a promotion that failed at its last step could leave the tables in a file that no dataset showed. Now they leave only once the new dataset is saved: a promotion that fails changes nothing, and one that a restart interrupts is finished at the next start. Moving large tables no longer holds up everyone else on the server either; for a moment, a change to the dataset they leave is told that it's in use.
+
+- **A dashboard that was taken back disappears from open pages.** Within about half a minute, or at once when someone returns to the tab, they read that it isn't available. It used to stay until the page was refreshed.
+
+- **A page that couldn't finish loading,** for example because the network changed, tries again by itself or says so, with a button. Before, it showed its text, but nothing in it worked until it was reloaded.
+
+- **Very large analytical tables open much faster.** With 6 million made-up rows, a list took 1.3 seconds instead of 10.8. This is for lists without a filter, from about 1.4 million rows; everything else works as before.
+
+- **Deleting a dataset says which dashboards lose their figures,** and taking one out of a Space or moving it asks first. Long dataset names no longer run off the page on a phone.
+
+- **Sharing a dashboard says when some of its viewers are admins who aren't in the Space.** It used to count them without a word. If it was moved from another tab meanwhile, the page says so.
+
+- **A dataset shown in a page no longer says you lack access when it was deleted.** It now says "This data is no longer available, or you don't have access to it." On the web with this release, on the phone with the next app.
+
+- **Pointing at a week on a dashboard names the whole week,** such as "Dec 7 – 13, 2026," and says when only some of its days are counted. It used to name just the first day.
+
+- **Dashboards say "Partial" only when more days are still to come,** such as a month that isn't over. The last 90 days no longer carry it, and a figure doesn't repeat dates that the page already shows above it. On the web with this release, on the phone with the next app.
+
+- **On a phone, tapping a bar in a chart shows its figures** to everyone, below the chart; a second tap closes them. That goes for charts in chat replies, too.
+
+### Upgrading
+
+- Data migration 25 adds one small table, `data_table_moves`, which remembers a promoted app's move of tables until the old dataset has given them up; nothing existing changes, and no settings to add or change. A site that goes back to v0.81.2 while a move is open starts normally: the tables are then in both datasets and nothing is lost. After the next update, Socio removes them from the old one only if nobody wrote to it in the meantime; otherwise it keeps both and says so in the log and the audit.
+
+- Metrics and Erden projects are still in development: leave `metrics` and `erden-projects` off.
 
 ## v0.81.2 (2026-12-31)
 
