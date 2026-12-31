@@ -2256,6 +2256,20 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
         expect(await said()).toEqual([named, named, named]);
     });
 
+    it('doesn’t say that all rows were counted where a measure counted only verified ones', async () => {
+        const { f, next, told } = await versions();
+        const region = (value: string) => ({ field: 'region', op: 'is', value });
+        const measures = [{ name: 'paid', op: 'sum', field: 'amount_cents', verified: region('north') }];
+        await published(f, flow(f.sales, 'gross_sales', { measures, value: 'paid' }));
+        const saved = await create(f, sales());
+        goLive(f, saved);
+        const source = { dataset: f.sales, table: 'payments', verified: region('south') };
+        await next(2, { measures, value: 'paid', source });
+        for (const one of await told('alice', saved)) {
+            expect(one).toMatchObject({ changes: { changes: [{ what: 'verified', how: 'other' }] } });
+        }
+    });
+
     it('says it of a ratio only when what it divides counts otherwise', async () => {
         const { f, next, told } = await versions();
         await published(f, flow(f.sales));

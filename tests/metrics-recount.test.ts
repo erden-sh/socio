@@ -35,6 +35,11 @@ it.each<[string, VersionChange[], unknown]>([
         [{ what: 'unit', from: money('USD'), to: money('EUR') }],
         [{ what: 'currency', from: 'USD', to: 'EUR' }],
     ],
+    [
+        'a currency, and cents',
+        [{ what: 'unit', from: money('USD', { minorUnits: true }), to: money('EUR') }],
+        [{ what: 'currency', from: 'USD', to: 'EUR' }, other],
+    ],
     ['cents', [{ what: 'unit', from: money('USD'), to: money('USD', { minorUnits: true }) }], [other]],
     ['no money any more', [{ what: 'unit', from: money('USD'), to: count }], [other]],
     ['a formula', [figure], [other]],
@@ -47,6 +52,15 @@ it.each<[string, VersionChange[], unknown]>([
     ['nothing there are words for', [{ what: 'meaning', from: 'a', to: 'b' }], [other]],
 ])('says %s', (_, changes, expected) => {
     expect(told(...changes)).toEqual({ changes: expected });
+});
+
+it('says neither “all rows” nor “only verified” where a measure has a rule of its own', () => {
+    for (const change of [{ to: {} }, { from: {} }]) {
+        const verified = { what: 'verified', ...change } as VersionChange;
+        expect(countChanges([verified], () => undefined, undefined, true)).toEqual({
+            changes: [{ what: 'verified', how: 'other' }],
+        });
+    }
 });
 
 it('names two, counts the others, and puts what has no words last', () => {

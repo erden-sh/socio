@@ -35,11 +35,13 @@ const NAMED = 2;
 /**
  * @param labelOf a column's label, of the earlier version's table or the newer one's
  * @param countsAs whether two versions of a part count the same, whatever else they say
+ * @param verifiesParts whether a measure of either version counts only rows verified by a rule of its own
  */
 export function countChanges(
     changes: readonly VersionChange[],
     labelOf: (column: string, side: 'from' | 'to') => string | undefined,
     countsAs: (from: ComparedPart, to: ComparedPart) => boolean = () => false,
+    verifiesParts = false,
 ): CountChanges {
     const said: CountChange[] = [];
     let other = false;
@@ -67,7 +69,11 @@ export function countChanges(
                 break;
             }
             case 'verified':
-                said.push({ what: 'verified', how: !change.to ? 'all' : change.from ? 'other' : 'only' });
+                // With a rule on a measure too, neither version counts all rows.
+                said.push({
+                    what: 'verified',
+                    how: verifiesParts || (change.from && change.to) ? 'other' : change.to ? 'only' : 'all',
+                });
                 break;
             case 'table':
                 said.push({ what: 'table' });
@@ -78,7 +84,8 @@ export function countChanges(
                 );
                 if (from && to && from !== to) {
                     said.push({ what: 'currency', from, to });
-                } else if (from === undefined || to === undefined || scaled(change)) {
+                }
+                if (from === undefined || to === undefined || scaled(change)) {
                     other = true;
                 }
                 break;

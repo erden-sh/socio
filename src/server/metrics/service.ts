@@ -2067,6 +2067,7 @@ export class Metrics implements MetricUsesShape {
             changes,
             (column, side) => labels[side]().get(column),
             (one, other) => formulaOf(one) !== undefined && formulaOf(one) === formulaOf(other),
+            [was, is].some(({ measures }) => measures?.some(({ verified }) => verified)),
         );
     }
 
