@@ -30,9 +30,9 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
 const CARD = 'grid gap-4 rounded-2xl border bg-card p-5 [overflow-wrap:anywhere]';
-/** Which versions are compared: of each part, the one in use and the newer one. */
-const versionsOf = (parts: readonly NewerPart[]) =>
-    parts.map(({ metric, version, newer }) => `${metric} ${version} ${newer}`).join();
+/** What is compared: a version of the ratio, whose two parts are fixed, and the newer version of each part that has one. */
+const comparedOf = (version: number | undefined, parts: readonly NewerPart[]) =>
+    [version, ...parts.map(({ metric, newer }) => `${metric} ${newer}`)].join();
 
 /**
  * A ratio whose parts have newer versions, for its owner: its figures as it is
@@ -102,7 +102,7 @@ export function NewerParts({ name }: { name: string }) {
             toast.error(errorText(answer.failure, t('dashboards.newer:keep-error')));
             return;
         }
-        if (versionsOf(answer.newerParts) !== versionsOf(parts)) {
+        if (comparedOf(answer.version, answer.newerParts) !== comparedOf(comparison.version, parts)) {
             // Something newer still came out, or a part went: they look at that instead.
             await load();
             return;

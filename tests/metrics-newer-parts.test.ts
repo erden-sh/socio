@@ -126,10 +126,16 @@ it('stays quiet about a version its owner keeps away, until a newer one or until
     // The ratio itself is as it was: nobody's change of it conflicts.
     expect(await f.repo.get('refund_rate')).toEqual(before);
 
+    expect(await f.service.keepParts('alice', 'refund_rate', { keep: {} })).toMatchObject({ version: 1 });
     // A new version of the ratio with the other part newer asks about this one no more than before.
     await next(f, { ...refunds(f.sales), ...leaving('north') });
     await next(f, rate(2));
     expect(await told(f, 'alice')).toEqual([sales(3, { kept: true })]);
+    // The same is told of the parts, but of another version of the ratio, with other figures.
+    expect(await f.service.keepParts('alice', 'refund_rate', { keep: {} })).toEqual({
+        ...{ schema: 1, version: 2 },
+        newerParts: [sales(3, { kept: true })],
+    });
 });
 
 it('takes a "Keep" back also while nothing is told of that part', async () => {

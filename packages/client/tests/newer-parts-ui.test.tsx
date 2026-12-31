@@ -193,15 +193,15 @@ it('keeps each part’s answer apart, whichever comes first, and one press of a 
     const [mine, other] = [button('Keep version 1 of Refunds'), button('Keep version 3 of Orders')];
     expect([mine.disabled, other.disabled]).toEqual([true, true]);
     const kept = (part: NewerPart) => ({ ...part, kept: true });
-    await second.give({ newerParts: [kept(refunds), kept(orders)] });
+    await second.give({ version: 2, newerParts: [kept(refunds), kept(orders)] });
     expect([mine.disabled, other.disabled]).toEqual([true, false]);
     expect(button('Keep version 1 of Refunds')).toBeTruthy();
-    answers.PUT = () => ({ newerParts: [kept(refunds), orders] });
+    answers.PUT = () => ({ version: 2, newerParts: [kept(refunds), orders] });
     await press('Tell me about Orders again');
     expect(button('Keep version 3 of Orders')).toBeTruthy();
     expect(sent.at(-1)!.body).toEqual({ keep: { orders: null } });
     // It says of Orders what was when it was asked: only what it says of Refunds counts.
-    await first.give({ newerParts: [kept(refunds), kept(orders)] });
+    await first.give({ version: 2, newerParts: [kept(refunds), kept(orders)] });
     expect(button('Tell me about Refunds again').disabled).toBe(false);
     expect(button('Keep version 3 of Orders')).toBeTruthy();
 });
@@ -228,16 +228,30 @@ it('compares again when something newer still came out, or the data moved', asyn
     await open();
     expect(rows()[1]).toEqual(['10%', '15%', '–']);
     const later = { ...orders, newer: 5 };
-    answers = { POST: () => ({ comparison: comparisonOf({ parts: [later] }) }), PUT: () => ({ newerParts: [later] }) };
+    answers = {
+        POST: () => ({ comparison: comparisonOf({ parts: [later] }) }),
+        PUT: () => ({ version: 2, newerParts: [later] }),
+    };
     await press('Keep version 3 of Orders');
     expect(host.textContent).toContain('The newest is version 5.');
     // The ratio itself was published over another version of the part, whose newest is the same.
     const since = { ...later, version: 4 };
-    answers = { POST: () => ({ comparison: comparisonOf({ parts: [since] }) }), PUT: () => ({ newerParts: [since] }) };
+    answers = {
+        POST: () => ({ comparison: comparisonOf({ version: 3, parts: [since] }) }),
+        PUT: () => ({ version: 3, newerParts: [since] }),
+    };
     await press('Keep version 3 of Orders');
     expect(host.textContent).toContain('Refund rate uses version 4. The newest is version 5.');
+    // Or over the other part, which has no newer version: nothing told of this one says so, but the ratio's version does.
+    const ways = [way([], [0.3, 0.3, 0.3]), way(['orders'], [0.4, 0.4, 0.4])];
+    answers = {
+        POST: () => ({ comparison: comparisonOf({ version: 4, parts: [since], ways }) }),
+        PUT: () => ({ version: 4, newerParts: [since] }),
+    };
+    await press('Keep version 4 of Orders');
+    expect(rows()[1]).toEqual(['30%', '40%', '+10 pts']);
     answers.POST = () => ({ comparison: null });
-    answers.PUT = () => ({ newerParts: [] });
+    answers.PUT = () => ({ version: 5, newerParts: [] });
     await press('Keep version 4 of Orders');
     expect(host.textContent).toContain('This ratio already uses the newest versions');
 });
