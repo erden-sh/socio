@@ -5,8 +5,9 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { DatasetDoors } from '../src/server/dataspace/doors.js';
 import { DatasetEngine } from '../src/server/dataspace/engine.js';
-import { finishHeldMove, HeldFiles, holdMove } from '../src/server/dataspace/moves.js';
+import { finishHeldMove, holdMove } from '../src/server/dataspace/moves.js';
 import { QueryRunner } from '../src/server/dataspace/query-runner.js';
 import { finishMove, holdSource, SourceKeepsChanging } from '../src/server/dataspace/table-move.js';
 
@@ -72,7 +73,7 @@ describe.each(['DELETE', 'WAL'])('tables leaving a dataset in %s mode', (mode) =
             CREATE TRIGGER count_orders AFTER INSERT ON orders BEGIN INSERT INTO people VALUES (new.id); END;`);
         db.close();
         const target = join(dir, 'target.sqlite');
-        const held = new HeldFiles();
+        const { held } = engine;
         const hold = (moving = ['orders', 'checked']) =>
             holdMove({ datasetId: 'd1', source, target, moving, durable: [dir, join(dir, 'none')] }, held);
         return { dir, engine, source, target, held, hold, insert };
@@ -86,6 +87,13 @@ describe.each(['DELETE', 'WAL'])('tables leaving a dataset in %s mode', (mode) =
         expect(everything(f.source)).toBe(before);
         expect(f.engine.rows(f.source, 'orders', 0, 5).rows).toEqual([['a', 7]]);
         expect(f.held.has(f.source)).toBe(true);
+        // Nobody writes to it: not here, and not from a process of the server's.
+        expect(() => f.insert('b')).toThrow('in use right now');
+        const sql = "INSERT INTO orders (id, amount) VALUES ('b', 1)";
+        const options = { writer: 'alice', allowDelete: false, timeoutMs: 5_000 };
+        await expect(f.engine.batch(f.source, [[{ sql, params: [] }]], MB, options)).rejects.toThrow(
+            'in use right now',
+        );
         expect(await move.commit()).toBe('done');
         expect(f.held.has(f.source)).toBe(false);
         expect(names(f.source)).toEqual(['lines', 'people']);
@@ -186,6 +194,12 @@ describe.each(['DELETE', 'WAL'])('tables leaving a dataset in %s mode', (mode) =
         expect(f.held.has(f.source)).toBe(false);
         writer.exec('ROLLBACK');
         writer.close();
+        // While the door is shut: it gets no hold once that opens.
+        const doors = new DatasetDoors();
+        const alone = doors.alone(f.source, () => new Promise(() => {}));
+        await expect(holdMove(files, doors, { heldMs: 100 })).rejects.toThrow('The tables could not be moved');
+        await alone;
+        expect(doors.has(f.source)).toBe(false);
         // While nobody says how the promotion went.
         const silent = await holdMove(files, f.held, { heldMs: 2_000 });
         await vi.waitFor(() => expect([silent.holds(), f.held.has(f.source)]).toEqual([false, false]), 5_000);
@@ -262,6 +276,7 @@ describe.each(['DELETE', 'WAL'])('tables leaving a dataset in %s mode', (mode) =
         const f = world();
         const move = await f.hold();
         await killed(f.source);
+        await vi.waitFor(() => expect(f.held.has(f.source)).toBe(false));
         const finish = () =>
             finishHeldMove(
                 { datasetId: 'd1', source: f.source, moving: ['orders'], mark: move.mark, durable: [] },
@@ -308,23 +323,15 @@ async function killed(source: string) {
 it('lets go of everything when its process can’t even start or copy', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'cb-move-'));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-    const held = new HeldFiles();
+    const held = new DatasetDoors();
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const task = { datasetId: 'd1', source: join(dir, 'none', 'a.sqlite'), target: join(dir, 'b.sqlite') };
+    const task = { datasetId: 'd1', source: join(dir, 'a.sqlite'), target: join(dir, 'b.sqlite') };
     for (const options of [{ entry: join(dir, 'none.js') }, {}]) {
         const move = holdMove({ ...task, moving: ['a'], durable: [] }, held, options);
         await expect(move).rejects.toThrow('The tables could not be moved');
         expect(held.has(task.source)).toBe(false);
     }
+    // A source that is gone stays gone.
+    expect(readdirSync(dir)).toEqual([]);
     log.mockRestore();
-});
-
-it('counts who holds a file', () => {
-    const held = new HeldFiles();
-    const [one, other] = [held.hold('a'), held.hold('a')];
-    one();
-    one();
-    expect([held.has('a'), held.has('b')]).toEqual([true, false]);
-    other();
-    expect(held.has('a')).toBe(false);
 });

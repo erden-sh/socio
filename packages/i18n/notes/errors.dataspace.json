@@ -122,6 +122,7 @@
     "dataset_has_writer": "A plugin’s data need was bound to a dataset another plugin already writes. Seen on a plugin’s page when binding its data, by admins. {{dataset}}: the dataset’s name; {{plugin}}: the other plugin’s name.",
     "dataset_name_ambiguous": "A socio named a dataset by a name several of the person’s datasets share. Seen by socios.",
     "dataset_name_ambiguous_id": "A dataset was named by a name several datasets share. Seen by socios and developers. {{name}}: the name sent. Keep data_list (a tool’s name) as it is.",
+    "dataset_moved": "Someone moved the dataset to another Space, or out of its Space, while a person was asked about moving it. Seen in Data.",
     "dataset_name_length": "A dataset was created or renamed with no name or a name longer than 80 characters. Seen in Data’s new dataset and rename dialogs, and by socios.",
     "dataset_not_found": "The dataset doesn’t exist or the person can’t see it. Seen in Data and by socios.",
     "dataset_required": "A query was sent without a dataset. Seen in the Data query panel and by socios.",

@@ -39,6 +39,7 @@ import type { MetricUnit } from '../metrics/units.js';
 
 import { dashboardName, DASHBOARD_LIMITS, DASHBOARDS_SCHEMA } from './definition.js';
 import type { DashboardCheckResult } from './evaluate.js';
+import type { ExplainedFigure } from './explain.js';
 import { paramValues } from './params.js';
 import type { ParamValues } from './resolve.js';
 
@@ -267,6 +268,17 @@ export interface DashboardListResponse {
     dashboards: DashboardListItem[];
 }
 
+/**
+ * `GET /dashboards/over/:dataset`, for who can delete or move the dataset: what they
+ * see that takes figures from it, by title and by label. Never that there is more they can't see.
+ */
+export interface DatasetUsesResponse {
+    schema: typeof DASHBOARDS_SCHEMA;
+    dashboards: Array<Pick<DashboardListItem, 'id' | 'title' | 'status' | 'spaceId'>>;
+    /** Absent without the `metrics` flag. */
+    metrics?: Array<{ metric: string; label: string }>;
+}
+
 /** The person's remembered state: parameter values (`remember: "person"`) and each table's open rows. */
 export interface DashboardState {
     params: ParamValues;
@@ -403,6 +415,8 @@ export interface DashboardAudience {
     schema: typeof DASHBOARDS_SCHEMA;
     /** The active people whose access lets them see it (now, or as asked), the person asking included. */
     people: number;
+    /** Those of them other than the person asking who see it only as workspace admins, who see every Space. Left out when none does. */
+    admins?: number;
     /**
      * Those of them other than the person asking who can't read at least one dataset the
      * definition lists as a source, whether or not a block still uses it: at most `people - 1`.
@@ -426,6 +440,8 @@ export interface ReviewedPart {
     unit?: MetricUnit;
     /** It goes live with the dashboard; everyone who can read its data may use it from then on. */
     draft?: true;
+    /** Counted as it is now, over no dates. Told to who reads its data. */
+    level?: true;
 }
 
 export interface ReviewedMetric extends ReviewedPart {
@@ -433,7 +449,16 @@ export interface ReviewedMetric extends ReviewedPart {
     parts?: Array<ReviewedPart & { divides?: true }>;
     /** The newest version published since: the dashboard stays on its own. */
     newer?: number;
+    /** The save looked at, for its owner alone. */
+    saved?: number;
+    /** Of this very save, by itself: over the last days, or now. For who reads its data. */
+    figure?: ReviewedFigure;
 }
+
+/** A metric's figure as someone about to publish it looks at it, or that it couldn't be worked out. */
+export type ReviewedFigure =
+    | (Pick<ExplainedFigure, 'empty' | 'missing' | 'amountsUnchecked' | 'range' | 'at'> & { value: number | null })
+    | { failed: true };
 
 /** `GET /dashboards/:id/review`: what the person who may publish a dashboard looks at first. */
 export interface DashboardReview {

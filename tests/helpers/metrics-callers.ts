@@ -57,8 +57,10 @@ export async function expectMetricCaller(
         'keepParts',
         'compareParts',
         'compareDraft',
+        'compareVersions',
         'publishParts',
         'kept',
+        'over',
     ] as const;
     // The type has them all, so a method added to the service is put on one side or the other;
     // `timeZone` is the workspace's, the same for everyone.

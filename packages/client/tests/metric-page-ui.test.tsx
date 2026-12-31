@@ -722,6 +722,98 @@ it('isn’t there without metrics, and says where it is', async () => {
     ]);
 });
 
+describe('its versions', () => {
+    const at = 'POST /api/metrics/net/versions/compare';
+    const out = (version: number, publishedBy = 'u-ada') => ({
+        ...{ version, status: 'published', savedAt: 1, savedBy: publishedBy, publishedBy },
+        publishedAt: Date.UTC(2026, 9, version, 12),
+    });
+    const left = (name: string) => [{ what: 'leaves_out', added: [name], removed: [], changed: [] }];
+    const list = () => host.querySelector('[data-slot="metric-versions"]');
+
+    it('says when each came out, by whom, and what changed since any older one', async () => {
+        const draft = { version: 4, status: 'draft', savedAt: 9, savedBy: 'u-ada' };
+        server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions: [draft, out(3), out(2, 'u-bob'), out(1)] });
+        let asked: unknown[] = [];
+        server[at] = () => {
+            asked = posted(at);
+            const { from, to } = asked.at(-1) as { from: number; to: number };
+            return { schema: 1, from, to, changes: left(`${from} to ${to}`) };
+        };
+        await show('/metrics/net', 'Versions');
+        // The newest says it at once, and the draft has its own place.
+        await until(() => text().includes('2 to 3'), 'what changed last');
+        await until(() => !!list()?.textContent.includes('Version 2published Oct 2, 2026 by Bob'), 'who');
+        expect(list()!.textContent).toContain('Version 3published Oct 3, 2026 by you');
+        expect(list()!.textContent).not.toContain('Version 4');
+        const { violations } = await axe.run(list()!, { rules: { region: { enabled: false } } });
+        expect(violations.map(({ id }) => id)).toEqual([]);
+        const toggles = () => [...list()!.querySelectorAll<HTMLElement>('button[aria-expanded][aria-controls]')];
+        const what = toggles().filter((one) => one.textContent === 'What changed');
+        // Nothing is older than the first.
+        expect(what.map((one) => one.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
+        await act(async () => what[1]!.click());
+        await until(() => text().includes('1 to 2'), 'what changed before');
+        expect(list()!.textContent).toMatch(/Compared with.*Since version 1/);
+        expect(asked).toEqual([
+            { from: 2, to: 3 },
+            { from: 1, to: 2 },
+        ]);
+        await act(async () => what[0]!.click());
+        expect(text()).not.toContain('2 to 3');
+    });
+
+    it('isn’t there with one published version', async () => {
+        server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions: [out(3)] });
+        await show('/metrics/net', 'Dashboards that use it');
+        expect(list()).toBeNull();
+        expect(posted(at)).toEqual([]);
+    });
+
+    it('reads the page again when a version can’t be read any more, and compares what is left', async () => {
+        let versions = [out(3), out(2), out(1)];
+        server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions });
+        server[at] = () => {
+            const { from, to } = posted(at).at(-1) as { from: number; to: number };
+            return versions.some(({ version }) => version === from)
+                ? { schema: 1, from, to, changes: left(`${from} to ${to}`) }
+                : refuse(404, 'metrics.not_found');
+        };
+        await show('/metrics/net', '2 to 3');
+        const toggle = () => host.querySelector<HTMLElement>('[aria-label="What changed in version 3"]')!;
+        await act(async () => toggle().click());
+        // Version 2 is lost while the list is open.
+        versions = [out(3), out(1)];
+        await act(async () => toggle().click());
+        await until(() => text().includes('1 to 3'), 'what is left');
+        expect(list()!.textContent).not.toContain('Version 2');
+        expect(list()!.textContent).toContain('Since version 1');
+        expect(text()).not.toContain('Couldn’t compare');
+    });
+
+    it('shows five versions until someone asks for all', async () => {
+        const versions = [7, 6, 5, 4, 3, 2, 1].map((version) => out(version));
+        server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions });
+        server[at] = () => ({ schema: 1, from: 6, to: 7, changes: left('Test orders') });
+        await show('/metrics/net', 'Versions');
+        const rows = () => list()!.querySelectorAll(':scope > ul > li').length;
+        expect(rows()).toBe(5);
+        await click('Show all 7');
+        expect(rows()).toBe(7);
+    });
+
+    it('says when what changed can’t be told, or couldn’t be read', async () => {
+        server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions: [out(3), out(1)] });
+        server[at] = () => refuse(500, 'x');
+        await show('/metrics/net', 'Couldn’t compare these versions.');
+        // The version between them isn't theirs to read, so which one it is compared with is said.
+        expect(list()!.textContent).toContain('Since version 1');
+        server[at] = () => ({ schema: 1, from: 1, to: 3, hidden: 1 });
+        await click('Try again');
+        await until(() => text().includes('The data behind version 1'), 'why not');
+    });
+});
+
 describe('once its data was deleted', () => {
     const gone = { metric: 'net', ownerUserId: 'u-ada', revision: 6, id: 'm-1', version: 3, status: 'published' };
     const answers = (more: object) => ({ schema: 1, dataGone: { ...gone, ...more } });

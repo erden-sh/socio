@@ -19,8 +19,23 @@ export function PublishAudience({ spaceId, audience }: { spaceId: string | null;
                     ? t('dashboards:publish.count', { count: others, space })
                     : t('dashboards:publish.nobody', { space })}
             </p>
+            <Admins audience={audience} />
             <WithoutData audience={audience} />
         </>
+    );
+}
+
+/** How many of the others see it only as admins, who aren't among the Space's people; nothing when none does. */
+export function Admins({ audience, className }: { audience: DashboardAudience; className?: string }) {
+    const { t } = useTranslation(['dashboards']);
+    const { admins, people } = audience;
+    if (!admins) {
+        return null;
+    }
+    return (
+        <p className={className}>
+            {people === 2 ? t('dashboards:publish.one-admin') : t('dashboards:publish.admins', { count: admins })}
+        </p>
     );
 }
 

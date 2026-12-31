@@ -92,6 +92,7 @@ const everyRoute = (id: string) => {
         [`${at}/archive`, 'POST', { baseRevision: 3 }],
         [`${at}/restore`, 'POST', { baseRevision: 3 }],
         [`${at}/draft/compare`, 'POST'],
+        [`${at}/versions/compare`, 'POST', { from: 1, to: 2 }],
         [`/dashboards${at}/explain`, 'POST', { version: 1 }],
         [`/dashboards${at}/explain/rows`, 'POST', { version: 1 }],
         [`/dashboards${at}/explain/query`, 'POST', { version: 1 }],
@@ -225,6 +226,8 @@ it('says to someone without its data what it says of a metric that isn’t there
         'POST /metrics/gross_sales/archive': '403 metrics.forbidden',
         'POST /metrics/gross_sales/restore': '403 metrics.forbidden',
         'POST /metrics/gross_sales/draft/compare': '403 metrics.forbidden',
+        // Nor what a draft says.
+        'POST /metrics/gross_sales/versions/compare': '404 metrics.not_found',
         'POST /dashboards/metrics/gross_sales/explain': '200 ok',
         'POST /dashboards/metrics/gross_sales/explain/rows': '200 ok',
         'POST /dashboards/metrics/gross_sales/explain/query': '200 ok',
