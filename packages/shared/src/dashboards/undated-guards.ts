@@ -6,6 +6,7 @@ import { coded, specPath, type SpecProblem } from '../dataset-query/spec.js';
 import { canonicalJson } from '../jcs.js';
 
 import type { DashboardCheck, DashboardDefinition, ReadDefinition } from './definition.js';
+import type { ExpandedDashboard } from './metric-expand.js';
 import { blockDates, checkDates, rangeParam } from './range.js';
 import { blockSource, checkQuery, checkSideNames } from './resolve.js';
 
@@ -27,37 +28,69 @@ const guards = (def: DashboardDefinition, check: string, block: string) =>
     !!def.blocks[block]!.unverifiedWhen?.includes(check) &&
     blockDates(def as ReadDefinition, block, {}) === 'range';
 
+/** The table a source of this name reads, whichever rows of it are verified. */
+function tableOf(def: DashboardDefinition, name: unknown): string | undefined {
+    const source = typeof name === 'string' && Object.hasOwn(def.sources, name) ? def.sources[name] : undefined;
+    return source && canonicalJson({ ...source, verified: null });
+}
+const checkTables = (def: DashboardDefinition, check: DashboardCheck) =>
+    checkSideNames(check).map((side) => tableOf(def, checkQuery(check, side).source));
+
+/** The tables a block's figures come from: with metrics, those of each of them and of both parts of a ratio. */
+function blockTables({ definition: def, plans }: WholeDashboard, name: string) {
+    const from = blockSource(def, name);
+    const plan = from ? plans?.get(from.block)?.query : undefined;
+    const queries = plan && 'reads' in plan ? plan.reads.map(({ query }) => query) : from ? [from.query] : [];
+    return queries.map(({ source }) => tableOf(def, source));
+}
+
+/** What a block's figures are asked with: its query, or the one it shares, and the table that is over. */
+function askedWith(def: DashboardDefinition, name: string): string {
+    const { source, ...query } = blockSource(def, name)?.query ?? {};
+    return canonicalJson([query, tableOf(def, source) ?? null]);
+}
+
+/** A definition with its metrics written out, and what each of its blocks over metrics reads. */
+type WholeDashboard = Pick<ExpandedDashboard, 'definition'> & Partial<Pick<ExpandedDashboard, 'plans'>>;
+
 /**
- * The checks to ask dates of. Only one over the table of the block it marks:
+ * The checks to ask dates of. Only one over a table of the block it marks:
  * another table may have no dates. `before`: the definition saved last, whose
- * checks aren't asked about while they and what they mark stay as they are.
+ * checks aren't asked about while they and the figures they mark stay as they
+ * are. Another version of a metric changes neither: people are asked to move
+ * to it, which can't fail on a check nobody touched. `def` and `before` are as
+ * they are written; `whole` is `def` with its metrics written out.
  */
-export function undatedGuards(def: DashboardDefinition, before?: DashboardDefinition): UndatedGuard[] {
+export function undatedGuards(
+    def: DashboardDefinition,
+    before?: DashboardDefinition,
+    whole: WholeDashboard = { definition: def },
+): UndatedGuard[] {
     if (!rangeParam(def)) {
         return [];
     }
-    const tableOf = (name: unknown) => {
-        const source = typeof name === 'string' && Object.hasOwn(def.sources, name) ? def.sources[name] : undefined;
-        return source && canonicalJson({ ...source, verified: null });
-    };
+    const old = before && rangeParam(before) ? before : undefined;
     return (def.checks ?? []).flatMap((check, at) => {
         if (!saysNothingOfSome(def, check)) {
             return [];
         }
-        const tables = checkSideNames(check).map((side) => tableOf(checkQuery(check, side).source));
-        const was = before?.checks?.find(({ name }) => name === check.name);
-        const same = !!was && !!rangeParam(before!) && canonicalJson(was) === canonicalJson(check);
-        const block = Object.keys(def.blocks).find((name) => {
-            const table = guards(def, check.name, name) ? tableOf(blockSource(def, name)?.query.source) : undefined;
-            return table !== undefined && tables.includes(table) && !(same && guards(before!, check.name, name));
-        });
+        const tables = checkTables(def, check);
+        const was = old?.checks?.find(({ name }) => name === check.name);
+        const same =
+            !!was && canonicalJson([was, checkTables(old!, was)]) === canonicalJson([check, checkTables(def, check)]);
+        const block = Object.keys(def.blocks).find(
+            (name) =>
+                guards(def, check.name, name) &&
+                blockTables(whole, name).some((table) => table !== undefined && tables.includes(table)) &&
+                !(same && guards(old!, check.name, name) && askedWith(old!, name) === askedWith(def, name)),
+        );
         return block === undefined ? [] : [{ at, check, block }];
     });
 }
 
 /** Each as what is wrong with the definition, at the check's place. */
-export const undatedProblems = (def: DashboardDefinition, before?: DashboardDefinition): SpecProblem[] =>
-    undatedGuards(def, before).map(({ at, check, block }) => {
+export const undatedProblems = (...asked: Parameters<typeof undatedGuards>): SpecProblem[] =>
+    undatedGuards(...asked).map(({ at, check, block }) => {
         const kind = 'compare' in check ? 'compare' : 'share' in check ? 'share' : 'count';
         const message = `"${check.name}" checks every date, and "${block}", which it marks, follows the date range. Give the check "time" and "window": { "$param": "range" }, or a window of its own.`;
         return coded(specPath(['checks', at, kind]), 'check_dates', message, { check: check.name, block });

@@ -357,10 +357,7 @@ type SavedOver = SaveOver & { before?: unknown };
 
 /** What a save asks of its checks, once the blocks they mark follow the dashboard's range. */
 const datesToAsk = ({ definition, expanded }: Savable, before: unknown): SpecProblem[] =>
-    undatedProblems(
-        expanded?.definition ?? (definition as DashboardDefinition),
-        before as DashboardDefinition | undefined,
-    );
+    undatedProblems(definition as DashboardDefinition, before as DashboardDefinition | undefined, expanded);
 
 /** JSON text the store answered, parsed; undefined for anything else. */
 function parsed(text: unknown): unknown {

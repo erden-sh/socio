@@ -71,3 +71,37 @@ it('asks again only once the check, or what it marks, changes', () => {
     expect(asked(old, of(share(), { b: block({ source: 's', time, window: 'ytd' }) }))).toEqual(['c b']);
     expect(asked(old, of(share(), { b: follows }, { parameters: [] }))).toEqual(['c b']);
 });
+
+it('takes another query, or table, of what it marks for a change, and no other words', () => {
+    const measure = (op: string) => [{ name: 'n', op, field: 'amount' }];
+    const query = { source: 's', time, window: RANGE, measures: measure('count') };
+    const old = of(share(), { b: block(query) });
+    expect(asked(of(share(), { b: { ...block(query), title: 'Renamed' } }), old)).toEqual([]);
+    expect(asked(of(share(), { b: block({ ...query, measures: measure('sum') }) }), old)).toEqual(['c b']);
+    // The same table by another name is the same query.
+    expect(asked(of(share(), { b: block({ ...query, source: 'same' }) }), old)).toEqual([]);
+    // Shared: the query is another block's.
+    const shared = (op: string) =>
+        of(share(), {
+            a: { ...block({ ...query, measures: measure(op) }), unverifiedWhen: undefined },
+            b: block({ block: 'a' }),
+        });
+    expect(asked(shared('count'), shared('count'))).toEqual([]);
+    expect(asked(shared('sum'), shared('count'))).toEqual(['c b']);
+    // The names stay and are another table's.
+    const moved = structuredClone(old);
+    Object.assign(moved.sources, { s: { dataset: 'd', table: 'orders' } });
+    expect(asked(moved, old)).toEqual(['c b']);
+});
+
+it('lets a dashboard move to another version of its metrics', () => {
+    const at = (version: number, metric = 'net') => {
+        const def = of(share(), { b: block({ metric, window: RANGE }) }, { metrics: { [metric]: { version } } });
+        const read = { query: { source: 's', time, window: RANGE } };
+        return { def, whole: { definition: def, plans: new Map([['b', { query: { reads: [read] } }]]) as never } };
+    };
+    const [old, next, other] = [at(1), at(2), at(1, 'gross')];
+    const found = ({ def, whole }: typeof old, before?: DashboardDefinition) =>
+        undatedGuards(def, before, whole).length;
+    expect([found(next), found(next, old.def), found(other, old.def)]).toEqual([1, 0, 1]);
+});

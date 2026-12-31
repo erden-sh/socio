@@ -725,6 +725,43 @@ describe('where others see it', () => {
         }
     });
 
+    it('asks it of a check over the table of any metric the block shows, and of either part of a ratio', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        await published(f, refunds(f.ledger));
+        await published(f, rate());
+        const range = { name: 'range', label: 'Dates', kind: 'window', default: 'this_month', remember: 'url' };
+        const over = (names: string[], dataset: string) => {
+            const query = {
+                ...(names.length > 1 ? { metrics: names } : { metric: names[0] }),
+                window: { $param: 'range' },
+            };
+            const share = { source: 'rows', where: { field: 'region', op: 'is_empty' }, of: { op: 'count' }, max: 0.5 };
+            const one = { ...tiles(query, names[0]!), unverifiedWhen: ['named'] };
+            return {
+                ...dashboard({ one, two: { ...tiles({ block: 'one' }, names[0]!), unverifiedWhen: ['shared'] } }),
+                sources: { rows: { dataset, table: 'payments' } },
+                metrics: Object.fromEntries(names.map((name) => [name, { version: 1 }])),
+                parameters: [range],
+                checks: ['named', 'shared'].map((name) => ({ name, label: name, share })),
+            };
+        };
+        const asked = ['$.checks[0].share', '$.checks[1].share'];
+        for (const names of [['gross_sales', 'refunds'], ['refunds', 'gross_sales'], ['refund_rate']]) {
+            for (const dataset of [f.sales, f.ledger]) {
+                const { problems } = await f.dashboards.validate('alice', over(names, dataset));
+                expect(
+                    problems.map(({ path }) => path),
+                    names.join(),
+                ).toEqual(asked);
+            }
+        }
+        expect(await f.dashboards.validate('alice', over(['gross_sales'], f.ledger))).toEqual({
+            ok: true,
+            problems: [],
+        });
+    });
+
     it('takes no draft live, and says which metric and what to do', async () => {
         const { f, made } = await live();
         await make(f, refunds(f.sales));
