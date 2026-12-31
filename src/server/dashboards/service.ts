@@ -2558,7 +2558,8 @@ export class Dashboards {
             return now && 'status' in now ? [now] : [];
         })[0];
         // Only then whether the row is there, which says something of the figures too.
-        const found = this.toldTo(who, refused ?? openedRow(answer, block));
+        const own = refused ?? openedRow(answer, block);
+        const found = parts.some((part) => after?.has(part)) ? this.toldTo(who, own) : own;
         return dated ? found : undated(found);
     }
 

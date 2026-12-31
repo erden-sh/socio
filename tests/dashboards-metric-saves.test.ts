@@ -728,6 +728,28 @@ describe('an unsaved dashboard, tried', () => {
                 expect(await during(() => (breaks(), lost()), ask)).toEqual(failed);
                 rename('tested', 'is_test');
             }
+            // What went wrong with a table that has none says nothing of the metric beside it.
+            const plainQuery = (more: Json) => ({ source: 'pay', measures: [{ name: 'n', op: 'count' }], ...more });
+            const plainTable = {
+                type: 'table',
+                title: 'Kinds',
+                query: plainQuery({ groupBy: [{ field: 'kind' }] }),
+                label: { column: 'kind', label: 'Kind' },
+                columns: [{ column: 'n', label: 'Payments' }],
+                detail: { query: plainQuery({ groupBy: [{ field: 'is_test' }] }) },
+            };
+            const mixed = beside(f, { a: table('gross_sales'), plain: plainTable }, ['gross_sales']);
+            const made = (await create(f, mixed)).dashboard;
+            goLive(f, { dashboard: made } as DashboardResponse);
+            const kind = { block: 'plain', row: '["charge"]' };
+            for (const ask of [
+                async () => (await f.dashboards.previewDetail('bob', mixed, kind, 'blocks')).answer,
+                async () => (await f.dashboards.detail('bob', made.id, { ...kind, fresh: true })).answer,
+            ]) {
+                const breaks = () => (rename('is_test', 'tested'), lost());
+                expect(await during(breaks, ask)).toMatchObject({ ...failed, message: expect.any(String) });
+                rename('tested', 'is_test');
+            }
         });
     });
 
