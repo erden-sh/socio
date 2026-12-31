@@ -34,10 +34,15 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-/** A page whose app has started. */
-function open(options: Parameters<typeof load>[0] = {}) {
+/**
+ * A page whose app has started. Its reloads are told as browsers do: during
+ * the call, or in Safari (`later`) only after it. They must never be stopped.
+ */
+function open(options: Parameters<typeof load>[0] = {}, later = false) {
     const page = load(options);
     page.start();
+    const told = () => expect(navigate()).toBe(false);
+    page.reload.mockImplementation(() => (later ? setTimeout(told) : told()));
     window.__socioReload = page.app;
     uninstall();
     uninstall = installChunkReload(false);
@@ -68,9 +73,14 @@ const CASES = KINDS.flatMap((kind) =>
     LEAVING.flatMap((leaving) => SERVERS.map((server) => ({ kind, leaving, server }))),
 );
 it.each(CASES)('$kind, $leaving, server $server', async ({ kind, leaving, server }) => {
-    for (const recent of [false, true]) {
+    for (const [later, recent] of [
+        [false, false],
+        [false, true],
+        [true, false],
+        [true, true],
+    ] as const) {
         for (const storage of ['fine', 'unreadable', 'full'] as const) {
-            const label = `mark ${recent}, storage ${storage}`;
+            const label = `told later ${later}, mark ${recent}, storage ${storage}`;
             const items = new Map(recent ? [[CHUNK_RELOAD_KEY, String(Date.now() - 1_000)]] : []);
             const before = items.get(CHUNK_RELOAD_KEY);
             const refuse = () => {
@@ -90,10 +100,13 @@ it.each(CASES)('$kind, $leaving, server $server', async ({ kind, leaving, server
                         ? HANGS()
                         : now === 'away'
                           ? away()
-                          : { ...(await HEALTHY()), json: async () => ({ ok: true, draining: now === 'draining' }) };
+                          : {
+                                ...(await HEALTHY()),
+                                json: async () => ({ ok: true, draining: now === 'draining' }),
+                            };
                 },
             };
-            const page = kind === 'page check' ? load(options) : open(options);
+            const page = kind === 'page check' ? load(options) : open(options, later);
             if (leaving === 'leaving before') {
                 page.leave();
             }
@@ -172,9 +185,9 @@ it('stops only React Router’s reload, and says so until someone goes elsewhere
     const page = open({ health: away });
     // The person's own reload, any other address, and the app's own reasons go through.
     expect([navigate('reload', true), navigate('push', true), navigate('replace')]).toEqual([false, false, false]);
-    page.reload.mockImplementation(() => expect(navigate()).toBe(false));
     reloadNow();
     expect(page.reload).toHaveBeenCalledTimes(1);
+    await tick(1_000);
     navigate();
     await tick(70_000);
     // What they typed long ago is no reason for the warning.
@@ -184,6 +197,7 @@ it('stops only React Router’s reload, and says so until someone goes elsewhere
     expect(page.reload).toHaveBeenCalledTimes(2);
     navigate('push', true);
     expect(notice()).toBeNull();
+    await tick(1_000);
     // In development, Vite and React Router reload for a changed file; not while someone leaves.
     uninstall();
     uninstall = installChunkReload(true);

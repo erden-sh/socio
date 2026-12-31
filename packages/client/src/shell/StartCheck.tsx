@@ -10,8 +10,8 @@ declare global {
         __socioStarted?: () => void;
         /** Set by start-check.js: every reload nobody asked for goes this way. */
         __socioReload?: {
-            /** A reload through here is running: not one to stop. */
-            ours: boolean;
+            /** Whether a reload through here has just begun: not one to stop. */
+            reloading: () => boolean;
             /** How long the page still counts as being left, in ms; 0 when it stays. */
             leaving: () => number;
             /** Reloads at once. */

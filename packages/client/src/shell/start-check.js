@@ -136,13 +136,16 @@
             return count < lost.length ? Promise.reject() : answers.indexOf(404) < 0 ? 'there' : 'gone';
         });
     }
+    // Whether the page itself has just reloaded. Not a flag around the call: Safari tells of a
+    // reload only after it.
+    function reloading() {
+        return performance.now() - wentAt < 1000;
+    }
     // Reloads now. Two at the same moment are one.
     function go() {
-        if (performance.now() - wentAt > 1000) {
+        if (!reloading()) {
             wentAt = performance.now();
-            page.ours = true;
             location.reload();
-            page.ours = false;
         }
     }
     // The one automatic reload in 30 seconds and tab: takes it, unless it's used up or can't be noted.
@@ -229,8 +232,8 @@
         });
     }
     var app;
-    var page = (window.__socioReload = {
-        ours: false,
+    window.__socioReload = {
+        reloading: reloading,
         leaving: leaving,
         now: go,
         say: show,
@@ -247,7 +250,7 @@
             recover('account', Infinity);
         },
         hide: hide,
-    });
+    };
     function say() {
         if (!started) {
             show();

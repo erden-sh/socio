@@ -47,12 +47,12 @@ export function installChunkReload(dev = import.meta.env.DEV): () => void {
     const onError = () => void window.__socioReload?.recover();
     const onNavigate = (event: NavigateEvent) => {
         const page = window.__socioReload;
-        if (!page || page.ours) {
+        if (event.navigationType !== 'reload') {
+            page?.hide();
             return;
         }
-        if (event.navigationType !== 'reload') {
-            page.hide();
-        } else if (!event.userInitiated && event.cancelable && (!dev || page.leaving())) {
+        const stops = !event.userInitiated && event.cancelable && (!dev || page?.leaving());
+        if (page && stops && !page.reloading()) {
             event.preventDefault();
             void page.recover().then(page.say);
         }
