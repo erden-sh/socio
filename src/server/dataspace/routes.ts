@@ -38,6 +38,7 @@ import type { SpacesShape } from '../workspace/contract.js';
 
 import { type AgentActor, type DataActor, type DataCountersShape, type DataQueryTimingsShape } from './contract.js';
 import { dataView } from './data-views.js';
+import type { ExportFormat } from './dataset-copy.js';
 import { contentDisposition, servedDatasetFile } from './dataset-files.js';
 import { APPROVAL_HEADER, DataAuthority, OBO_HEADER } from './obo.js';
 import { BatchExpectationError } from './query-runner.js';
@@ -1144,34 +1145,48 @@ export function dataRoutes(
             return c.body(new Uint8Array(data));
         }),
     );
+    // Exports, each made in a process of its own (exports.ts), then streamed.
+    const exported = async (c: Context<AppEnv>, format: ExportFormat, table?: string) => {
+        const userId = c.get('user').id;
+        const ask = space.exportAsk(userId, param(c, 'id'), format, table);
+        const headers = {
+            'Content-Type': format === 'csv' ? 'text/csv; charset=utf-8' : 'application/vnd.sqlite3',
+            'Cache-Control': 'no-store',
+        };
+        // A HEAD comes here too: nothing is made for it.
+        if (c.req.method === 'HEAD') {
+            return new Response(null, { headers });
+        }
+        const file = await space.makeExport(ask, c.req.raw.signal);
+        try {
+            // Tried again by itself when the app's database is busy: the file is there already.
+            return await run(
+                c,
+                () => {
+                    const { body: bytes, size, name } = space.handExport(userId, ask, file);
+                    return new Response(Readable.toWeb(bytes) as ReadableStream<Uint8Array>, {
+                        headers: {
+                            ...headers,
+                            'Content-Length': String(size),
+                            'Content-Disposition': attachment(name, format),
+                        },
+                    });
+                },
+                true,
+            );
+        } finally {
+            await file.discard();
+        }
+    };
     app.get(
         '/data/datasets/:id/export.csv',
         userOnly,
-        handle((c) => {
-            const table = c.req.query('table') ?? '';
-            const { name, csv } = space.csvFor(c.get('user').id, param(c, 'id'), table);
-            return new Response(csv, {
-                headers: {
-                    'Content-Type': 'text/csv; charset=utf-8',
-                    'Content-Disposition': attachment(`${name}-${table}`, 'csv'),
-                    'Cache-Control': 'no-store',
-                },
-            });
-        }),
+        handle((c) => exported(c, 'csv', c.req.query('table') ?? '')),
     );
     app.get(
         '/data/datasets/:id/export.sqlite',
         userOnly,
-        handle((c) => {
-            const { name, bytes } = space.sqliteFor(c.get('user').id, param(c, 'id'));
-            return new Response(new Uint8Array(bytes), {
-                headers: {
-                    'Content-Type': 'application/vnd.sqlite3',
-                    'Content-Disposition': attachment(name, 'sqlite'),
-                    'Cache-Control': 'no-store',
-                },
-            });
-        }),
+        handle((c) => exported(c, 'sqlite')),
     );
     // Schema and row changes come from Dots: tools in a turn, or a token.
     app.post(

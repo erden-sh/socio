@@ -12,6 +12,7 @@ import { dataSpaceStorage } from './helpers/data-space-storage.js';
 import { memoryTmpdir } from './helpers/memory-tmpdir.js';
 import { WorkspaceStore } from './helpers/stores.js';
 import { testDatabase } from './helpers/test-database.js';
+import { exported } from './support/exported.js';
 
 // A write that replaces a dataset row keeps the old one, with who and when, in
 // the same file; nobody sees it yet.
@@ -234,7 +235,7 @@ it('hides history from describe, lists, the Data page, queries, exports and the 
     expect(f.space.list(f.actor)[0].tables).toBe(1);
     expect(f.space.detailFor('alice', row.id).tables.map((t) => t.name)).toEqual(['items']);
     expect(() => f.space.rowsFor('alice', row.id, '_history_items', 0, 50)).toThrow(/No table/);
-    expect(() => f.space.csvFor('alice', row.id, '_history_items')).toThrow(/No table/);
+    expect(() => f.space.exportAsk('alice', row.id, 'csv', '_history_items')).toThrow(/No table/);
     // Queries, for a Dot, a token and the user (a view on a page runs as them).
     for (const as of [f.actor, f.token, { kind: 'user' as const, userId: 'alice' }]) {
         for (const sql of [
@@ -257,9 +258,9 @@ it('hides history from describe, lists, the Data page, queries, exports and the 
         /No table/,
     );
     // The SQLite export has the dataset's tables only, and works on its own.
-    const exported = join(f.dir, 'export.sqlite');
-    writeFileSync(exported, f.space.sqliteFor('alice', row.id).bytes);
-    const copy = open(exported);
+    const taken = join(f.dir, 'export.sqlite');
+    writeFileSync(taken, exported(f.space.datasetPath(row), 'sqlite'));
+    const copy = open(taken);
     expect(names(copy, 'table')).toEqual(['items']);
     expect(names(copy, 'trigger')).toEqual([]);
     expect(copy.prepare('PRAGMA user_version').get()).toEqual({

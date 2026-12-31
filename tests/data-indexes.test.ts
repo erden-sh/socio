@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -17,6 +17,7 @@ import { guardWrites } from '../src/server/dataspace/sql.js';
 import { dataSpaceStorage } from './helpers/data-space-storage.js';
 import { WorkspaceStore } from './helpers/stores.js';
 import { testDatabase } from './helpers/test-database.js';
+import { exported } from './support/exported.js';
 
 /** Secondary indexes on datasets (CB-355). */
 
@@ -296,9 +297,9 @@ it('keeps indexes in copies and exports', () => {
     const copy = join(dir, 'copy.sqlite');
     engine.copy(path, copy);
     expect(plan(copy, SLOW)).toMatch(/INDEX by_listing/);
-    const exported = join(dir, 'export.sqlite');
-    engine.exportCopy(path, exported);
-    expect(plan(exported, SLOW)).toMatch(/INDEX by_listing/);
+    const taken = join(dir, 'export.sqlite');
+    writeFileSync(taken, exported(path, 'sqlite'));
+    expect(plan(taken, SLOW)).toMatch(/INDEX by_listing/);
 });
 
 function spaceFixture(limits: ConstructorParameters<typeof DataSpace>[1]['limits'] = {}) {
