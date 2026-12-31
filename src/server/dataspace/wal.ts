@@ -1,8 +1,8 @@
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import type { DatasetDoors } from './doors.js';
-import { busy } from './one-file.js';
+import { busy, openToWrite } from './one-file.js';
 
 /*
  * Datasets in SQLite's WAL mode (analytics-85). A write goes into a `-wal`
@@ -237,7 +237,7 @@ export class WalKeeper {
             return false;
         }
         this.release(path);
-        const db = new DatabaseSync(path, { allowExtension: false });
+        const db = openToWrite(path);
         try {
             return switchJournal(db, path, to) === to;
         } catch (error) {
@@ -285,6 +285,10 @@ export class WalKeeper {
      */
     async leave(path: string): Promise<'single' | 'switched' | 'inUse'> {
         const inWal = () => {
+            // One that was deleted or moved meanwhile has nothing to leave.
+            if (!existsSync(path)) {
+                return false;
+            }
             const db = new DatabaseSync(path, { readOnly: true, allowExtension: false });
             try {
                 db.exec(`PRAGMA busy_timeout=${LOCK_MS}`);
@@ -298,7 +302,7 @@ export class WalKeeper {
         }
         await this.shrink(path);
         return this.inTurn(async () => {
-            const leave = () => this.switched(path, 'delete');
+            const leave = () => !existsSync(path) || this.switched(path, 'delete');
             if (!leave()) {
                 await this.doors.alone(path, leave);
             }

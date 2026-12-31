@@ -54,7 +54,7 @@ import {
     type StagedPart,
 } from './analytics/declare.js';
 import { type DatasetDoors, DatasetFileMissingError } from './doors.js';
-import { whileOneFile } from './one-file.js';
+import { openToWrite, whileOneFile } from './one-file.js';
 import type { BatchOutcome, BatchRun, QueryRunner } from './query-runner.js';
 import {
     NothingWritten,
@@ -565,6 +565,8 @@ export function batchRuns(
     });
 }
 
+/** How long a write on the server's thread waits for others in the file. */
+const WRITE_WAIT_MS = 2_000;
 /** How long another process may take to bring a dataset's `-wal` in. */
 const CHECKPOINT_TIMEOUT_MS = 60_000;
 
@@ -691,16 +693,17 @@ export class DatasetEngine {
         if (this.held.has(path)) {
             throw datasetBusy();
         }
-        const db = new DatabaseSync(path, { allowExtension: false });
+        const db = openToWrite(path);
         try {
             db.enableDefensive(true);
             const as = guardWrites(db);
             // Closing `db` has a full `-wal` brought in.
             this.roomInWal(path);
-            db.exec('PRAGMA busy_timeout=2000; PRAGMA trusted_schema=OFF;');
+            const until = performance.now() + WRITE_WAIT_MS;
+            db.exec(`PRAGMA busy_timeout=${WRITE_WAIT_MS}; PRAGMA trusted_schema=OFF;`);
             db.exec('BEGIN IMMEDIATE');
             try {
-                this.inJournal(db, path);
+                this.inJournal(db, path, until);
                 // Again under the lock: another process may have written since.
                 this.roomInWal(path);
                 const installed = this.ensureHistory(db);
@@ -801,14 +804,15 @@ export class DatasetEngine {
      * its own to wait for. When someone else is in the file the write goes on
      * as it is, and the switch follows (`WalKeeper.switchSoon`).
      */
-    private inJournal(db: DatabaseSync, path: string) {
+    private inJournal(db: DatabaseSync, path: string, until: number) {
         const want = this.journal();
         let mode = journalModeOf(db);
         if (mode !== want) {
             if (!this.wal.large(path)) {
                 db.exec('ROLLBACK');
                 mode = switchJournal(db, path, want);
-                db.exec('PRAGMA busy_timeout=2000');
+                // What is left of its one wait.
+                db.exec(`PRAGMA busy_timeout=${Math.max(0, Math.floor(until - performance.now()))}`);
                 db.exec('BEGIN IMMEDIATE');
             }
             if (mode === want) {
@@ -2431,7 +2435,7 @@ export class DatasetEngine {
     recover(path: string, marker?: string) {
         // Deleted meanwhile: opening it would make an empty one.
         this.existing(path);
-        const db = new DatabaseSync(path, { allowExtension: false });
+        const db = openToWrite(path);
         try {
             db.exec('PRAGMA busy_timeout=5000');
             db.prepare('SELECT count(*) AS n FROM sqlite_master').get();
