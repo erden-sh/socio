@@ -265,6 +265,33 @@ describe('what the new way comes to', () => {
         expect(text).toContain(`${said} ${stays}`);
     });
 
+    it('is waited for ten seconds at the most, and no longer than the box is open', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            const signals: AbortSignal[] = [];
+            const answers: Array<(figure: NewerFigure) => void> = [];
+            const askNewer = (_: unknown, signal: AbortSignal) => {
+                signals.push(signal);
+                return new Promise<NewerFigure>((resolve) => answers.push(resolve));
+            };
+            render({ meanings: { tiles: { net: { ...NET, recounted } } }, askNewer } as never);
+            await act(async () => buttons()[0]!.click());
+            await act(async () => vi.advanceTimersByTime(9_999));
+            expect(signals[0]!.aborted).toBe(false);
+            await act(async () => vi.advanceTimersByTime(1));
+            expect(signals[0]!.aborted).toBe(true);
+            await act(async () => answers[0]!({ from: { value: net, unit: USD }, to: { value: net - 1, unit: USD } }));
+            expect(box()[0]![2]).toBe(`${start}: it also leaves out “Gift cards”. ${stays}`);
+            await act(async () => buttons()[0]!.click());
+            await act(async () => buttons()[0]!.click());
+            expect(signals).toHaveLength(2);
+            act(() => root.render(null));
+            expect(signals[1]!.aborted).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('stands without words for the change, and the words without it', async () => {
         const figure: NewerFigure = { from: { value: net, unit: USD }, to: { value: net - 1, unit: USD } };
         expect(await shown(figure, { at, by: 'Ada' })).toMatch(

@@ -1439,6 +1439,20 @@ it('explains one row: named in the title, asked for by its key, and compared wit
     await until(() => document.activeElement === button, 'the focus back on the row’s button');
 });
 
+it('says of one row what the newer version counts otherwise, and asks for no figure', async () => {
+    server.run = byRegion(700);
+    const recounted = { version: 2, publishedAt: 1, changes: { changes: [{ what: 'table' }] } };
+    server.explain = () => {
+        const answer = explained(figure({ value: 700 })) as DashboardExplainResponse;
+        return { ...answer, metric: { ...answer.metric!, recounted } } as never;
+    };
+    await page();
+    await openRow(0);
+    await until(() => panel()!.textContent!.includes('Version 2 reads other data.'), 'the words');
+    await until(() => lists().length > 0, 'its rows');
+    expect(asked.filter(({ path }) => path.endsWith('/newer/figure'))).toEqual([]);
+});
+
 it('says when the row’s figure has changed, or the row is gone, and has the block read again', async () => {
     server.run = byRegion(600);
     server.explain = () => explained(figure({ value: 700 }));
