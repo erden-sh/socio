@@ -292,8 +292,9 @@ function Whole({
                     }
                 />
             )}
-            <MetricUsesList uses={uses} version={metric.version} />
-            {metric.canArchive && (
+            <MetricUsesList uses={uses} version={metric.version} own={metric.status === 'draft'} />
+            {/* One never published is discarded instead. */}
+            {metric.canArchive && metric.status === 'published' && (
                 <div className="border-t pt-4">
                     <Button variant="outline" className="max-[700px]:min-h-11" onClick={() => setAsking(true)}>
                         {t('dashboards.metrics:archive.open')}

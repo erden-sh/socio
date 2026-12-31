@@ -296,14 +296,14 @@ it('never shows a draft’s figure beside another definition, or in another unit
     await show('/metrics/net', 'Counted in dollars.');
     await until(() => text().includes('$100'), 'its figure');
     expect(text()).not.toContain('Counted in cents.');
-    // And once more while the page is open: it is told when the person archives it.
+    // And once more while the page is open: it is told when the person discards it.
     server['POST /api/metrics/net/draft/compare'] = () => comparing(now, 250);
-    server['POST /api/metrics/net/archive'] = () => {
+    server['POST /api/metrics/net/discard'] = () => {
         now = draft(3, 'Without test orders.', false);
         return refuse(409, 'metrics.conflict');
     };
-    await click('Archive…');
-    await click('Archive');
+    await click('Discard…');
+    await click('Discard draft');
     await until(() => text().includes('Without test orders.'), 'what it is now');
     await until(() => text().includes('$250'), 'the figure of that');
     expect(text()).not.toContain('$100');
@@ -323,12 +323,12 @@ it('asks for its figure again with every answer about it, though the definition 
     server['POST /api/metrics/net/draft/compare'] = () => comparing(now, 100);
     await show('/metrics/net', '$1');
     // The column is in dollars since, and the same definition was saved again.
-    server['POST /api/metrics/net/archive'] = () => {
+    server['POST /api/metrics/net/discard'] = () => {
         now = saved(2, false);
         return refuse(409, 'metrics.conflict');
     };
-    await click('Archive…');
-    await click('Archive');
+    await click('Discard…');
+    await click('Discard draft');
     await until(() => text().includes('$100'), 'the figure in dollars');
 });
 
@@ -441,10 +441,26 @@ it('leaves the page of one never published once it is discarded', async () => {
     // One figure, the one they decide by.
     expect(posted('POST /api/metrics/net/query')).toEqual([]);
     expect(text()).not.toContain('What changed');
+    expect(text()).toContain('It’s published together with a dashboard that uses it.');
+    // Nobody else can use it, and it is thrown away rather than archived.
+    expect(text()).not.toContain('Dashboards you can’t see');
+    expect([...host.querySelectorAll('button')].map((one) => one.textContent)).toEqual(['Discard…']);
     await click('Discard…');
     await until(() => text().includes('all of it goes'), 'the question');
     await click('Discard draft');
     await until(() => router.state.location.pathname === '/dashboards/metrics', 'the list');
+});
+
+it('restores one that was archived before it was ever published', async () => {
+    const first = { status: 'draft', version: 1, draftVersion: 1 } as const;
+    let now: MetricSummary = { ...archived, ...first };
+    server['GET /api/metrics/net'] = () => whole(now);
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(now, 9_000);
+    server['POST /api/metrics/net/restore'] = () => whole((now = { ...mine, ...first, revision: 7 }));
+    await show('/metrics/net', 'Restore the metric to publish this draft.');
+    await click('Restore');
+    await until(() => text().includes('published together with a dashboard'), 'how it goes on');
+    expect(button('Archive…')).toBeUndefined();
 });
 
 it('says when the draft couldn’t be read, and that an archived one waits for its metric', async () => {

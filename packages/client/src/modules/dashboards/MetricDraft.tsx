@@ -118,8 +118,10 @@ function WordedMetricDraft({ metric, uses, busy, onChange, onStale }: MetricDraf
                         label={comparison.draft.label}
                     />
                     {archived && <p>{t('dashboards.metrics:draft.archived')}</p>}
+                    {/* Nobody publishes one for the first time without having seen how it is worked out. */}
+                    {first && !archived && <p>{t('dashboards.metrics:draft.with-dashboard')}</p>}
                     <div className="flex flex-wrap gap-2">
-                        {!archived && (
+                        {!archived && !first && (
                             <Button
                                 className="max-[700px]:min-h-11"
                                 disabled={busy || comparison.problems.length > 0}
@@ -143,18 +145,16 @@ function WordedMetricDraft({ metric, uses, busy, onChange, onStale }: MetricDraf
                 <ConfirmDelete
                     slot="metric-publish"
                     variant="default"
-                    title={
-                        first
-                            ? t('dashboards.metrics:publish.first', { label })
-                            : t('dashboards.metrics:publish.title', { label, version })
-                    }
+                    title={t('dashboards.metrics:publish.title', { label, version })}
                     action={t('dashboards.metrics:publish.action')}
                     onClose={() => setAsking(undefined)}
                     onConfirm={() => press('publish')}
                 >
-                    {t('dashboards.metrics:publish.line')}
-                    {!first && ` ${t('dashboards.metrics:publish.dashboards')}`}
-                    {` ${t('dashboards.metrics:publish.stays')}`}
+                    {[
+                        t('dashboards.metrics:publish.line'),
+                        t('dashboards.metrics:publish.dashboards'),
+                        t('dashboards.metrics:publish.stays'),
+                    ].join(' ')}
                 </ConfirmDelete>
             )}
             {asked === 'discard' && (
