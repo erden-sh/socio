@@ -146,6 +146,31 @@ it('takes a figure apart: what it is made of, over which rows, and what it leave
     });
 });
 
+it('names a date as people call it on the data, as it is called now', async () => {
+    const f = await world();
+    await published(f, f.net);
+    await published(f, flowMetric(f.sales, 'either', { time: { field: { coalesce: ['paid_on', 'made_on'] } } }));
+    const id = await f.make(['net_sales'], { metric: 'net_sales', window: NOVEMBER });
+    const either = await f.make(['either'], { metric: 'either', window: NOVEMBER });
+    const [plain] = (await f.figure(id, 'net_sales')).reads;
+    expect(plain).not.toHaveProperty('dateLabels');
+    const call = async (label: string, baseVersion: number) => {
+        const saved = { schema: 1, kind: 'datetime', label, settings: {}, baseVersion } as const;
+        expect(await f.data.saveFieldSetting('alice', f.sales, 'payments', 'paid_on', saved)).toMatchObject({
+            ok: true,
+        });
+    };
+    await call('Paid', 0);
+    const [read] = (await f.figure(id, 'net_sales')).reads;
+    expect(read).toMatchObject({ datedBy: ['paid_on'], dateLabels: { paid_on: 'Paid' } });
+    expect((await f.figure(either, 'either')).reads[0]).toMatchObject({
+        datedBy: ['paid_on', 'made_on'],
+        dateLabels: { paid_on: 'Paid' },
+    });
+    await call('Payment day', 1);
+    expect((await f.figure(id, 'net_sales')).reads[0]!.dateLabels).toEqual({ paid_on: 'Payment day' });
+});
+
 it('gives the rows behind a block’s figure as the person asking, in one audited read', async () => {
     const f = await world();
     await published(f, f.net);

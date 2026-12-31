@@ -182,7 +182,7 @@ function readSection(
                 ? [
                       fact(
                           'dated-by',
-                          read.datedBy.join(', '),
+                          read.datedBy.map((column) => read.dateLabels?.[column] ?? column).join(', '),
                           ...(read.datedBy.length > 1 ? [explain('dated-first')] : []),
                       ),
                   ]

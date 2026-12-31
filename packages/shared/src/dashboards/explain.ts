@@ -104,6 +104,8 @@ export interface ExplainedRead extends ExplainedMetric {
     data: { dataset: string; name: string; table: string };
     /** The date its rows are counted on: a field, or the first of several that has one; none for a level. */
     datedBy: string[];
+    /** What people call those fields, by name; one without a label of its own isn't in it. */
+    dateLabels?: Record<string, string>;
     leftOut: ExplainedLeftOut[];
     definition: MetricDefinition;
 }

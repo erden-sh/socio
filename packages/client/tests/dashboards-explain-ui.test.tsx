@@ -1073,6 +1073,37 @@ it('shows what the figure is made of, where it is from and what it leaves out', 
     expect(violations.map((one) => one.id)).toEqual([]);
 });
 
+it.each([
+    ['its label', { dateLabels: { paid_on: 'Paid' } }, 'Paid', []],
+    [
+        'the labels of several',
+        { datedBy: ['paid_on', 'made_on'], dateLabels: { paid_on: 'Paid', made_on: 'Ordered' } },
+        'Paid, Ordered, the first that has a date',
+        [],
+    ],
+    [
+        'its own name where it has no label',
+        { datedBy: ['paid_on', 'made_on'], dateLabels: { made_on: 'Ordered' } },
+        'paid_on, Ordered, the first that has a date',
+        ['paid_on'],
+    ],
+    [
+        'its own name where it has no label, last',
+        { datedBy: ['paid_on', 'made_on'], dateLabels: { paid_on: 'Paid' } },
+        'Paid, made_on, the first that has a date',
+        ['made_on'],
+    ],
+])('names the date a figure goes by with %s', async (_, more, words, names) => {
+    const whole = figure();
+    server.explain = () => explained({ ...whole, reads: [{ ...whole.reads[0]!, ...more }] });
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('Dated by'), 'the date');
+    const row = [...panel()!.querySelectorAll('dl > div')].find((one) => one.firstChild!.textContent === 'Dated by')!;
+    expect(row.lastChild!.textContent).toBe(words);
+    expect([...row.querySelectorAll('code')].map((one) => one.textContent)).toEqual(names);
+});
+
 it('starts a definition with its first lines, and shows all of it when asked', async () => {
     await page();
     await open();

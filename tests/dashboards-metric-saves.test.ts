@@ -2890,7 +2890,11 @@ describe('someone who can open it but not read its metrics’ data', () => {
                 { schema: 1, version: 1, answer: { status: 'no_access', source: 'Refund rate' } },
             );
         }
-        const told = JSON.stringify([seen, run, explained, await f.dashboards.versions('bob', f.id)]);
+        // Its id is random letters, which may happen to spell one of them.
+        const told = JSON.stringify([seen, run, explained, await f.dashboards.versions('bob', f.id)]).replaceAll(
+            f.id,
+            '',
+        );
         for (const word of secrets(f)) {
             expect(told, word).not.toContain(word);
         }
