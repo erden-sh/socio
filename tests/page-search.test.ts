@@ -8,6 +8,7 @@ import { editDistance, freshnessOf, queryWords, titleTier, USE_DAYS_KEPT } from 
 
 import { WorkspaceStore } from './helpers/stores.js';
 import { testDatabase } from './helpers/test-database.js';
+import { fixedDay } from './support/fixed-day.js';
 
 // Server page search: the store.
 const DAY = 86_400_000;
@@ -424,6 +425,7 @@ it('counts one use per person, page and day toward freshness', async () => {
 });
 
 it('applies saved page-history retention and keeps history at zero', async () => {
+    fixedDay();
     const { pages, everyday, db } = fixture();
     const page = await pages.create(everyday.id, {
         title: 'Retention runbook',
@@ -433,7 +435,7 @@ it('applies saved page-history retention and keeps history at zero', async () =>
     await pages.noteUse(everyday.id, page.id, 'alice', NOW - 500 * DAY);
     await pages.noteUse(everyday.id, page.id, 'alice', NOW);
     expect(db.prepare('SELECT COUNT(*) n FROM page_use_days').get()?.n).toBe(2);
-    // Flush at today's real clock: persisted old daily search history survives.
+    // Flushed at the test's own day: persisted old daily search history survives.
     db.prepare(
         "INSERT INTO page_search_daily(day,queries,empty,corrected,trigram,maxMs,histogram,sizes) VALUES (?,1,0,0,0,1,'{}','{}')",
     ).run(new Date(NOW - 500 * DAY).toISOString().slice(0, 10));

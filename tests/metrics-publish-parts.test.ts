@@ -15,6 +15,7 @@ import {
     refundsMetric as refunds,
     type MetricsWorld,
 } from './helpers/metrics-world.js';
+import { fixedDay } from './support/fixed-day.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -34,6 +35,7 @@ async function next(f: MetricsWorld, definition: Record<string, unknown>) {
 }
 /** Refund rate, over version 1 of both its parts, which both have a version 2. */
 async function world() {
+    fixedDay();
     const f = await metricsWorld(cleanup);
     await published(f, flow(f.sales));
     await published(f, refunds(f.sales));
