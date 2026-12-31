@@ -15,7 +15,7 @@ import {
     useWorkspaceScope,
 } from '../live';
 import { introTile, MODULE_TONE_PLACE } from '../navigation/bar-items';
-import { chatAction } from '../navigation/tabs';
+import { chatAction, shownTab } from '../navigation/tabs';
 import { signInAgain } from '../platform/session';
 import type { SocioState } from '../shell/home';
 import {
@@ -23,6 +23,7 @@ import {
     type erdenScreen,
     type issueScreen,
     LAST_SCREEN_KEY,
+    LAST_TAB_KEY,
     type ShellScreen,
     type pageScreen,
     type spaceScreen,
@@ -174,7 +175,7 @@ export function PageIntro(props: {
 /** The tone tile that leads a page's first line (`intro`), in points. */
 const INTRO_TILE = 28;
 
-/** Keeps `screen` as the workspace's last screen each time it comes into view. */
+/** Keeps `screen` as the workspace's last screen, and the tab it shows in, each time it comes into view. */
 export function useRememberScreen(
     screen:
         | ShellScreen
@@ -185,10 +186,12 @@ export function useRememberScreen(
         | ReturnType<typeof issueScreen>,
 ): void {
     const viewState = useViewState();
+    const navigation = useNavigation();
     useFocusEffect(
         useCallback(() => {
             viewState.set(LAST_SCREEN_KEY, screen);
-        }, [viewState, screen]),
+            viewState.set(LAST_TAB_KEY, shownTab(navigation.getParent()?.getState()) ?? '');
+        }, [viewState, navigation, screen]),
     );
 }
 

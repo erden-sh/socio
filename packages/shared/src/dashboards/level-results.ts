@@ -14,7 +14,7 @@
  */
 import { bucketsOf, containsDay, todayIn, type ClosedRange } from '../dataset-query/dates.js';
 import type { RecordedFigures, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
-import type { DateBucket, QueryMeasure } from '../dataset-query/spec.js';
+import type { DateBucket, FirstGroups, QueryMeasure } from '../dataset-query/spec.js';
 import type { Figure } from '../metrics/figure.js';
 import {
     addedUp,
@@ -315,6 +315,72 @@ export function withOthersTogether(
             dims.filter((name) => name !== split),
         ),
         ...(subtotals?.[split] ? { subtotals: { ...subtotals, [split]: together(subtotals[split], []) } } : {}),
+    };
+}
+
+/** Several groups' figures of one night as one: undefined where they don't add up. */
+function figureOfAll(rows: readonly ReadRow[], adds: boolean): Figure | undefined {
+    const figures = rows.map(({ figure }) => figure ?? { value: null });
+    const sum = adds
+        ? addedUp(
+              figures.map(({ value }) => ({ sum: value })),
+              [{ name: 'sum', op: 'sum', field: 'sum' }],
+          )
+        : undefined;
+    if (!sum) {
+        return undefined;
+    }
+    const missing = new Map<string, NonNullable<Figure['missing']>[number]>();
+    for (const one of figures.flatMap((figure) => figure.missing ?? [])) {
+        const key = JSON.stringify([one.metric, one.measure]);
+        missing.set(key, { ...one, rows: one.rows + (missing.get(key)?.rows ?? 0) });
+    }
+    const why = sum.sum === null ? figures[0]?.why : undefined;
+    return { value: sum.sum!, ...(why ? { why } : {}), ...(missing.size ? { missing: [...missing.values()] } : {}) };
+}
+
+/**
+ * A level's rows of the block's first groups alone, and of all its others as one: those past them and those that
+ * aren't among the split's choices. A figure read now has them so already; a night's are added up here, and where
+ * they don't add up (`adds`), what the others come to isn't known.
+ */
+export function firstOfLevel(
+    result: ReadResult,
+    split: string,
+    { rows: most, others, chosen }: Pick<FirstGroups, 'rows' | 'others' | 'chosen'>,
+    adds: boolean,
+): ReadResult {
+    if (!chosen) {
+        return result;
+    }
+    const first = new Set(chosen.groups.map(([value]) => value ?? null));
+    const by = result.columns.flatMap(({ name, role }) => (role === 'measure' || name === split ? [] : [name]));
+    const together = (rows: readonly ReadRow[], by: readonly string[]): ReadRow[] => {
+        const shown = (row: ReadRow) => !row.other && first.has(row.values[split] ?? null);
+        const rest = new Map<string, ReadRow[]>();
+        for (const row of rows.filter((row) => !shown(row))) {
+            const key = JSON.stringify(by.map((name) => row.values[name] ?? null));
+            rest.set(key, [...(rest.get(key) ?? []), row]);
+        }
+        const all = [...rest.values()].map((some): ReadRow => {
+            const one = some[0]!;
+            // Alone it is what it is; and a step without a record says why, the same of each of them.
+            const own = some.length === 1 || one.figure?.why === 'not_sampled';
+            return {
+                ...one,
+                values: { ...one.values, [split]: null },
+                ...(own ? {} : { figure: figureOfAll(some, adds) ?? { value: null } }),
+                other: true,
+            };
+        });
+        return [...rows.filter(shown), ...(others ? all : [])];
+    };
+    const { subtotals } = result;
+    return {
+        ...result,
+        rows: together(result.rows, by),
+        ...(subtotals?.[split] ? { subtotals: { ...subtotals, [split]: together(subtotals[split], []) } } : {}),
+        limited: { groups: Math.min(most, chosen.groups.length), of: chosen.of },
     };
 }
 
