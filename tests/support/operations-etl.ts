@@ -52,7 +52,13 @@ export function seed(s: ReturnType<typeof scratch>, options: Partial<Parameters<
     return seeded;
 }
 
-export function engine(s: ReturnType<typeof scratch>, settings: Partial<AnalyticsSettings> = {}, timeZone = 'UTC') {
+/** `now`: the clock its steps go by; the real one without. */
+export function engine(
+    s: ReturnType<typeof scratch>,
+    settings: Partial<AnalyticsSettings> = {},
+    timeZone = 'UTC',
+    now?: () => number,
+) {
     const lines: string[] = [];
     const e = new AnalyticsEngine({
         dir: s.analytics,
@@ -63,6 +69,7 @@ export function engine(s: ReturnType<typeof scratch>, settings: Partial<Analytic
         etlVersion: ETL_VERSION,
         lockRetryMs: 100,
         log: (line) => lines.push(line),
+        ...(now ? { now } : {}),
     });
     cleanup.push(() => e.stop());
     return { e, lines };
