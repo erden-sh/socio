@@ -1,23 +1,34 @@
 /**
  * Where a dashboard says that rows without an amount aren't counted. Blocks that leave out the same rows
- * of the same data say it once between them, after the first of them; any other block says its own.
+ * of the same data say it once between them, after the first of them; any other block says its own. Which rows
+ * those are is the server's word (`MissingAmounts.question`): as many of them say nothing.
  */
 import type { SpecResult } from '../dataset-query/result.js';
 
 import { tileFigure } from './blocks.js';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from './definition.js';
-import { rowsKey } from './range.js';
-import { lackingIn, lackText, someLackText, type Lack, type RecordedText } from './recorded-notes.js';
-import type { ParamValues } from './resolve.js';
+import {
+    lackingIn,
+    lackOf,
+    lackText,
+    namedBy,
+    sameRows,
+    someLackText,
+    type Lacking,
+    type RecordedText,
+} from './recorded-notes.js';
 
 /** What of an answer says it. */
 type Answer = Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'totalsMissing'>;
 
-/** One line, and what opens the rows it is of: a block that leaves them out, and its columns that do. */
+/** Of which part of each figure, by its column: a ratio's second is what it divides by. */
+export type LackingParts = Record<string, Array<0 | 1>>;
+
+/** One line, and what opens the rows it is of: a block that leaves them out, and its figures that do; none where they can't be listed. */
 export interface MissingLine {
     text: RecordedText;
     block: string;
-    columns: string[];
+    parts: LackingParts;
 }
 
 export interface MissingLines {
@@ -52,67 +63,56 @@ function shownIn(block: DashboardBlock | UnsupportedBlock, result: Answer) {
     }
 }
 
-const linesOf = (lacks: readonly Lack[], block: string, named: boolean): MissingLine[] =>
-    lacks.length > 2
-        ? [{ text: someLackText(), block, columns: [...new Set(lacks.flatMap(({ of }) => [...of.keys()]))] }]
-        : lacks.map((lack) => ({ text: lackText(lack, named), block, columns: [...lack.of.keys()] }));
+type Found = Lacking & { block: string };
+
+/** What opens the rows of these groups from one of their blocks. */
+function partsIn(groups: ReadonlyArray<readonly Found[]>, block: string): LackingParts {
+    const parts: LackingParts = {};
+    for (const { column, part, question } of groups.flatMap((same) => namedBy(same.filter((o) => o.block === block)))) {
+        if (question && !parts[column]?.includes(part)) {
+            parts[column] = [...(parts[column] ?? []), part];
+        }
+    }
+    return parts;
+}
+
+/** `groups`: each the figures that leave out the same rows. From three on, one line for them all. */
+const linesOf = (groups: Found[][], block: string, named: boolean): MissingLine[] =>
+    groups.length > 2
+        ? [{ text: someLackText(), block, parts: partsIn(groups, block) }]
+        : groups.map((same) => ({ text: lackText(lackOf(same), named), block, parts: partsIn([same], block) }));
 
 /** `blocks`: those the page shows, in its order. */
 export function missingLines(
     def: ReadDefinition,
-    params: ParamValues,
     blocks: readonly string[],
     results: Readonly<Record<string, Answer | undefined>>,
 ): MissingLines {
-    const found = blocks.flatMap((name) => {
-        const block = def.blocks[name]!;
-        const result = results[name];
-        const shown = result && shownIn(block, result);
+    /** The blocks that show several figures: a line of one of those says which. */
+    const several = new Set<string>();
+    const found = blocks.flatMap((block): Found[] => {
+        const result = results[block];
+        const shown = result && shownIn(def.blocks[block]!, result);
         if (!shown) {
             return [];
         }
-        const same = rowsKey(def, name, params);
-        return lackingIn(result, shown.columns, shown.isShown).map((lack) => ({
-            name,
-            lack,
-            named: shown.columns.size > 1,
-            key: JSON.stringify([lack.metric, [...lack.rows].sort(([a], [b]) => (a < b ? -1 : 1)), same ?? name]),
-        }));
+        if (shown.columns.size > 1) {
+            several.add(block);
+        }
+        return lackingIn(result, shown.columns, shown.isShown).map((one) => ({ ...one, block }));
     });
-    const groups = new Map<string, typeof found>();
-    for (const one of found) {
-        groups.set(one.key, [...(groups.get(one.key) ?? []), one]);
-    }
+    const groups = sameRows(found, ({ block }) => block);
     const lines: MissingLines = { own: {}, shared: {} };
     for (const name of blocks) {
-        const mine = found.filter((one) => one.name === name);
-        const alone = mine.filter(({ key }) => groups.get(key)!.length === 1);
-        const first = mine.filter(({ key }) => groups.get(key)!.length > 1 && groups.get(key)![0]!.name === name);
-        if (alone.length) {
-            lines.own[name] = linesOf(
-                alone.map(({ lack }) => lack),
-                name,
-                alone[0]!.named,
-            );
+        const first = groups.filter(([one]) => one!.block === name);
+        const isOwn = (same: Found[]) => same.every(({ block }) => block === name);
+        const own = first.filter(isOwn);
+        const shared = first.filter((same) => !isOwn(same));
+        if (own.length) {
+            lines.own[name] = linesOf(own, name, several.has(name));
         }
-        if (first.length) {
-            const together = first.map(({ key, lack }): Lack => {
-                // Its own figure on any of them names it; else each figure it is a part of.
-                const all = groups.get(key)!.map((one) => one.lack);
-                const owns = all.filter(({ own }) => own);
-                const of = new Map((owns.length ? owns.slice(0, 1) : all).flatMap((one) => [...one.of]));
-                return { ...lack, of };
-            });
-            // The rows are opened from the first block, by what it shows.
-            const at = new Map(first.map(({ lack }) => [lack.metric, [...lack.of.keys()]]));
-            lines.shared[name] =
-                together.length > 2
-                    ? [{ text: someLackText(), block: name, columns: [...new Set([...at.values()].flat())] }]
-                    : together.map((lack) => ({
-                          text: lackText(lack, true),
-                          block: name,
-                          columns: at.get(lack.metric)!,
-                      }));
+        if (shared.length) {
+            lines.shared[name] = linesOf(shared, name, true);
         }
     }
     return lines;

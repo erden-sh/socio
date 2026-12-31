@@ -130,7 +130,7 @@ function List({
     // Of all there are: the rows without an amount come last, so a list that is cut may show none.
     const without = !amounts ? 0 : truncated ? (total ? total.rows - total.counted : 0) : rows.length - counted;
     const more = t('dashboards:explain.rows.more-without', { count: without });
-    const none = t('dashboards:explain.rows.without', { count: without });
+    const none = t('dashboards:explain.rows.without', { count: lacking ? rows.length : without });
     const summed = !truncated && amounts && addsUp(read, answer);
     const says = truncated
         ? total
@@ -160,7 +160,7 @@ function List({
                         // oxlint-disable-next-line react/no-array-index-key -- a row is its place
                         <tr key={i} tabIndex={-1}>
                             <Name row={row} answer={answer} />
-                            {amounts && <Amounts row={row} read={read} />}
+                            {amounts && <Amounts row={row} read={read} apart={lacking} />}
                         </tr>
                     ))}
                 </tbody>
@@ -210,11 +210,11 @@ function Name({ row, answer }: { row: ExplainedRow; answer: ExplainedRows }) {
     );
 }
 
-function Amounts({ row, read }: { row: ExplainedRow; read: ExplainedRead }) {
+function Amounts({ row, read, apart }: { row: ExplainedRow; read: ExplainedRead; apart: boolean }) {
     const { t } = useTranslation(['dashboards']);
     return (
         <td>
-            {rowAmounts(read, row).map(({ label, value, unit }) => {
+            {rowAmounts(read, row, apart).map(({ label, value, unit }) => {
                 const amount =
                     value === null ? (
                         <span className="explain-key">{t('dashboards:explain.rows.no-amount')}</span>

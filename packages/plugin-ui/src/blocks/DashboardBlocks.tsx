@@ -13,7 +13,7 @@ import {
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
 import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
-import { missingLines, type MissingLine } from '@socio/shared/dashboards/missing-lines';
+import { missingLines, type LackingParts, type MissingLine } from '@socio/shared/dashboards/missing-lines';
 import { blockDates, checksOtherDates, filled } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
 import { todayIn } from '@socio/shared/dataset-query/dates';
@@ -80,8 +80,8 @@ export interface ExplainAsked {
     metrics: string[];
     /** Of what the block's rows open to, rather than of the block itself. */
     detail?: true;
-    /** For the rows without an amount, which its figures leave out: those first. */
-    lacking?: true;
+    /** For the rows without an amount, which its figures leave out: those first, of these parts of each. */
+    lacking?: LackingParts;
     metric?: string;
     /**
      * One of its rows, by its key (`tableRowKey`) and as the block calls it: "Nov 2026".
@@ -204,14 +204,14 @@ export function DashboardBlocks(props: DashboardBlocksProps) {
     const places = def.layout.rows.flatMap(({ blocks }) =>
         blocks.filter((name) => Object.hasOwn(def.blocks, name) && shown(def.blocks[name]!, run, figures)),
     );
-    const lacking = missingLines(def, run?.params ?? {}, props.failed ? [] : places, figures.results);
+    const lacking = missingLines(def, props.failed ? [] : places, figures.results);
     const opened = (lines: readonly MissingLine[] = []) =>
-        lines.map(({ text, block, columns }) => {
-            const metrics = explainedIn(props.explain, block, columns);
+        lines.map(({ text, block, parts }) => {
+            const metrics = explainedIn(props.explain, block, Object.keys(parts));
             return {
                 text,
                 ...(metrics.length
-                    ? { open: (from: HTMLElement) => props.explain!.open({ block, metrics, lacking: true, from }) }
+                    ? { open: (from: HTMLElement) => props.explain!.open({ block, metrics, lacking: parts, from }) }
                     : {}),
             };
         });

@@ -47,6 +47,9 @@ export interface CountedRows {
     amounts?: Readonly<Record<string, string>>;
 }
 
+/** Whether a measure works with amounts, which a row may lack; one that counts takes a row without a value for nothing missing. */
+export const takesAmounts = ({ op }: Pick<BaseMeasure, 'op'>) => op !== 'count' && op !== 'count_distinct';
+
 /** What the runner is told of the measures of a metric's query. */
 export const figureMeasures = (def: MetricDefinition, { rows, amounts }: CountedRows): FigureMeasures => ({
     zeroFilled: zeroFilledMeasures(def),
@@ -163,7 +166,7 @@ export function rowCounts(
     const filled = new Map<string, BaseMeasure>();
     const amounts: Record<string, string> = {};
     for (const m of measures) {
-        if ('op' in m && used.has(m.name) && m.op !== 'count' && m.op !== 'count_distinct') {
+        if ('op' in m && used.has(m.name) && takesAmounts(m)) {
             const of = { ...(m.where ? { where: m.where } : {}), ...(m.verified ? { verified: m.verified } : {}) };
             const key = canonicalJson(of);
             const count = counts.get(key) ?? { name: nameOf(counts.size + 1), op: 'count', ...of };

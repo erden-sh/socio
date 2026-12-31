@@ -386,7 +386,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     label={words.label}
                     unit={unit}
                     split={asked.row?.split}
-                    lacking={!!asked.lacking}
+                    lacking={asked.lacking?.[metric]}
                     owner={ownerName}
                     ownerUserId={words.ownerUserId}
                     asked={{
@@ -501,8 +501,8 @@ function Details({
     label: string;
     unit: MetricUnit;
     split: string | undefined;
-    /** It was opened for the rows without an amount. */
-    lacking: boolean;
+    /** It was opened for the rows without an amount, of these of its parts. */
+    lacking: ReadonlyArray<0 | 1> | undefined;
     owner: string | undefined;
     ownerUserId: string;
     asked: FigureAsked;
@@ -518,11 +518,14 @@ function Details({
     ];
     /** Whether any of its rows has no amount: they can be shown by themselves. */
     const lacks = reads.some((read) => !read.recorded && !!read.missing?.length);
-    const [chosen, setOnly] = useState(lacking);
+    const [chosen, setOnly] = useState(!!lacking);
     const only = chosen && lacks;
+    /** Of the part it was opened for alone, since the page said how many those are; else of each that has some. */
+    const listed = (read: ExplainedRead, i: number) =>
+        !only || (!!read.missing?.length && (!lacking || lacking.includes(i ? 1 : 0)));
     const list = useRef<HTMLDivElement>(null);
     /** Opened for them, the panel goes to those rows once they are there: before, it has no room to scroll. */
-    const sought = useRef(lacking);
+    const sought = useRef(!!lacking);
     const onListed = () => {
         if (sought.current) {
             sought.current = false;
@@ -592,7 +595,7 @@ function Details({
                         </button>
                     )}
                     {reads.map((read, i) =>
-                        only && !read.missing?.length ? null : (
+                        !listed(read, i) ? null : (
                             // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
                             <section key={i}>
                                 {ratio && <h3>{t('dashboards:explain.rows.of', { label: read.label })}</h3>}

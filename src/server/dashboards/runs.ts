@@ -89,6 +89,7 @@ import {
 import { compareResults, placesOf } from './compare-results.js';
 import { levelBlock, readLevel, type BlockDates, type LevelBlock, type LevelSource } from './level-reads.js';
 import type { MetricRun, MetricRuns, NotRun } from './metric-reads.js';
+import { missingQuestions } from './missing-questions.js';
 import { newestDay, newestOf, newestRowQuery, readsWithout } from './newest-row.js';
 
 /**
@@ -1206,23 +1207,50 @@ export class DashboardRuns {
         return { status: 'ok', result: step && isAutoStep(query) ? { ...result, step } : result };
     }
 
-    /** The state of the data of these sources, as the reader reads it; one they can't read says so when it is read. */
+    /** The state of a source's data, as the reader reads it; one they can't read says so when it is read. */
+    private versionOf(who: string | DataReader, def: ReadDefinition, name: string): string | undefined {
+        const source = def.sources[name];
+        try {
+            return source && typeof source === 'object' && 'dataset' in source
+                ? this.ports.specs.version?.(readerOf(who), String(source.dataset))
+                : undefined;
+        } catch (error) {
+            if (error instanceof DataError) {
+                return undefined;
+            }
+            throw error;
+        }
+    }
     private stateOf(who: string | DataReader, def: ReadDefinition, names: readonly string[]): string {
-        return JSON.stringify(
-            [...new Set(names)].map((name) => {
-                const source = def.sources[name];
-                try {
-                    return source && typeof source === 'object' && 'dataset' in source
-                        ? this.ports.specs.version?.(readerOf(who), String(source.dataset))
-                        : '';
-                } catch (error) {
-                    if (error instanceof DataError) {
-                        return '';
-                    }
-                    throw error;
-                }
-            }),
-        );
+        return JSON.stringify([...new Set(names)].map((name) => this.versionOf(who, def, name) ?? ''));
+    }
+
+    /** What `ask` answers for one of a metric's reads, its total with which rows lack an amount. */
+    private async withQuestions(
+        who: string | DataReader,
+        def: ReadDefinition,
+        read: MetricRead,
+        values: ParamValues,
+        ctx: ResolveContext,
+        at: number,
+        ask: () => Promise<Answer>,
+    ): Promise<Answer> {
+        const version = () => this.versionOf(who, def, read.query.source);
+        const before = read.amounts && version();
+        const answer = await ask();
+        const totals = answer.status === 'ok' ? answer.result.totals : undefined;
+        if (answer.status !== 'ok' || !totals || !readFigure(read.metric, read.kind, read, totals).missing) {
+            return answer;
+        }
+        const resolved = resolveBlockQuery(def as DashboardDefinition, read.query, values, ctx);
+        if (!resolved.ok) {
+            return answer;
+        }
+        const { spec } = resolved;
+        const today = todayIn((spec.timeZone && ianaTimeZone(spec.timeZone)) || 'UTC', at);
+        const questions = missingQuestions(read, spec, today, before === version() ? before : undefined);
+        const total: ReadResult['total'] = { values: totals, questions };
+        return { ...answer, result: { ...answer.result, total } as ReadResult };
     }
 
     /**
@@ -1287,11 +1315,17 @@ export class DashboardRuns {
                 // With values that aren't choices alone, and no row for them, there is nothing to choose or to show.
                 const none = few?.chosen && !few.chosen.groups.length ? few.chosen : undefined;
                 const now: Read = async (free) => {
-                    const answer = await this.query(
-                        ...([who, def, query, values, ctx, how] as const),
-                        { ...scope, ...(exact ? { exact } : {}), ...(first && !none ? { first } : {}) },
-                        free,
-                    );
+                    const ask = () =>
+                        this.query(
+                            ...([who, def, query, values, ctx, how] as const),
+                            { ...scope, ...(exact ? { exact } : {}), ...(first && !none ? { first } : {}) },
+                            free,
+                        );
+                    // Of a block's own figures: neither of what they are compared with, nor of an opened row's.
+                    const answer =
+                        opened || i >= own
+                            ? await ask()
+                            : await this.withQuestions(who, def, read, values, ctx, how.at, ask);
                     return none && answer.status === 'ok'
                         ? { ...answer, result: withoutGroups(answer.result, none.of) }
                         : answer;

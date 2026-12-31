@@ -296,39 +296,78 @@ function emptyText(
     });
 }
 
-/** The amounts one metric's rows lack, and the figures that is said of. */
-export interface Lack {
+/** One figure that leaves rows out for having no amount. */
+export interface Lacking {
+    column: string;
+    label: string;
+    /** The metric that lacks them: the column's own, or a part of it. */
     metric: string;
-    /** The metric's own figure, or where it is only a part of others, those: their columns, with their labels. */
-    of: Map<string, string>;
-    /** `of` is its own figure. */
-    own: boolean;
     /** By measure, how many rows have none. */
+    rows: Map<string, number>;
+    /** Which part of a ratio it is; 0 for a figure that is no ratio. */
+    part: 0 | 1;
+    /** Which rows they are, where the server says so (`MissingAmounts.question`): the same text is the same rows. */
+    question?: string;
+}
+
+/** The rows without an amount that some figures leave out, the same ones all of them, and the figures that is said of. */
+export interface Lack {
+    /** Their columns, with their labels: not of a ratio beside the figure it is a part of. */
+    of: Map<string, string>;
     rows: Map<string, number>;
 }
 
-/** What the figures of these `columns` lack, by metric. Only of those that are `shown`: a figure that isn't there leaves nothing out. */
+/** What each figure of these `columns` lacks. Only of those that are `shown`: a figure that isn't there leaves nothing out. */
 export function lackingIn(
     { totalsMissing }: Pick<SpecResult, 'totalsMissing'>,
     columns: ReadonlyMap<string, string>,
     isShown: (column: string) => boolean,
-): Lack[] {
-    const lacks = new Map<string, Lack>();
-    const shown = [...columns].filter(([column]) => isShown(column));
-    for (const [column, label] of shown) {
-        for (const { metric, measure, rows } of totalsMissing?.[column] ?? []) {
-            const own = shown.find(([name]) => name === metric);
-            const known = lacks.get(metric) ?? { metric, of: new Map(), own: !!own, rows: new Map() };
-            known.of.set(own?.[0] ?? column, own?.[1] ?? label);
-            known.rows.set(measure, rows);
-            lacks.set(metric, known);
+): Lacking[] {
+    return [...columns].flatMap(([column, label]) => {
+        const parts = new Map<string, NonNullable<typeof totalsMissing>[string]>();
+        for (const one of (isShown(column) && totalsMissing?.[column]) || []) {
+            const key = JSON.stringify([one.metric, one.part ?? 0]);
+            parts.set(key, [...(parts.get(key) ?? []), one]);
         }
+        return [...parts.values()].map((lacks): Lacking => {
+            const { metric, part = 0 } = lacks[0]!;
+            const questions = lacks.map(({ question }) => question);
+            return {
+                ...{ column, label, metric, part },
+                rows: new Map(lacks.map(({ measure, rows }) => [measure, rows])),
+                ...(questions.includes(undefined) ? {} : { question: JSON.stringify(questions.sort()) }),
+            };
+        });
+    });
+}
+
+/** Those of the same rows together, in their order. `apart`: what else tells rows apart that the server says nothing of. */
+export function sameRows<One extends Lacking>(all: readonly One[], apart: (one: One) => string = () => ''): One[][] {
+    const groups = new Map<string, One[]>();
+    for (const one of all) {
+        const key = one.question ?? JSON.stringify([apart(one), one.metric, [...one.rows].sort()]);
+        groups.set(key, [...(groups.get(key) ?? []), one]);
     }
-    return [...lacks.values()];
+    return [...groups.values()];
+}
+
+/** The figures among them that name the rows: a metric's own where it is shown, else each it is a part of. */
+export const namedBy = <One extends Lacking>(same: readonly One[]): One[] =>
+    same.filter(
+        (one) => one.column === one.metric || !same.some((o) => o.column === o.metric && o.metric === one.metric),
+    );
+
+/** What is said of them together. */
+export function lackOf(same: readonly Lacking[]): Lack {
+    const of = new Map<string, string>();
+    for (const { column, label } of namedBy(same)) {
+        of.set(column, of.get(column) ?? label);
+    }
+    return { of, rows: same[0]!.rows };
 }
 
 /** That the rows of one metric without an amount aren't counted; `named`: of which figures. */
-export function lackText({ of, rows }: Pick<Lack, 'of' | 'rows'>, named: boolean): RecordedText {
+export function lackText({ of, rows }: Lack, named: boolean): RecordedText {
     const [count = 0] = rows.values();
     // One row may lack the amounts of several measures, so their counts don't add up.
     const key = rows.size === 1 ? 'no-amount' : 'no-amount-some';
@@ -348,7 +387,7 @@ export function missingAmounts(
     columns: ReadonlyMap<string, string>,
     isShown: (column: string) => boolean,
 ): RecordedText[] {
-    const lacks = lackingIn(result, columns, isShown);
+    const lacks = sameRows(lackingIn(result, columns, isShown)).map(lackOf);
     return lacks.length > 2 ? [someLackText()] : lacks.map((lack) => lackText(lack, columns.size > 1));
 }
 
