@@ -2771,6 +2771,7 @@ describe('someone who can open it but not read its metrics’ data', () => {
         expect(JSON.stringify(told)).not.toMatch(/internal_west_code|region/);
         const seen = told[0] as DashboardResponse['dashboard'];
         expect(seen.locked).toEqual(['refunds', 'rate', 'later', 'nested']);
+        expect(seen.unread).toEqual(seen.locked);
         expect(Object.values(readDashboardDefinition(seen.definition)!.blocks).map(({ title }) => title)).toEqual([
             ...['Sales', 'Sales', 'Later', 'Nested'],
         ]);
