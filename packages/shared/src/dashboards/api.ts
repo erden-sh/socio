@@ -39,6 +39,7 @@ import type { MetricUnit } from '../metrics/units.js';
 
 import { dashboardName, DASHBOARD_LIMITS, DASHBOARDS_SCHEMA } from './definition.js';
 import type { DashboardCheckResult } from './evaluate.js';
+import type { ExplainedFigure } from './explain.js';
 import { paramValues } from './params.js';
 import type { ParamValues } from './resolve.js';
 
@@ -430,8 +431,6 @@ export interface ReviewedPart {
     draft?: true;
     /** Counted as it is now, over no dates. Told to who reads its data. */
     level?: true;
-    /** The save looked at, for its owner alone: a figure of a later one isn't of this. */
-    saved?: number;
 }
 
 export interface ReviewedMetric extends ReviewedPart {
@@ -439,7 +438,16 @@ export interface ReviewedMetric extends ReviewedPart {
     parts?: Array<ReviewedPart & { divides?: true }>;
     /** The newest version published since: the dashboard stays on its own. */
     newer?: number;
+    /** The save looked at, for its owner alone. */
+    saved?: number;
+    /** Of this very save, by itself: over the last days, or now. For who reads its data. */
+    figure?: ReviewedFigure;
 }
+
+/** A metric's figure as someone about to publish it looks at it, or that it couldn't be worked out. */
+export type ReviewedFigure =
+    | (Pick<ExplainedFigure, 'empty' | 'missing' | 'amountsUnchecked' | 'range' | 'at'> & { value: number | null })
+    | { failed: true };
 
 /** `GET /dashboards/:id/review`: what the person who may publish a dashboard looks at first. */
 export interface DashboardReview {

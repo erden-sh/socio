@@ -5,8 +5,6 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { DashboardResponse, DashboardReview, ReviewedMetric } from '@socio/shared/dashboards/api';
-import type { MetricFigure } from '@socio/shared/metrics/api';
-import type { MetricUnit } from '@socio/shared/metrics/units';
 import type { WorkspaceState } from '@socio/shared/types';
 
 import { PublishReview } from '../src/modules/dashboards/PublishReview';
@@ -77,22 +75,18 @@ const dashboard = (more: object = {}): DashboardResponse =>
         state: null,
     }) as unknown as DashboardResponse;
 
-const figure = (value: number | null, unit: MetricUnit, more: Partial<MetricFigure> = {}, revision?: number) => ({
-    ...{ schema: 1, value, timeZone: 'UTC', at: 1, range: { from: '2026-10-03', to: '2026-12-31' } },
-    ...{ metric: { unit, revision }, ...more },
-});
+const range = { from: '2026-10-03', to: '2026-12-31', partial: true as const };
+const figure = (value: number | null, more: object = {}) => ({ figure: { value, range, at: 7, ...more } });
 
 let host: HTMLDivElement;
 let root: Root;
 let sent: unknown[];
 let explained: unknown[];
-let figured: unknown[];
 let server: {
     review: () => unknown;
     dashboard: () => unknown;
     publish: () => Response | Promise<Response>;
     explains?: number;
-    figures: (metric: string) => unknown;
     share?: () => Response;
 };
 
@@ -100,12 +94,10 @@ beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     sent = [];
     explained = [];
-    figured = [];
     server = {
         review: () => reviewed(),
         dashboard: () => dashboard(),
         publish: () => Response.json(dashboard({ status: 'published', version: 4 })),
-        figures: () => figure(0.05, { unit: 'percent' }),
     };
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
@@ -115,15 +107,8 @@ beforeEach(() => {
             return server.publish();
         }
         if (pathname.endsWith('/explain')) {
-            explained.push(JSON.parse(init!.body as string));
+            explained.push({ path: pathname, ...(JSON.parse(init!.body as string) as object) });
             return Response.json({ schema: 1, version: server.explains ?? 3, answer: { status: 'no_access' } });
-        }
-        const [, asked] = /^\/api\/metrics\/(\w+)\/query$/.exec(pathname) ?? [];
-        if (asked) {
-            const body = JSON.parse(init!.body as string) as object;
-            figured.push({ metric: asked, ...body });
-            const answer = server.figures(asked);
-            return answer instanceof Response ? answer : Response.json(answer);
         }
         if (pathname.endsWith('/share')) {
             sent.push(JSON.parse(init!.body as string));
@@ -202,18 +187,18 @@ it('shows the checks, what goes live and that it stays, what is live, and who wi
     expect(text('review-audience')).toContain('2 of them can’t read all of its data.');
     expect(text('review-audience')).toContain('Whoever can read a figure can also read what it means.');
     expect(text('review-audience')).toContain('may also see the choices in its menus');
-    // Only what some block shows has a figure to explain.
-    expect(document.querySelectorAll('[aria-label^="How "]')).toHaveLength(1);
+    // How it is worked out is for who reads its data.
+    expect(document.querySelectorAll('[aria-label^="How "]')).toHaveLength(2);
 });
 
 it('shows each metric’s figure, its dates or that it is now, and what matters of it', async () => {
-    const level = said('waiting', 'Orders waiting', { draft: true, level: true, saved: 4, unit: { unit: 'count' } });
-    const value = said('order_value', 'Order value', { draft: true, saved: 2, unit: net.unit! });
-    server.review = () => reviewed({ metrics: [value, level] });
-    server.figures = (metric) =>
-        metric === 'waiting'
-            ? figure(21, { unit: 'count' }, { range: null }, 4)
-            : figure(850_000, net.unit!, { missing: [{ metric: 'order_value', measure: 'ordered', rows: 9 }] }, 2);
+    const unit = { unit: 'count' } as const;
+    const level = { draft: true, level: true, saved: 4, unit, ...figure(21, { range: null }) } as const;
+    const missing = [{ metric: 'order_value', measure: 'ordered', rows: 9 }];
+    const value = said('order_value', 'Order value', { draft: true, unit: net.unit!, ...figure(850_000, { missing }) });
+    // Its data isn't theirs to read: neither a figure nor how it is worked out.
+    const unread = said('secret', 'Secret');
+    server.review = () => reviewed({ metrics: [value, said('waiting', 'Orders waiting', level), unread] });
     await open();
     await until(() => document.querySelectorAll('[data-slot="review-figure"]').length === 2, 'the figures');
     const of = (metric: string) => document.querySelector(`[data-metric="${metric}"]`)!.textContent!;
@@ -226,37 +211,21 @@ it('shows each metric’s figure, its dates or that it is now, and what matters 
     expect(of('waiting')).toContain('recorded every night from the day you publish');
     // Its figure says that it is a count.
     expect(of('waiting')).not.toContain('Unit');
-    expect(figured).toEqual([
-        { metric: 'order_value', version: 1, range: { last_n: { count: 90, unit: 'day' } } },
-        { metric: 'waiting', version: 1 },
-    ]);
+    expect(of('secret')).not.toContain('How it’s worked out');
 });
 
-it('reads the review again when a metric was saved since, before it shows a figure of that', async () => {
-    let now = said('order_value', 'Order value', { draft: true, saved: 2, unit: net.unit! });
-    server.review = () => reviewed({ review: `of ${now.saved}`, metrics: [now] });
-    server.figures = () => {
-        now = { ...now, saved: 3, meaning: 'Without samples.', revision: 'r2' };
-        return figure(700_000, net.unit!, {}, 3);
-    };
-    await open();
-    await until(() => text('review-new').includes('$7,000'), 'the figure');
-    expect(text('review-new')).toContain('Without samples.');
-    expect(document.querySelector('[role="alert"]')!.textContent).toContain('Something changed since you opened');
-    expect(figured).toHaveLength(2);
-});
-
-it('says when a figure couldn’t load, and asks for that one again', async () => {
-    server.review = () => reviewed({ metrics: [rate] });
-    server.figures = () => new Response('{}', { status: 500 });
+it('says when a figure couldn’t be worked out, and looks at it all again when asked to', async () => {
+    server.review = () => reviewed({ metrics: [{ ...rate, figure: { failed: true } }] });
     await open();
     await until(() => text('review-new').includes('Couldn’t load the figure.'), 'the error');
-    server.figures = () => figure(0.05, { unit: 'percent' });
+    expect(button('Publish')?.disabled).toBe(false);
+    server.review = () => reviewed({ metrics: [{ ...rate, ...figure(0.05) }] });
     await act(async () =>
         document.querySelector<HTMLButtonElement>('[aria-label="Load the figure of Refund rate again"]')!.click(),
     );
     await until(() => text('review-new').includes('5%'), 'the figure');
-    expect(button('Publish')?.disabled).toBe(false);
+    // Another figure is no change of what goes live.
+    expect(document.body.textContent).not.toContain('Changed');
 });
 
 it('lets them share a dashboard in no Space right there, and then says who will see it, marking nothing', async () => {
@@ -284,6 +253,40 @@ it('lets them share a dashboard in no Space right there, and then says who will 
         { baseVersion: 3, spaceId: 's1' },
         { baseVersion: 4, review: 'in Sales' },
     ]);
+});
+
+it.each([
+    ['by the answer to sharing', 4],
+    ['by the time it is read', 3],
+])('marks what someone else saved while it was shared, known %s', async (_, answered) => {
+    server.review = () => reviewed({ spaceId: null });
+    server.dashboard = () => dashboard({ spaceId: null, canShare: true });
+    await open();
+    await until(() => !!button('Share to a Space…'), 'the button');
+    await act(async () => button('Share to a Space…')!.click());
+    await until(() => !!part('dashboard-share'), 'the dialog');
+    server.share = () => Response.json(dashboard({ version: answered + 1 }));
+    server.dashboard = () => dashboard({ version: 5 });
+    server.review = () => reviewed({ version: 5, review: 'in Sales' });
+    await act(async () => [...part('dashboard-share')!.querySelectorAll('button')].at(-1)!.click());
+    await until(() => !!document.querySelector('[role="alert"]'), 'why');
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('The dashboard itself was edited.');
+});
+
+it('says where it is when it was shared from another tab meanwhile', async () => {
+    server.review = () => reviewed({ spaceId: null });
+    server.dashboard = () => dashboard({ spaceId: null, canShare: true });
+    await open();
+    await until(() => !!button('Share to a Space…'), 'the button');
+    await act(async () => button('Share to a Space…')!.click());
+    await until(() => !!part('dashboard-share'), 'the dialog');
+    server.share = () => refusal('dashboards.in_another_space');
+    server.dashboard = () => dashboard({ version: 4 });
+    server.review = () => reviewed({ version: 4, review: 'in Sales' });
+    await act(async () => [...part('dashboard-share')!.querySelectorAll('button')].at(-1)!.click());
+    await until(() => text('review-audience').includes('in Sales will see it.'), 'who');
+    expect(button('Share to a Space…')).toBeUndefined();
+    expect(document.querySelector('[role="alert"]')!.textContent).toContain('Something changed since you opened');
 });
 
 it('shares nothing when someone saved it meanwhile, and marks what changed', async () => {
@@ -532,38 +535,15 @@ it.each([
     await until(() => button('Publish')?.disabled === false, 'Publish');
 });
 
-it('opens how a metric is worked out at a block that has its figure, not one that has it in its rows only', async () => {
-    const info = {
-        names: { net: { ...net, reads: true } },
-        blocks: { orders: ['net'], total: ['net'] },
-        details: { orders: ['net'] },
-    };
-    server.dashboard = () => dashboard({ metrics: info });
+it('opens how the figure on the page is worked out, as of when it was read', async () => {
+    server.review = () => reviewed({ metrics: [{ ...net, ...figure(500) }] });
     await open();
-    await until(() => !!document.querySelector('[aria-label="How Net sales is worked out"]'), 'the button');
-    await act(async () =>
-        document.querySelector<HTMLButtonElement>('[aria-label="How Net sales is worked out"]')!.click(),
-    );
+    const how = () => document.querySelector<HTMLButtonElement>('[aria-label="How Net sales is worked out"]');
+    await until(() => !!how(), 'the button');
+    await act(async () => how()!.click());
     await until(() => explained.length > 0, 'the question');
-    expect(explained[0]).toEqual({ block: 'total', metric: 'net', params: { who: 'a' } });
-});
-
-it('opens how a metric is worked out that only a table’s rows open to', async () => {
-    server.dashboard = () =>
-        dashboard({
-            metrics: {
-                names: { net: { ...net, reads: true } },
-                blocks: { orders: ['net'] },
-                details: { orders: ['net'] },
-            },
-        });
-    await open();
-    await until(() => !!document.querySelector('[aria-label="How Net sales is worked out"]'), 'the button');
-    await act(async () =>
-        document.querySelector<HTMLButtonElement>('[aria-label="How Net sales is worked out"]')!.click(),
-    );
-    await until(() => explained.length > 0, 'the question');
-    expect(explained[0]).toEqual({ block: 'orders', metric: 'net', detail: true, params: { who: 'a' } });
+    // The metric by itself, over the same dates: not a block of the dashboard, which may have others.
+    expect(explained[0]).toEqual({ path: '/api/dashboards/metrics/net/explain', version: 2, at: 7 });
 });
 
 it('says of the one part someone may read that the ratio divides by it', async () => {

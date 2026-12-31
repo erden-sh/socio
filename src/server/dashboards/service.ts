@@ -40,6 +40,7 @@ import {
     type DashboardOutlineRow,
     type DashboardResponse,
     type DashboardReview,
+    type ReviewedFigure,
     type DashboardAgentCode,
     type DashboardRouteCode,
     type DashboardRunBody,
@@ -56,6 +57,7 @@ import {
     type PublishDashboardBody,
     type DashboardNotes,
 } from '@socio/shared/dashboards/api';
+import { tileFigure } from '@socio/shared/dashboards/blocks';
 import {
     blockingChecks,
     checkDashboardDefinition,
@@ -79,7 +81,7 @@ import {
     type DashboardExplainRowsResponse,
 } from '@socio/shared/dashboards/explain';
 import { withoutRecorded } from '@socio/shared/dashboards/level-results';
-import { metricAlone } from '@socio/shared/dashboards/metric-block';
+import { ALONE_BLOCK, metricAlone } from '@socio/shared/dashboards/metric-block';
 import {
     planColumns,
     type ExpandedDashboard,
@@ -512,8 +514,11 @@ export function listedOutline(
     };
 }
 
-/** What a figure is explained on: a dashboard, or a metric's own page, whose one block is `ALONE_BLOCK`. */
-type Explainable = string | MetricPin;
+/**
+ * What a figure is explained on: a dashboard, or a metric by itself, whose one block is `ALONE_BLOCK`: as it is now, or
+ * as it was `found` by who goes on with that.
+ */
+type Explainable = string | MetricPin | { found: UsedMetric };
 
 /** The person a dashboard is for while it is a draft. */
 const forWhom = (d: StoredDashboardSummary) => d.createdFor ?? d.ownerUserId;
@@ -1147,9 +1152,14 @@ export class Dashboards {
      * `GET /dashboards/:id/review`: what the person who may publish it looks at
      * first. Its checks run now, as they do again when it is published.
      */
-    async review(userId: string, id: string): Promise<DashboardReview> {
+    async review(userId: string, id: string, again = false): Promise<DashboardReview> {
         const d = await this.editable(userId, id);
         const used = await this.usedNow(userId, savedMetrics(d));
+        const figures = await this.figuresOf(userId, used);
+        // Saved again while its figure was read: all of it once more, so that the two are of one save.
+        if (!again && figures.includes('moved')) {
+            return this.review(userId, id, true);
+        }
         const checked = await this.goesLive(userId, d, { shown: [], drafts: true });
         const problems = checked.ok
             ? await this.publishProblems(userId, used)
@@ -1163,12 +1173,48 @@ export class Dashboards {
             version: d.version,
             spaceId: d.spaceId,
             review: fingerprint(d, used),
-            ...(used.length ? { metrics: reviewed(used) } : {}),
+            ...(used.length ? { metrics: reviewed(used, figures) } : {}),
             checks: await this.checksNow(userId, def, def.checks ?? []),
             mustPass: blockingChecks(def).map(({ name }) => name),
             audience: await this.audience(userId, id, { published: d.status === 'draft' }),
             ...(problems.length ? { problems } : {}),
         };
+    }
+
+    /**
+     * The figure of each of `used`, as it was found, for who reads its data: what its own page shows, worked out as
+     * "How it's worked out" says. None of one in another unit since, which is among the review's problems.
+     */
+    private async figuresOf(userId: string, used: readonly UsedMetric[]) {
+        const at = this.now();
+        const figure = async (found: UsedMetric, how: RunHow): Promise<ReviewedFigure | 'moved' | undefined> => {
+            if (!found.reads || found.unitChanged) {
+                return undefined;
+            }
+            const body = { block: ALONE_BLOCK, metric: found.standing.metric, at };
+            const read = await this.explained(userId, { found }, body, how, true).catch((error: unknown) => {
+                // It isn't there any more, or not theirs to read.
+                if (error instanceof DashboardError && error.status === 404) {
+                    return undefined;
+                }
+                throw error;
+            });
+            if (!read || read.answer === MOVED) {
+                return 'moved';
+            }
+            if (read.answer.status !== 'ok') {
+                return { failed: true };
+            }
+            const { value, empty, missing, amountsUnchecked, range } = read.answer;
+            return {
+                value: tileFigure({ totals: { value }, rows: [] }, 'value'),
+                ...{ range, at },
+                ...(empty ? { empty } : {}),
+                ...(missing?.length ? { missing } : {}),
+                ...(amountsUnchecked ? { amountsUnchecked } : {}),
+            };
+        };
+        return this.runs.within({ fresh: true, at }, (how) => Promise.all(used.map((one) => figure(one, how))));
     }
 
     /** What keeps `used` from being published with their dashboard. */
@@ -2061,8 +2107,12 @@ export class Dashboards {
      * one look at the metric: the dashboard around it, what is read, and the save it says that is of. A draft is
      * as it would be published now, for its owner to decide by.
      */
-    private async runnableAlone(who: string | DataReader, pin: MetricPin, body: { at?: number | undefined }) {
-        const read = async (use: MetricUse) => {
+    private async runnableAlone(
+        who: string | DataReader,
+        of: Exclude<Explainable, string>,
+        body: { at?: number | undefined },
+    ) {
+        const find = async (use: MetricUse) => {
             const { metrics } = this.ports;
             const [is] =
                 metrics && this.hasMetrics(readerOf(who).userId)
@@ -2071,6 +2121,9 @@ export class Dashboards {
             if (!is) {
                 throw noSuchMetric();
             }
+            return is;
+        };
+        const read = async (is: UsedMetric) => {
             const { metric, version, versionId } = is.standing;
             const d = {
                 version: aloneVersion({ version, revision: is.revision }),
@@ -2084,12 +2137,12 @@ export class Dashboards {
             }
             return { d, def, metrics: reading.runs, used: reading.used };
         };
-        const { d, def, metrics, used } = await read(pin);
+        const { d, def, metrics, used } = await read('found' in of ? of.found : await find(of));
         const moment = this.momentOf(body);
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: moment.at };
         const values = defaultParams(def);
         // The very version found: another of its name isn't the one asked about.
-        const again = () => read(d.metrics[0]!);
+        const again = async () => read(await find(d.metrics[0]!));
         return { d, def, metrics: steppedPlans(def, metrics, values, ctx), used, values, ctx, moment, again };
     }
 

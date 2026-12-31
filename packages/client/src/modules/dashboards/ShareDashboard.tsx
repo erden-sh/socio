@@ -79,6 +79,10 @@ export function ShareDashboard({
         } else if ('code' in answer.error && answer.error.code === DASHBOARD_ROUTE_CODES.conflict) {
             toast.error(t('dashboards:move.conflict'));
             onChanged();
+        } else if ('code' in answer.error && answer.error.code === DASHBOARD_ROUTE_CODES.inAnotherSpace) {
+            // Shared meanwhile, from another tab: it isn't where the page says.
+            toast.error(errorText(answer.error, t('dashboards:move.error')));
+            onChanged();
         } else {
             toast.error(errorText(answer.error, t('dashboards:move.error')));
         }

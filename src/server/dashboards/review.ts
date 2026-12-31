@@ -4,7 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 
-import type { ReviewedMetric, ReviewedPart } from '@socio/shared/dashboards/api';
+import type { ReviewedFigure, ReviewedMetric, ReviewedPart } from '@socio/shared/dashboards/api';
 import { metricQueries, queryMetrics } from '@socio/shared/dashboards/metric-refs';
 import { uniqueProblems } from '@socio/shared/dashboards/resolve';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
@@ -31,8 +31,12 @@ export const goingLive = (used: readonly UsedMetric[]): MetricStanding[] => [
 const hashed = (value: unknown) => createHash('sha256').update(canonicalJson(value)).digest('base64url');
 
 /** The metrics in the order the dashboard names them, for who may change it. */
-export function reviewed(used: readonly UsedMetric[]): ReviewedMetric[] {
-    return used.map(({ standing, metric, parts, reads, readsParts, newer, revision }) => {
+export function reviewed(
+    used: readonly UsedMetric[],
+    figures: ReadonlyArray<ReviewedFigure | 'moved' | undefined>,
+): ReviewedMetric[] {
+    return used.map(({ standing, metric, parts, reads, readsParts, newer, revision }, i) => {
+        const figure = figures[i] === 'moved' ? { failed: true as const } : figures[i];
         const said = (
             { definition, unit }: Pick<UsedMetric['metric'], 'definition' | 'unit'>,
             of: MetricStanding,
@@ -55,6 +59,7 @@ export function reviewed(used: readonly UsedMetric[]): ReviewedMetric[] {
             ...(divided.length ? { parts: divided } : {}),
             ...(newer ? { newer } : {}),
             ...(revision === undefined ? {} : { saved: revision }),
+            ...(figure ? { figure } : {}),
         };
     });
 }

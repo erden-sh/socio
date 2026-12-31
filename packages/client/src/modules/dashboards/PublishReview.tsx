@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
-import { ChecksCard, type ExplainAsked } from '@socio/plugin-ui/blocks';
+import { ChecksCard } from '@socio/plugin-ui/blocks';
 import {
     DASHBOARD_ROUTE_CODES,
     type DashboardResponse,
@@ -13,7 +13,6 @@ import {
     type ReviewedPart,
 } from '@socio/shared/dashboards/api';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
-import { defaultParams } from '@socio/shared/dashboards/resolve';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import { MODULE_IDS } from '@socio/shared/modules';
 
@@ -25,7 +24,7 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 import { usePeopleNames } from '../dataspace/views/people';
 
-import { ExplainPanel } from './ExplainPanel';
+import { useMetricExplain } from './metric-explain';
 import { CompareLink } from './NewerVersions';
 import { useProblemLine } from './problem-line';
 import { PublishAudience } from './PublishAudience';
@@ -41,9 +40,9 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 type Loaded = { review: DashboardReview; dashboard: DashboardResponse['dashboard'] };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-const none = () => undefined;
-/** The metrics as they are said: archiving or restoring one is a save too. */
-const withoutSaves = (metrics: readonly ReviewedMetric[] = []) => metrics.map(({ saved: _, ...said }) => said);
+/** The metrics as they are said: archiving or restoring one is a save too, and a figure changes by itself. */
+const withoutSaves = (metrics: readonly ReviewedMetric[] = []) =>
+    metrics.map(({ saved: _, figure: _figure, ...said }) => said);
 
 /** The review and the dashboard it is of: read again when someone saved it in between. */
 async function readBoth(path: string): Promise<Loaded> {
@@ -87,15 +86,12 @@ function Review({ id }: { id: string }) {
     const [found, setFound] = useState<SpecProblem[]>([]);
     const [checkedAgain, setCheckedAgain] = useState(0);
     const [busy, setBusy] = useState(false);
-    const [asked, setAsked] = useState<ExplainAsked>();
     const alert = useRef<HTMLDivElement>(null);
     const latest = useRef(0);
     const shown = useRef<DashboardReview>(undefined);
     const buttons = useRef<HTMLDivElement>(null);
     /** The dashboard as they shared it from here, until that is read. */
     const shared = useRef<DashboardSummary>(undefined);
-    /** The review that was read again as a figure wasn't of it: once. */
-    const staleFor = useRef<string>(undefined);
     const load = useCallback(async () => {
         const n = ++latest.current;
         try {
@@ -105,9 +101,11 @@ function Review({ id }: { id: string }) {
             }
             setError(undefined);
             // Whatever made it load again: what isn't as they saw it is marked, but for the Space they just chose.
+            // Sharing is one step from the version they looked over: anything else in it would be a step more.
             const chose =
-                shared.current?.version === review.version &&
+                !!shared.current &&
                 shared.current.spaceId === review.spaceId &&
+                shown.current?.version === review.version - 1 &&
                 same(withoutSaves(shown.current?.metrics), withoutSaves(review.metrics));
             shared.current = undefined;
             if (shown.current && shown.current.review !== review.review && !chose) {
@@ -153,19 +151,7 @@ function Review({ id }: { id: string }) {
         }
     }, [checkedAgain]);
     const title = loaded?.dashboard.title ?? '';
-    /** Its own settings, as its checks run with: not what the person last chose. */
-    const params = useMemo(() => {
-        const def = loaded && readDashboardDefinition(loaded.dashboard.definition);
-        return def ? defaultParams(def) : {};
-    }, [loaded]);
     useCrumbTitle(id, title);
-    const closeExplain = useCallback(() => setAsked(undefined), []);
-    const onStale = useCallback(() => {
-        if (shown.current && staleFor.current !== shown.current.review) {
-            staleFor.current = shown.current.review;
-            void load();
-        }
-    }, [load]);
 
     if (!loaded) {
         return (
@@ -265,17 +251,6 @@ function Review({ id }: { id: string }) {
     const gone = before?.metrics?.filter(({ metric }) => !metrics.some((one) => one.metric === metric)) ?? [];
     const def = readDashboardDefinition(dashboard.definition);
     const menus = !!def?.parameters?.some(({ kind }) => kind === 'choice');
-    const info = dashboard.metrics;
-    /** From the block whose own answer has the metric's figure, or else from one that has it in the rows it opens to. */
-    const how = (metric: string) => {
-        const shows = Object.keys(info?.blocks ?? {}).filter((name) => info!.blocks[name]!.includes(metric));
-        const own = shows.find((name) => !info!.details?.[name]?.includes(metric));
-        const block = own ?? shows[0];
-        return block
-            ? (from: HTMLElement) =>
-                  setAsked({ block, metrics: [metric], from, ...(own ? {} : { detail: true as const }) })
-            : undefined;
-    };
     const list = (ones: readonly ReviewedMetric[]) => (
         <ul className="grid gap-4">
             {ones.map((one) => (
@@ -284,8 +259,8 @@ function Review({ id }: { id: string }) {
                     dashboardId={id}
                     metric={one}
                     was={was(one)}
-                    how={how(one.metric)}
-                    onStale={onStale}
+                    onStale={load}
+                    onAgain={() => void again()}
                 />
             ))}
         </ul>
@@ -399,23 +374,6 @@ function Review({ id }: { id: string }) {
                     </Button>
                 </div>
             </div>
-            {info && (
-                <ExplainPanel
-                    on={{ dashboardId: id }}
-                    asked={asked}
-                    info={info}
-                    version={review.version}
-                    params={params}
-                    waiting={false}
-                    // No figure is on this page: they are worked out as of now.
-                    shown={none}
-                    readAt={none}
-                    onChanged={none}
-                    onNewer={() => void load()}
-                    onRefused={none}
-                    onClose={closeExplain}
-                />
-            )}
         </WorkspacePage>
     );
 }
@@ -488,38 +446,46 @@ function Metric({
     dashboardId,
     metric,
     was,
-    how,
     onStale,
+    onAgain,
 }: {
     dashboardId: string;
     metric: ReviewedMetric;
     /** What they had looked at in its place, once that isn't what is there: nothing, for one that wasn't. */
     was: { metric: ReviewedMetric | undefined } | undefined;
-    how: ((from: HTMLElement) => void) | undefined;
-    onStale: () => void;
+    /** It isn't any more what the page shows. */
+    onStale: () => Promise<void>;
+    /** Looks at everything once more, as they ask. */
+    onAgain: () => void;
 }) {
     const { t } = useTranslation(['dashboards']);
     // Marked where it is: on the part that changed, not on the ratio too.
-    const own = ({ parts: _, saved: _saved, ...rest }: ReviewedMetric) => rest;
+    const own = ({ parts: _, saved: _saved, figure: _figure, ...rest }: ReviewedMetric) => rest;
     const changed = was && changeOf(was.metric && own(was.metric), own(metric));
+    const figure = metric.figure && 'value' in metric.figure ? metric.figure : undefined;
+    const how = useMetricExplain({
+        metric: { ...metric, revision: metric.saved },
+        draft: !!metric.draft,
+        ready: true,
+        shown: figure?.value,
+        at: figure?.at,
+        onStale: () => void onStale(),
+        onRefused: (failure) => {
+            if (failure instanceof ApiError && [403, 404].includes(failure.status)) {
+                void onStale();
+            }
+        },
+    });
     return (
         <li data-metric={metric.metric} className="grid gap-2 border-t pt-4 first:border-t-0 first:pt-0">
             <div className="flex items-start justify-between gap-3 max-[700px]:flex-col max-[700px]:gap-0">
                 <div className="grid min-w-0 gap-2">
                     <Words of={metric} changed={changed} />
                     {/* Its unit is told to who reads its data. */}
-                    {metric.unit && <ReviewFigure metric={metric} onStale={onStale} />}
+                    {metric.unit && <ReviewFigure metric={metric} onAgain={onAgain} />}
                 </div>
-                {how && (
-                    <Button
-                        variant="link"
-                        className="h-auto shrink-0 p-0 text-sm max-[700px]:min-h-11"
-                        aria-label={t('dashboards:review.how-of', { label: metric.label })}
-                        onClick={(event) => how(event.currentTarget)}
-                    >
-                        {t('dashboards:explain.how')}
-                    </Button>
-                )}
+                {metric.unit &&
+                    how.link(t('dashboards:explain.how'), t('dashboards:review.how-of', { label: metric.label }))}
             </div>
             {metric.draft && metric.level && <p>{t('dashboards:review.nightly')}</p>}
             {metric.newer !== undefined && (
@@ -550,6 +516,7 @@ function Metric({
                     ))}
                 </ul>
             )}
+            {how.panel}
         </li>
     );
 }

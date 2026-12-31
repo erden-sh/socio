@@ -1359,7 +1359,8 @@ describe('where others see it', () => {
             for (const { versionId } of f.ids() as Array<{ versionId: string }>) {
                 expect(JSON.stringify(seen)).not.toContain(versionId);
             }
-            expect(await review()).toEqual({ ...seen, audience: expect.anything() });
+            const metrics = [{ ...seen.metrics![0]!, figure: expect.anything() }];
+            expect(await review()).toEqual({ ...seen, metrics, audience: expect.anything() });
             const done = await publish(seen.review);
             expect(done.dashboard).toMatchObject({ status: 'published', version: 2 });
             expect(await statuses()).toEqual(all('published'));
