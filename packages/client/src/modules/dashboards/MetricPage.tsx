@@ -267,7 +267,7 @@ function Whole({
             {/* A draft's own figure is the one its owner decides by, below. */}
             {metric.status === 'published' && <Figure metric={metric} mine={ownerId === me} onStale={onStale} />}
             <p>{metric.meaning}</p>
-            <div className="grid gap-1 text-sm text-muted-foreground">
+            <div className="grid gap-1 text-sm text-muted-foreground empty:hidden">
                 {shown?.publishedAt !== undefined && (
                     <p>
                         {t('dashboards.metrics:version', { version: shown.version })}{' '}
