@@ -272,9 +272,9 @@ function OpenDashboard({ id }: { id: string }) {
                 return false;
             }
             access.current = { n, locked: now.locked ?? [], ...(now.unread ? { unread: now.unread } : {}) };
-            const { run, failing } = showing.current;
+            const { run, failing, asked: explained } = showing.current;
             const checks = [...(run?.answer.checks ?? []), ...(failing?.checks ?? [])];
-            const shows = showsUnread(now, { blocks: run?.answer.blocks, checks, rows: openedIn.current });
+            const shows = showsUnread(now, { blocks: run?.answer.blocks, checks, rows: openedIn.current, explained });
             if (shows) {
                 clear();
             }

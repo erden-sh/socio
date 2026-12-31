@@ -493,11 +493,23 @@ it('closes the panel when the data of a figure is taken back, and not when nothi
     await act(() => refreshShown());
     expect(panel()).not.toBeNull();
     const { dashboard } = server.dashboard as DashboardResponse;
-    server.dashboard = { ...server.dashboard, dashboard: { ...dashboard, unread: ['kpis'] } } as never;
+    server.dashboard = { ...server.dashboard, dashboard: { ...dashboard, unread: ['total'] } } as never;
     server.run = new Promise(() => undefined) as never;
     await act(() => refreshShown());
     expect(panel()).toBeNull();
     expect(document.body.textContent).not.toMatch(/1,251/);
+});
+
+it('closes the panel then too when its block shows no figure of its own just now', async () => {
+    const { blocks } = server.run;
+    server.run = { ...server.run, blocks: { ...blocks, total: { status: 'error', code: 'dataspace.analytics_busy' } } };
+    await page();
+    await open();
+    await until(() => lines().length > 0, 'the figure in the panel');
+    const { dashboard } = server.dashboard as DashboardResponse;
+    server.dashboard = { ...server.dashboard, dashboard: { ...dashboard, unread: ['total'] } } as never;
+    await act(() => refreshShown());
+    await until(() => !panel(), 'the panel closed');
 });
 
 it('keeps the page when only the figure is refused', async () => {

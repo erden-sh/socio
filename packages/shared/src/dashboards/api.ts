@@ -383,11 +383,13 @@ export const unlockedSince = (
     blocks: Readonly<Record<string, BlockAnswer>>,
 ): boolean => locked.some((name) => Object.hasOwn(blocks, name) && blocks[name]!.status === 'ok');
 
-/** What a client shows figures of: a run's blocks and checks, and the tables with rows opened. */
+/** What a client shows figures of: a run's blocks and checks, the tables with rows opened, and a figure explained. */
 export interface FiguresShown {
     blocks?: Readonly<Record<string, BlockAnswer>> | undefined;
     checks?: ReadonlyArray<Pick<DashboardCheckResult, 'name' | 'reasonCode'>> | undefined;
     rows?: ReadonlySet<string> | undefined;
+    /** Of which block, or of what its rows open to: it is there though the block may show nothing just then. */
+    explained?: { block: string; detail?: boolean | undefined } | undefined;
 }
 /**
  * Whether any of it is of data the person can't read (`unread`; a server from before it names the blocks in
@@ -395,13 +397,14 @@ export interface FiguresShown {
  */
 export const showsUnread = (
     { unread, locked = [] }: Pick<DashboardResponse['dashboard'], 'locked' | 'unread'>,
-    { blocks = {}, checks = [], rows }: FiguresShown,
+    { blocks = {}, checks = [], rows, explained }: FiguresShown,
 ): boolean =>
     (unread ?? locked).some(
         (name) =>
             (Object.hasOwn(blocks, name) && blocks[name]!.status === 'ok') ||
             checks.some((check) => `check.${check.name}` === name && check.reasonCode !== 'no_access') ||
-            !!rows?.has(name.replace(/\.detail$/, '')),
+            !!rows?.has(name.replace(/\.detail$/, '')) ||
+            (!!explained && name === (explained.detail ? `${explained.block}.detail` : explained.block)),
     );
 
 export const createDashboardBody = z
