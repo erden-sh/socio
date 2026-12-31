@@ -33,6 +33,7 @@ import { goneLabel, MetricDataGone } from './MetricDataGone';
 import { MetricDraft, type DraftChange, type OnRefused } from './MetricDraft';
 import { MetricUsesList, MetricUsesNamed, useMetricUses, type MetricUses } from './MetricUses';
 import { MetricVersions } from './MetricVersions';
+import { NewerPartsLine } from './NewerPartsLine';
 
 import { ConfirmDelete } from '@/components/confirm-delete';
 import { Badge } from '@/components/ui/badge';
@@ -253,6 +254,7 @@ function Whole({
                         <LocalTime value={shown.publishedAt} format={dayOf} />
                     </p>
                 )}
+                {metric.newerParts && <NewerPartsLine ratio={metric} parts={metric.newerParts} />}
                 {ownerId !== me && !metric.canTakeOver && owner && (
                     <p>{t('dashboards.metrics:owner.ask', { name: owner })}</p>
                 )}

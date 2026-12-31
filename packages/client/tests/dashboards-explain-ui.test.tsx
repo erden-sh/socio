@@ -268,6 +268,7 @@ it('opens to the figure and what it means, and gives the focus back', async () =
     expect(text).toContain('Nov 1 – 30, 2025');
     expect(text).toContain('What Net sales means.');
     expect(text).not.toContain('This is now');
+    expect(panel()!.querySelector('a[href="/metrics/net"]')!.textContent).toBe('About Net sales');
     const { violations } = await axe.run(panel()!, { rules: { 'color-contrast': { enabled: false } } });
     expect(violations.map((one) => one.id)).toEqual([]);
     await escape();

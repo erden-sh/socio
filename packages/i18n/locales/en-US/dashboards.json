@@ -2,7 +2,9 @@
     "title": "Dashboards",
     "nav": {
         "label": "Dashboards and metrics",
-        "metrics": "Metrics"
+        "metrics": "Metrics",
+        "about": "About {{label}}",
+        "about-aside": "About {{label}} (opens in a new tab)"
     },
     "list": {
         "subtitle": "Tiles, charts, tables and checks over your datasets.",
