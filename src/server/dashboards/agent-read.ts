@@ -22,7 +22,13 @@ import {
     type DashboardSummary,
 } from '@socio/shared/dashboards/api';
 import { rowPartial } from '@socio/shared/dashboards/blocks';
-import type { RecordedFigures, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import type {
+    MissingFigures,
+    RecordedFigures,
+    SpecColumn,
+    SpecResult,
+    SpecRow,
+} from '@socio/shared/dataset-query/result';
 import { recordedWords } from '@socio/shared/metrics/sample-words';
 
 import type { DataReader, DataSpecsShape } from '../dataspace/contract.js';
@@ -231,6 +237,15 @@ function recordedOf(
     };
 }
 
+/** Which rows they are is for the page alone, which lists them. */
+const withoutQuestions = (missing: MissingFigures): MissingFigures =>
+    Object.fromEntries(
+        Object.entries(missing).map(([column, lacks]) => [
+            column,
+            lacks.map(({ question: _, part: _part, ...one }) => one),
+        ]),
+    );
+
 /** A block's answer as a dashboard preview summarizes it: status, row count, figures, a few rows. */
 function blockSummary(answer: BlockAnswer) {
     if (answer.status !== 'ok') {
@@ -240,7 +255,7 @@ function blockSummary(answer: BlockAnswer) {
     const sample = result.rows.slice(0, BLOCK_SAMPLE_ROWS).map(rowValues);
     const lacking = result.rows
         .slice(0, sample.length)
-        .flatMap(({ missing }, i) => (missing ? [[i, missing] as const] : []));
+        .flatMap(({ missing }, i) => (missing ? [[i, withoutQuestions(missing)] as const] : []));
     const whyEmpty = result.rows
         .slice(0, sample.length)
         .flatMap(({ empty }, i) => (empty ? [[i, empty] as const] : []));
@@ -258,7 +273,7 @@ function blockSummary(answer: BlockAnswer) {
         ...(whyEmpty.length ? { emptyInRows: Object.fromEntries(whyEmpty) } : {}),
         ...recordedOf(result, sample.length),
         /** Rows without an amount that a figure leaves out, likewise; `amountsUnchecked`: the figures they weren't counted for. */
-        ...(result.totalsMissing ? { totalsMissing: result.totalsMissing } : {}),
+        ...(result.totalsMissing ? { totalsMissing: withoutQuestions(result.totalsMissing) } : {}),
         ...(lacking.length ? { missingInRows: Object.fromEntries(lacking) } : {}),
         ...(result.amountsUnchecked ? { amountsUnchecked: result.amountsUnchecked } : {}),
         sample,

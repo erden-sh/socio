@@ -81,6 +81,7 @@ import {
     type FigureMeasures,
     type FirstGroups,
 } from '@socio/shared/dataset-query/spec';
+import { takesAmounts } from '@socio/shared/metrics/figure';
 
 import { identifier } from '../sql.js';
 
@@ -929,7 +930,7 @@ class Compiler {
 
     compile(): CompiledSpec {
         if (this.input.figure?.behind) {
-            return this.compileBehind(this.input.figure.behind.limit);
+            return this.compileBehind(this.input.figure.behind.limit, this.input.figure.behind.lacking);
         }
         return this.aggregate ? this.compileAggregate() : this.compileRows();
     }
@@ -1206,9 +1207,10 @@ class Compiler {
     /**
      * The rows behind a figure (`FigureMeasures.behind`): its query's own
      * dates, filter and narrowing, and of those the rows one of its measures
-     * takes, verified as it needs them. Those that bring it something first.
+     * takes, verified as it needs them. Those that bring it something first;
+     * `lacking`: only those that one of these takes but that hold no amount for it.
      */
-    private compileBehind(limit: number): CompiledSpec {
+    private compileBehind(limit: number, lacking?: readonly string[]): CompiledSpec {
         const { spec, d } = this;
         const where = and([...(spec.filter ? [this.filter(spec.filter)] : []), ...this.exactConditions()]);
         const shown = this.shownFields();
@@ -1220,12 +1222,16 @@ class Compiler {
         const verified = this.hasVerified();
         const measures = this.measures.filter((m): m is BaseMeasure => 'op' in m);
         const exact = measures.map((m, i) => {
-            const sums = m.field && m.op !== 'count' && m.op !== 'count_distinct';
+            const sums = m.field && takesAmounts(m);
             const digits = sums && d.exactOf?.(this.refs.raw(m.field!), this.refs.typeOf(m.field!));
             return sums ? digits || this.columns[i]!.value : '1';
         });
         const taken = measures.map((_, i) => and([this.columns[i]!.taken, ...(verified ? [`c_ok${i}`] : [])]));
         const brings = or(measures.map((_, i) => and([taken[i]!, `${this.columns[i]!.value} IS NOT NULL`])));
+        // As the figure counts them (`rowCounts`): a row a count has no value for lacks no amount.
+        const lacks = measures.flatMap((m, i) =>
+            takesAmounts(m) && lacking?.includes(m.name) ? [and([taken[i]!, `${this.columns[i]!.value} IS NULL`])] : [],
+        );
         const [only] = measures;
         const extreme = measures.length === 1 && (only!.op === 'min' || only!.op === 'max') ? only!.op : undefined;
         // By the amount as it is stored where `value` rounds it: `q4`'s own column, not the rounded one shown under its name.
@@ -1262,7 +1268,7 @@ class Compiler {
         const from = apart
             ? 'q4, (SELECT count(*) AS c_n, count(CASE WHEN c_has THEN 1 END) AS c_c FROM q4) AS n'
             : 'q4';
-        const sql = `WITH ${head.join(',\n')},\nq4 AS ${apart ? 'NOT MATERIALIZED ' : ''}(SELECT *, ${brings} AS c_has FROM q3 WHERE ${and([this.inRange(range), or(taken)])})\nSELECT ${select.join(', ')} FROM ${from} ORDER BY ${order.map(d.orderTerm).join(', ')} LIMIT ${this.b.bind(apart ? limit : limit + 1)}`;
+        const sql = `WITH ${head.join(',\n')},\nq4 AS ${apart ? 'NOT MATERIALIZED ' : ''}(SELECT *, ${brings} AS c_has FROM q3 WHERE ${and([this.inRange(range), lacking && !lacks.length ? '1 = 0' : or(lacking ? lacks : taken)])})\nSELECT ${select.join(', ')} FROM ${from} ORDER BY ${order.map(d.orderTerm).join(', ')} LIMIT ${this.b.bind(apart ? limit : limit + 1)}`;
         return {
             sql,
             params: this.b.params,
