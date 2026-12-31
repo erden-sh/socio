@@ -33,7 +33,7 @@
     "last_method": "This is your only way to sign in. Add another before you unlink it.",
     "METHOD_OFF": "This way of signing in or signing up is turned off here.",
     "method_off": "This way of signing in is turned off here.",
-    "no_access": "You don’t have access to this dataset. Ask its owner to share it with this Space.",
+    "no_access": "This data is no longer available, or you don’t have access to it.",
     "no_backups": "Backups aren’t running in this server: an update needs a backup first.",
     "no_feed": "Configure a release feed first.",
     "nonce_invalid": "This sign-in has expired or was used already. Try again.",

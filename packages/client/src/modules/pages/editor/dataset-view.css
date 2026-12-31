@@ -56,13 +56,18 @@
 }
 .dataset-view-state {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 8px;
     margin: 0;
     padding: 18px 12px;
     border-radius: 8px;
     background: var(--muted);
     color: var(--muted-foreground);
+}
+/* As high as a line, so that it is in the middle of the first one. */
+.dataset-view-state svg {
+    flex: none;
+    height: 1lh;
 }
 .dataset-view-state[data-state='error'] {
     color: var(--destructive);

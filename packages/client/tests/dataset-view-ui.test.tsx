@@ -192,7 +192,7 @@ it('shows the placeholder to a viewer without access, and errors as errors', asy
     const block = host.querySelector('[data-slot="dataset-view"]')!;
     expect(block.getAttribute('data-status')).toBe('denied');
     expect(block.querySelector('[data-state="denied"]')!.textContent).toContain(
-        'ask its owner to share it with this Space',
+        'This data is no longer available, or you don’t have access to it.',
     );
     expect(block.querySelector('table, svg[data-chart]')).toBeNull();
     act(() => root!.unmount());
