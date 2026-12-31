@@ -127,6 +127,15 @@ export class HostCookies {
      * and logged once per name (it would then be ignored on the way back).
      */
     outgoing(setCookies: readonly string[]): string[] {
+        const out = this.renamed(setCookies);
+        // The name beside the session cookie goes with it (a sign-out, an expired session).
+        const cleared = out.some(
+            (header) => header.startsWith(`${this.sessionCookie}=`) && /;\s*max-age=0(;|$)/i.test(header),
+        );
+        return cleared ? [...out, this.hereSetCookie('', 0)] : out;
+    }
+
+    private renamed(setCookies: readonly string[]): string[] {
         if (!this.secure) {
             return [...setCookies];
         }
@@ -162,16 +171,14 @@ export class HostCookies {
 
     /** A response with its Set-Cookie headers renamed (see `outgoing`). */
     response(response: Response): Response {
-        if (!this.secure) {
-            return response;
-        }
         const cookies = response.headers.getSetCookie();
-        if (!cookies.length) {
+        const out = this.outgoing(cookies);
+        if (out.length === cookies.length && out.every((cookie, index) => cookie === cookies[index])) {
             return response;
         }
         const headers = new Headers(response.headers);
         headers.delete('set-cookie');
-        for (const cookie of this.outgoing(cookies)) {
+        for (const cookie of out) {
             headers.append('set-cookie', cookie);
         }
         return new Response(response.body, {

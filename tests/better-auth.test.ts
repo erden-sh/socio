@@ -1037,6 +1037,47 @@ it('ends no session a browser was not given', async () => {
     expect(sessionsLeft(b)).toContain('ada@example.com');
 });
 
+it.each(['/api/auth/logout', '/api/auth/sign-out'])(
+    'names the session in a cookie of its own, from the next request on until the sign-out (%s)',
+    async (path) => {
+        const { b, jar } = await adaByProvider({ APP_ORIGIN: 'https://brain.example.com' });
+        // Signed in before there was such a cookie.
+        const before = new Jar();
+        before.set(b.sessionCookie, jar.get(b.sessionCookie)!);
+        const answer = await b.call(before, '/api/workspace');
+        expect(answer.headers.getSetCookie()).toEqual([
+            expect.stringMatching(
+                /^__Host-cb\.session_here=[\w-]+\.[\w-]{43}; Max-Age=604800; Path=\/; HttpOnly; Secure; SameSite=Lax$/,
+            ),
+        ]);
+        expect(before.get('__Host-cb.session_here')).toBe(jar.get('__Host-cb.session_here'));
+        expect((await b.call(before, '/api/workspace')).headers.getSetCookie()).toEqual([]);
+        // It signs nobody in.
+        const alone = new Jar();
+        alone.set('__Host-cb.session_here', jar.get('__Host-cb.session_here')!);
+        expect((await b.call(alone, '/api/workspace')).status).toBe(401);
+        await b.call(jar, path, { body: {} });
+        expect(jar.header).not.toContain('session_here');
+    },
+);
+
+it('signs in though ending the session before fails, and logs that', async () => {
+    const { b, as, jar } = await adaByProvider();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    b.provider.onSessionReplaced(() => {
+        throw new Error('no');
+    });
+    expect((await oauth(b, { jar })).signedIn).toBe(true);
+    expect((await b.call(jar, '/api/workspace')).status).toBe(200);
+    vi.spyOn(b.provider as unknown as { endSession(): Promise<void> }, 'endSession').mockRejectedValue(new Error('no'));
+    as('bob');
+    expect((await oauth(b, { jar })).signedIn).toBe(true);
+    const { user } = (await (await b.call(jar, '/api/auth/session')).json()) as { user: { name: string } };
+    expect(user.name).toBe('bob');
+    const logged = errors.mock.calls.filter((call) => String(call[0]).includes('Ending a replaced session failed'));
+    expect(logged).toHaveLength(2);
+});
+
 it('ends the session a link in an email takes the place of', async () => {
     const mails: string[] = [];
     const { b, jar } = await adaByProvider(
