@@ -16,6 +16,12 @@ it('finds a figure in any field, as a number or in a text', () => {
         { text: 'Sales\t98,765' },
         { text: '1,98765,2' },
         { text: '98765-' },
+        { text: 'Refunds: 98765-99999' },
+        { text: '$90,000-$98,765' },
+        { text: '90,000-98,765' },
+        { text: '1–98765' },
+        // A column may have any name.
+        { toJSON: 'a column', lt: 98765 },
     ];
     for (const leak of leaks) {
         // An answer, its JSON, and that kept as a text in another.
@@ -51,4 +57,10 @@ it('passes its digits inside a time, another number or an id', () => {
         expect([other, hasFigure(other, 0.25)]).toEqual([other, false]);
     }
     expect(hasFigure({ total: '1,260' }, 260)).toBe(false);
+    expect(hasFigure({ share: '0.1-0.25' }, 0.25)).toBe(true);
+    expect(hasFigure({ share: '0.25-0.5' }, 0.25)).toBe(true);
+    // A day, a time and what is sent as one.
+    for (const at of ['2026-12-10', '2026-12-10T12:00:00.250Z', new Date('2026-12-10T12:00:00.250Z')]) {
+        expect([2026, 12, 10, 0.25].filter((figure) => hasFigure({ at }, figure))).toEqual([]);
+    }
 });

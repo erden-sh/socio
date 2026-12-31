@@ -16,7 +16,10 @@ export function leavesOf(shown: unknown): Leaf[] {
         return [];
     }
     // As it is sent: a date is its text, and what isn't sent isn't shown.
-    const sent = 'toJSON' in shown ? (JSON.parse(JSON.stringify(shown)) as unknown) : shown;
+    const sent =
+        'toJSON' in shown && typeof shown.toJSON === 'function'
+            ? (JSON.parse(JSON.stringify(shown)) as unknown)
+            : shown;
     return sent === shown
         ? Array.isArray(shown)
             ? shown.flatMap(leavesOf)

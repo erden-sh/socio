@@ -32,6 +32,7 @@ describe('tokenIn', () => {
             answer({ note: `Signed in:\n${token}` }),
             answer({ note: `Token\t${token}` }),
             answer({ [token]: true }),
+            answer({ toJSON: 'a column', token }),
             // An answer's JSON as a text in another, and several answers.
             JSON.stringify({ detail: answer({ note: `\n${token}` }) }),
             [answer(), answer({ note: `\n${token}` })],
