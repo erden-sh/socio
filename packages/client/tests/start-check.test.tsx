@@ -2,15 +2,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { CHUNK_RELOAD_KEY } from '../src/shell/chunk-reload';
-import code from '../src/shell/start-check.js?raw';
+
+import { endPages, HANGS, HEALTHY, load, notice } from './start-check-page';
 
 // The page's own check (StartCheck.tsx), as the browser runs it: the text of
 // the script, with the few things it touches in this test's hands. How real
 // browsers report a lost script is the smoke test's and the PR's matter.
 
-const HEALTHY = (_?: string) => Promise.resolve({ ok: true, status: 200, blob: () => Promise.resolve() });
-const HANGS = () => new Promise<never>(() => {});
-let undo: Array<() => void> = [];
 let said: string[] = [];
 beforeEach(() => {
     vi.useFakeTimers({ now: 1_000_000 });
@@ -20,82 +18,12 @@ beforeEach(() => {
     document.body.innerHTML = '<div id="root"><p>The page</p><input></div>';
 });
 afterEach(() => {
-    undo.forEach((work) => work());
-    undo = [];
+    endPages();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.useRealTimers();
     document.body.removeAttribute('style');
 });
-
-/** Loads the page: its check runs. A second load of the same tab shares `storage`. */
-function load({
-    health = HEALTHY as (url?: string) => Promise<unknown>,
-    storage = new Map<string, string>(),
-    words = {} as Record<string, string>,
-} = {}) {
-    const listeners = new Map<string, (event: unknown) => void>();
-    const reload = vi.fn();
-    const page = {} as { __socioStarted: () => void };
-    const run = new Function(
-        'document',
-        'window',
-        'location',
-        'sessionStorage',
-        'fetch',
-        'addEventListener',
-        `${code}`,
-    ) as (...given: unknown[]) => void;
-    const script = document.createElement('script');
-    Object.assign(script.dataset, words);
-    const shown = new Proxy(document, {
-        get: (target, key) => {
-            const value = key === 'currentScript' ? script : Reflect.get(target, key, target);
-            return typeof value === 'function' ? value.bind(target) : value;
-        },
-    });
-    const store = {
-        getItem: (key: string) => storage.get(key) ?? null,
-        setItem: (k: string, v: string) => storage.set(k, v),
-    };
-    // As fetch does it: an aborted request fails, also while its body still comes.
-    const fetched = vi.fn((url: string, { signal }: { cache: string; signal: AbortSignal }) => {
-        const aborted = new Promise<never>((_, reject) =>
-            signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))),
-        );
-        const answer = health(url).then((given) => {
-            const { blob, ...rest } = given as { blob?: () => Promise<unknown> };
-            return { ...rest, blob: () => Promise.race([blob?.(), aborted]) };
-        });
-        return Promise.race([answer, aborted]);
-    });
-    run(
-        shown,
-        page,
-        { reload },
-        storage ? store : undefined,
-        fetched,
-        (type: string, heard: (event: unknown) => void) => listeners.set(type, heard),
-    );
-    undo.push(() => page.__socioStarted());
-    const loseFile = (href: string) =>
-        listeners.get('error')!({ target: { tagName: 'LINK', rel: 'modulepreload', href } });
-    const lose = () => listeners.get('error')!({ target: { tagName: 'SCRIPT', type: 'module' } });
-    return {
-        storage,
-        reload,
-        fetched,
-        lose,
-        loseFile,
-        loseImport: (message: string) => listeners.get('unhandledrejection')!({ reason: new TypeError(message) }),
-        hear: (type: string, event: unknown) => listeners.get(type)!(event),
-        type: () => listeners.get('input')!({}),
-        leave: () => listeners.get('beforeunload')!({}),
-        start: () => page.__socioStarted(),
-        settle: () => vi.advanceTimersByTimeAsync(0),
-    };
-}
-const notice = () => document.querySelector('[role="alert"]');
 
 it('does nothing on a page that starts', async () => {
     const page = load();
@@ -170,6 +98,7 @@ it('warns that the button clears what was typed, only once something was', async
     const page = load();
     page.type();
     page.lose();
+    await page.settle();
     expect(notice()!.textContent).toBe('Socio couldn’t finish loading.Trying again clears what you typed.Try again');
     page.start();
     const later = load({ words: { typed: 'Se borra lo escrito.' } });
@@ -186,7 +115,9 @@ it.each([
 ])('has colors of its own, in the page’s scheme “%s” or else the system’s', async (scheme, dark, back, front) => {
     document.documentElement.style.colorScheme = scheme;
     vi.stubGlobal('matchMedia', () => ({ matches: dark }));
-    load({ storage: null as never }).lose();
+    const page = load({ storage: null as never });
+    page.lose();
+    await page.settle();
     const styles = [notice()!, document.querySelector('button')!].map((node) => (node as HTMLElement).style);
     expect(styles.map(({ backgroundColor, color }) => [backgroundColor, color])).toEqual([
         [back, front],
@@ -503,7 +434,10 @@ it.each([
         page.lose();
         // 10 seconds from leaving, 5 for the checks and 4 for the last one's limits.
         await vi.advanceTimersByTimeAsync(19_000);
-        expect([after, page.reload.mock.calls.length, !!notice()]).toEqual([after, reloads, !reloads]);
+        expect([after, page.reload.mock.calls.length]).toEqual([after, reloads]);
+        // Also when that reload doesn't come, for example because of another Stop.
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect([after, page.reload.mock.calls.length, !!notice()]).toEqual([after, reloads, true]);
         page.start();
     }
 });

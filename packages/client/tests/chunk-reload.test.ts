@@ -6,206 +6,213 @@ import {
     CHUNK_RELOAD_WINDOW_MS,
     importOrReload,
     installChunkReload,
-    reloadOnce,
+    reloadNow,
+    reloadWhenUp,
 } from '../src/shell/chunk-reload';
 
-let server: 'up' | 'away' | 'hangs' = 'up';
-let asked = 0;
-let uninstall = () => {};
-const go = vi.fn();
+import { endPages, HANGS, HEALTHY, load, notice } from './start-check-page';
+
+// The app's ways into the one path to a reload, with the page's real script (start-check.js).
+
+const NOW = 1_000_000;
 const navigation = new EventTarget();
+let uninstall = () => {};
 beforeEach(() => {
-    vi.useFakeTimers({ now: 1_000_000 });
-    server = 'up';
-    asked = 0;
-    go.mockReset();
+    vi.useFakeTimers({ now: NOW });
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
     vi.stubGlobal('navigation', navigation);
-    vi.stubGlobal('fetch', (_: string, { signal }: { signal: AbortSignal }) => {
-        asked += 1;
-        if (server === 'hangs') {
-            return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
-        }
-        return server === 'up'
-            ? Promise.resolve(Response.json({ ok: true }))
-            : Promise.reject(new TypeError('Failed to fetch'));
-    });
-    // Node's own clock runs AbortSignal.timeout; here it follows the test's.
-    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
-        const stop = new AbortController();
-        setTimeout(() => stop.abort(new DOMException('Timed out', 'TimeoutError')), ms);
-        return stop.signal;
-    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    document.body.innerHTML = '<div id="root"><p>The page</p></div>';
 });
 afterEach(() => {
     uninstall();
     uninstall = () => {};
-    stay();
-    sessionStorage.clear();
-    vi.restoreAllMocks();
+    endPages();
+    delete window.__socioReload;
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     vi.useRealTimers();
-    delete window.__socioWhenStaying;
-    delete window.__socioLeaving;
 });
 
-const mark = () => sessionStorage.getItem(CHUNK_RELOAD_KEY);
+/** A page whose app has started. */
+function open(options: Parameters<typeof load>[0] = {}) {
+    const page = load(options);
+    page.start();
+    window.__socioReload = page.app;
+    uninstall();
+    uninstall = installChunkReload(false);
+    return page;
+}
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
-const failed = () => Promise.reject(new TypeError('Failed to fetch dynamically imported module'));
-/** What became of an import so far. */
-function watch(promise: Promise<unknown>) {
-    const seen = { now: 'pending' as unknown };
-    promise.then(
-        (value) => (seen.now = value),
-        (error: Error) => (seen.now = error.message),
-    );
+const LOST = 'Failed to fetch dynamically imported module';
+/** An import whose file is lost, and what became of it so far. */
+function importLost() {
+    const seen = { now: 'pending' };
+    importOrReload(() => Promise.reject(new TypeError(LOST))).catch((error: Error) => (seen.now = error.message));
     return seen;
 }
-// The page is being left, as start-check.js says it (its own test has the 10 seconds).
-let waiting: Array<() => void> = [];
-function leave() {
-    window.__socioLeaving = () => 1;
-    window.__socioWhenStaying = (work) => void (window.__socioLeaving!() ? waiting.push(work) : work());
-}
-function stay() {
-    window.__socioLeaving = () => 0;
-    waiting.splice(0).forEach((work) => work());
-}
-
-it('reloads once per 30 s per tab', async () => {
-    expect(await reloadOnce(go)).toBe(true);
-    expect([mark(), go.mock.calls.length]).toEqual(['1000000', 1]);
-    vi.setSystemTime(1_000_000 + CHUNK_RELOAD_WINDOW_MS - 1);
-    expect(await reloadOnce(go)).toBe(false);
-    vi.setSystemTime(1_000_000 + CHUNK_RELOAD_WINDOW_MS);
-    expect(await reloadOnce(go)).toBe(true);
-    // A clock that went backwards doesn't block it for good.
-    vi.setSystemTime(10);
-    expect(await reloadOnce(go)).toBe(true);
-    expect(go).toHaveBeenCalledTimes(3);
-});
-
-it.each(['getItem', 'setItem'] as const)('never reloads without storage to keep the guard in: %s', async (method) => {
-    vi.spyOn(Storage.prototype, method).mockImplementation(() => {
-        throw new Error('QuotaExceededError');
-    });
-    expect(await reloadOnce(go)).toBe(false);
-    // On a page that was being left too: the import ends with its error, not in nothing.
-    leave();
-    const editor = watch(importOrReload(failed, go));
-    await tick();
-    expect(editor.now).toBe('pending');
-    stay();
-    await tick();
-    expect([editor.now, go.mock.calls.length]).toEqual(['Failed to fetch dynamically imported module', 0]);
-});
-
-it('waits for the reload on failed imports, and throws a later failure', async () => {
-    const first = [watch(importOrReload(failed, go)), watch(importOrReload(async () => undefined, go))];
-    await tick();
-    expect([first.map(({ now }) => now), go.mock.calls.length]).toEqual([['pending', 'pending'], 1]);
-    const later = [watch(importOrReload(failed, go)), watch(importOrReload(async () => undefined, go))];
-    await tick();
-    expect(later.map(({ now }) => now)).toEqual([
-        'Failed to fetch dynamically imported module',
-        'A file of the app was lost',
-    ]);
-    expect(await importOrReload(async () => 'ok', go)).toBe('ok');
-    expect(go).toHaveBeenCalledTimes(1);
-});
-
-const preloadError = () => {
-    const event = new Event('vite:preloadError', { cancelable: true });
-    window.dispatchEvent(event);
-    return event.defaultPrevented;
-};
-it('reloads once on vite:preloadError and lets a later one throw', async () => {
-    uninstall = installChunkReload(go);
-    expect([preloadError(), preloadError()]).toEqual([true, true]);
-    await tick();
-    expect([preloadError(), go.mock.calls.length]).toEqual([false, 1]);
-    uninstall();
-    sessionStorage.clear();
-    expect(preloadError()).toBe(false);
-});
-
-// Leaving a page that still loads (socio-269).
-it.each([
-    ['nothing before', false],
-    ['a reload a moment ago', true],
-])('counts no lost file while the page is being left, after %s', async (_, recent) => {
-    if (recent) {
-        sessionStorage.setItem(CHUNK_RELOAD_KEY, '999000');
-    }
-    uninstall = installChunkReload(go);
-    leave();
-    const before = mark();
-    const imports = [watch(importOrReload(failed, go)), watch(importOrReload(failed, go))];
-    expect(preloadError()).toBe(true);
-    await tick(9_000);
-    // No error screen on the way out, and the next page in this tab still has its reload.
-    expect([imports.map(({ now }) => now), asked, go.mock.calls.length, mark()]).toEqual([
-        ['pending', 'pending'],
-        0,
-        0,
-        before,
-    ]);
-    stay();
-    await tick();
-    const error = 'Failed to fetch dynamically imported module';
-    expect([imports.map(({ now }) => now), go.mock.calls.length]).toEqual(
-        recent ? [[error, error], 0] : [['pending', 'pending'], 1],
-    );
-});
-
-it('doesn’t use up the reload when the person leaves while it waits for the server', async () => {
-    server = 'away';
-    watch(importOrReload(failed, go));
-    await tick(500);
-    leave();
-    server = 'up';
-    await tick(60_000);
-    expect([go.mock.calls.length, mark()]).toEqual([0, null]);
-    // The page stays: it asks again before it reloads.
-    server = 'away';
-    stay();
-    await tick(60_000);
-    expect([go.mock.calls.length, mark()]).toEqual([0, null]);
-    server = 'up';
-    await tick(60_000);
-    expect([go.mock.calls.length, mark() !== null]).toEqual([1, true]);
-});
-
-/** React Router's `location.reload()`, as the browser tells it; returns whether it was stopped. */
-function navigate(navigationType: string, userInitiated = false) {
+/** `location.reload()` by React Router, or another navigation, as the browser tells it; whether it was stopped. */
+function navigate(navigationType = 'reload', userInitiated = false) {
     const event = Object.assign(new Event('navigate', { cancelable: true }), { navigationType, userInitiated });
     navigation.dispatchEvent(event);
     return event.defaultPrevented;
 }
-it.each(['away', 'hangs'] as const)(
-    'stops React Router’s reloads on the way out, for one with the server up: %s',
-    async (state) => {
-        uninstall = installChunkReload(go);
-        expect(navigate('reload')).toBe(false);
-        leave();
-        // The person's own reload and any other address go through.
-        expect([navigate('reload', true), navigate('push', true), navigate('replace')]).toEqual([false, false, false]);
-        expect([navigate('reload'), navigate('reload'), navigate('reload')]).toEqual([true, true, true]);
-        await tick(9_000);
-        expect([go.mock.calls.length, asked]).toEqual([0, 0]);
-        server = state;
-        stay();
-        await tick(20_000);
-        expect(go).not.toHaveBeenCalled();
-        server = 'up';
-        await tick(60_000);
-        expect([go.mock.calls.length, navigate('reload')]).toEqual([1, false]);
-    },
-);
+const away = () => Promise.reject(new TypeError('Failed to fetch'));
 
-it('works in a browser without the Navigation API', async () => {
-    vi.stubGlobal('navigation', undefined);
-    uninstall = installChunkReload(go);
-    preloadError();
+// The one path, for all three reloads. The rule: a reload only when the page stays, the server answers
+// then, and the allowance is there and can be noted. Else a "no": the sentence, or for an import its error.
+const KINDS = ['page check', 'import', 'React Router'] as const;
+const LEAVING = ['nobody leaves', 'leaving before', 'leaving while it asks'] as const;
+const SERVERS = ['fine', 'away', 'hangs', 'draining', 'fine, then away'] as const;
+const CASES = KINDS.flatMap((kind) =>
+    LEAVING.flatMap((leaving) => SERVERS.map((server) => ({ kind, leaving, server }))),
+);
+it.each(CASES)('$kind, $leaving, server $server', async ({ kind, leaving, server }) => {
+    for (const recent of [false, true]) {
+        for (const storage of ['fine', 'unreadable', 'full'] as const) {
+            const label = `mark ${recent}, storage ${storage}`;
+            const items = new Map(recent ? [[CHUNK_RELOAD_KEY, String(Date.now() - 1_000)]] : []);
+            const before = items.get(CHUNK_RELOAD_KEY);
+            const refuse = () => {
+                throw new Error('QuotaExceededError');
+            };
+            let stayed = leaving === 'nobody leaves';
+            const options: Parameters<typeof load>[0] = {
+                storage: Object.assign(items, {
+                    ...(storage === 'unreadable' ? { get: refuse } : {}),
+                    ...(storage === 'full' ? { set: refuse } : {}),
+                }),
+                // Each answer takes 100 ms.
+                health: async () => {
+                    const now = server === 'fine, then away' ? (stayed ? 'away' : 'fine') : server;
+                    await new Promise((resolve) => setTimeout(resolve, 100));
+                    return now === 'hangs'
+                        ? HANGS()
+                        : now === 'away'
+                          ? away()
+                          : { ...(await HEALTHY()), json: async () => ({ ok: true, draining: now === 'draining' }) };
+                },
+            };
+            const page = kind === 'page check' ? load(options) : open(options);
+            if (leaving === 'leaving before') {
+                page.leave();
+            }
+            let lost = { now: '' };
+            if (kind === 'page check') {
+                page.lose();
+            } else if (kind === 'import') {
+                lost = importLost();
+            } else {
+                expect(navigate()).toBe(true);
+            }
+            if (leaving === 'leaving while it asks') {
+                await tick(50);
+                page.leave();
+            }
+            if (!stayed) {
+                await tick(9_999);
+                // Nothing happened, and nothing was used up for the next page in this tab.
+                expect([label, page.reload.mock.calls.length, !!notice()]).toEqual([label, 0, false]);
+                expect(page.fetched).toHaveBeenCalledTimes(leaving === 'leaving before' ? 0 : 1);
+                expect(Map.prototype.get.call(items, CHUNK_RELOAD_KEY)).toBe(before);
+                stayed = true;
+            }
+            const reloads = Number(server === 'fine' && !recent && storage === 'fine');
+            // The longest the app goes on asking is a minute and its last request.
+            await tick(70_000 * (reloads ? 0 : 1) + 200);
+            expect([label, page.reload.mock.calls.length]).toEqual([label, reloads]);
+            if (reloads) {
+                expect([!!notice(), lost.now]).toEqual([false, kind === 'import' ? 'pending' : '']);
+                // The reload never came, because someone pressed Stop: not left open either.
+                await tick(10_000);
+            } else {
+                expect(Map.prototype.get.call(items, CHUNK_RELOAD_KEY)).toBe(before);
+            }
+            expect([label, !!notice(), lost.now]).toEqual([label, kind !== 'import', kind === 'import' ? LOST : '']);
+            page.app.hide();
+            page.start();
+        }
+    }
+});
+
+it('reloads once for several lost files, and once in 30 s in a tab', async () => {
+    const page = open();
+    const lost = [importLost(), importLost()];
+    window.dispatchEvent(new Event('vite:preloadError'));
+    expect([navigate(), navigate(), navigate()]).toEqual([true, true, true]);
     await tick();
-    expect(go).toHaveBeenCalledTimes(1);
+    expect([page.reload.mock.calls.length, lost.map(({ now }) => now)]).toEqual([1, ['pending', 'pending']]);
+    expect(page.storage.get(CHUNK_RELOAD_KEY)).toBe(String(NOW));
+    for (const [at, reloads] of [
+        [NOW + CHUNK_RELOAD_WINDOW_MS - 1, 0],
+        [NOW + CHUNK_RELOAD_WINDOW_MS, 1],
+        // A clock that went backwards doesn't block it for good.
+        [10, 1],
+    ] as const) {
+        vi.setSystemTime(at);
+        const next = open({ storage: new Map([[CHUNK_RELOAD_KEY, String(NOW)]]) });
+        importLost();
+        await tick();
+        expect([at, next.reload.mock.calls.length]).toEqual([at, reloads]);
+    }
+});
+
+it('waits out a restart of the server for up to a minute', async () => {
+    let up = false;
+    const page = open({ health: () => (up ? HEALTHY() : away()) });
+    const lost = importLost();
+    await tick(55_000);
+    up = true;
+    expect([page.reload.mock.calls.length, lost.now]).toEqual([0, 'pending']);
+    await tick(1_000);
+    expect(page.reload).toHaveBeenCalledTimes(1);
+});
+
+it('stops only React Router’s reload, and says so until someone goes elsewhere', async () => {
+    const page = open({ health: away });
+    // The person's own reload, any other address, and the app's own reasons go through.
+    expect([navigate('reload', true), navigate('push', true), navigate('replace')]).toEqual([false, false, false]);
+    page.reload.mockImplementation(() => expect(navigate()).toBe(false));
+    reloadNow();
+    expect(page.reload).toHaveBeenCalledTimes(1);
+    navigate();
+    await tick(70_000);
+    // What they typed long ago is no reason for the warning.
+    expect(notice()!.textContent).toBe('Socio couldn’t finish loading.Try again');
+    document.querySelector('button')!.click();
+    await tick();
+    expect(page.reload).toHaveBeenCalledTimes(2);
+    navigate('push', true);
+    expect(notice()).toBeNull();
+    // In development, Vite and React Router reload for a changed file; not while someone leaves.
+    uninstall();
+    uninstall = installChunkReload(true);
+    expect(navigate()).toBe(false);
+    page.leave();
+    expect(navigate()).toBe(true);
+});
+
+it('loads again for another account once the page stays and the server is up, whatever the mark says', async () => {
+    let up = false;
+    const page = open({
+        health: () => (up ? HEALTHY() : away()),
+        storage: new Map([[CHUNK_RELOAD_KEY, String(NOW)]]),
+    });
+    page.leave();
+    reloadWhenUp();
+    await tick(300_000);
+    expect([page.reload.mock.calls.length, notice()]).toEqual([0, null]);
+    up = true;
+    await tick(1_000);
+    expect(page.reload).toHaveBeenCalledTimes(1);
+});
+
+it('works in a browser without the Navigation API, and leaves a working import alone', async () => {
+    vi.stubGlobal('navigation', undefined);
+    const page = open();
+    expect(await importOrReload(async () => 'ok')).toBe('ok');
+    expect(page.fetched).not.toHaveBeenCalled();
+    window.dispatchEvent(new Event('vite:preloadError'));
+    await tick();
+    expect(page.reload).toHaveBeenCalledTimes(1);
 });

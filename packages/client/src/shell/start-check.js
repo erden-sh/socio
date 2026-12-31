@@ -1,6 +1,6 @@
 (function () {
     var element = document.currentScript;
-    var over = false;
+    var started = false;
     var typed = false;
     var tried = false;
     var lost = [];
@@ -8,6 +8,7 @@
     var warning;
     var leftAt = -Infinity;
     var waiting = [];
+    var wentAt = -Infinity;
     // How long the page still counts as being left, in ms.
     function leaving() {
         return Math.max(0, leftAt + 10000 - performance.now());
@@ -32,8 +33,6 @@
             });
         }
     }
-    window.__socioLeaving = leaving;
-    window.__socioWhenStaying = whenStaying;
     addEventListener('beforeunload', function () {
         leftAt = performance.now();
     });
@@ -53,14 +52,15 @@
         return dark ? 'background:#161616;color:#fff' : 'background:#fff;color:#161616';
     }
     function warnTyped() {
-        warning.hidden = !typed;
-        warning.textContent = typed ? element.dataset.typed || 'Trying again clears what you typed.' : '';
+        var warns = typed && !started;
+        warning.hidden = !warns;
+        warning.textContent = warns ? element.dataset.typed || 'Trying again clears what you typed.' : '';
     }
     function show() {
-        if (over || notice) {
+        if (notice) {
             return;
         }
-        console.warn('[start-check] the app has not started; the page says so');
+        console.warn('[start-check] the app has not ' + (started ? 'loaded a page' : 'started') + '; the page says so');
         var words = element.dataset;
         var scheme = document.documentElement.style.colorScheme;
         var dark = scheme ? scheme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
@@ -81,7 +81,7 @@
             'min-width:44px;min-height:44px;padding:8px 16px;font:inherit;border:1px solid;border-radius:8px;cursor:pointer;' +
             colors(!dark);
         button.onclick = function () {
-            fetchLost(5000).then(reload, reload);
+            fetchLost(5000).then(go, go);
         };
         notice.append(button);
         var body = document.body;
@@ -93,8 +93,19 @@
             document.documentElement.append(notice);
         }
     }
+    function hide() {
+        if (!notice) {
+            return;
+        }
+        if (document.body) {
+            document.body.style.overflow = '';
+            shift('');
+        }
+        notice.remove();
+        notice = undefined;
+    }
     // 200 or 404, once the whole answer is here. Fails on any other one, and when it takes longer than `limit`.
-    function get(url, cache, limit) {
+    function get(url, cache, limit, read) {
         var stop = new AbortController();
         var timer = setTimeout(function () {
             stop.abort();
@@ -104,11 +115,10 @@
                 if (answer.status === 404) {
                     return 404;
                 }
-                return answer.ok
-                    ? answer.blob().then(function () {
-                          return 200;
-                      })
-                    : Promise.reject();
+                return answer.ok ? answer[read]() : Promise.reject();
+            })
+            .then(function (body) {
+                return body === 404 ? 404 : read === 'json' ? body : 200;
             })
             .finally(function () {
                 clearTimeout(timer);
@@ -119,73 +129,135 @@
         var count = lost.length;
         return Promise.all(
             lost.map(function (url) {
-                return get(url, 'reload', limit);
+                return get(url, 'reload', limit, 'blob');
             }),
         ).then(function (answers) {
             // A file lost meanwhile has no answer yet.
             return count < lost.length ? Promise.reject() : answers.indexOf(404) < 0 ? 'there' : 'gone';
         });
     }
-    function reload() {
-        location.reload();
+    // Reloads now. Two at the same moment are one.
+    function go() {
+        if (performance.now() - wentAt > 1000) {
+            wentAt = performance.now();
+            page.ours = true;
+            location.reload();
+            page.ours = false;
+        }
     }
-    // The only way to a reload by itself: right after a check that finished, in which the server
-    // answered and each lost file was there again or gone. No earlier check counts.
-    function ask(until) {
-        get('/healthz', 'no-store', 2000)
-            .then(function (status) {
-                return status === 200 ? fetchLost(2000) : Promise.reject();
-            })
-            .catch(function () {
-                return 'unclear';
-            })
-            .then(function (found) {
-                if (over || notice) {
-                    return;
-                }
+    // The one automatic reload in 30 seconds and tab: takes it, unless it's used up or can't be noted.
+    function allowance() {
+        try {
+            var since = Date.now() - Number(sessionStorage.getItem('socio:chunk-reload-at'));
+            if (since >= 0 && since < 30000) {
+                return false;
+            }
+            sessionStorage.setItem('socio:chunk-reload-at', String(Date.now()));
+            return true;
+        } catch {
+            return false;
+        }
+    }
+    // The one path to every reload that nobody asked for, always in this order:
+    // 1. wait until the page stays; nothing is asked, looked at or used up before;
+    // 2. ask the server now (and for the files, before the app has started), 2 seconds for each request;
+    // 3. if the page is being left by then, back to 1;
+    // 4. take the allowance and reload, in one step;
+    // 5. anything else ends in a "no", which is all this resolves to, also when the reload never came.
+    // `limit` is how long it goes on asking. `kind`: the page's own check ('start'), the app
+    // ('app'), or a change of account ('account', which counts its own reloads).
+    function recover(kind, limit) {
+        return new Promise(function (no) {
+            var until;
+            function begin() {
+                until = performance.now() + limit;
+                ask();
+            }
+            // The app started after all, or the page says it already.
+            function late() {
+                return kind === 'start' && (started || notice);
+            }
+            function ask() {
                 if (leaving()) {
-                    return whenStaying(function () {
-                        ask(until);
-                    });
+                    return whenStaying(begin);
+                }
+                if (late()) {
+                    return no();
+                }
+                get('/healthz', 'no-store', 2000, 'json')
+                    .then(function (health) {
+                        if (health.ok !== true || health.draining) {
+                            return Promise.reject();
+                        }
+                        return kind === 'start' ? fetchLost(2000) : 'there';
+                    })
+                    .catch(function () {
+                        return 'unclear';
+                    })
+                    .then(decide);
+            }
+            function decide(found) {
+                if (leaving()) {
+                    return whenStaying(begin);
+                }
+                if (late()) {
+                    return no();
                 }
                 var left = until - performance.now();
                 // Gone: the page is older than the server, and a new page helps. Only from the
                 // last check, because it can also come from the older of two servers.
-                if (!typed && (found === 'there' || (found === 'gone' && left <= 0))) {
-                    try {
-                        sessionStorage.setItem('socio:chunk-reload-at', String(Date.now()));
-                    } catch {
-                        return show();
+                if (found === 'there' || (found === 'gone' && left <= 0)) {
+                    if (kind === 'start' && typed) {
+                        return no();
                     }
-                    console.warn('[start-check] a file of the page was lost; reloading once');
-                    reload();
-                } else if (typed || left <= 0) {
-                    show();
+                    if (kind !== 'account' && !allowance()) {
+                        return no();
+                    }
+                    if (kind === 'start') {
+                        console.warn('[start-check] a file of the page was lost; reloading once');
+                    }
+                    go();
+                    // Still here later: someone pressed Stop.
+                    setTimeout(whenStaying, 10000, no);
+                } else if (left <= 0) {
+                    no();
                 } else {
-                    setTimeout(ask, Math.min(1000, left), until);
+                    setTimeout(ask, Math.min(1000, left));
                 }
-            });
+            }
+            whenStaying(begin);
+        });
+    }
+    var app;
+    var page = (window.__socioReload = {
+        ours: false,
+        leaving: leaving,
+        now: go,
+        say: show,
+        // A minute: a deployment's restart (CB-108). Several lost files share one.
+        recover: function () {
+            app =
+                app ||
+                recover('app', 60000).finally(function () {
+                    app = undefined;
+                });
+            return app;
+        },
+        whenUp: function () {
+            recover('account', Infinity);
+        },
+        hide: hide,
+    });
+    function say() {
+        if (!started) {
+            show();
+        }
     }
     function failed() {
-        if (over || tried) {
-            return;
+        if (!started && !tried) {
+            tried = true;
+            recover('start', 5000).then(say);
         }
-        if (leaving()) {
-            return whenStaying(failed);
-        }
-        tried = true;
-        if (typed) {
-            return show();
-        }
-        try {
-            var last = Number(sessionStorage.getItem('socio:chunk-reload-at'));
-            if (last && Date.now() - last < 30000) {
-                return show();
-            }
-        } catch {
-            return show();
-        }
-        ask(performance.now() + 5000);
     }
     addEventListener(
         'input',
@@ -221,16 +293,9 @@
             }
         }, 3000);
     });
-    setTimeout(whenStaying, 30000, show);
+    setTimeout(whenStaying, 30000, say);
     window.__socioStarted = function () {
-        over = true;
-        if (!notice) {
-            return;
-        }
-        if (document.body) {
-            document.body.style.overflow = '';
-            shift('');
-        }
-        notice.remove();
+        started = true;
+        hide();
     };
 })();

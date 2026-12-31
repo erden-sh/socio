@@ -15,6 +15,7 @@ import { api } from '../../../lib/api';
 import { Mascot } from '../../../locals/Mascot';
 import { openAsk } from '../../../modules/ask/ask-context';
 import { Markdown } from '../../../modules/chat/ChatMarkdown';
+import { importOrReload } from '../../chunk-reload';
 import { useShell } from '../../shell-context';
 
 import { saidIn } from './blocks';
@@ -23,7 +24,9 @@ import { runReader } from './run';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-const TurnTrace = lazy(async () => ({ default: (await import('../../../modules/chat/trace/TurnTrace')).TurnTrace }));
+const TurnTrace = lazy(async () => ({
+    default: (await importOrReload(() => import('../../../modules/chat/trace/TurnTrace'))).TurnTrace,
+}));
 
 /** Home's own conversation with a socio: the "Ask a socio" panel's, for the item "Home". */
 const HOME_CHAT = { kind: 'home', id: '' } as const;

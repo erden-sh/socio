@@ -23,6 +23,7 @@ import type { PageI18n } from '@socio/shared/web/web';
 import { routeI18n } from '../../i18n/page-i18n';
 import { addPageResources } from '../../i18n/page-instance';
 import { web } from '../../lib/web-context';
+import { reloadNow } from '../../shell/chunk-reload';
 import { AppError } from '../../views/RouteError';
 
 import docsCss from './docs.css?url';
@@ -124,13 +125,13 @@ function DocsChrome({ tree, nonce, children }: { tree: DocsTree; nonce: string; 
         setNonce(nonce);
         const restore = (event: PageTransitionEvent) => {
             if (event.persisted) {
-                location.reload();
+                reloadNow();
             }
         };
         window.addEventListener('pageshow', restore);
         const refresh = () => {
             if (document.visibilityState === 'visible') {
-                location.reload();
+                reloadNow();
             }
         };
         document.addEventListener('visibilitychange', refresh);

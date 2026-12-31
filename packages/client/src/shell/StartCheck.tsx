@@ -8,10 +8,22 @@ declare global {
     interface Window {
         /** Set by start-check.js: the app's own code runs now. */
         __socioStarted?: () => void;
-        /** Set by start-check.js: how long the page still counts as being left, in ms; 0 when it stays. */
-        __socioLeaving?: () => number;
-        /** Set by start-check.js: does `work` now, or once a page that was being left is still here. */
-        __socioWhenStaying?: (work: () => void) => void;
+        /** Set by start-check.js: every reload nobody asked for goes this way. */
+        __socioReload?: {
+            /** A reload through here is running: not one to stop. */
+            ours: boolean;
+            /** How long the page still counts as being left, in ms; 0 when it stays. */
+            leaving: () => number;
+            /** Reloads at once. */
+            now: () => void;
+            /** Says that a page couldn't load, with a button; and takes it back. */
+            say: () => void;
+            hide: () => void;
+            /** Reloads for a lost file if that can help. Resolves only when it doesn't come to a reload. */
+            recover: () => Promise<void>;
+            /** Reloads once the page stays and the server is up, however long that takes. */
+            whenUp: () => void;
+        };
     }
 }
 
@@ -28,19 +40,17 @@ export const ServerNonce = createContext<string | undefined>(undefined);
  * reload (chunk-reload.ts) is part of what is missing then, so this check is
  * in the page itself, first in its head, where no other file can hold it up.
  *
- * The one rule: it reloads at most once, only when a script has failed, the
- * server answers within 5 s and nothing was typed. In every other case it says so with
- * a button, and takes that back when the app starts after all. "Once" is
- * chunk-reload.ts's own mark (`CHUNK_RELOAD_KEY`, 30 s, one tab), so the two
- * never take turns.
+ * Every reload that nobody asked for takes the one path in `recover`: this check's,
+ * the app's for a lost import and React Router's own (chunk-reload.ts). It waits
+ * until the page stays, asks the server then, and takes the allowance (one reload
+ * in 30 s and tab) and reloads in one step. In every other case the caller hears
+ * "no": an import fails, and the page says so with a button. This check adds that
+ * nothing was typed, and takes the sentence back when the app starts after all.
  *
- * A page that is being left loses the files still under way, and in Firefox and
- * Safari hears of it, while a reload would cancel the leaving: the person lands
- * on the old page again (socio-269). So for every reload here, the app's
- * (chunk-reload.ts) and React Router's own, a lost file doesn't count for 10 s
- * after `beforeunload`; if the page is still here then, it counts again.
- * chunk-reload.ts stops React Router's through the Navigation API, where the
- * browser has it.
+ * Staying: a page that is being left loses the files still under way, and in
+ * Firefox and Safari hears of it, while a reload would cancel the leaving: the
+ * person lands on the old page again (socio-269). So nothing counts for 10 s
+ * after `beforeunload`, unless the page comes back from the browser's memory.
  *
  * Safari needs two things more. It doesn't say when the app's first script is
  * lost, only that its preload was: with one lost, a page that hasn't started 3 s
