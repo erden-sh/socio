@@ -267,11 +267,11 @@ function AccountSignIn({
     const hasError = query.has('error');
     useEffect(() => {
         if (hasError) {
-            // Only the error goes: the app's sheet keeps its request.
+            // Only the error goes: the page keeps the rest of its address.
             const rest = new URLSearchParams(location.search);
             rest.delete('error');
             rest.delete('error_description');
-            void navigate(`${location.pathname}${rest.size ? `?${rest}` : ''}`, { replace: true });
+            void navigate(`${location.pathname}${rest.size ? `?${rest}` : ''}${location.hash}`, { replace: true });
         }
         // Once, on arrival: later navigations carry no ?error to drop.
         // oxlint-disable-next-line react-hooks/exhaustive-deps
