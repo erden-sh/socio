@@ -17,6 +17,7 @@ const none = () => undefined;
  */
 export function useMetricExplain({
     metric: { metric, version, revision, label, meaning, unit, ownerUserId },
+    draft = false,
     shown,
     at,
     onStale,
@@ -32,6 +33,8 @@ export function useMetricExplain({
         unit?: MetricUnit | undefined;
         ownerUserId: string;
     };
+    /** That version is a draft. */
+    draft?: boolean;
     /** The figure on the page. */
     shown: number | null | undefined;
     /** When it was read. */
@@ -54,7 +57,7 @@ export function useMetricExplain({
         ),
         panel: (
             <ExplainPanel
-                on={{ metric, version }}
+                on={{ metric, version, draft }}
                 asked={asked}
                 info={{
                     names: {

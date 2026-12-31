@@ -451,6 +451,8 @@
     },
     "explain": {
         "how": "How it’s worked out",
+        "of-version": "Version {{version, number}}",
+        "of-draft": "Version {{version, number}}, draft",
         "title-of": "{{label}}, {{row}}",
         "row-gone": "{{row}} isn’t shown here any more.",
         "metric": "Figure",

@@ -254,6 +254,14 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                         ? t('dashboards:explain.title-of', { label: words?.label ?? metric, row: asked.row.title })
                         : (words?.label ?? metric)}
                     {basis && <Badge variant="secondary">{t(`dashboards:explain.basis.${basis}`)}</Badge>}
+                    {/* A metric's page opens it for two of its versions. */}
+                    {'version' in on && (
+                        <Badge variant="outline">
+                            {on.draft
+                                ? t('dashboards:explain.of-draft', { version: on.version })
+                                : t('dashboards:explain.of-version', { version: on.version })}
+                        </Badge>
+                    )}
                 </SheetTitle>
                 <SheetDescription className="sr-only">{t('dashboards:explain.how')}</SheetDescription>
             </SheetHeader>

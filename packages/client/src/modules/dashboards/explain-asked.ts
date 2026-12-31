@@ -7,7 +7,7 @@ import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import { api, ApiError } from '../../lib/api';
 
 /** What a figure is on: a dashboard, or the page of one version of a metric. */
-export type ExplainedOn = { dashboardId: string } | { metric: string; version: number };
+export type ExplainedOn = { dashboardId: string } | { metric: string; version: number; draft: boolean };
 
 export const explainAt = (on: ExplainedOn) =>
     'dashboardId' in on

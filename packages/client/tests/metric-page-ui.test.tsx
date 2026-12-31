@@ -559,6 +559,7 @@ it('says how its figure is worked out in the panel dashboards have, and how a dr
     await click('How it’s worked out');
     await until(() => !!panel()?.textContent.includes('Shop data, table transactions'), 'where it reads');
     expect(panel()!.textContent).toContain('Test orders');
+    expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesCollectedVersion 3');
     // The figure on the page, as of when that was read, so nothing says that it changed.
     expect(posted(at)).toEqual([{ version: 3, at: 77 }]);
     expect(panel()!.textContent).not.toContain('This is now');
@@ -570,6 +571,8 @@ it('says how its figure is worked out in the panel dashboards have, and how a dr
     await click('How version 4 is worked out');
     await until(() => !!panel()?.textContent.includes('$90'), 'the draft’s figure');
     expect(posted(at).at(-1)).toEqual({ version: 4 });
+    // Both open from this page: it says which one it is.
+    expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesCollectedVersion 4, draft');
 });
 
 it('reads the page again when the draft explained was saved since, and stays open', async () => {
