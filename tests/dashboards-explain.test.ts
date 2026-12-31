@@ -636,6 +636,47 @@ it('counts as left out only rows the figure would have counted, whatever it is w
     ]);
 });
 
+it('takes no row for left out whose amount is no number, or that no measure takes for verified', async () => {
+    const f = await world([
+        ...ROWS,
+        row('t1', 'charge', 60, '2025-11-06', { is_test: true, region: 'south', raw: 5 }),
+        row('t2', 'charge', 0, '2025-11-06', { is_test: true, raw: -7 }),
+    ]);
+    await f.declare(f.sales, 'raw', { kind: 'number', settings: {} });
+    // Typed in by hand once: SQLite keeps a text in a column of numbers.
+    const db = new DatabaseSync(f.data.datasetPath({ id: f.sales, ownerUserId: 'alice' }));
+    const columns = 'kind, region, is_test, paid_on';
+    db.exec(`INSERT INTO payments (id, amount_cents, raw, ${columns})
+        SELECT 't3', 'bad', 'bad', ${columns} FROM payments WHERE id = 'p4'`);
+    db.close();
+    const north = { verified: { field: 'region', op: 'is', value: 'north' } };
+    const sum = (field: string, more: Json = {}) => ({ name: 'n', op: 'sum', field, ...more });
+    const kinds = {
+        name: 'kinds',
+        op: 'count_distinct',
+        field: 'kind',
+        where: { field: 'id', op: 'is', value: 'none' },
+    };
+    const plain = { basis: undefined, value: 'n' };
+    const mixed = { ...plain, value: { add: ['n', 'kinds'] } };
+    const cases: Array<[name: string, metric: Json, rows: number, value: unknown]> = [
+        // p4, t1 and t2, whose amount is 0; not t3.
+        ['a_sum', { value: 'n', measures: [sum('amount_cents')] }, 3, 360],
+        ['a_sum_verified', { value: 'n', measures: [sum('amount_cents', north)] }, 2, 300],
+        // Counted as a count of the field itself does: whatever is written there.
+        ['a_count', { ...plain, measures: [{ name: 'n', op: 'count', field: 'amount_cents' }] }, 4, 4],
+        // The same beside a measure of another field, which takes none of them.
+        ['by_two', { ...mixed, measures: [sum('raw'), kinds] }, 2, -2],
+        ['by_two_verified', { ...mixed, measures: [sum('raw', north), kinds] }, 1, -7],
+    ];
+    for (const [metric, more, rows, value] of cases) {
+        await published(f, flowMetric(f.sales, metric, more));
+        const id = await f.make([metric], { metric, window: NOVEMBER });
+        const { leftOut } = (await f.figure(id, metric)).reads[0]!;
+        expect([metric, leftOut]).toEqual([metric, [{ label: 'Test orders', rows, value }]]);
+    }
+});
+
 it('counts the first few exclusions, and says of the others that they weren’t counted', async () => {
     const f = await world();
     const exclude = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({

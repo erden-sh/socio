@@ -118,29 +118,49 @@ function whole(read: MetricRead, measures: readonly BaseMeasure[], verified: Fil
 const verifiedOf = (def: ReadDefinition, read: MetricRead) =>
     (def as DashboardDefinition).sources[read.query.source]?.verified as FilterNode | undefined;
 
+/** What a row's field has to be for a measure to read an amount in it: text that is no number is neither. */
+const isAmount = (field: string): FilterNode => ({
+    any: [
+        { field, op: 'lt', value: 0 },
+        { field, op: 'gte', value: 0 },
+    ],
+});
+
 /**
  * What counts the rows of a metric's figure: those a measure it is worked out from takes, with a value where that
- * measure reads one. Nothing when saying which takes more than a filter may have. `mixed`: its measures read different
- * fields, and one of a kind that can't be asked whether it is empty (a checkbox) fails the query.
+ * measure reads one. Nothing when saying which takes more than a filter may have. `amounts`: only what a sum of
+ * the field would read (`FigureMeasures.amounts`). `mixed`: its measures read in different ways, and a field of a
+ * kind that can't be asked whether it is empty (a checkbox) fails the query.
  */
 function countedRows({
     measures = [],
     value,
-}: MetricDefinition): { of: Pick<BaseMeasure, 'field' | 'where'>; mixed: boolean } | undefined {
+}: MetricDefinition): { of: Pick<BaseMeasure, 'field' | 'where'>; amounts: boolean; mixed: boolean } | undefined {
     const names = new Set(value === undefined ? [] : exprMeasures(value).map(({ name }) => name));
-    const used = measures.filter(({ name }) => names.has(name));
-    const [field, ...others] = new Set(used.map((one) => one.field));
-    const mixed = others.length > 0;
-    const each = used.map((one): FilterNode[] => [
-        ...(one.where ? [one.where] : []),
-        ...(mixed && one.field !== undefined ? [{ field: one.field, op: 'is_not_empty' as const }] : []),
+    const used = measures
+        .filter(({ name }) => names.has(name))
+        .map(({ op, field, where, verified }) => ({
+            field,
+            amounts: field !== undefined && op !== 'count' && op !== 'count_distinct',
+            takes: [...(where ? [where] : []), ...(verified ? [verified] : [])],
+        }));
+    const [one] = used;
+    const mixed = used.some(({ field, amounts }) => field !== one!.field || amounts !== one!.amounts);
+    const each = used.map(({ field, amounts, takes }): FilterNode[] => [
+        ...takes,
+        ...(!mixed || field === undefined ? [] : [amounts ? isAmount(field) : { field, op: 'is_not_empty' as const }]),
     ]);
-    const every = each.some((all) => !all.length);
-    const where = every || !each.length ? undefined : anyFilter(each.map((all) => ({ all })));
-    if (!where && !every && each.length) {
+    const all = !each.length || each.some((takes) => !takes.length);
+    const where = all ? undefined : anyFilter(each.map((takes) => ({ all: takes })));
+    if (!all && !where) {
         return undefined;
     }
-    return { of: { ...(mixed || field === undefined ? {} : { field }), ...(where ? { where } : {}) }, mixed };
+    const field = mixed ? undefined : one?.field;
+    return {
+        of: { ...(field === undefined ? {} : { field }), ...(where ? { where } : {}) },
+        amounts: !mixed && !!one?.amounts,
+        mixed,
+    };
 }
 
 /** The reads a figure of a block is made of: its own, or the two a ratio divides, in that order. */
@@ -364,7 +384,13 @@ export async function explainFigure(
                 out.push({ label, rows: null, value: null });
                 continue;
             }
-            const counted = { ...read, query: { ...read.query, measures: counting, filter: both.filter! } };
+            const counted = {
+                ...read,
+                query: { ...read.query, measures: counting, filter: both.filter! },
+                figure: rows.amounts
+                    ? { ...read.figure, amounts: [...(read.figure.amounts ?? []), name] }
+                    : read.figure,
+            };
             const answer = await ask(counted, place);
             if (answer.status === 'error' && rows.mixed) {
                 out.push({ label, rows: null, value: null });
