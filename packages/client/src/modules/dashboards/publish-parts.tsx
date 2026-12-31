@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { Link } from 'react-router';
 import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -11,6 +12,7 @@ import type { PartsComparison, PartsWay } from '@socio/shared/metrics/compare-pa
 import { useErrorText } from '../../i18n/error-text';
 import { ApiError } from '../../lib/api';
 
+import { metricPath } from './DashboardsNav';
 import { useProblemLine } from './problem-line';
 import { send } from './send';
 
@@ -165,7 +167,10 @@ export function usePublishParts(
         /** Why nothing can be published, above all else. */
         draft: draftVersion !== undefined && (
             <p className="rounded-2xl border bg-card p-5">
-                {t('dashboards.newer:parts.draft', { label, version: draftVersion })}
+                {t('dashboards.newer:parts.draft', { label, version: draftVersion })}{' '}
+                <Link to={metricPath(comparison.metric)} className="font-medium underline underline-offset-4">
+                    {t('dashboards.newer:parts.draft-first')}
+                </Link>
             </p>
         ),
         /** The button, with what it does and why it can't or didn't. */

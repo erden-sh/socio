@@ -418,6 +418,8 @@ it('says there is a draft before anything can be ticked', async () => {
     answers = { POST: () => ({ comparison: both({ draftVersion: 3 }) }) };
     await open();
     expect(host.textContent).toContain('Refund rate already has a draft, version 3. Publish or discard it first.');
+    const first = [...host.querySelectorAll('a')].find((one) => one.textContent === 'Publish or discard it first.');
+    expect(first?.getAttribute('href')).toBe('/metrics/refund_rate');
     expect([...host.querySelectorAll<HTMLButtonElement>('[role=checkbox]')].map((one) => one.disabled)).toEqual([
         true,
         true,
