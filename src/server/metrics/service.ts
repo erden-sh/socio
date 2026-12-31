@@ -1828,7 +1828,13 @@ export class Metrics implements MetricUsesShape {
         const writer = writerOf(userId);
         const reader = readerOf(userId);
         const first = await this.overParts(userId, name, body);
-        await this.passesErden(userId, [first.going], first.parts);
+        await this.passesErden(userId, [first.going], first.parts).catch(async (error: unknown) => {
+            // What it refuses is of what they compared: where that isn't so any more, they're told that instead.
+            if (error instanceof MetricError && error.code === METRIC_ROUTE_CODES.invalid) {
+                await this.overParts(userId, name, body);
+            }
+            throw error;
+        });
         await this.ports.repo
             .together(async () => {
                 const now = await this.overParts(userId, name, body);
@@ -1932,7 +1938,18 @@ export class Metrics implements MetricUsesShape {
         const draft = metric!.versions.find((v) => !isPublished(v));
         const periods = COMPARED_PERIODS.map((period) => ({ period, ...windowRange(period, today) }));
         const compared = { metric: name, label: def.label, version: current.version, ways, periods };
-        const of = canonicalJson({ ...compared, parts: parts.map(({ kept: _, ...part }) => part) });
+        // Every version it is made of, by its last save, and whose it is: also what the page doesn't show of them.
+        const madeOf = [[metric!.ownerUserId, current.id, current.revision]];
+        for (const pin of [def.numerator!, def.denominator!]) {
+            const { ownerUserId, versions } = (await access.find(pin.metric))!;
+            const newest = newer.find((part) => part.metric === pin.metric)?.newer;
+            for (const { version, id, revision } of versions) {
+                if (version === pin.version || version === newest) {
+                    madeOf.push([ownerUserId, id, revision]);
+                }
+            }
+        }
+        const of = canonicalJson({ ...compared, parts: parts.map(({ kept: _, ...part }) => part), madeOf });
         return {
             told: {
                 ...{ ...compared, parts, at, of: createHash('sha256').update(of).digest('base64url') },

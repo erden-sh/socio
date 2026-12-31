@@ -121,6 +121,7 @@ it.each([
             await f.service.archive('alice', 'gross_sales', { baseRevision: revision });
         },
     ],
+    ['another owner of a part', (f: MetricsWorld) => f.repo.handOver('refunds', 'alice', 'bob', 3)],
 ])('publishes nothing when there is %s while it is checked', async (_what, act) => {
     const f = await world();
     let after: unknown;
@@ -157,4 +158,21 @@ it('saves nothing that Erden’s check refuses', async () => {
         ],
     ]);
     expect(await ratio(f)).toEqual(before);
+});
+
+it('says that what was compared changed, and not why Erden refused it, once both are so', async () => {
+    const f = await world();
+    f.erden.metrics = async () => {
+        delete f.erden.metrics;
+        await next(f, flow(f.sales, 'gross_sales', leaving('south')));
+        return {
+            status: 'failed',
+            problems: [{ path: '$', message: 'No.', code: 'check_failed', metric: 'refund_rate' }],
+        };
+    };
+    await expect(publish(f, { gross_sales: 2 })).rejects.toMatchObject(CONFLICT);
+    // Busy says nothing of them: the same request may pass in a moment.
+    f.erden.metrics = async () => ({ status: 'busy' }) as never;
+    await expect(publish(f, { gross_sales: 3 })).rejects.toMatchObject({ code: 'metrics.check_again' });
+    expect((await ratio(f)).versions).toHaveLength(1);
 });
