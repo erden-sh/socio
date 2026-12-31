@@ -240,18 +240,19 @@ it.each([
     },
 );
 
-it('checks as a save over the dashboard it edits, once the server says it uses metrics, also after a limit', async () => {
+it('checks as a save over the dashboard it edits, where its server takes the name, also after a limit', async () => {
     screen(false);
     const problem = { ok: false, problems: [{ path: '$.title', message: 'Broken.' }] };
     const refusal = { error: 'Too many dashboard checks.', code: 'dataspace.query_rate_limited', params: { max: 30 } };
-    for (const metrics of [undefined, { names: {}, blocks: {} }]) {
+    // A server from before, without metrics and with them, and one that says so.
+    for (const says of [{}, { metrics: { names: {}, blocks: {} } }, { checkedAsSaved: true }]) {
         const checks: unknown[] = [];
         const answers = [Response.json(problem), Response.json(refusal, { status: 429 }), Response.json(problem)];
         vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
             if (!input.includes('/validate')) {
                 return Response.json({
                     ...created,
-                    dashboard: { ...created.dashboard, ...(metrics ? { metrics } : {}) },
+                    dashboard: { ...created.dashboard, ...says },
                 });
             }
             checks.push(Object.keys(JSON.parse(String(init!.body)) as object));
@@ -268,7 +269,7 @@ it('checks as a save over the dashboard it edits, once the server says it uses m
         expect(problems()).toContain('Broken.');
         await press('Check');
         await until(() => !alert(), 'the next check');
-        expect(checks).toEqual(Array(3).fill(metrics ? ['definition', 'dashboard'] : ['definition']));
+        expect(checks).toEqual(Array(3).fill(Object.keys(says).length ? ['definition', 'dashboard'] : ['definition']));
         act(() => root.unmount());
         root = createRoot(host);
     }
