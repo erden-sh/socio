@@ -64,6 +64,7 @@ import { ParamBar } from './ParamBar';
 import { PublishDialog } from './PublishDialog';
 import { RangeFailedLine, type RangeFailed } from './RangeFailedLine';
 import { send } from './send';
+import { lostAccess, STILL_SHARED_MS } from './still-shared';
 import { UnrecordedMetrics } from './UnrecordedMetrics';
 import './dashboards.css';
 
@@ -109,9 +110,6 @@ function queueSave(person: string, id: string, save: () => Promise<unknown>) {
     });
 }
 
-/** Whether the person can't read the dashboard any more: signed out, no access, or it (or Dashboards) is gone. */
-const lostAccess = (error: unknown) => error instanceof ApiError && [401, 403, 404].includes(error.status);
-
 /** Quick changes of the date range ask only for the last. */
 const RANGE_WAIT_MS = 300;
 
@@ -133,9 +131,6 @@ interface Shown {
     /** The checks that stopped the last publish or share. */
     failing?: { action: 'publish' | 'share'; checks: DashboardCheckResult[] } | undefined;
 }
-
-/** How often a page in view asks whether the person may still see it: figures taken back are gone within half a minute. */
-export const STILL_SHARED_MS = 25_000;
 
 /**
  * A dashboard: its settings, then its blocks, run as the viewer. A

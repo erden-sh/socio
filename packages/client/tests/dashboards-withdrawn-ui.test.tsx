@@ -11,9 +11,10 @@ import type { WorkspaceState } from '@socio/shared/types';
 import { refreshShown } from '../src/lib/change-channel';
 import { CompareVersions } from '../src/modules/dashboards/CompareVersions';
 import { DashboardEditor } from '../src/modules/dashboards/DashboardEditor';
-import { DashboardPage, STILL_SHARED_MS } from '../src/modules/dashboards/DashboardPage';
+import { DashboardPage } from '../src/modules/dashboards/DashboardPage';
 import { forgetListPrefs } from '../src/modules/dashboards/list-prefs';
 import { PublishReview } from '../src/modules/dashboards/PublishReview';
+import { STILL_SHARED_MS } from '../src/modules/dashboards/still-shared';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
 declare global {
@@ -538,4 +539,99 @@ it('drops the checks that stopped a publish with the rest, and lists none that c
     expect(listed()).toBe(false);
     expect(document.body.textContent).not.toContain('77,123');
     expect(figures()).toBe(true);
+});
+
+const net = { metric: 'net', version: 1, label: 'Net sales', meaning: 'After refunds.', ownerUserId: 'u-bob' };
+const usd = { unit: 'money', currency: 'USD', basis: 'collected' };
+const RANGE = { from: '2026-10-01', to: '2026-10-31' };
+/** A review with a metric's figure and a check's, as far as its data may be read. */
+const looked = ({ figure = true, check = true } = {}) =>
+    Response.json({
+        ...{ schema: 1, version: 3, spaceId: 'team', review: 'seen', mustPass: [] },
+        audience: { schema: 1, people: 12, withoutData: 0 },
+        checks: [
+            check
+                ? failed
+                : { name: failed.name, label: failed.label, status: 'unknown', reasonCode: 'no_access', at: 1 },
+        ],
+        metrics: [
+            {
+                ...net,
+                revision: 'r1',
+                ...(figure ? { unit: usd, figure: { value: 88_321, range: RANGE, at: 1 } } : {}),
+            },
+        ],
+    });
+const readable = (reads = true, unread: string[] = []) =>
+    draft({
+        metrics: { names: { net: { ...net, reads } }, blocks: { kpis: ['net'] } },
+        ...(unread.length ? { unread } : {}),
+    });
+const reviewed = () => document.body.textContent ?? '';
+const openReview = async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    dashboard = () => readable();
+    review = () => looked();
+    render(<PublishReview id="db1" />);
+    await until(() => /88,321/.test(reviewed()) && /77,123/.test(reviewed()), 'the review');
+};
+
+it('takes the review off the page too once the dashboard is taken back, and has it again when it is there', async () => {
+    await openReview();
+    dashboard = withdrawn;
+    await act(async () => tick!());
+    await saysGone();
+    expect(reviewed()).not.toMatch(/88,321|77,123/);
+    dashboard = () => readable();
+    await act(() => refreshShown());
+    await until(() => /88,321/.test(reviewed()), 'the review again');
+    // A session that ended: the shell goes to the sign-in page.
+    shellReads.mockClear();
+    dashboard = () => Response.json({ error: 'Sign in first.', code: 'auth.required' }, { status: 401 });
+    await act(() => refreshShown());
+    await until(() => !/88,321/.test(reviewed()), 'the figures gone');
+    expect(shellReads).toHaveBeenCalledOnce();
+});
+
+it.each([
+    ['a metric', { figure: false }, () => readable(false), /88,321/, /77,123/],
+    ['a check', { check: false }, () => readable(true, ['check.payouts_match']), /77,123/, /88,321/],
+])(
+    'takes a review’s figures off once the data of %s is taken back, and reads it anew',
+    async (_what, left, now, gone, stays) => {
+        await openReview();
+        let answer!: () => void;
+        const waits = new Promise<void>((resolve) => (answer = resolve));
+        review = () => looked(left);
+        // The question alone is answered at first: nothing of the new review is there yet.
+        const before = asked;
+        dashboard = () => (asked === before + 1 ? now() : waits.then(now));
+        await act(async () => tick!());
+        expect(reviewed()).not.toMatch(/88,321|77,123/);
+        await act(async () => answer());
+        await until(() => stays.test(reviewed()), 'what is left');
+        expect(reviewed()).not.toMatch(gone);
+        // Known by now: nothing is read but the question itself.
+        const since = asked;
+        await act(async () => tick!());
+        expect([asked, stays.test(reviewed())]).toEqual([since + 1, true]);
+    },
+);
+
+it('takes the review off when publishing finds no dashboard, and shows no checks that come after the data went', async () => {
+    await openReview();
+    let answer!: (value: Response) => void;
+    send = () => new Promise((resolve) => (answer = resolve));
+    clickOn('Publish');
+    await until(() => !!answer, 'the publish');
+    dashboard = () => readable(true, ['check.payouts_match']);
+    review = () => looked({ check: false });
+    await act(async () => tick!());
+    await until(() => /88,321/.test(reviewed()), 'the review anew');
+    await act(async () => answer(stops()));
+    expect(reviewed()).not.toMatch(/77,123/);
+    send = withdrawn;
+    clickOn('Publish');
+    await saysGone();
+    expect(reviewed()).not.toMatch(/88,321|77,123/);
 });

@@ -11,6 +11,7 @@ import {
     type DashboardSummary,
     type ReviewedMetric,
     type ReviewedPart,
+    showsUnread,
 } from '@socio/shared/dashboards/api';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import { datesText } from '@socio/shared/dashboards/range-lines';
@@ -36,6 +37,7 @@ import { PublishAudience } from './PublishAudience';
 import { ReviewFigure } from './ReviewFigure';
 import { send } from './send';
 import { ShareDashboard } from './ShareDashboard';
+import { lostAccess, useStillShared } from './still-shared';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -133,6 +135,39 @@ function Review({ id }: { id: string }) {
     }, [path, navigate]);
     /** The page is left: what is still being read is for nobody. */
     const leave = useCallback(() => void latest.current++, []);
+    /** Takes every figure off the page: what is still being read, or published, was asked for before, and brings none back. */
+    const cleared = useRef(0);
+    const clear = useCallback(() => {
+        leave();
+        cleared.current++;
+        setLoaded(undefined);
+        setBefore(undefined);
+        setFound([]);
+        setRefused(undefined);
+        setBusy(false);
+    }, [leave]);
+    /** The person may not see the dashboard any more. */
+    const lose = useCallback(
+        (failure: unknown) => {
+            clear();
+            setError(failure);
+        },
+        [clear],
+    );
+    useStillShared(path, {
+        state: loaded ? 'open' : error ? 'failed' : 'loading',
+        reads: () => latest.current,
+        load,
+        lost: lose,
+        heard: (now) => {
+            // By what shows, as on the dashboard's own page: its data may be taken back alone, and more than once.
+            const metrics = loaded?.review.metrics?.filter(({ figure }) => figure).map(({ metric }) => metric);
+            if (showsUnread(now, { checks: loaded?.review.checks, metrics })) {
+                clear();
+                void load();
+            }
+        },
+    });
     /** Whether the person went somewhere else: a publish that ends after that doesn't take them back. */
     const left = useRef(false);
     useEffect(() => {
@@ -170,6 +205,7 @@ function Review({ id }: { id: string }) {
     }
     const { review, dashboard } = loaded;
     const publish = async () => {
+        const since = cleared.current;
         setBusy(true);
         setRefused(undefined);
         const answer = await send<DashboardResponse>(`${path}/publish`, 'POST', {
@@ -185,6 +221,17 @@ function Review({ id }: { id: string }) {
         if (answer.ok) {
             toast.success(t('dashboards:page.published'));
             await navigate(path, { replace: true });
+            return;
+        }
+        // Not a 403: they may see it still, and only not publish it.
+        if (lostAccess(answer.error) && (answer.error as ApiError).status !== 403) {
+            lose(answer.error);
+            return;
+        }
+        if (answer.checks && since !== cleared.current) {
+            // Of before the figures were taken off the page: only that it was stopped.
+            toast.error(t('dashboards:failing.publish-unread'));
+            setBusy(false);
             return;
         }
         const code = 'code' in answer.error ? answer.error.code : undefined;
