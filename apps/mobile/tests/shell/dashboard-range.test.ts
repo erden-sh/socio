@@ -25,7 +25,12 @@ const en = (line: Line) => (typeof line === 'string' ? line : say(t, line)).repl
 const host = vi.hoisted(() => (name: string) => (props: Record<string, unknown>) => ({ name, props }));
 vi.mock('react-native', () => {
     const made = (name: string) => (props: Record<string, unknown>) => h(host(name)(props).name, props);
-    return { View: made('View'), Pressable: made('Pressable') };
+    return {
+        View: made('View'),
+        Pressable: made('Pressable'),
+        Platform: { OS: 'ios' },
+        useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
+    };
 });
 vi.mock('../../src/ui', () => {
     const made = (name: string) => (props: Record<string, unknown>) => h(host(name)(props).name, props);

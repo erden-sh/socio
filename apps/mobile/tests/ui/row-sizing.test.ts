@@ -94,6 +94,8 @@ const FIXED_HEIGHTS: Record<string, readonly string[]> = {
     // A square picture or mark: its width and height together.
     'ui/squircle.tsx': ['size', 'outer'],
     'ui/local-avatar.tsx': ['size'],
+    // An icon-only button's circle at the largest text sizes: no words in it, and its icon stops growing within it.
+    'ui/button.tsx': ['MIN_HEIGHT'],
     // An SF Symbol's square (CB-431).
     'screens/attachments.tsx': ['TRAY_TILE', 'TRAY_TILE', 'BUBBLE_PICTURE', 'BUBBLE_PICTURE', "'100%'"],
     'screens/confirm-workspace.tsx': ['96'],
