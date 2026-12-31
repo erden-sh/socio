@@ -856,6 +856,62 @@ it('keeps the open rows of the tables a state save doesn’t name, and closes th
     expect((await put({ by_kind: [] })).open).toEqual({ again: ['["b"]'] });
 });
 
+it('forgets everyone’s open rows of a table once a save gives it other rows, and keeps them otherwise', async () => {
+    const f = await fixture();
+    f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(f.spaceId, f.dataset.id);
+    const first = definitionOf(f.dataset.id);
+    const { by_kind } = first.blocks;
+    const withTable = (query: object = {}, more: object = {}) => ({
+        ...first,
+        layout: { rows: [{ blocks: ['kpis', 'by_kind', 'again'] }] },
+        blocks: {
+            ...first.blocks,
+            again: by_kind,
+            by_kind: { ...by_kind, query: { ...by_kind.query, ...query }, ...more },
+        },
+    });
+    const at = (
+        await json<DashboardResponse>(
+            f.alice('/dashboards', 'POST', { definition: withTable(), spaceId: f.spaceId }),
+            201,
+        )
+    ).dashboard.id;
+    let version = (await json<DashboardResponse>(f.alice(`/dashboards/${at}/publish`, 'POST'))).dashboard.version;
+    const open = { by_kind: ['["card"]'], again: ['["card"]'] };
+    const keep = async (as: typeof f.alice, of?: number) =>
+        (await json<DashboardState>(as(`/dashboards/${at}/state${of ? `?version=${of}` : ''}`, 'PUT', { open }))).open;
+    const kept = async (as: typeof f.alice) => (await json<DashboardResponse>(as(`/dashboards/${at}`))).state?.open;
+    const save = async (definition: object) => {
+        const saved = await json<DashboardResponse>(
+            f.alice(`/dashboards/${at}?form=edit`, 'PUT', { baseVersion: version, definition }),
+        );
+        version = saved.dashboard.version;
+    };
+    for (const as of [f.alice, f.bob]) {
+        expect(await keep(as, version)).toEqual(open);
+    }
+    // Another title, order and figures: the same rows.
+    const sums = [{ name: 'total', op: 'max', field: 'amount' }];
+    await save(withTable({ sort: [{ field: 'total' }], measures: sums }, { title: 'Largest' }));
+    expect([await kept(f.alice), await kept(f.bob)]).toEqual([open, open]);
+    const old = version;
+    const grouped = withTable({ groupBy: [{ field: 'id' }] }, { label: { column: 'id', label: 'Id' } });
+    await save(grouped);
+    const { again } = open;
+    expect([await kept(f.alice), await kept(f.bob)]).toEqual([{ again }, { again }]);
+    // A page still on the version before says so, and its rows aren't taken for the new table's.
+    expect(await keep(f.bob, old)).toEqual({ again });
+    expect(await keep(f.bob, version)).toEqual(open);
+    // Taken out and put back, it is a new table.
+    await save({
+        ...first,
+        blocks: { kpis: first.blocks.kpis, again: by_kind },
+        layout: { rows: [{ blocks: ['kpis', 'again'] }] },
+    });
+    await save(grouped);
+    expect(await kept(f.bob)).toEqual({ again });
+});
+
 // Runs (build step 12c) -------------------------------------------------------
 
 /** A table block as these tests edit it. */

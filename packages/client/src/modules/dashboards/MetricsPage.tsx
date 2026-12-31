@@ -17,8 +17,8 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 import { DashboardsNav, metricPath } from './DashboardsNav';
 import { FigureReads, useListedFigure } from './metric-figure';
 import { useMetricPages } from './metric-pages';
+import { METRIC_RANGE } from './metric-range';
 import { NoMetrics } from './MetricList';
-import { METRIC_RANGE } from './MetricPage';
 import './add-block.css';
 
 import { Badge } from '@/components/ui/badge';

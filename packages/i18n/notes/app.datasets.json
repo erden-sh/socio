@@ -224,6 +224,7 @@
     "writes.unsupported-file": "Why a file wasn't added to a dataset: datasets take only these types. Keep the type names.",
     "writes.quota-full": "Why a change wasn't saved: the workspace's data space is full.",
     "writes.database-error": "Why a change wasn't saved: a value breaks one of the table's rules.",
+    "writes.dataset-busy": "Why a change wasn't saved: someone or something was reading or changing the same dataset for a few seconds. The person can save again as it is.",
     "writes.network": "Why a change wasn't saved: the phone couldn't reach the server.",
     "writes.rate-limited": "Why a change wasn't saved: too many at once; wait a minute.",
     "writes.rate-limited-wait": "Why a change wasn't saved: too many at once. {{count}} is how many seconds to wait.",

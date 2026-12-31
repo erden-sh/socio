@@ -79,6 +79,9 @@ describe('refusals in plain words', () => {
         expect(en(said(VIEW_WRITE_CODES.databaseError))).toBe(
             'A value clashes with one of this table’s rules. Change it, then save again.',
         );
+        expect(en(said(VIEW_WRITE_CODES.datasetBusy))).toBe(
+            'This data is in use right now, so your change wasn’t saved. Try again in a moment.',
+        );
         expect(en(said(VIEW_WRITE_CODES.readOnly))).toBe('You can read this dataset but not change it.');
         expect(en(said(VIEW_WRITE_CODES.tooManyRows, { code: 'too_many_rows', rows: 2500, limit: 1000 }))).toBe(
             'This view has 2,500 rows; an export takes at most 1,000. Narrow its filter, then export again.',
@@ -118,6 +121,10 @@ describe('refusals in plain words', () => {
         expect(mayHaveSaved({ status: 201, code: LOCAL_WRITE_CODES.unreadable })).toBe(true);
         expect(mayHaveSaved({ status: 409, code: VIEW_WRITE_CODES.keyTaken })).toBe(false);
         expect(mayHaveSaved({ status: 413, code: VIEW_WRITE_CODES.quotaFull })).toBe(false);
+        // Busy is a 503 that saved nothing: someone else's row with the key isn't "the one you just saved".
+        const busy = { status: 503, code: VIEW_WRITE_CODES.datasetBusy };
+        expect(mayHaveSaved(busy)).toBe(false);
+        expect(newRowRefusalCopy(keyTaken, mayHaveSaved(busy))).toBe(REFUSAL_COPY.key_taken);
     });
 
     it('says an export’s counts, a wait’s seconds and the options in use', () => {

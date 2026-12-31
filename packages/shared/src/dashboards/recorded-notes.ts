@@ -138,6 +138,31 @@ export function zoneNotes({
     ];
 }
 
+/**
+ * When a block's groups were read, where their days had more than an hour to go (`SpecResult.recordedEarly`):
+ * they are no day's last figures, and may not add up to a total that is.
+ */
+function earlyNotes({ recordedEarly = [], today }: Pick<SpecResult, 'recordedEarly' | 'today'>): RecordedText[] {
+    return ['', '-uses'].flatMap((uses) => {
+        const [first, ...more] = recordedEarly
+            .filter(({ ofPart }) => !!ofPart === !!uses)
+            .map(({ day, takenAt, timeZone }) => ({
+                day: recordedDay(day, today),
+                time: dateTimeFormat({ timeStyle: 'short', timeZone }).format(takenAt),
+            }));
+        return !first
+            ? []
+            : !more.length
+              ? [text(`early${uses}`, first)]
+              : [text(`early${uses}-list`, { parts: atMost([first, ...more].map((one) => text('early-part', one))) })];
+    });
+}
+
+/** What is said under a block of when its levels were recorded: the time, then whose days. */
+export const whenNotes = (
+    result: Parameters<typeof zoneNotes>[0] & Pick<SpecResult, 'recordedEarly'>,
+): RecordedText[] => [...earlyNotes(result), ...zoneNotes(result)];
+
 /** A whole month, quarter or year by its name, a month with its year unless that is `today`'s; none for any other dates. */
 function periodName({ from, to }: ClosedRange, today?: string): string | undefined {
     const is = (bucket: 'month' | 'quarter' | 'year') =>

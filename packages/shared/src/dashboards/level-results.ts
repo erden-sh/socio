@@ -18,6 +18,7 @@ import type { DateBucket, FirstGroups, QueryMeasure } from '../dataset-query/spe
 import { readFigure, type Figure } from '../metrics/figure.js';
 import {
     addedUp,
+    isEarly,
     sampleAtEnd,
     type MetricSampleState,
     type NeverSampled,
@@ -98,6 +99,8 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
     /** Whether any figure is a sample's. */
     let some = false;
     const zones = new Set<string>();
+    /** The nights whose groups were read early (`isEarly`). */
+    const early = new Map<string, SampleOf>();
     /**
      * The sample a period stands on. Its day is said unless it is the last of the
      * whole step (`end`): "November" of a range that ends on the 15th is of the 15th.
@@ -150,6 +153,10 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
             return { absent: unsaid({ notSampled: never ? { never } : {} }, period) };
         }
         const { sample, note } = sampled(split, period);
+        const { sample: of } = sample ? sampleOf(sample) : {};
+        if (of && isEarly(of)) {
+            early.set(of.day, of);
+        }
         return sample
             ? {
                   rows: sample.groups!.map(({ group, other, ...figure }) => ({
@@ -264,6 +271,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         truncated: usesLive && live.truncated,
         ...shown,
         ...(recordedZone === shown.timeZone ? {} : { recordedZone }),
+        ...(early.size ? { recordedEarly: [...early.values()] } : {}),
         ...(some ? { sampled: true as const } : {}),
         zones: [...zones],
         ...(label === undefined ? {} : { window: { label, ...range, partial: needsLive(asked) } }),
@@ -437,7 +445,15 @@ export function firstOfLevel(
  * values that aren't choices have `otherLabel`, or they would read as empty.
  */
 export function withoutRecorded(result: SpecResult, otherLabel: string): SpecResult {
-    const { totalsRecorded, ungrouped: _, recordedZone: _zone, recordedIn: _in, sampled: _sampled, ...rest } = result;
+    const {
+        totalsRecorded,
+        ungrouped: _,
+        recordedZone: _zone,
+        recordedIn: _in,
+        recordedEarly: _early,
+        sampled: _sampled,
+        ...rest
+    } = result;
     const splits = result.columns.flatMap(({ name, role }) => (role === 'group' ? [name] : []));
     const emptied = (values: SpecResult['rows'][number]['values'], recorded: RecordedFigures = {}) => {
         const days = Object.keys(recorded).filter((name) => 'sampledOn' in recorded[name]! && values[name] !== null);

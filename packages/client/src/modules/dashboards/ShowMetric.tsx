@@ -256,6 +256,7 @@ function ShowOne({
                     <DashboardBlocks
                         def={ran.def}
                         run={ran.run}
+                        canEdit
                         // None of these blocks has rows that open.
                         open={{}}
                         onOpen={() => undefined}

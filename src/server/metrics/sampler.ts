@@ -9,6 +9,8 @@
  *   more, is why there is no sample; nobody else's access stands in. One audit
  *   entry for a night, dataset and owner is stored before the first read.
  * - When: in the last hour before the next day starts in the workspace's zone.
+ *   Where there is more to read than fits in it, as much earlier as that takes,
+ *   the last splits first; never a whole figure, which stands for what the day ended with.
  *   A value counts for the day it was read on, from start to end, so a day that
  *   wasn't sampled stays without one: no later value ever takes its place.
  *
@@ -16,18 +18,18 @@
  * everyone's analytical queries share. So one that did waits for the next night,
  * and a split that did several nights in a row isn't read again.
  *
- * It runs on the leader alone, one read at a time. What one tick doesn't get to,
- * the next does, until the day ends.
+ * It runs on the leader alone, one read at a time. A tick goes on until nothing
+ * is left that can be read now, waiting where the minute's reads are used up.
  */
-import { setImmediate as othersTurn } from 'node:timers/promises';
+import { setImmediate as othersTurn, setTimeout as pause } from 'node:timers/promises';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { addDays, todayIn, zoneStart } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecResult } from '@socio/shared/dataset-query/result';
-import type { MetricDefinition } from '@socio/shared/metrics/definition';
+import { METRIC_LIMITS, type MetricDefinition } from '@socio/shared/metrics/definition';
 import { figureMeasures, readFigure, rowCounts } from '@socio/shared/metrics/figure';
 import { metricQuery } from '@socio/shared/metrics/query';
-import { addedUp, METRIC_SAMPLE_LIMITS, type MetricSampleState } from '@socio/shared/metrics/samples';
+import { addedUp, METRIC_SAMPLE_LIMITS, SAMPLE_WINDOW_MS, type MetricSampleState } from '@socio/shared/metrics/samples';
 
 import type { DataSpecsShape, ScheduledReads } from '../dataspace/contract.js';
 
@@ -37,8 +39,13 @@ import type { SampleKey, SampleOutcome, SampleRepository, StoredSample } from '.
 import { recordedLevels } from './recorded.js';
 import { choicesOf, splitsOf } from './splits.js';
 
-/** How long before the day ends its samples are taken. */
-export const SAMPLE_WINDOW_MS = 60 * 60_000;
+/** The earliest it starts with splits, before the day ends, however much there is to read. */
+export const SAMPLE_EARLIEST_MS = 6 * 60 * 60_000;
+/**
+ * What one read is counted with to tell when to start: a little more than the time between two of
+ * analytical tables, of which there are 10 a minute (`QueryBudget`).
+ */
+export const SAMPLE_PACE_MS = 7_000;
 /** How long after a sample couldn't be taken it is tried again. */
 export const SAMPLE_RETRY_MS = 10 * 60_000;
 
@@ -48,20 +55,30 @@ export interface SamplerPorts {
     samples: Pick<SampleRepository, 'record' | 'ofDay' | 'statesBefore'>;
     specs: Pick<
         DataSpecsShape,
-        'run' | 'fieldKinds' | 'declaredFields' | 'activePeople' | 'longestReadMs' | 'scheduledReads'
+        | 'run'
+        | 'fieldKinds'
+        | 'declaredFields'
+        | 'activePeople'
+        | 'longestReadMs'
+        | 'scheduledReads'
+        | 'scheduledRoomIn'
     >;
     /** The version ids published dashboards use. */
     pinnedVersions: () => Promise<string[]>;
     workspaceTimeZone: () => string;
     log: (line: string) => void;
     now?: () => number;
+    pause?: (ms: number, signal: AbortSignal) => Promise<unknown>;
+    /** `SAMPLE_PACE_MS` but for a test. */
+    paceMs?: number;
 }
 
-/** The day being sampled, when it ends, and until when this process leads (`signal`). */
+/** The day being sampled, when it ends, whether its last hour has begun, and until when this process leads (`signal`). */
 interface Night {
     day: string;
     timeZone: string;
     end: number;
+    lastHour: boolean;
     signal: AbortSignal;
 }
 interface Target {
@@ -71,6 +88,12 @@ interface Target {
     ownerUserId: string;
     /** The dataset and table it reads. */
     table: string;
+}
+/** One figure to read, and how its owner may. */
+interface Due {
+    target: Target;
+    split: string;
+    look: Look;
 }
 /** One go at a night: what is left of it, and what was kept before. */
 interface Run extends Night {
@@ -145,18 +168,30 @@ export class MetricSampler {
 
     /** Takes what is due now, if anything; one run at a time. */
     tick(): Promise<void> {
-        return (this.running ??= this.run().finally(() => {
+        return (this.running ??= this.rounds().finally(() => {
             this.running = undefined;
         }));
     }
 
-    /** The day whose last hour it is, if it is one's. */
+    /** Goes on once the minute's reads have room again: the next tick would lose what is left of the minute. */
+    private async rounds() {
+        const { signal } = this.stopping;
+        const wait = this.ports.pause ?? ((ms: number) => pause(ms, undefined, { signal }).catch(() => undefined));
+        while (!signal.aborted && (await this.run())) {
+            await wait(Math.max(1_000, this.ports.specs.scheduledRoomIn()), signal);
+        }
+    }
+
+    /** The day that is ending, once its samples may be taken. */
     private night(): Night | undefined {
         const now = this.now();
         const timeZone = this.ports.workspaceTimeZone();
         const day = todayIn(timeZone, now);
         const end = zoneStart(addDays(day, 1), timeZone);
-        return end - now <= SAMPLE_WINDOW_MS ? { day, timeZone, end, signal: this.stopping.signal } : undefined;
+        const lastHour = end - now <= SAMPLE_WINDOW_MS;
+        return end - now <= SAMPLE_EARLIEST_MS
+            ? { day, timeZone, end, lastHour, signal: this.stopping.signal }
+            : undefined;
     }
 
     /** Whether it is still that day, in the same zone, with this process leading ever since. */
@@ -180,10 +215,11 @@ export class MetricSampler {
         return false;
     }
 
-    private async run() {
+    /** One go at what is left; whether some of it waits for the minute's reads to have room. */
+    private async run(): Promise<boolean> {
         const night = this.night();
         if (!night) {
-            return;
+            return false;
         }
         if (this.complete.day !== night.day) {
             this.complete = { day: night.day, versions: new Set() };
@@ -209,11 +245,14 @@ export class MetricSampler {
             }
             return took;
         };
+        if (!night.lastHour) {
+            return this.early(run, settle);
+        }
         // Every whole figure first: a night cut short lacks splits before it lacks a metric.
         for (const target of targets) {
             await othersTurn();
             if ((await settle(target, '')) === 'stop') {
-                return;
+                return false;
             }
         }
         const slow = new Set(
@@ -229,13 +268,44 @@ export class MetricSampler {
             // Where the whole ran out of time, its splits would too.
             for (const split of slow.has(target.versionId) ? [] : this.splits(await this.look(target))) {
                 if ((await settle(target, split)) === 'stop') {
-                    return;
+                    return false;
                 }
             }
             if (!open.has(target.versionId)) {
                 this.complete.versions.add(target.versionId);
             }
         }
+        return run.full.size > 0;
+    }
+
+    /** Before the last hour: reads from the end of what is left, until the rest fits in the time there is. */
+    private async early(run: Run, settle: (target: Target, split: string) => Promise<Took>): Promise<boolean> {
+        const pace = this.ports.paceMs ?? SAMPLE_PACE_MS;
+        let count = run.targets.length * (1 + METRIC_LIMITS.dimensions);
+        const fits = () => count * pace <= run.end - this.now();
+        // Counted at every tick, since a level or another zone may come at any moment: each level is looked at only where there may be too many.
+        if (fits()) {
+            return false;
+        }
+        const left = await this.left(run);
+        const last = left.filter(({ split }) => split).reverse();
+        count = left.length;
+        for (const { target, split } of last) {
+            if (fits()) {
+                break;
+            }
+            await othersTurn();
+            // The last hour begins with the whole figures.
+            if (run.end - this.now() <= SAMPLE_WINDOW_MS) {
+                return true;
+            }
+            const took = await settle(target, split);
+            if (took === 'stop') {
+                return false;
+            }
+            count -= took === 'settled' ? 1 : 0;
+        }
+        return !fits() && run.full.size > 0;
     }
 
     /** The published levels to sample, each once. */
@@ -325,23 +395,32 @@ export class MetricSampler {
         return [mine, reads];
     }
 
-    /** What is left to read that no leave covers, by owner and dataset. */
-    private async due(run: Run): Promise<Map<string, Set<string>>> {
-        const due = new Map<string, Set<string>>();
+    /** The figures that can be read and aren't settled yet. */
+    private async left(run: Run): Promise<Due[]> {
+        const left: Due[] = [];
         for (const target of run.targets) {
             await othersTurn();
             const look = await this.look(target);
             if (!look || 'why' in look) {
                 continue;
             }
-            const group = due.get(groupKey(look)) ?? new Set();
-            due.set(groupKey(look), group);
             for (const split of ['', ...this.splits(look)]) {
                 const sample = run.kept.get(figureKey(target.versionId, split));
-                const one = leaveKey(look, target.versionId, split);
-                if (!(sample && isSettled(sample)) && !this.leave.has(one)) {
-                    group.add(one);
+                if (!(sample && isSettled(sample))) {
+                    left.push({ target, split, look });
                 }
+            }
+        }
+        return left;
+    }
+
+    /** What is left to read that no leave covers, by owner and dataset. */
+    private async due(run: Run): Promise<Map<string, Set<string>>> {
+        const due = new Map<string, Set<string>>();
+        for (const { target, split, look } of await this.left(run)) {
+            const one = leaveKey(look, target.versionId, split);
+            if (!this.leave.has(one)) {
+                due.set(groupKey(look), (due.get(groupKey(look)) ?? new Set()).add(one));
             }
         }
         return due;
