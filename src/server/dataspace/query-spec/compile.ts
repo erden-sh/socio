@@ -141,6 +141,8 @@ export interface CompileInput {
     figure?: FigureMeasures;
     /** Only the first of the groups, for a spec with groups and figures; not with `windows`, running values or `each`. */
     first?: FirstGroups;
+    /** Only so many rows, for a spec that lists them (`FirstRows`); one with groups and figures doesn't use it. */
+    listed?: number;
     /** The key columns in key order (`PRAGMA table_info`'s `pk`); default: in column order. */
     keys?: readonly string[];
     /** The engine the statement is for: SQLite (the default) or DuckDB. */
@@ -249,6 +251,8 @@ export interface Plan {
     baseMeasures: number[];
     /** A page's rows end with this many sort values (`CompileInput.page`). */
     orderTerms?: number;
+    /** The most rows listed (`FirstRows.listed`). */
+    listed?: number;
     /** The rows behind these base measures, `limit` of them (`FigureMeasures.behind`); one more may be read. */
     behind?: { measures: string[]; limit: number };
 }
@@ -1116,6 +1120,9 @@ class Compiler {
         const keys = this.keyColumns();
         order.push(...(keys.length ? keys.map((_, i) => `k${i}`) : ['k0']));
         const page = this.input.page;
+        const { listed } = this.input;
+        // DuckDB counts them by themselves: beside the rows it would hold every column of each of them.
+        const apart = listed !== undefined && this.d.engine === 'duckdb';
         if (keys.length && page?.rowid) {
             order.push('k_r');
         }
@@ -1124,7 +1131,8 @@ class Compiler {
             ...(page?.keysOnly ? [] : this.shownColumns(shown)),
             ...groups.map((_, i) => `c_g${i}`),
             ...segmentCols.map((_, i) => `c_s${this.segments.findIndex((s) => s.name === segmentCols[i]!.name)}`),
-            ...(page ? [] : ['count(*) OVER () AS c_n']),
+            ...(page || apart ? [] : ['count(*) OVER () AS c_n']),
+            ...(apart ? ['c_n'] : []),
         ];
         let after = '';
         let limit = '';
@@ -1142,8 +1150,14 @@ class Compiler {
             after = page.after ? ` AND ${this.keyset(terms, page.after)}` : '';
             limit = ` LIMIT ${this.b.bind(page.limit + 1)}`;
         }
+        if (listed !== undefined) {
+            limit = ` LIMIT ${this.b.bind(listed)}`;
+        }
         const head = this.head(where);
-        const sql = `WITH ${head.join(',\n')}\nSELECT ${select.join(', ')} FROM q3 WHERE ${this.inRange(range)}${after} ORDER BY ${order.map(this.d.orderTerm).join(', ')}${limit}`;
+        const by = order.map(this.d.orderTerm).join(', ');
+        const sql = apart
+            ? `WITH ${head.join(',\n')},\nq4 AS NOT MATERIALIZED (SELECT * FROM q3 WHERE ${this.inRange(range)})\nSELECT ${select.join(', ')} FROM q4, (SELECT count(*) AS c_n FROM q4) AS n ORDER BY ${by}${limit}`
+            : `WITH ${head.join(',\n')}\nSELECT ${select.join(', ')} FROM q3 WHERE ${this.inRange(range)}${after} ORDER BY ${by}${limit}`;
         return {
             sql,
             params: this.b.params,
@@ -1164,6 +1178,7 @@ class Compiler {
                 verified: false,
                 baseMeasures: [],
                 ...(page ? { orderTerms: order.length } : {}),
+                ...(listed === undefined ? {} : { listed }),
             },
         };
     }
