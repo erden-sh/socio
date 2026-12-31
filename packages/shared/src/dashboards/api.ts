@@ -360,7 +360,7 @@ export interface DashboardResponse {
         /**
          * What shows figures of data the person can't read as of this answer, also to who may change the
          * dashboard: blocks and rows as `locked` names them, and checks as `check.<name>`. What a client shows of
-         * one that wasn't among them before is from before (`takenBack`).
+         * one is from before, or from a time in between when they could (`showsUnread`).
          */
         unread?: string[];
         /**
@@ -378,12 +378,26 @@ export const unlockedSince = (
     blocks: Readonly<Record<string, BlockAnswer>>,
 ): boolean => locked.some((name) => Object.hasOwn(blocks, name) && blocks[name]!.status === 'ok');
 
-type Unread = Pick<DashboardResponse['dashboard'], 'locked' | 'unread'>;
-/** Whether the person could read something when `before` was answered that they can't by `now`: its figures are to go. */
-export const takenBack = (before: Unread, now: Unread): boolean => {
-    const known = new Set(before.unread ?? before.locked);
-    return (now.unread ?? now.locked ?? []).some((name) => !known.has(name));
-};
+/** What a client shows figures of: a run's blocks and checks, and the tables with rows opened. */
+export interface FiguresShown {
+    blocks?: Readonly<Record<string, BlockAnswer>> | undefined;
+    checks?: ReadonlyArray<Pick<DashboardCheckResult, 'name' | 'reasonCode'>> | undefined;
+    rows?: ReadonlySet<string> | undefined;
+}
+/**
+ * Whether any of it is of data the person can't read (`unread`; a server from before it names the blocks in
+ * `locked`). By what shows, not by what was said before: data may be taken back, shared and taken back again.
+ */
+export const showsUnread = (
+    { unread, locked = [] }: Pick<DashboardResponse['dashboard'], 'locked' | 'unread'>,
+    { blocks = {}, checks = [], rows }: FiguresShown,
+): boolean =>
+    (unread ?? locked).some(
+        (name) =>
+            (Object.hasOwn(blocks, name) && blocks[name]!.status === 'ok') ||
+            checks.some((check) => `check.${check.name}` === name && check.reasonCode !== 'no_access') ||
+            !!rows?.has(name.replace(/\.detail$/, '')),
+    );
 
 export const createDashboardBody = z
     .object({

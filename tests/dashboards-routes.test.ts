@@ -16,7 +16,7 @@ import { z } from 'zod';
 
 import { schemaDrift } from '@socio/data/drift';
 import {
-    takenBack,
+    showsUnread,
     type DashboardListResponse,
     type DashboardResponse,
     type DashboardReview,
@@ -1613,6 +1613,8 @@ it('says what someone can’t read any more, whatever copy they kept, also to wh
     share(f.spaceId);
     const id = await shared(f);
     f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), id);
+    const run = () => json<Run>(f.bob(`/dashboards/${id}/run`, 'POST', { fresh: true }));
+    const shown = await run();
     const ran = vi.spyOn(SpecRunner.prototype, 'run');
     onTestFinished(() => ran.mockRestore());
     const first = await f.bob(`/dashboards/${id}`);
@@ -1625,10 +1627,14 @@ it('says what someone can’t read any more, whatever copy they kept, also to wh
     const now = ((await (await f.bob(`/dashboards/${id}`, 'GET', undefined, kept)).json()) as DashboardResponse)
         .dashboard;
     expect(now).toMatchObject({ canEdit: false, locked: ['total'], unread: ['total', 'check.few'] });
-    expect(takenBack(before, now)).toBe(true);
-    // Not again, for what was gone already; and not when some of it is back.
-    expect(takenBack(now, now)).toBe(false);
-    expect(takenBack(now, before)).toBe(false);
+    expect(showsUnread(now, shown)).toBe(true);
+    // Each of them alone is reason enough: a block's, a check's, or the rows a table opened to.
+    expect([showsUnread(now, { blocks: shown.blocks }), showsUnread(now, { checks: shown.checks })]).toEqual([
+        true,
+        true,
+    ]);
+    expect(showsUnread({ unread: ['total.detail'] }, { rows: new Set(['total']) })).toBe(true);
+    expect(showsUnread(before, shown)).toBe(false);
     // Alice reads it still. Someone who may change the dashboard has it whole, and is told the same.
     expect((await json<DashboardResponse>(f.alice(`/dashboards/${id}`))).dashboard).not.toHaveProperty('unread');
     f.db.prepare('UPDATE dashboards SET ownerUserId=?, spaceId=NULL WHERE id=?').run('bob', id);
@@ -1636,6 +1642,8 @@ it('says what someone can’t read any more, whatever copy they kept, also to wh
     expect(own).toMatchObject({ canEdit: true, definition: { sources }, unread: ['total', 'check.few'] });
     expect(own).not.toHaveProperty('locked');
     expect(ran).not.toHaveBeenCalled();
+    // What they get by now shows none of it: a page that asks again has nothing to drop.
+    expect(showsUnread(own, await run())).toBe(false);
 });
 
 it('runs a window with its comparison windows as two specs, merged into one result', async () => {

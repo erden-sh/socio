@@ -176,6 +176,8 @@
     "editor.keep-mine": "Button that saves the person's text over the other version.",
     "failing.title": "Heading of the list of a dashboard's checks (tests of its data) that stopped a publish or a save.",
     "failing.publish": "Above the list of checks that fail, after a person chose Publish. Settings are the dashboard's own controls (period, region…); the checks run with their defaults, not with what the person picked.",
+    "failing.publish-unread": "A short message in place of “failing.publish” and its list, when the person can’t read the checks’ data any more: which check it was isn’t said.",
+    "failing.share-unread": "The same after a person chose to share a published dashboard.",
     "failing.save": "Above the list of checks that fail, after a person saved changes to a published dashboard. Nothing changed for its readers.",
     "failing.share": "Shown on a published dashboard, above the checks that stopped sharing it to a Space.",
     "newer.one": "One quiet line over a dashboard, for the people who may change it: a metric on it was redefined, and the dashboard still uses the earlier definition. The link newer.compare follows.",

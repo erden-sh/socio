@@ -219,6 +219,8 @@
     },
     "failing": {
         "title": "Checks to fix",
+        "publish-unread": "Not published. A check that must pass first didn’t.",
+        "share-unread": "Not shared. A check that must pass first didn’t.",
         "publish": "Not published. These checks must pass first, with the dashboard’s default settings.",
         "save": "Not saved. This dashboard is published, so these checks must pass first, with its default settings. The published version hasn’t changed.",
         "share": "Not shared. This dashboard is published, so these checks must pass first, with its default settings."
