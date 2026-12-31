@@ -2150,6 +2150,8 @@ describe('the rows left open in a table', () => {
         await published(f, flow(f.sales));
         await published(f, refunds(f.sales));
         await next(f, flow(f.sales, 'gross_sales', { exclude: [] }));
+        const verified = { field: 'kind', op: 'is', value: 'charge' };
+        await next(f, flow(f.sales, 'gross_sales', { source: { dataset: f.sales, table: 'payments', verified } }));
         await next(f, flow(f.ledger));
         let saved = await create(f, byRegion(1));
         const { id } = saved.dashboard;
@@ -2159,7 +2161,10 @@ describe('the rows left open in a table', () => {
         const both = byRegion(2, { metrics: ['gross_sales', 'refunds'] }, { refunds: { version: 1 } });
         saved = await update(f, saved, both);
         expect(await rows(f, id)).toEqual(open);
+        // Other rows are verified: other figures, in the same rows.
         saved = await update(f, saved, byRegion(3));
+        expect(await rows(f, id)).toEqual(open);
+        saved = await update(f, saved, byRegion(4));
         expect(await rows(f, id)).toEqual({});
     });
 

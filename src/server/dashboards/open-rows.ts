@@ -38,7 +38,10 @@ function rowsOf({ definition: def, reads }: Written, name: string): string | und
               // Its dates make rows only in steps.
               return typeof read === 'string'
                   ? [read]
-                  : read.map((is) => ({ source: is.source, time: bucket ? (is.time ?? null) : null }));
+                  : read.map((is) => ({
+                        source: { ...is.source, verified: null },
+                        time: bucket ? (is.time ?? null) : null,
+                    }));
           });
     const tables = [...new Set(from.map((one) => canonicalJson(one)))].sort();
     return canonicalJson([tables, ...[groupBy, bucket, time, segments].map((one) => one ?? null), block.label.column]);
