@@ -1461,13 +1461,14 @@ export class DashboardRuns {
         );
     }
 
-    /** Does `work` in `RUN_MS`: past it, its queries answer that the engine is busy. */
-    async within<How extends RunHow, T>(how: How, work: (how: How) => Promise<T>): Promise<T> {
+    /** Does `work` in `RUN_MS`, or in `ms`: past it, its queries answer that the engine is busy. */
+    async within<How extends RunHow, T>(
+        how: How,
+        work: (how: How) => Promise<T>,
+        ms = Math.max(RUN_MS, this.ports.specs.readLimitMs?.() ?? 0),
+    ): Promise<T> {
         const late = new AbortController();
-        const timer = setTimeout(
-            () => late.abort(engineBusy()),
-            Math.max(RUN_MS, this.ports.specs.readLimitMs?.() ?? 0),
-        );
+        const timer = setTimeout(() => late.abort(engineBusy()), ms);
         const signal = how.signal ? AbortSignal.any([how.signal, late.signal]) : late.signal;
         try {
             return await work({ ...how, signal });

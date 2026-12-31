@@ -251,6 +251,11 @@ const notFound = () =>
         404,
         DASHBOARD_ROUTE_CODES.notFound,
     );
+/**
+ * How long deciding over all of a figure's rows may take (`BehindAsked`): a third of what a run has, so that they can
+ * still be read without it.
+ */
+const DECIDE_MS = 10_000;
 /** Whether a read stopped at the time a query may take. */
 const tookTooLong = (answer: { status: string; code?: string }) =>
     answer.status === 'error' &&
@@ -2741,13 +2746,25 @@ export class Dashboards {
         const exact = place?.exact[plan.reads.indexOf(read)];
         const part = parts ? (body.read ? parts.denominator : parts.numerator) : asked.metric.metric;
         const shown = rowsShown(this.ports.views, readerOf(who), part);
-        const behind = (more: BehindAsked) =>
-            this.runs.rowsBehind(who, def, read, values, ctx, asOf, { exact, lacking: body.lacking, ...more });
-        let found = await behind(shown.decide);
-        if (tookTooLong(found) && Object.keys(shown.decide).length) {
-            // Deciding over all of a very long list reads it twice: rather the first rows in no order it names.
-            found = await behind({});
-        }
+        const behind = (more: BehindAsked, how: RunHow) =>
+            this.runs.rowsBehind(who, def, read, values, ctx, how, { exact, lacking: body.lacking, ...more });
+        const decided = async () => {
+            let late = false;
+            const answer = await this.runs.within(
+                asOf,
+                async (within) => {
+                    const given = await behind(shown.decide, within);
+                    late = !!within.signal?.aborted;
+                    return given;
+                },
+                DECIDE_MS,
+            );
+            // Not for someone who has left.
+            const slow = answer.status !== 'ok' && (late || tookTooLong(answer)) && !asOf.signal?.aborted;
+            return slow ? undefined : answer;
+        };
+        // Rather the first rows in no order it names than none.
+        const found = (Object.keys(shown.decide).length && (await decided())) || (await behind({}, asOf));
         const answer = await settled(found);
         if (answer.status !== 'ok') {
             return answered(answer);

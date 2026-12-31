@@ -259,3 +259,37 @@ it('names the date a level’s rows go by, how many there are, and who each is a
     expect(await said({ about: undefined, dates: [], oldestFirst: undefined })).toBe('All 2 rows.');
     expect(host.querySelector('thead')!.textContent).toBe('Id');
 });
+
+it('names a row by its number as it is stored, whether or not a status stands beside it', async () => {
+    const number = { ...field('order_number', 'number'), label: 'Order number', settings: { decimals: 0 } };
+    const rows = [1042.1, 1042.2].map((order_number) => row({ order_number, status: 'open' }, { charges: '1' }));
+    for (const also of [undefined, field('status', 'text')]) {
+        answer = () => listed(rows, { title: number, numbered: true, also, dates: [] });
+        await show();
+        const beside = also ? 'open' : '';
+        expect([...host.querySelectorAll('tbody th')].map((cell) => cell.textContent)).toEqual([
+            `Order number 1042.1${beside}`,
+            `Order number 1042.2${beside}`,
+        ]);
+    }
+});
+
+it('never calls rows the oldest where one without an amount, however old, comes after them', async () => {
+    const one = (id: string, ordered_on: string, amount: string | null) => row({ id, ordered_on }, { charges: amount });
+    // The first of November has no amount, so it comes last.
+    const rows = [one('o2', '2025-11-02', '100'), one('o3', '2025-11-03', '200'), one('o1', '2025-11-01', null)];
+    const level = {
+        title: undefined,
+        dates: [{ ...field('ordered_on', 'date'), label: 'Ordered' }],
+        oldestFirst: true,
+    };
+    const says = () => host.querySelector('.explain-rows > p')!.textContent;
+    answer = () => listed(rows, { ...level, total: { rows: 3, counted: 2 } });
+    await show();
+    expect(says()).toBe('All 3 rows. 1 row has no amount. Oldest first by Ordered, those without an amount last.');
+    answer = () => listed(rows.slice(0, 2), { ...level, truncated: true, total: { rows: 3, counted: 2 } });
+    await show();
+    expect(says()).toBe(
+        'The first 2 of 3 rows. 1 row has no amount. Oldest first by Ordered, those without an amount last.',
+    );
+});

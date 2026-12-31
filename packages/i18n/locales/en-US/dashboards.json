@@ -568,6 +568,7 @@
             "row": "Row",
             "date": "Date",
             "oldest-first": "Oldest first by {{by}}.",
+            "oldest-first-apart": "Oldest first by {{by}}, those without an amount last.",
             "amount": "Amount",
             "no-amount": "No amount",
             "unnamed": "No name",

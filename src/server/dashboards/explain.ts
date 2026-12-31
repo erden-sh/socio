@@ -305,6 +305,7 @@ export function explainedRows(
     return {
         status: 'ok',
         ...(title ? { title: shown(title) } : {}),
+        ...(named && title === apart && title?.kind === 'number' ? { numbered: true as const } : {}),
         ...(also ? { also: shown(also) } : {}),
         key: key.map(shown),
         ...(about ? { about: shown(about) } : {}),

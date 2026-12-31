@@ -361,6 +361,7 @@ it.each([
     const listed = (await f.rows(id, 'open_orders')) as ExplainedRows;
     // Never the weights, though each has its own.
     expect(listed).toMatchObject({ title: { field: column.name, kind } });
+    expect(listed.numbered).toBe(kind === 'number' ? true : undefined);
     // Nor the status, which all of them have.
     expect(listed).not.toHaveProperty('also');
     expect(listed.rows.map(({ values }) => values)).toEqual(
@@ -420,6 +421,39 @@ it('says when and about whom a level’s rows are, the oldest first by a date th
     expect(plain.rows).toHaveLength(3);
     expect(plain.dates).toEqual([]);
     expect(plain).not.toHaveProperty('oldestFirst');
+    // An analytical table's query may take as long as all of this has: deciding gets only a part of that.
+    slow.mockClear();
+    slow.mockImplementation((...asked) => {
+        const [, , , , , how, of] = asked;
+        return of && 'oldest' in of
+            ? new Promise((resolve) => {
+                  const busy = () => resolve({ status: 'error', code: 'dataspace.analytics_busy' });
+                  how.signal!.addEventListener('abort', busy, { once: true });
+              })
+            : rowsBehind(...asked);
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+        const late = listed();
+        await vi.waitFor(() => expect(slow).toHaveBeenCalledTimes(1));
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect((await late).rows).toHaveLength(3);
+        expect(slow).toHaveBeenCalledTimes(2);
+        // Nothing more is asked for someone who has left.
+        const gone = new AbortController();
+        const left = f.dashboards.explainRows(
+            'alice',
+            id,
+            { block: 'b', metric: 'open_orders', fresh: true } as never,
+            gone.signal,
+        );
+        await vi.waitFor(() => expect(slow).toHaveBeenCalledTimes(3));
+        gone.abort();
+        await left.catch(() => undefined);
+        expect(slow).toHaveBeenCalledTimes(3);
+    } finally {
+        vi.useRealTimers();
+    }
     slow.mockRestore();
     // One of them without that day: by the next that all of them have, which the panel names.
     await put('o1', null);

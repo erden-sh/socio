@@ -173,6 +173,8 @@ export interface ExplainedRows extends Pick<RowsBehind, 'truncated' | 'timeZone'
      * apart; absent when that is its key, or nothing.
      */
     title?: ExplainedField;
+    /** That column holds numbers that tell rows apart, as "Order 1042": no amounts, so they are shown as they are. */
+    numbered?: true;
     /** Beside that: the title several of them have. */
     also?: ExplainedField;
     /** What tells a row without a title apart; empty for a table without a key. */

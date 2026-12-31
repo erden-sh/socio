@@ -117,19 +117,23 @@ function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedR
     const by = answer.oldestFirst && rows.length > 1 && answer.dates[0] ? headingOf(answer.dates[0]) : undefined;
     const says = truncated
         ? total
-            ? by
+            ? by && !without
                 ? t('dashboards:explain.rows.oldest-of', { count: rows.length, total: total.rows, by })
                 : t('dashboards:explain.rows.first-of', { count: rows.length, total: total.rows })
             : t('dashboards:explain.rows.first', { count: rows.length })
         : !summed
-          ? by
+          ? by && !without
               ? t('dashboards:explain.rows.all-oldest', { count: rows.length, by })
               : t('dashboards:explain.rows.all', { count: rows.length })
           : counted < rows.length
             ? t('dashboards:explain.rows.with-amount-add-up', { count: counted, value, more })
             : t('dashboards:explain.rows.add-up', { count: rows.length, value });
-    // Where the sentence itself doesn't say it.
-    const sorted = by && summed && t('dashboards:explain.rows.oldest-first', { by });
+    // Where the sentence itself doesn't say it. The rows without an amount come after the others, however old.
+    const sorted =
+        by &&
+        (without
+            ? t('dashboards:explain.rows.oldest-first-apart', { by })
+            : summed && t('dashboards:explain.rows.oldest-first', { by }));
     return (
         <div className="explain-rows">
             <p className="explain-quiet">
@@ -185,9 +189,7 @@ function Name({ row, answer }: { row: ExplainedRow; answer: ExplainedRows }) {
     const { title } = answer;
     const { also } = answer;
     const named = title && has(title) ? text(row.values[title.field], title as FieldDisplay) : '';
-    // A number that tells rows apart names them, as "Order 1042": it isn't an amount.
-    const titled =
-        named && also && title?.kind === 'number' ? `${title.label} ${String(row.values[title.field])}` : named;
+    const titled = named && title && answer.numbered ? `${title.label} ${String(row.values[title.field])}` : named;
     const key = answer.key
         .filter(has)
         .map((field) => text(row.values[field.field], field as FieldDisplay))
