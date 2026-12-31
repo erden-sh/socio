@@ -1,70 +1,40 @@
 import { useId, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { DashboardNotes } from '@socio/shared/dashboards/api';
 import type { ShownRun } from '@socio/shared/dashboards/kept';
-import { dateTimeFormat } from '@socio/shared/locale';
+import { unrecordedNote, type unrecordedOf, type UnrecordedReason } from '@socio/shared/dashboards/unrecorded';
 
 import { Button } from '@/components/ui/button';
 
 /** The lines shown without asking: more would push the figures down for people who see them every day. */
 const LINES = 2;
 
-type UnrecordedMetric = NonNullable<DashboardNotes['unrecorded']>[number];
-
-/** Whether every block that shows a metric, or a ratio that divides it, got its figures in this run. */
-function isRead({ blocks }: UnrecordedMetric, run: ShownRun | undefined) {
-    const answers = blocks.flatMap((block) => run?.blocks[block] ?? []);
-    return answers.length > 0 && answers.every(({ status }) => status === 'ok');
-}
-
 /**
  * Which of a dashboard's metrics aren't recorded each night any more, since when
  * and why. The figures beside it are read as they are now, so it says first that
- * they are up to date, where they could be read and none is a past one from that
- * history. `run`: what the page shows; none while any of it is from before a
- * refresh, which the page's header says.
+ * they are up to date, where they are (`unrecordedNote`). `run`: what the page shows; none
+ * while any of it is from before a refresh, which the page's header says.
  */
 export function UnrecordedMetrics({
     unrecorded,
     run,
 }: {
-    unrecorded: readonly [UnrecordedMetric, ...UnrecordedMetric[]];
+    unrecorded: ReturnType<typeof unrecordedOf>;
     run: ShownRun | undefined;
 }) {
     const { t } = useTranslation(['dashboards']);
     const [open, setOpen] = useState(false);
     const list = useId();
-    const past = Object.values(run?.blocks ?? {}).some((one) => one.status === 'ok' && one.result.sampled);
-    const read = !past && unrecorded.every((metric) => isRead(metric, run));
-    const dayOf = ({ since }: UnrecordedMetric) =>
-        dateTimeFormat({
-            month: 'long',
-            day: 'numeric',
-            ...(since.startsWith(String(new Date().getFullYear())) ? {} : { year: 'numeric' }),
-            timeZone: 'UTC',
-        }).format(Date.parse(since));
-    const reasonOf = ({ why }: UnrecordedMetric) => {
-        switch (why) {
-            case 'owner_left':
-                return t('dashboards:unrecorded.why.owner-left');
-            case 'owner_no_access':
-                return t('dashboards:unrecorded.why.owner-no-access');
-            case 'unit_changed':
-                return t('dashboards:unrecorded.why.unit-changed');
-            case 'timed_out':
-            case 'too_slow':
-                return t('dashboards:unrecorded.why.timed-out');
-            case 'failed':
-                return t('dashboards:unrecorded.why.failed');
-            default:
-                return undefined;
-        }
-    };
+    const { count, read, lines } = unrecordedNote(unrecorded, run);
+    const [first] = lines;
+    if (!first) {
+        return null;
+    }
+    const said = (reason: UnrecordedReason) => t(`dashboards:unrecorded.why.${reason}`);
     const box = 'mb-4 rounded-md border bg-muted/50 px-3 py-2 text-sm';
-    const [first] = unrecorded;
-    if (unrecorded.length === 1) {
-        const [reason, values] = [reasonOf(first), { metric: first.label, day: dayOf(first) }];
+    if (count === 1) {
+        const values = { metric: first.metrics[0]!, day: first.day };
+        const reason = first.reason && said(first.reason);
         return (
             <p data-slot="dashboard-unrecorded" className={box}>
                 {read
@@ -77,14 +47,7 @@ export function UnrecordedMetrics({
             </p>
         );
     }
-    // Those that stopped together, on one line.
-    const together = new Map<string, UnrecordedMetric[]>();
-    for (const metric of unrecorded) {
-        const key = `${metric.since} ${reasonOf(metric) ?? ''}`;
-        together.set(key, [...(together.get(key) ?? []), metric]);
-    }
-    const folds = together.size > LINES;
-    const count = unrecorded.length;
+    const folds = lines.length > LINES;
     return (
         <div data-slot="dashboard-unrecorded" className={box}>
             <p>
@@ -104,17 +67,13 @@ export function UnrecordedMetrics({
                 )}
             </p>
             <ul id={list} hidden={folds && !open} className="mt-1 list-disc space-y-1 pl-5">
-                {[...together].map(([key, some]) => {
-                    const values = { metrics: some.map(({ label }) => label), day: dayOf(some[0]!) };
-                    const reason = reasonOf(some[0]!);
-                    return (
-                        <li key={key}>
-                            {reason
-                                ? t('dashboards:unrecorded.line-why', { ...values, reason })
-                                : t('dashboards:unrecorded.line', values)}
-                        </li>
-                    );
-                })}
+                {lines.map(({ reason, ...values }) => (
+                    <li key={`${values.day} ${reason ?? ''}`}>
+                        {reason
+                            ? t('dashboards:unrecorded.line-why', { ...values, reason: said(reason) })
+                            : t('dashboards:unrecorded.line', values)}
+                    </li>
+                ))}
             </ul>
         </div>
     );

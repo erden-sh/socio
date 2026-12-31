@@ -34,6 +34,7 @@ import { useDashboardActions } from './dashboard-actions';
 import { DashboardBlock } from './dashboard-blocks';
 import { useExplainSheet } from './dashboard-explain';
 import { RangeButton, RangeSheet } from './dashboard-range';
+import { UnrecordedMetrics } from './dashboard-unrecorded';
 import { CustomWindow, SettingDates } from './dashboard-window';
 import { useOpenLink } from './open-link';
 import { useRouteSheet } from './route-sheet';
@@ -288,10 +289,15 @@ function Dashboard({ id }: { id: string }) {
                 )}
                 {state.dashboard?.dashboard.status === 'draft' ? (
                     <Banner tone="info" testID="dashboard-draft">
-                        {say(dashboards('page.draft'))}
+                        {say(
+                            state.dashboard.dashboard.needsMetrics
+                                ? webDashboards('page.draft-metrics')
+                                : dashboards('page.draft'),
+                        )}
                     </Banner>
                 ) : null}
                 {own.publish}
+                <UnrecordedMetrics state={state} definition={definition} />
                 {state.unreadable ? (
                     <View className="gap-3" testID="dashboard-unreadable">
                         <Text tone="muted">{say(dashboards('page.unreadable'))}</Text>

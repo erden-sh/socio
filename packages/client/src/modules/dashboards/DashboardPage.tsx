@@ -30,6 +30,7 @@ import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/das
 import { checksOtherDates, onlyRangeDiffers, RANGE_PARAM, rangeParam } from '@socio/shared/dashboards/range';
 import { datelessBlocks } from '@socio/shared/dashboards/range-lines';
 import { blockSource, type ParamValue, type ParamValues } from '@socio/shared/dashboards/resolve';
+import { unrecordedOf } from '@socio/shared/dashboards/unrecorded';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 import { MODULE_IDS } from '@socio/shared/modules';
@@ -700,7 +701,7 @@ function OpenDashboard({ id }: { id: string }) {
         );
     }
     const { dashboard } = loaded;
-    const [first, ...others] = dashboard.notes?.unrecorded ?? [];
+    const unrecorded = unrecordedOf(dashboard);
     /** What shows from before the last refresh: the header says so and offers to try again, for every block. */
     const older = runError ? undefined : keptFigures(def, run);
     /** Not while the range asked for next loads. */
@@ -824,8 +825,8 @@ function OpenDashboard({ id }: { id: string }) {
                 </p>
             )}
             {/* It says whether the figures are up to date, so it comes with the first of them, and stays while others load. */}
-            {first && (!!lastRun || !!runError) && (
-                <UnrecordedMetrics unrecorded={[first, ...others]} run={runError || older ? undefined : run} />
+            {(!!lastRun || !!runError) && (
+                <UnrecordedMetrics unrecorded={unrecorded} run={runError || older ? undefined : run} />
             )}
             {dashboard.metrics && <NewerVersions dashboardId={id} info={dashboard.metrics} />}
             {failing && <FailingChecks {...failing} />}
