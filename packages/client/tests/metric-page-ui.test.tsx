@@ -642,6 +642,39 @@ describe('once its data was deleted', () => {
         ]);
     });
 
+    it('shows that by itself when a figure or a draft’s comparison finds it, and doesn’t ask for ever', async () => {
+        const reads = () => sent.filter((one) => one.at === 'GET /api/metrics/net').length;
+        const notFound = () => refuse(404, 'metrics.not_found');
+        const deleted = (metric: MetricSummary) => () => {
+            server['GET /api/metrics/net'] = () => answers(metric.archivedAt ? old : inUse);
+            return notFound();
+        };
+        // Archived, the usual page would promise that it can be restored.
+        server['GET /api/metrics/net'] = () => whole(archived);
+        server['POST /api/metrics/net/query'] = deleted(archived);
+        await show('/metrics/net', 'This metric has no data any more');
+        expect(button('Restore')).toBeUndefined();
+        expect(reads()).toBe(2);
+        await act(async () => root.unmount());
+        // A metric never published has no other figure than its draft's.
+        const draft: MetricSummary = { ...mine, status: 'draft', version: 1, draftVersion: 1 };
+        root = createRoot(host);
+        server['GET /api/metrics/net'] = () => whole(draft);
+        server['POST /api/metrics/net/draft/compare'] = deleted(draft);
+        await show('/metrics/net', 'This metric has no data any more');
+        expect(reads()).toBe(4);
+        await act(async () => root.unmount());
+        // Refused each time while the metric itself is answered: said, with a way to try again.
+        root = createRoot(host);
+        server['GET /api/metrics/net'] = () => whole(waiting);
+        server['POST /api/metrics/net/query'] = notFound;
+        server['POST /api/metrics/net/draft/compare'] = notFound;
+        await show('/metrics/net', 'Couldn’t load the draft.');
+        await until(() => text().includes('Couldn’t work out its figure.'), 'that there is no figure');
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+        expect(reads()).toBe(6);
+    });
+
     it('is removed at once when it was never published', async () => {
         server['GET /api/metrics/net'] = () =>
             answers({ status: 'draft', id: undefined, version: 1, canArchive: true, canRemove: true });

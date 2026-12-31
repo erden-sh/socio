@@ -29,7 +29,7 @@ import { METRICS_PATH } from './DashboardsNav';
 import { Refused, useMetricChange } from './metric-change';
 import { METRIC_RANGE } from './metric-range';
 import { goneLabel, MetricDataGone } from './MetricDataGone';
-import { MetricDraft, type DraftChange } from './MetricDraft';
+import { MetricDraft, type DraftChange, type OnRefused } from './MetricDraft';
 import { MetricUsesList, MetricUsesNamed, useMetricUses, type MetricUses } from './MetricUses';
 
 import { ConfirmDelete } from '@/components/confirm-delete';
@@ -77,6 +77,24 @@ export function MetricPage({ name }: { name: string }) {
         load();
         return () => reading.current?.abort();
     }, [load]);
+    /** The metric it was read again for after a refusal: once, until the person or a change asks anew. */
+    const again = useRef<string>(undefined);
+    const onStale = useCallback(() => {
+        again.current = undefined;
+        load();
+    }, [load]);
+    const onRefused = useCallback(
+        (failure: unknown) => {
+            const lost = failure instanceof ApiError && [403, 404].includes(failure.status);
+            if (!lost || again.current === at) {
+                return false;
+            }
+            again.current = at;
+            load();
+            return true;
+        },
+        [at, load],
+    );
 
     const gone = found && 'dataGone' in found ? found.dataGone : undefined;
     const words = found && !('dataGone' in found) ? ('outline' in found ? found.outline : found.metric) : undefined;
@@ -112,7 +130,7 @@ export function MetricPage({ name }: { name: string }) {
                     <Skeleton className="h-5 w-72 max-w-full" />
                 </div>
             ) : 'dataGone' in found ? (
-                <MetricDataGone gone={found.dataGone} uses={uses} onChanged={changed} onStale={load} />
+                <MetricDataGone gone={found.dataGone} uses={uses} onChanged={changed} onStale={onStale} />
             ) : 'outline' in found ? (
                 <div className="grid gap-4 [overflow-wrap:anywhere]">
                     <p className="rounded-xl border bg-muted/50 px-4 py-3 text-sm">{t('dashboards.metrics:no-data')}</p>
@@ -120,7 +138,14 @@ export function MetricPage({ name }: { name: string }) {
                     <MetricUsesList uses={uses} version={found.outline.version} />
                 </div>
             ) : (
-                <Whole metric={found.metric} versions={found.versions} uses={uses} onChanged={changed} onStale={load} />
+                <Whole
+                    metric={found.metric}
+                    versions={found.versions}
+                    uses={uses}
+                    onChanged={changed}
+                    onStale={onStale}
+                    onRefused={onRefused}
+                />
             )}
         </WorkspacePage>
     );
@@ -144,6 +169,7 @@ function Whole({
     uses,
     onChanged,
     onStale,
+    onRefused,
 }: {
     metric: Metric;
     versions: MetricResponse['versions'];
@@ -151,6 +177,7 @@ function Whole({
     onChanged: (answer: MetricResponse) => void;
     /** It isn't any more what the page shows. */
     onStale: () => void;
+    onRefused: OnRefused;
 }) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards']);
     const me = useShell().workspace.user.id;
@@ -213,7 +240,9 @@ function Whole({
                 </Notice>
             )}
             {/* A draft's own figure is the one its owner decides by, below. */}
-            {metric.status === 'published' && <Figure metric={metric} mine={ownerId === me} onStale={onStale} />}
+            {metric.status === 'published' && (
+                <Figure metric={metric} mine={ownerId === me} onStale={onStale} onRefused={onRefused} />
+            )}
             <p>{metric.meaning}</p>
             <div className="grid gap-1 text-sm text-muted-foreground empty:hidden">
                 {shown?.publishedAt !== undefined && (
@@ -231,6 +260,7 @@ function Whole({
                     metric={metric}
                     busy={busy}
                     onStale={onStale}
+                    onRefused={onRefused}
                     onChange={(what, { of, revision, draft }) =>
                         change(what, {
                             ...{ version: draft.version, baseRevision: revision },
@@ -281,7 +311,17 @@ function Notice({ title, children }: { title: string; children: React.ReactNode 
  * figure. A figure belongs to one answer about the metric: a draft's formula or
  * unit may change within its version, so another answer asks for its own.
  */
-function Figure({ metric, mine, onStale }: { metric: Metric; mine: boolean; onStale: () => void }) {
+function Figure({
+    metric,
+    mine,
+    onStale,
+    onRefused,
+}: {
+    metric: Metric;
+    mine: boolean;
+    onStale: () => void;
+    onRefused: OnRefused;
+}) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards.add', 'dashboards']);
     const said = useRangeWords();
     const [read, setRead] = useState<{ of: Metric; figure: MetricFigure | { failure: unknown } }>();
@@ -296,10 +336,14 @@ function Figure({ metric, mine, onStale }: { metric: Metric; mine: boolean; onSt
         const body = { version: metric.version, ...(level ? {} : { range: METRIC_RANGE }) };
         api<MetricFigure>(`/metrics/${encodeURIComponent(metric.metric)}/query`, 'POST', body, ended.signal).then(
             (answer) => !ended.signal.aborted && setRead({ of: metric, figure: answer }),
-            (failure: unknown) => !ended.signal.aborted && setRead({ of: metric, figure: { failure } }),
+            (failure: unknown) => {
+                if (!ended.signal.aborted && !onRefused(failure)) {
+                    setRead({ of: metric, figure: { failure } });
+                }
+            },
         );
         return () => ended.abort();
-    }, [metric, level, known]);
+    }, [metric, level, known, onRefused]);
     // Saved again since the page was read: that is read again before a figure is shown. Only its owner has
     // a revision, and only they see a draft; what others see stays as it was published.
     const counted = figure && 'metric' in figure ? figure.metric.revision : undefined;
