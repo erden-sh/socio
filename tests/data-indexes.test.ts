@@ -18,6 +18,7 @@ import { dataSpaceStorage } from './helpers/data-space-storage.js';
 import { WorkspaceStore } from './helpers/stores.js';
 import { testDatabase } from './helpers/test-database.js';
 import { exported } from './support/exported.js';
+import { copyOf, moved } from './support/move-tables.js';
 
 /** Secondary indexes on datasets (CB-355). */
 
@@ -295,7 +296,7 @@ it('keeps indexes in copies and exports', () => {
     const { dir, engine, path } = engineFixture();
     engine.createIndex(path, 'snapshots', { name: 'by_listing', columns: ['listing_id'] }, 10 * MB);
     const copy = join(dir, 'copy.sqlite');
-    engine.copy(path, copy);
+    copyOf(path, copy);
     expect(plan(copy, SLOW)).toMatch(/INDEX by_listing/);
     const taken = join(dir, 'export.sqlite');
     writeFileSync(taken, exported(path, 'sqlite'));
@@ -377,14 +378,16 @@ it('lets a socio index its dataset, shows it in describe, and moves, backs up an
         /INDEX by_listing/,
     );
     // A mini app's promotion moves a table with its indexes, and leaves the rest.
-    const moved = f.space.moveToNewDataset('alice', dataset.id, { name: 'Promoted', tables: ['snapshots'] });
-    expect(f.space.detailFor('alice', moved.id).tables).toMatchObject([
+    const promoted = await moved(
+        f.space.moveToNewDataset('alice', dataset.id, { name: 'Promoted', tables: ['snapshots'] }),
+    );
+    expect(f.space.detailFor('alice', promoted.id).tables).toMatchObject([
         { name: 'snapshots', indexes: [{ name: 'by_listing', columns: ['listing_id'], unique: false }] },
     ]);
     expect(f.space.detailFor('alice', dataset.id).tables).toMatchObject([
         { name: 'notes', indexes: [{ name: 'notes_by_text' }] },
     ]);
-    expect(plan(f.space.datasetPath({ id: moved.id, ownerUserId: 'alice' }), SNAPSHOT_LOOKUP)).toMatch(
+    expect(plan(f.space.datasetPath({ id: promoted.id, ownerUserId: 'alice' }), SNAPSHOT_LOOKUP)).toMatch(
         /INDEX by_listing/,
     );
 });

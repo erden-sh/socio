@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import type { AddressInfo } from 'node:net';
+import { type AddressInfo, connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -158,9 +158,11 @@ describe('plugin healthcheck command', () => {
     });
 
     it('fails, with no output, when nothing listens', async () => {
-        const port = await listen(0, (_req, res) => res.end());
-        const closed = servers.pop()!;
-        await new Promise((resolve) => closed.close(resolve));
+        // The calling end of an open connection keeps its port and refuses
+        // callers. A port just freed may go to another test's server, which answers.
+        const caller = connect(await listen(0, (_req, res) => res.end()), '127.0.0.1');
+        await once(caller, 'connect');
+        const port = caller.localPort!;
         expect(await runCheck(pluginHealthTest(port, '/healthz'))).toEqual({ code: 1, stdout: '', stderr: '' });
     });
 

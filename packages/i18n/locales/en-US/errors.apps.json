@@ -6,6 +6,7 @@
     "failed": "The app couldn’t do that.",
     "obo_required": "Send the app’s data token and the request’s x-cb-obo.",
     "request_invalid": "Invalid request.",
+    "scratch_named_twice": "The app’s manifest names the same scratch dataset twice. Name it once, with all its tables, and package the app again.",
     "share_space_invalid": "Choose a Space, or none.",
     "promotion_choices_invalid": "Choose a version and, for each dataset, what happens to it.",
     "delete_data_invalid": "Say whether its data goes too: data keep or delete.",

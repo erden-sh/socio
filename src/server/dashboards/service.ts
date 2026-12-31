@@ -69,15 +69,17 @@ import {
     type DashboardDefinition,
     type ReadDefinition,
 } from '@socio/shared/dashboards/definition';
-import type {
-    DashboardExplainBody,
-    DashboardExplainQueryBody,
-    DashboardExplainQueryResponse,
-    DashboardExplainResponse,
-    DashboardExplainRowsBody,
-    DashboardExplainRowsResponse,
+import {
+    aloneVersion,
+    type DashboardExplainBody,
+    type DashboardExplainQueryBody,
+    type DashboardExplainQueryResponse,
+    type DashboardExplainResponse,
+    type DashboardExplainRowsBody,
+    type DashboardExplainRowsResponse,
 } from '@socio/shared/dashboards/explain';
 import { withoutRecorded } from '@socio/shared/dashboards/level-results';
+import { metricAlone } from '@socio/shared/dashboards/metric-block';
 import {
     planColumns,
     type ExpandedDashboard,
@@ -120,7 +122,13 @@ import {
     type SpecProblem,
     type SpecValidation,
 } from '@socio/shared/dataset-query/spec';
-import { METRIC_ROUTE_CODES, type MetricProblem, type UnrecordedMetric } from '@socio/shared/metrics/api';
+import {
+    METRIC_ROUTE_CODES,
+    type MetricPin,
+    type MetricProblem,
+    type UnrecordedMetric,
+} from '@socio/shared/metrics/api';
+import { canonicalJson } from '@socio/shared/metrics/definition';
 
 import {
     draftsOnly,
@@ -133,7 +141,7 @@ import {
     type DataTableViewsShape,
     type DataWriter,
 } from '../dataspace/contract.js';
-import type { UsedMetric } from '../metrics/contract.js';
+import type { MetricUse, UsedMetric } from '../metrics/contract.js';
 
 import { columnProblems, usesColumn, type QueryAnswer } from './columns.js';
 import {
@@ -194,12 +202,32 @@ export class DashboardError extends Error {
     constructor(
         message: string,
         readonly status: 400 | 403 | 404 | 409 | 413 | 429,
-        readonly code: DashboardRouteCode | DashboardAgentCode,
+        readonly code: DashboardRouteCode | DashboardAgentCode | typeof METRIC_ROUTE_CODES.notFound,
         /** What the answer has beside the message; the numbers its translation names go in `params`. */
         readonly extra: Record<string, unknown> = {},
     ) {
         super(message);
     }
+}
+
+/** What the amounts of a metric and of its parts are in, as text to compare. */
+const unitsOf = (used: UsedMetric | undefined) =>
+    canonicalJson(
+        [used?.metric, used?.metric.parts?.numerator, used?.metric.parts?.denominator].map((one) => one?.unit ?? null),
+    );
+
+/** What a metric and its parts are: which versions, by their ids, how they are defined, and in what units. */
+const madeOf = (used: UsedMetric | undefined) =>
+    canonicalJson(used ? [used.metric, [used.standing, ...used.parts].map(({ versionId }) => versionId)] : null);
+/** Instead of a figure that was read while its metric was saved again, so that it may be of neither. */
+const MOVED: NotRun = { status: 'error', code: DASHBOARD_RUN_CODES.queryFailed };
+
+/** On its own page a metric whose data can't be read any more isn't there; a dashboard says so in its place. */
+function seenAlone<T extends { answer: { status: string } }>(of: Explainable, response: T): T {
+    if (typeof of !== 'string' && response.answer.status === 'no_access') {
+        throw noSuchMetric();
+    }
+    return response;
 }
 
 /** How far a client's clock, or another server's, may be ahead. */
@@ -211,6 +239,7 @@ const notFound = () =>
         404,
         DASHBOARD_ROUTE_CODES.notFound,
     );
+const noSuchMetric = () => new DashboardError('There is no such metric.', 404, METRIC_ROUTE_CODES.notFound);
 const forbidden = (message: string) => new DashboardError(message, 403, DASHBOARD_ROUTE_CODES.forbidden);
 const invalid = (problems: SpecProblem[]) =>
     new DashboardError('This dashboard has problems.', 400, DASHBOARD_ROUTE_CODES.invalid, { problems });
@@ -242,15 +271,31 @@ const newerOf = ({ canEdit }: Pick<DashboardSummary, 'canEdit'>, reading: Metric
 
 /** What everyone is told beside the figures (`DashboardNotes`); `unrecorded` is this person's to know. */
 function notesOf(
-    { info: { names, blocks, details }, expanded }: MetricReading,
+    { info: { names, blocks, details }, expanded, used }: MetricReading,
     unrecorded: readonly UnrecordedMetric[],
+    personName: (userId: string) => string | undefined,
 ): DashboardNotes {
     const def = readDashboardDefinition(expanded.definition);
     const uses = (name: string, metric: string) => {
         const info = names[name];
         return name === metric || (!!info && 'parts' in info && !!info.parts?.some((part) => part.metric === metric));
     };
+    const meaningOf = ({ metric, standing }: UsedMetric) => {
+        const owner = personName(standing.ownerUserId);
+        return { meaning: metric.definition.meaning, ...(owner ? { owner } : {}) };
+    };
+    const meanings = Object.entries(blocks).flatMap(([block, shown]) => {
+        const own = shown.flatMap((name) => {
+            const metric = details?.[block]?.includes(name) ? undefined : used.get(name);
+            return metric ? [[name, metric] as const] : [];
+        });
+        // Over one they can't read it shows no figure at all.
+        return own.length && own.every(([, { reads }]) => reads)
+            ? [[block, Object.fromEntries(own.map(([name, metric]) => [name, meaningOf(metric)]))] as const]
+            : [];
+    });
     return {
+        ...(meanings.length ? { meanings: Object.fromEntries(meanings) } : {}),
         dateless: def ? Object.keys(blocks).filter((name) => !blockHasWindow(def, name)) : [],
         ...(unrecorded.length
             ? {
@@ -365,6 +410,8 @@ export interface DashboardsPorts {
     has?: (userId: string) => boolean;
     /** The metrics a definition may name, for the people who have them. Without it, nobody does. */
     metrics?: DashboardMetrics;
+    /** What the workspace calls a person, also one who left it. Without it, nobody is named. */
+    personName?: (userId: string) => string | undefined;
     /** The workspace's zone, for a definition in `workspace` time. */
     workspaceTimeZone: () => string;
     now?: () => number;
@@ -467,6 +514,9 @@ export function listedOutline(
         ...(datasets.length ? { datasets } : {}),
     };
 }
+
+/** What a figure is explained on: a dashboard, or a metric's own page, whose one block is `ALONE_BLOCK`. */
+type Explainable = string | MetricPin;
 
 /** The person a dashboard is for while it is a draft. */
 const forWhom = (d: StoredDashboardSummary) => d.createdFor ?? d.ownerUserId;
@@ -809,7 +859,7 @@ export class Dashboards {
                   ...dashboard,
                   definition: shown,
                   ...(locked.length ? { locked } : {}),
-                  ...(reading ? { notes: notesOf(reading, unrecorded) } : {}),
+                  ...(reading ? { notes: notesOf(reading, unrecorded, (id) => this.ports.personName?.(id)) } : {}),
                   ...(reading && this.hasMetrics(userId)
                       ? {
                             metrics: {
@@ -1998,7 +2048,45 @@ export class Dashboards {
         const values = resolveParams(def, state?.params, body.params);
         const moment = this.momentOf(body);
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: moment.at };
-        return { d, def, metrics: steppedPlans(def, metrics, values, ctx), used, values, ctx, moment };
+        const again = () => this.readable(who, d);
+        return { d, def, metrics: steppedPlans(def, metrics, values, ctx), used, values, ctx, moment, again };
+    }
+
+    /**
+     * A metric by itself, as `metricAlone` shows it to who reads its data: as `runnable` has a dashboard. All of it is of
+     * one look at the metric: the dashboard around it, what is read, and the save it says that is of. A draft is
+     * as it would be published now, for its owner to decide by.
+     */
+    private async runnableAlone(who: string | DataReader, pin: MetricPin, body: { at?: number | undefined }) {
+        const read = async (use: MetricUse) => {
+            const { metrics } = this.ports;
+            const [is] =
+                metrics && this.hasMetrics(readerOf(who).userId)
+                    ? await metrics.used(who, [{ ...use, goingLive: true }], 'data', 'told')
+                    : [];
+            if (!is) {
+                throw noSuchMetric();
+            }
+            const { metric, version, versionId } = is.standing;
+            const d = {
+                version: aloneVersion({ version, revision: is.revision }),
+                definition: metricAlone(is.metric),
+                metrics: [{ metric, version, versionId }],
+            };
+            const reading = await readMetrics({ used: async () => [is] }, readerOf(who), d);
+            const def = readDashboardDefinition(reading?.expanded.definition);
+            if (!reading || !def) {
+                throw noSuchMetric();
+            }
+            return { d, def, metrics: reading.runs, used: reading.used };
+        };
+        const { d, def, metrics, used } = await read(pin);
+        const moment = this.momentOf(body);
+        const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: moment.at };
+        const values = defaultParams(def);
+        // The very version found: another of its name isn't the one asked about.
+        const again = () => read(d.metrics[0]!);
+        return { d, def, metrics: steppedPlans(def, metrics, values, ctx), used, values, ctx, moment, again };
     }
 
     /**
@@ -2329,8 +2417,8 @@ export class Dashboards {
      */
     private async explaining(
         who: string | DataReader,
-        id: string,
-        body: DashboardExplainBody,
+        of: Explainable,
+        body: DashboardExplainBody & { units?: string | undefined },
         asOf: RunHow,
         /** Whether a past level may be behind it: shown as what was recorded, with its day, never worked out. */
         recorded = false,
@@ -2341,7 +2429,8 @@ export class Dashboards {
                 throw notFound();
             }
         };
-        const { d, def, metrics, used, values, ctx, moment } = await this.runnable(who, id, body);
+        const { d, def, metrics, used, values, ctx, moment, again } =
+            typeof of === 'string' ? await this.runnable(who, of, body) : await this.runnableAlone(who, of, body);
         told();
         const source = blockSource(def as DashboardDefinition, body.block);
         /** The plans behind it: its block's, or what the rows of that open to, which only shows with the block. */
@@ -2361,16 +2450,25 @@ export class Dashboards {
             throw rowNotFound(body.block);
         }
         const metric = used?.get(body.metric);
-        /** As `run` checks after its reads: a unit, or an access, that changed meanwhile gives no figure. */
+        const units = unitsOf(metric);
+        /** As `run` checks after its reads: a unit, or an access, that changed meanwhile gives no figure, nor does a definition. */
         const settled = async <Read>(answer: Read): Promise<Read | NotRun> => {
-            const after = await this.afterReads(who, d);
+            const { metrics: after, used: now } = await again();
             told();
-            return refusedIn(after) ?? answer;
+            // What may be read by now is known of the metric as it is now, not as it was read.
+            // The block's other metrics too: whether they have rows decides whether this one, without any, is 0.
+            const same = queryMetrics(written.query).every(
+                (name) => madeOf(now?.get(name)) === madeOf(used?.get(name)),
+            );
+            return refusedIn(after) ?? (same ? answer : MOVED);
         };
         const asked = { version: d.version, metric, zone: dashboardTimeZone(d.definition as DashboardDefinition, ctx) };
         const refused = (notRun: NotRun) => ({ ...asked, notRun });
         if ('status' in run || !metric) {
             return refused('status' in run ? run : { status: 'error', code: DASHBOARD_RUN_CODES.figureGone });
+        }
+        if (body.units !== undefined && body.units !== units) {
+            return refused({ status: 'error', code: DASHBOARD_RUN_CODES.figureChanged });
         }
         const how = clockOf(run, { ...asOf, ...moment });
         const block = def.blocks[body.block];
@@ -2395,6 +2493,12 @@ export class Dashboards {
         return { ...asked, metric, def, values, ctx, plan: run, past, place, query: written.query, settled, how };
     }
 
+    /** What `read` answers, read once more by itself where the metric was saved again meanwhile. */
+    private async steady<T extends { answer: { status: string } }>(of: Explainable, read: () => Promise<T>) {
+        const first = await read();
+        return seenAlone(of, first.answer === MOVED ? await read() : first);
+    }
+
     private noMetric({ block, metric }: DashboardExplainBody) {
         const message = `The block "${block}" doesn't show "${metric}".`;
         return new DashboardError(message, 400, DASHBOARD_ROUTE_CODES.noMetric, { block, metric });
@@ -2407,16 +2511,15 @@ export class Dashboards {
      */
     async explain(
         who: string | DataReader,
-        id: string,
+        of: Explainable,
         body: DashboardExplainBody,
         signal?: AbortSignal,
         /** As `run`'s. */
         dated = false,
     ): Promise<DashboardExplainResponse> {
         // All its reads in the time of one run, and no longer than the panel is open.
-        return this.runs.within({ fresh: body.fresh ?? false, at: this.now(), signal }, (how) =>
-            this.explained(who, id, body, how, dated),
-        );
+        const how = { fresh: body.fresh ?? false, at: this.now(), signal };
+        return this.steady(of, () => this.runs.within(how, (within) => this.explained(who, of, body, within, dated)));
     }
 
     /** The day the dashboard, as it was at `at`, moved to this version of a metric; undefined when it had never used another. */
@@ -2441,14 +2544,14 @@ export class Dashboards {
 
     private async explained(
         who: string | DataReader,
-        id: string,
+        of: Explainable,
         body: DashboardExplainBody,
         how: RunHow,
         dated: boolean,
     ): Promise<DashboardExplainResponse> {
-        const asked = await this.explaining(who, id, body, how, dated);
+        const asked = await this.explaining(who, of, body, how, dated);
         const { version, metric } = asked;
-        const since = await this.usedSince(id, asked);
+        const since = typeof of === 'string' ? await this.usedSince(of, asked) : undefined;
         const answered = (answer: DashboardExplainResponse['answer']): DashboardExplainResponse => ({
             schema: DASHBOARDS_SCHEMA,
             version,
@@ -2459,6 +2562,7 @@ export class Dashboards {
                   }
                 : null,
             answer,
+            ...(typeof of === 'string' ? {} : { units: unitsOf(metric) }),
         });
         if ('notRun' in asked) {
             return answered(asked.notRun);
@@ -2475,22 +2579,21 @@ export class Dashboards {
      */
     async explainRows(
         who: string | DataReader,
-        id: string,
+        of: Explainable,
         body: DashboardExplainRowsBody,
         signal?: AbortSignal,
     ): Promise<DashboardExplainRowsResponse> {
-        return this.runs.within({ fresh: body.fresh ?? false, at: this.now(), signal }, (how) =>
-            this.explainedRows(who, id, body, how),
-        );
+        const how = { fresh: body.fresh ?? false, at: this.now(), signal };
+        return this.steady(of, () => this.runs.within(how, (within) => this.explainedRows(who, of, body, within)));
     }
 
     private async explainedRows(
         who: string | DataReader,
-        id: string,
+        of: Explainable,
         body: DashboardExplainRowsBody,
         how: RunHow,
     ): Promise<DashboardExplainRowsResponse> {
-        const asked = await this.explaining(who, id, body, how, true);
+        const asked = await this.explaining(who, of, body, how, true);
         const answered = (answer: DashboardExplainRowsResponse['answer']): DashboardExplainRowsResponse => ({
             schema: DASHBOARDS_SCHEMA,
             version: asked.version,
@@ -2524,13 +2627,13 @@ export class Dashboards {
      */
     async explainQuery(
         who: string | DataReader,
-        id: string,
+        of: Explainable,
         body: DashboardExplainQueryBody,
         signal?: AbortSignal,
     ): Promise<DashboardExplainQueryResponse> {
         const how = { fresh: body.fresh ?? false, at: this.now(), signal };
-        return this.runs.within(how, async (within) => {
-            const asked = await this.explaining(who, id, body, within, true);
+        const read = async (within: RunHow): Promise<DashboardExplainQueryResponse> => {
+            const asked = await this.explaining(who, of, body, within, true);
             const answered = (answer: DashboardExplainQueryResponse['answer']): DashboardExplainQueryResponse => ({
                 schema: DASHBOARDS_SCHEMA,
                 version: asked.version,
@@ -2553,7 +2656,8 @@ export class Dashboards {
             const part = parts ? (at ? parts.denominator : parts.numerator) : metric;
             const explaining = { ...asked, metric: body.metric };
             return answered(await settled(await explainedQuery(this.runs, explaining, part, at, readerOf(who), asOf)));
-        });
+        };
+        return this.steady(of, () => this.runs.within(how, read));
     }
 
     /**

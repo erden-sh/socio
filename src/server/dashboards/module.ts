@@ -15,7 +15,7 @@ import type { ModuleContext, ServerModule } from '../modules/contract.js';
 import { OperationsConfig } from '../operations/contract.js';
 import { Plugins } from '../plugins/contract.js';
 import { WorkspaceSettings } from '../settings/contract.js';
-import { Conversations, Spaces } from '../workspace/contract.js';
+import { Conversations, People, Spaces } from '../workspace/contract.js';
 
 import { dataReads, type DataReads } from './agent-read.js';
 import { dataWrites, type DataWrites } from './agent-write.js';
@@ -38,6 +38,7 @@ export function dashboardsService({ db, services }: Pick<ModuleContext, 'db' | '
     if (!service) {
         const spaces = services.get(Spaces);
         const conversations = services.get(Conversations);
+        const people = services.get(People);
         service = new Dashboards({
             repo: new SqliteDashboards(sqliteData(db)),
             spaces: {
@@ -58,6 +59,7 @@ export function dashboardsService({ db, services }: Pick<ModuleContext, 'db' | '
                 publishWith: (...asked) => services.get(MetricUses).publishWith(...asked),
                 publishProblems: (...asked) => services.get(MetricUses).publishProblems(...asked),
             },
+            personName: (userId) => people.users().find(({ id }) => id === userId)?.name,
             workspaceTimeZone: () =>
                 operationsSettingsView(
                     services.get(WorkspaceSettings).settings(),

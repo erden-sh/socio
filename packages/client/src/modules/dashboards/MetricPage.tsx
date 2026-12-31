@@ -27,6 +27,7 @@ import { usePeopleNames } from '../dataspace/views/people';
 
 import { METRICS_PATH } from './DashboardsNav';
 import { Refused, useMetricChange } from './metric-change';
+import { useMetricExplain } from './metric-explain';
 import { METRIC_RANGE } from './metric-range';
 import { goneLabel, MetricDataGone } from './MetricDataGone';
 import { MetricDraft, type DraftChange, type OnRefused } from './MetricDraft';
@@ -354,11 +355,25 @@ function Figure({
         }
     }, [newer, onStale]);
     const failure = figure && 'failure' in figure ? figure.failure : undefined;
+    const answer = figure && 'value' in figure ? figure : undefined;
+    const how = useMetricExplain({
+        metric,
+        ready: !!figure && !newer,
+        shown: answer?.value,
+        at: answer?.at,
+        onStale,
+        onRefused,
+    });
     if (known || (failure instanceof ApiError && failure.code === METRIC_ROUTE_CODES.unitChanged)) {
         return <p>{t(mine ? 'dashboards.add:row.unit-changed-own' : 'dashboards.add:row.unit-changed')}</p>;
     }
     if (!figure || newer) {
-        return <Skeleton aria-hidden="true" className="h-14 w-44" />;
+        return (
+            <>
+                <Skeleton aria-hidden="true" className="h-14 w-44" />
+                {how.panel}
+            </>
+        );
     }
     if ('failure' in figure) {
         return (
@@ -381,24 +396,28 @@ function Figure({
     }
     const { value, range } = figure;
     return (
-        <div className="grid gap-1" data-slot="metric-figure">
-            {value === null ? (
-                <p>{t(`dashboards:explain.empty.${figure.empty ?? 'unknown'}`)}</p>
-            ) : (
-                <p className="text-4xl font-semibold tabular-nums">
-                    {formatFigure(value, unitColumn(figure.metric.unit))}
+        <>
+            <div className="grid gap-1" data-slot="metric-figure">
+                {value === null ? (
+                    <p>{t(`dashboards:explain.empty.${figure.empty ?? 'unknown'}`)}</p>
+                ) : (
+                    <p className="text-4xl font-semibold tabular-nums">
+                        {formatFigure(value, unitColumn(figure.metric.unit))}
+                    </p>
+                )}
+                <p className="text-sm text-muted-foreground">
+                    {level
+                        ? t('dashboards.metrics:now')
+                        : range
+                          ? t('dashboards.metrics:dates', {
+                                dates: said(datesText(METRIC_RANGE)),
+                                days: daysText(range.from, range.to),
+                            })
+                          : said(datesText(METRIC_RANGE))}
                 </p>
-            )}
-            <p className="text-sm text-muted-foreground">
-                {level
-                    ? t('dashboards.metrics:now')
-                    : range
-                      ? t('dashboards.metrics:dates', {
-                            dates: said(datesText(METRIC_RANGE)),
-                            days: daysText(range.from, range.to),
-                        })
-                      : said(datesText(METRIC_RANGE))}
-            </p>
-        </div>
+                {how.link(t('dashboards:explain.how'))}
+            </div>
+            {how.panel}
+        </>
     );
 }

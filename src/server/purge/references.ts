@@ -475,6 +475,9 @@ export const REFERENCES: Reference[] = [
     owns('data_view_recent', 'userId', 'users'),
     // The record that a plugin's declared view was created (CB-451 follow-up) goes with its dataset.
     owns('data_plugin_views', 'datasetId', 'datasets'),
+    // A move into a dataset that its source has yet to finish (analytics-90).
+    owns('data_table_moves', 'datasetId', 'datasets'),
+    history('data_table_moves', 'sourceId', 'datasets'),
     // Dashboards (CB-452) go with their Space; a person's own dashboards
     // and drafts go with them; published Space dashboards stay, naming who
     // made and last saved them. Each person's state goes with them.

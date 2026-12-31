@@ -134,6 +134,8 @@ export interface DashboardExplainResponse {
     version: number;
     /** Null when the metric isn't there any more. */
     metric: ExplainedWords | null;
+    /** Of a metric by itself: what its amounts are in, a draft's as its columns say now. Its rows and its query are asked for with it. */
+    units?: string;
     /** The figure, or why there is none, as the block says it. */
     answer: ExplainedFigure | Exclude<BlockAnswer, { status: 'ok' }>;
 }
@@ -186,6 +188,26 @@ export interface DashboardExplainRowsResponse {
     version: number;
     answer: ExplainedRows | ExplainedAsRecorded | Exclude<BlockAnswer, { status: 'ok' }>;
 }
+
+/**
+ * `POST /dashboards/metrics/:name/explain`, with `/rows` and `/query`: the figure on a metric's own page, over the dates a new
+ * dashboard starts at (`metricAlone`), to who reads its data; a draft's to its owner. The answers are a dashboard's,
+ * their `version` being `aloneVersion`.
+ */
+export const metricExplainBody = dashboardExplainBody
+    .pick({ at: true, fresh: true })
+    .extend({
+        version: z.number().int().min(1),
+        /** The rows and the query of a figure whose amounts were in these (`DashboardExplainResponse.units`): in others they aren't of it. */
+        units: z.string().max(2_000).optional(),
+        read: dashboardExplainRowsBody.shape.read,
+    })
+    .strict();
+export type MetricExplainBody = z.input<typeof metricExplainBody>;
+
+/** Which save of a metric is explained by itself: its owner's by revision, as a draft is saved within its version. */
+export const aloneVersion = ({ version, revision }: { version: number; revision?: number | undefined }): number =>
+    revision ?? version;
 
 export const EXPLAIN_LIMITS = {
     /** Exclusions counted: each is a query of its own. */

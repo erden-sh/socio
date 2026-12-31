@@ -358,7 +358,7 @@ function Review({ id }: { id: string }) {
             </div>
             {info && (
                 <ExplainPanel
-                    dashboardId={id}
+                    on={{ dashboardId: id }}
                     asked={asked}
                     info={info}
                     version={review.version}
