@@ -5,8 +5,8 @@
  * one that explains a page that never became usable, so it's told apart from
  * the app's errors and never left out.
  *
- * Lines go to a log others read: an address without its query, and no
- * identifiers in it, never headers, cookies or bodies.
+ * Lines go to a log others read: an address without its query, with only the
+ * route words listed here, never headers, cookies or bodies.
  */
 
 /** The browser's words for a network that changed under it: not the app's doing. */
@@ -14,18 +14,30 @@ export const NETWORK_TROUBLE = /net::ERR_NETWORK_CHANGED/;
 /** What a page's own check says in the console (packages/client/src/shell/start-check.js). */
 export const START_CHECK = '[start-check]';
 
-/** A path to log: ids and tokens in it are left out, a build's file names stay. */
+/** The parts of a path that may be logged: words of the app's own routes. Any other part becomes "…". */
+const ROUTE_WORDS = new Set(
+    `accounts activity admin agents api app apps approvals auth chat-skills chats coding computers connect
+    connections containers content conversation conversations copilotkit dashboards data datasets device docs dots
+    erden events explain files flags folders gateway health healthz history i18n icons inference issues items jobs
+    learning login logout manifest.json manifest.webmanifest me media memories messages metrics models notifications
+    operations operator pages people ping plugins preferences profile projects query releases reset-password rooms
+    rows runs schedules search session sessions set-password settings shared sign-in sign-in-link skills socio
+    socios spaces state stream sw.js tables tasks theme-init.js threads topics uploads v1 views voice workload
+    workspace`.split(/\s+/),
+);
+
+/** A path to log: the app's route words and a build's file names; ids, names and tokens are left out. */
 export function loggedPath(url) {
     const { pathname, origin } = new URL(url);
     if (!/^https?:/.test(origin)) {
         return '(not a request)';
     }
-    if (/^\/assets\/[\w.-]+$/.test(pathname)) {
+    if (/^\/assets\/[\w.-]+\.(js|css|woff2)$/.test(pathname)) {
         return pathname;
     }
     return pathname
         .split('/')
-        .map((part) => (part.length > 15 && /[\dA-Z]/.test(part) ? '…' : part))
+        .map((part) => (!part || ROUTE_WORDS.has(part) ? part : '…'))
         .join('/');
 }
 
@@ -44,17 +56,24 @@ export class SmokeNetwork {
     #failed = [];
     #restarts = [];
     #now;
+    #stopped = false;
 
     constructor(now = Date.now) {
-        this.#now = now;
+        this.#now = () => this.#stopped || now();
+    }
+
+    /** Ends the log, before the browser closes: what closing it and cleaning up do is not the run's. */
+    stop() {
+        this.#stopped ||= this.#now();
     }
 
     /** Follows a browser context's requests and its pages' own check, in all its pages and workers. */
     watch(context) {
-        context.on('console', (message) => this.#left.has(message.page()) || this.#hear(message.text()));
-        context.on('request', (request) => this.#left.has(pageOf(request)) || this.#open.set(request, this.#now()));
-        context.on('requestfinished', (request) => this.#open.delete(request));
-        context.on('requestfailed', (request) => {
+        const on = (name, heard) => context.on(name, (event) => this.#stopped || heard(event));
+        on('console', (message) => this.#left.has(message.page()) || this.#hear(message.text()));
+        on('request', (request) => this.#left.has(pageOf(request)) || this.#open.set(request, this.#now()));
+        on('requestfinished', (request) => this.#open.delete(request));
+        on('requestfailed', (request) => {
             if (!this.#open.has(request)) {
                 return;
             }

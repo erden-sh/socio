@@ -8,6 +8,7 @@ export class SmokeNetwork {
     constructor(now?: () => number);
     watch(context: Pick<BrowserContext, 'on'>): void;
     leave(page: Page): void;
+    stop(): void;
     readonly trouble: ReadonlyArray<{ reason: string; text: string }>;
     readonly restarts: readonly string[];
     lines(all: boolean): string[];

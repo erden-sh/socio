@@ -362,7 +362,6 @@ const appOrigin = new URL(base).origin;
 
 const foreign = new Set();
 const network = new SmokeNetwork();
-let networkThen;
 // Where the browser may go: the app's origin (and its WebSockets), and
 // loopback, where the fake model, fake ChatGPT and stand-in computers
 // listen. data: and blob: URLs never leave the browser.
@@ -5532,9 +5531,8 @@ try {
 } catch (error) {
     failed = true;
     step(`FAILED: ${error instanceof Error ? error.message : String(error)}`);
-    // As it was then, before the browser closes.
-    networkThen = network.lines(true);
 } finally {
+    network.stop();
     await browser.close();
     // Each of them runs, whatever the one before left.
     for (const clean of [stopOwnTurns, cleanUp, cleanUpSocios]) {
@@ -5828,7 +5826,7 @@ if (network.restarts.length && !network.trouble.length) {
 }
 step(`console errors: ${JSON.stringify(errors)}`);
 const failing = failed || foreign.size > 0 || errors.length > 0;
-for (const line of networkThen ?? network.lines(failing)) {
+for (const line of network.lines(failing)) {
     step(line);
 }
 if (failing) {

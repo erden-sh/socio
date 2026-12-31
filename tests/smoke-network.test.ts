@@ -91,9 +91,33 @@ it('leaves out a page whose files the step blocks itself, and takes a service wo
     expect(network.lines(true)[1]).toBe('requests still open: 2');
 });
 
+it('stops before the browser closes, whether or not the run has failed by then', () => {
+    request('/api/state');
+    network.stop();
+    const [passing, failing] = [network.lines(false), network.lines(true)];
+    // Closing the browser cancels requests, cleaning up takes time, and only then the run counts as failed.
+    now += 60_000;
+    request('/api/events', 'net::ERR_NETWORK_CHANGED');
+    context.emit('console', { text: () => '[start-check] too late', page: () => usual });
+    network.stop();
+    expect([network.lines(false), network.lines(true)]).toEqual([passing, failing]);
+    expect(failing[2]).toMatch(/no answer yet after 12 ms$/);
+});
+
+it.each([
+    ['/api/admin/people/u-012345abcdef/releases', '/api/admin/people/…/releases'],
+    ['/settings/people/u-012345abcdef', '/settings/people/…'],
+    ['/api/spaces/ada-and-bob/pages/alongnameinlowercase', '/api/spaces/…/pages/…'],
+    ['/assets/u-012345abcdef', '/…/…'],
+    ['/api/files/Offer%20for%20Acme.pdf', '/api/files/…'],
+    ['/', '/'],
+])('leaves out every part of a path that is no route word: %s', (path, logged) => {
+    expect(loggedPath(`http://127.0.0.1:4310${path}`)).toBe(logged);
+});
+
 it('keeps the names of routes and built files', () => {
     const path = (value: string) => loggedPath(`http://127.0.0.1:4310${value}`);
-    expect(path('/operations/operations-knowledge')).toBe('/operations/operations-knowledge');
+    expect(path('/settings/people')).toBe('/settings/people');
     expect(path('/assets/use-load-more-sentinel-D1F4iQX-.js')).toBe('/assets/use-load-more-sentinel-D1F4iQX-.js');
     expect(loggedPath('data:text/plain,canary')).toBe('(not a request)');
 });
