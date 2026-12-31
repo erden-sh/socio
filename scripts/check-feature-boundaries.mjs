@@ -126,6 +126,7 @@ export const ENTRY_FILES = new Set([
     'classify/eval-main.ts',
     'operations/analytics/analytics-main.ts',
     'dataspace/analytics/worker.ts',
+    'dataspace/export-worker.ts',
     'plugins/planner/main.ts',
 ]);
 

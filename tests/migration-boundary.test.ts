@@ -278,6 +278,10 @@ const OPENS_WITHOUT_BOOT = new Map([
         'src/server/purge/person.ts',
         'never migrates: an operator’s removal (CB-360) beside the server that did, as the purge CLI does',
     ],
+    [
+        'src/server/dataspace/dataset-copy.ts',
+        'a dataset is a database of its own, which the app’s migrations don’t touch',
+    ],
     ['src/server/dataspace/one-file.ts', 'a dataset is a database of its own, which the app’s migrations don’t touch'],
     [
         'src/server/dataspace/query-runner.ts',

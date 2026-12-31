@@ -11,6 +11,8 @@ import { DatasetEngine, DatasetFileMissingError } from '../src/server/dataspace/
 import { QueryRunner } from '../src/server/dataspace/query-runner.js';
 import { singleQuery } from '../src/server/dataspace/sql.js';
 
+import { exported } from './support/exported.js';
+
 let dir: string;
 let runner: QueryRunner;
 let engine: DatasetEngine;
@@ -151,7 +153,7 @@ it('builds schema and rows from validated names only', () => {
     expect(table.rowCount).toBe(40);
     expect(table.columns.map((c) => c.name)).toEqual(['sku', 'price', 'seen', 'currency']);
     expect(engine.rows(path, 'prices', 1, 1).rows).toEqual([['s1', 99, '2026-10-08', 'EUR']]);
-    expect(engine.csv(path, 'prices').split('\r\n')[0]).toBe('sku,price,seen,currency');
+    expect(exported(path, 'csv', 'prices').toString().split('\r\n')[0]).toBe('sku,price,seen,currency');
 });
 
 it('enforces the size quota in SQLite itself', () => {
@@ -265,7 +267,7 @@ it('exports CSV with formulas written as text, in text and in bytes, and numbers
     const db = new DatabaseSync(csvPath);
     db.prepare('UPDATE cells SET raw = ? WHERE label = ?').run(new Uint8Array([0xfb, 0xff, 0xbf]), 'plain');
     db.close();
-    expect(engine.csv(csvPath, 'cells')).toBe(
+    expect(exported(csvPath, 'csv', 'cells').toString()).toBe(
         'label,amount,raw\r\n' +
             '"\'=HYPERLINK(""https://example.com"")",-5,\r\n' +
             "'@cmd,3,\r\n" +
