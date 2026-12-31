@@ -1,4 +1,4 @@
-import { Calculator, ChevronRight } from 'lucide-react';
+import { ChevronRight, Info } from 'lucide-react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { SpecRow } from '@socio/shared/dataset-query/result';
@@ -15,7 +15,8 @@ export type ExplainRow = (row: SpecRow, title: string, from: HTMLElement | SVGEl
 export const explainable = (row: SpecRow | undefined): row is SpecRow => !!row && !row.other;
 
 /**
- * Asks how a card's figure is worked out. It is always there, small and quiet, and says its name to the pointer
+ * Asks how a card's figure is worked out. The sign is that of `MeaningButton`, which others have in its place: two people
+ * at one dashboard see the same. It is always there, small and quiet, and says its name to the pointer
  * and the keyboard; on touch it takes a tap anywhere in 44 px around it (blocks.css).
  */
 export function ExplainButton({ label, onOpen }: { label: string; onOpen: (from: HTMLElement) => void }) {
@@ -29,7 +30,7 @@ export function ExplainButton({ label, onOpen }: { label: string; onOpen: (from:
                 aria-label={t('blocks:explain.name', { label })}
                 onClick={(event) => onOpen(event.currentTarget)}
             >
-                <Calculator aria-hidden="true" />
+                <Info aria-hidden="true" />
             </button>
         </Named>
     );
