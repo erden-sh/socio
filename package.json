@@ -49,6 +49,7 @@
         "bench:loaders": "node --import tsx scripts/loader-bench.mjs",
         "bench:compression": "node --import tsx scripts/compression-bench.mjs",
         "bench:search": "node --import tsx scripts/search-bench.mjs",
+        "bench:datasets": "node --import tsx scripts/dataset-bench.mjs",
         "exit-test": "node scripts/exit-test.mjs",
         "backup": "node --env-file-if-exists=.env dist/server/server/backup/backup-cli.js",
         "auth": "node --env-file-if-exists=.env dist/server/server/auth/auth-cli.js",
