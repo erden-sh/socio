@@ -21,6 +21,7 @@ const of = (check: object, blocks: object = { b: follows }, more: object = {}) =
         sources: {
             s: { dataset: 'd', table: 'sales', verified: { field: 'ok', op: 'is', value: true } },
             same: { dataset: 'd', table: 'sales' },
+            twin: { dataset: 'd', table: 'sales', verified: { field: 'ok', op: 'is', value: true } },
             other: { dataset: 'd', table: 'regions' },
         },
         checks: [{ name: 'c', label: 'C', ...check }],
@@ -78,8 +79,9 @@ it('takes another query, or table, of what it marks for a change, and no other w
     const old = of(share(), { b: block(query) });
     expect(asked(of(share(), { b: { ...block(query), title: 'Renamed' } }), old)).toEqual([]);
     expect(asked(of(share(), { b: block({ ...query, measures: measure('sum') }) }), old)).toEqual(['c b']);
-    // The same table by another name is the same query.
-    expect(asked(of(share(), { b: block({ ...query, source: 'same' }) }), old)).toEqual([]);
+    // The same source by another name is the same query; one that verifies other rows isn't.
+    expect(asked(of(share(), { b: block({ ...query, source: 'twin' }) }), old)).toEqual([]);
+    expect(asked(of(share(), { b: block({ ...query, source: 'same' }) }), old)).toEqual(['c b']);
     // Shared: the query is another block's.
     const shared = (op: string) =>
         of(share(), {
@@ -92,6 +94,19 @@ it('takes another query, or table, of what it marks for a change, and no other w
     const moved = structuredClone(old);
     Object.assign(moved.sources, { s: { dataset: 'd', table: 'orders' } });
     expect(asked(moved, old)).toEqual(['c b']);
+});
+
+it('takes another filter for verified rows as a change, of the check’s source or the block’s', () => {
+    const query = { source: 'twin', time, window: RANGE };
+    const old = of(share(), { b: block(query) });
+    const verifying = (name: 's' | 'twin') => {
+        const def = structuredClone(old);
+        def.sources[name]!.verified = { field: 'ok', op: 'is', value: false };
+        return def;
+    };
+    expect(asked(verifying('s'), old)).toEqual(['c b']);
+    expect(asked(verifying('twin'), old)).toEqual(['c b']);
+    expect(asked(verifying('s'), verifying('s'))).toEqual([]);
 });
 
 it('lets a dashboard move to another version of its metrics', () => {

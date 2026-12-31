@@ -28,9 +28,12 @@ const guards = (def: DashboardDefinition, check: string, block: string) =>
     !!def.blocks[block]!.unverifiedWhen?.includes(check) &&
     blockDates(def as ReadDefinition, block, {}) === 'range';
 
+const sourceOf = (def: DashboardDefinition, name: unknown) =>
+    typeof name === 'string' && Object.hasOwn(def.sources, name) ? def.sources[name] : undefined;
+
 /** The table a source of this name reads, whichever rows of it are verified. */
 function tableOf(def: DashboardDefinition, name: unknown): string | undefined {
-    const source = typeof name === 'string' && Object.hasOwn(def.sources, name) ? def.sources[name] : undefined;
+    const source = sourceOf(def, name);
     return source && canonicalJson({ ...source, verified: null });
 }
 const checkTables = (def: DashboardDefinition, check: DashboardCheck) =>
@@ -44,10 +47,14 @@ function blockTables({ definition: def, plans }: WholeDashboard, name: string) {
     return queries.map(({ source }) => tableOf(def, source));
 }
 
-/** What a block's figures are asked with: its query, or the one it shares, and the table that is over. */
+/** A check, and the sources it reads: another `verified` filter counts other rows. */
+const checkAsks = (def: DashboardDefinition, check: DashboardCheck) =>
+    canonicalJson([check, checkSideNames(check).map((side) => sourceOf(def, checkQuery(check, side).source) ?? null)]);
+
+/** What a block's figures are asked with: its query, or the one it shares, and the source that is over. */
 function askedWith(def: DashboardDefinition, name: string): string {
     const { source, ...query } = blockSource(def, name)?.query ?? {};
-    return canonicalJson([query, tableOf(def, source) ?? null]);
+    return canonicalJson([query, sourceOf(def, source) ?? null]);
 }
 
 /** A definition with its metrics written out, and what each of its blocks over metrics reads. */
@@ -76,8 +83,7 @@ export function undatedGuards(
         }
         const tables = checkTables(def, check);
         const was = old?.checks?.find(({ name }) => name === check.name);
-        const same =
-            !!was && canonicalJson([was, checkTables(old!, was)]) === canonicalJson([check, checkTables(def, check)]);
+        const same = !!was && checkAsks(old!, was) === checkAsks(def, check);
         const block = Object.keys(def.blocks).find(
             (name) =>
                 guards(def, check.name, name) &&
