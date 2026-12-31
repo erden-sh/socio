@@ -14,6 +14,7 @@
  * - `POST /metrics` (`createMetricBody`), `PUT /metrics/:name` (`saveMetricBody`),
  *   `POST /metrics/:name/publish` (`publishMetricBody`), and
  *   `POST /metrics/:name/archive` and `/restore` (`archiveMetricBody`).
+ * - `POST /metrics/:name/draft/compare`: the owner's draft beside what is published (`CompareDraftResponse`).
  * - `POST /metrics/:name/discard` (`discardMetricBody`): a draft thrown away (`MetricDiscarded`).
  * - `PUT /metrics/:name/newer-parts` (`keepPartsBody`): a ratio's owner stays with its parts as they are (`MetricNewerParts`).
  * - `POST /metrics/:name/newer-parts/compare`: its figures with those parts as they are and newer (`ComparePartsResponse`).
@@ -157,6 +158,8 @@ export interface MetricSummary {
     revision?: number;
     /** For its owner alone: the draft waiting to be published. */
     draftVersion?: number;
+    /** For its owner alone: the newest published version, where that isn't described as they can't read its data. */
+    unseenVersion?: number;
     canEdit: boolean;
     /** The person asking may take it out of use, or bring it back. */
     canArchive?: true;
@@ -345,10 +348,11 @@ export const saveMetricBody = z.object({ version, baseRevision, definition: z.un
 export type SaveMetricBody = z.infer<typeof saveMetricBody>;
 
 /** The draft the person looked at, to publish or to discard. */
-export const publishMetricBody = z.object({ version, baseRevision }).strict();
+/** `of`: the comparison the owner decides by (`DraftComparison.of`); where that isn't what is so now, nothing is published. */
+export const publishMetricBody = z.object({ version, baseRevision, of: z.string().min(1).max(64).optional() }).strict();
 export type PublishMetricBody = z.infer<typeof publishMetricBody>;
 
-export const discardMetricBody = publishMetricBody;
+export const discardMetricBody = z.object({ version, baseRevision }).strict();
 export type DiscardMetricBody = z.infer<typeof discardMetricBody>;
 
 /**

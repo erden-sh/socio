@@ -99,13 +99,13 @@ async function world(
         },
         workspaceTimeZone: () => workspaceTimeZone,
     });
-    const keep = (day: string, kept: number | SampleGroup[] | 'failed', datasetId = f.sales) =>
+    const keep = (day: string, kept: number | SampleGroup[] | 'failed', datasetId = f.sales, at = `${day}T23:30:00Z`) =>
         f.samples.record({
             versionId,
             day,
             split: Array.isArray(kept) ? 'region' : '',
             datasetId,
-            takenAt: 1,
+            takenAt: Date.parse(at),
             timeZone: 'UTC',
             ...(typeof kept === 'number'
                 ? { state: 'taken' as const, figure: { value: kept }, groups: null }
@@ -393,6 +393,34 @@ it('tells an agent the day in words', async () => {
     });
 });
 
+it('tells an agent when groups were read hours before the day ended', async () => {
+    const f = await world();
+    await f.keep('2026-11-30', 450);
+    await f.keep('2026-11-30', [{ group: 'north', value: 400 }], f.sales, '2026-11-30T19:00:00Z');
+    const id = await f.make({ ...open, window: OCTOBER_ON, bucket: 'month', groupBy: ['region'] });
+    const reads = dataReads({ specs: f.specs, dashboards: f.dashboards } as never);
+    const preview = (await reads.previewDashboard({ kind: 'user', userId: 'alice' }, { id })) as unknown as {
+        blocks: Json[];
+    };
+    expect(preview.blocks[0]).toMatchObject({
+        groupsRecordedEarly: [{ day: '2026-11-30', at: '2026-11-30T19:00:00.000Z', timeZone: 'UTC' }],
+        groupsRecordedEarlyNote: expect.stringContaining('may not add up to the total'),
+    });
+});
+
+it('says when groups were read early also where the total is another day’s', async () => {
+    const f = await world();
+    await f.keep('2026-11-29', 450);
+    await f.keep('2026-11-30', 'failed');
+    await f.keep('2026-11-30', [{ group: 'n', value: 400 }], f.sales, '2026-11-30T19:00:00Z');
+    const result = await f.result(await f.make({ ...open, window: NOVEMBER, groupBy: ['region'] }));
+    expect(result).toMatchObject({
+        totals: { open_orders: 450 },
+        totalsRecorded: { open_orders: { sampledOn: '2026-11-29' } },
+        recordedEarly: [{ day: '2026-11-30' }],
+    });
+});
+
 it('says nothing of rows it leaves out of a preview that is too large', async () => {
     const texts = ['a', 'b', 'c', 'd', 'e'];
     const row: SpecResult['rows'][number] = {
@@ -462,7 +490,7 @@ it('explains a past figure by its sample, to clients that say its day', async ()
             {
                 ...{ metric: 'open_orders', version: 1, value: 450, measures: [], leftOut: [] },
                 // In the zone it was recorded in, which isn't the workspace's any more.
-                recorded: { day: '2026-11-28', takenAt: 1, timeZone: 'UTC' },
+                recorded: { day: '2026-11-28', takenAt: Date.parse('2026-11-28T23:30:00Z'), timeZone: 'UTC' },
             },
         ],
     });
@@ -1142,6 +1170,20 @@ async function ratioWorld(more: Parameters<typeof world>[1] = {}) {
     return { ...f, make, explained, rows };
 }
 
+it('tells an agent that a ratio only uses a figure read hours before the day ended', async () => {
+    const f = await ratioWorld();
+    await f.keep('2026-11-30', [{ group: 'n', value: 400 }], f.sales, '2026-11-30T19:00:00Z');
+    const id = await f.make({ metric: 'sold_rate', window: NOVEMBER, groupBy: ['region'] });
+    const reads = dataReads({ specs: f.specs, dashboards: f.dashboards } as never);
+    const preview = await reads.previewDashboard({ kind: 'user', userId: 'alice' }, { id });
+    const [block] = (preview as unknown as { blocks: Json[] }).blocks;
+    expect(block).toMatchObject({
+        ratiosUseFiguresRecordedEarly: [{ day: '2026-11-30', at: '2026-11-30T19:00:00.000Z', timeZone: 'UTC' }],
+        ratiosUseFiguresRecordedEarlyNote: expect.stringContaining('One of the two figures each ratio divides'),
+    });
+    expect(block).not.toHaveProperty('groupsRecordedEarly');
+});
+
 it('shows only the first groups of a ratio over a level as it is now, and the rest as its own ratio', async () => {
     const f = await ratioWorld();
     const filter = { field: 'region', op: 'is_not_empty' };
@@ -1197,7 +1239,7 @@ it('explains a ratio over a past level in each region by that region’s own rec
     ]);
     const id = await f.make({ metrics: ['sold_rate', 'gross_sales'], window: NOVEMBER, groupBy: ['region'] });
     const by = await f.rows(id, 'sold_rate');
-    const recorded = { day: '2026-11-28', takenAt: 1, timeZone: 'UTC' };
+    const recorded = { day: '2026-11-28', takenAt: Date.parse('2026-11-28T23:30:00Z'), timeZone: 'UTC' };
     expect(Object.keys(by).sort()).toEqual(['["n"]', '["s"]', '[null]']);
     expect(by['["n"]']).toMatchObject({
         ...{ value: 500 / 400, range: { from: '2026-11-01', to: '2026-11-30' }, recordedZone: 'UTC' },

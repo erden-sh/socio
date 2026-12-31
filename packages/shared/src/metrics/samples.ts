@@ -6,12 +6,18 @@
  * A day has a value, a reason why it has none, or nothing at all when no
  * sample was tried (the server was down). It is never filled in afterwards.
  */
-import { addDays, type ClosedRange } from '../dataset-query/dates.js';
+import { addDays, zoneStart, type ClosedRange } from '../dataset-query/dates.js';
 import type { FieldKind } from '../dataset-query/kinds.js';
 import type { SpecCell } from '../dataset-query/result.js';
 import type { MeasureExpr, QueryMeasure } from '../dataset-query/spec.js';
 
 import type { Figure } from './figure.js';
+
+/** How long before a day ends its samples are taken: whole figures always, splits where there is the time. */
+export const SAMPLE_WINDOW_MS = 60 * 60_000;
+/** Whether a sample was read earlier in its day than that: not what the day closed with. */
+export const isEarly = ({ day, takenAt, timeZone }: { day: string; takenAt: number; timeZone: string }) =>
+    zoneStart(addDays(day, 1), timeZone) - takenAt > SAMPLE_WINDOW_MS;
 
 /** The bounds of a day's samples. */
 export const METRIC_SAMPLE_LIMITS = {
