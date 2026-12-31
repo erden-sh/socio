@@ -905,9 +905,10 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>, canceled: Abort
                 .all()
                 .map((row) => String(row.name));
             if (tables.includes(OLAP_TABLES)) {
+                // In a fixed order: a list of rows cut short has the same ones each time.
                 const parts = db
                     .prepare(
-                        `SELECT id, table_id AS tableId, partition, columns FROM ${OLAP_PARTS} WHERE retired_at IS NULL`,
+                        `SELECT id, table_id AS tableId, partition, columns FROM ${OLAP_PARTS} WHERE retired_at IS NULL ORDER BY table_id, partition, rowid`,
                     )
                     .all() as Array<{ id: string; tableId: string; partition: string; columns: number }>;
                 for (const row of db

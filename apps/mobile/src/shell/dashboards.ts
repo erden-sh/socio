@@ -1184,8 +1184,12 @@ function limitedLine(result: Pick<SpecResult, 'limited' | 'rows'>, total: boolea
     const shown = shownOf(result);
     return shown && webBlocks(total ? 'state.limited-total' : 'state.limited', shown);
 }
-const truncatedLine = (result: Pick<SpecResult, 'truncated' | 'rows'>) =>
-    result.truncated ? dashboards('table.truncated', { count: result.rows.length }) : null;
+const truncatedLine = ({ truncated, rows, listedOf: of }: Pick<SpecResult, 'truncated' | 'rows' | 'listedOf'>) =>
+    !truncated
+        ? null
+        : of === undefined
+          ? dashboards('table.truncated', { count: rows.length })
+          : webBlocks('state.limited', { shown: rows.length, of });
 
 function rowsOf(
     result: SpecResult,

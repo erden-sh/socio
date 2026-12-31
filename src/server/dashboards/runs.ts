@@ -67,6 +67,7 @@ import {
     type ExactGroup,
     type EveryGroup,
     type FirstGroups,
+    type FirstRows,
     type FilterNode,
     type QuerySpec,
     type QueryWindow,
@@ -774,6 +775,9 @@ export interface OpenedTable {
     label: string;
 }
 
+/** The most rows a table's row opens to where its detail lists rows, on either engine; the answer says how many there are. */
+const DETAIL_ROWS = 500;
+
 /**
  * The table's query as one of its detail's queries reads its rows: a row of
  * days is those days by the date the detail's own metric counts on.
@@ -1080,7 +1084,7 @@ export class DashboardRuns {
             /** What the server says of a metric's measures. */
             figure?: FigureMeasures;
             /** Only a metric's first groups, or every one to choose from; a table's query has its own. */
-            first?: FirstGroups | EveryGroup;
+            first?: FirstGroups | EveryGroup | FirstRows;
             /** Given the statement it runs. */
             onStatement?: (statement: RanStatement) => void;
         } = {},
@@ -1840,7 +1844,10 @@ export class DashboardRuns {
             if (!place) {
                 return 'no_detail';
             }
-            const answer = await this.query(who, def, query, values, ctx, how, { exact: place });
+            const answer = await this.query(who, def, query, values, ctx, how, {
+                exact: place,
+                first: { listed: DETAIL_ROWS },
+            });
             const resolved = resolveBlockQuery(def as DashboardDefinition, query, values, ctx);
             const spec: RowSpec = resolved.ok ? resolved.spec : {};
             const days = daysOf(place, timeFieldsOf(spec));

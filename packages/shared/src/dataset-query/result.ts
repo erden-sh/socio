@@ -148,6 +148,8 @@ export interface SpecResult {
      * short. For a view, `{ count }`; for the rows behind a figure, `{ rows, counted }`. Running values have none.
      */
     totals: Record<string, SpecCell> | null;
+    /** Of a list of rows cut short (`FirstRows`): how many there are. */
+    listedOf?: number;
     /** A metric query's: why its empty totals are. */
     totalsEmpty?: EmptyFigures;
     /**
