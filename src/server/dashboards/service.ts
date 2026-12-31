@@ -164,6 +164,7 @@ import {
     type DashboardMetrics,
 } from './metric-saves.js';
 import { comparedVersions } from './newer.js';
+import { otherRows, type MetricReads } from './open-rows.js';
 import { fingerprint, goingLive, onDashboard, reviewed, withExact } from './review.js';
 import {
     clockOf,
@@ -1070,6 +1071,18 @@ export class Dashboards {
         return used.flatMap((is) => (is ? [is] : []));
     }
 
+    /** What each of these metrics reads, by its name. */
+    private async metricReads(userId: string, metrics: readonly SavedMetric[] = []): Promise<MetricReads> {
+        const used = metrics.length ? await this.ports.metrics?.used(userId, metrics, 'dashboard') : undefined;
+        return new Map(
+            metrics.map(({ metric, versionId }, i) => {
+                const is = used?.[i];
+                // One that is gone is the same only as itself.
+                return [metric, is ? readsOf(is.metric).map(({ source, time }) => ({ source, time })) : versionId];
+            }),
+        );
+    }
+
     /**
      * `GET /dashboards/:id/review`: what the person who may publish it looks at
      * first. Its checks run now, as they do again when it is published.
@@ -1577,6 +1590,10 @@ export class Dashboards {
         if (live && !unchanged) {
             await this.mustPass(reader, id, definition as DashboardDefinition);
         }
+        const rows = otherRows(
+            { definition: d.definition as DashboardDefinition, reads: await this.metricReads(userId, before) },
+            { definition: definition as DashboardDefinition, reads: await this.metricReads(userId, metrics) },
+        );
         const write = () =>
             this.ports.repo.save(
                 id,
@@ -1589,7 +1606,11 @@ export class Dashboards {
                     updatedVia: writerVia(writer),
                 },
                 body.baseVersion,
-                { draftOnly: agent, unchanged },
+                {
+                    draftOnly: agent,
+                    unchanged,
+                    otherRows: rows,
+                },
             );
         const saved =
             live && !unchanged ? await this.withMetrics(userId, metrics, before, { write, check }) : await write();
@@ -1842,7 +1863,13 @@ export class Dashboards {
      * each table block's open rows. What the body leaves out stays: a
      * table it doesn't name keeps its rows, and an empty list closes them.
      */
-    async saveState(userId: string, id: string, body: DashboardStateBody): Promise<DashboardState> {
+    async saveState(
+        userId: string,
+        id: string,
+        body: DashboardStateBody,
+        /** The dashboard's version the open rows are of; not told by an older client. */
+        version?: number,
+    ): Promise<DashboardState> {
         const d = await this.visible(userId, id);
         const { def } = await this.readable(userId, d);
         if (!def) {
@@ -1853,7 +1880,9 @@ export class Dashboards {
                 .filter(([, block]) => block.type === 'table' && block.detail)
                 .map(([name]) => name),
         );
-        const changed = Object.entries(body.open ?? {})
+        // Rows of another version may be of a table that is another by now. The page reads the new one by itself.
+        const of = version ?? d.version;
+        const changed = Object.entries(of === d.version ? (body.open ?? {}) : {})
             .filter(([name]) => tables.has(name))
             .map(([name, keys]) => [name, [...new Set(keys)].slice(0, OPEN_ROWS)] as const);
         /** The rows open before, per table the dashboard still has, with the body's tables replaced. */
@@ -1887,9 +1916,10 @@ export class Dashboards {
         const saved = await this.ports.repo.updateState(
             id,
             userId,
-            (before) => ({
+            (before, now) => ({
                 params: params.length ? chosen(before?.params, Object.fromEntries(params)) : (before?.params ?? {}),
-                open: openAfter(before?.open ?? {}),
+                // Saved since it was read above: what that left open stays as it is.
+                open: now === of ? openAfter(before?.open ?? {}) : (before?.open ?? {}),
             }),
             this.now(),
         );

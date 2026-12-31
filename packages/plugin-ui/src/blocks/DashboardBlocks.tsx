@@ -13,7 +13,7 @@ import {
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
 import { isNotNow, keptNote, keptTime, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
-import { checksOtherDates } from '@socio/shared/dashboards/range';
+import { blockDates, checksOtherDates } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
 import { missingAmounts } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -35,7 +35,12 @@ import './dashboard.css';
  * `message`): the workspace translates the code; a plugin page shows the
  * English. Undefined for none.
  */
-export type BlockErrorText = (code: string | undefined, message: string | undefined) => string | undefined;
+export type BlockErrorText = (
+    code: string | undefined,
+    message: string | undefined,
+    /** The block follows the page's date range: a shorter one may help. */
+    inRange?: boolean,
+) => string | undefined;
 
 /** A run's answer as the blocks draw it: a saved dashboard's has its `version`, an inline one's none. */
 export type DashboardAnswer = Omit<ShownRun, 'version'>;
@@ -54,6 +59,8 @@ export interface DashboardBlocksProps {
     onOpen: (block: string, keys: string[]) => void;
     /** A block's refusal in words; by default its English. */
     blockErrorText?: BlockErrorText;
+    /** More about it, on a line of its own, for who can change the query. */
+    blockErrorHint?: BlockErrorText;
     /** The page has the dashboard's date range: a block with other dates says which, and one that follows it for which dates it is checked. */
     dates?: boolean;
     /** The blocks without dates of their own to say (`datelessBlocks`). */
@@ -231,6 +238,9 @@ function OneBlock({
     const id = `block-${name}`;
     const answer: BlockAnswer | undefined = props.run?.blocks[name];
     const result = answer?.status === 'ok' ? answer.result : undefined;
+    const refused = answer?.status === 'error' ? answer : undefined;
+    const inRange = !!refused && !!props.dates && blockDates(props.def, name, props.run?.params ?? {}) === 'range';
+    const hint = refused && props.blockErrorHint?.(refused.code, refused.message);
     const state: BlockStatus | undefined = props.failed
         ? { status: 'error', message: props.failed.message, onRetry: props.failed.retry }
         : !props.run
@@ -242,7 +252,8 @@ function OneBlock({
                     status: 'error',
                     message: answer.step
                         ? saidRange(tooManyLine(answer.step, block.type))
-                        : (props.blockErrorText ?? englishOf)(answer.code, answer.message),
+                        : (props.blockErrorText ?? englishOf)(answer.code, answer.message, inRange),
+                    ...(hint ? { hint } : {}),
                     ...(isNotNow(answer.code) && props.onRetry ? { onRetry: props.onRetry } : {}),
                 }
               : undefined;
@@ -250,7 +261,7 @@ function OneBlock({
     const params = props.run?.params ?? {};
     const dates =
         props.dates && props.run && !props.failed
-            ? blockDatesLine(props.def, name, params, figures, props.dateless)
+            ? blockDatesLine(props.def, name, params, figures, props.dateless, answer?.status === 'error')
             : undefined;
     /** Under the block: whose dates, since when it is from, and whose days its levels are recorded by. */
     const kept = (
