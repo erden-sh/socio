@@ -40,6 +40,8 @@ export interface DashboardMetrics extends Pick<
 > {
     /** Whether a person has the `metrics` flag. Without it a reference they write is refused like any field there isn't. */
     on(userId: string): boolean;
+    /** What a dataset's metrics are, for `Dashboards.over`. */
+    over?: MetricUsesShape['over'];
 }
 
 /** What a save starts from: the metrics saved before, and the lost ones to choose again. */

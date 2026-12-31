@@ -22,6 +22,31 @@
         "deleted": "Deleted {{name}}.",
         "failed": "Could not delete the dataset."
     },
+    "uses": {
+        "title": "These lose their figures",
+        "dashboards": "Dashboards: {{names}}",
+        "dashboards_more_one": "Dashboards: {{names}}. And {{count, number}} more",
+        "dashboards_more_other": "Dashboards: {{names}}. And {{count, number}} more",
+        "metrics": "Metrics: {{names}}",
+        "metrics_more_one": "Metrics: {{names}}. And {{count, number}} more",
+        "metrics_more_other": "Metrics: {{names}}. And {{count, number}} more",
+        "hidden": "Dashboards you can’t see may use it too.",
+        "hidden_metrics": "Dashboards and metrics you can’t see may use it too.",
+        "failed": "Couldn’t check which dashboards use it."
+    },
+    "leave-space": {
+        "title": "Take “{{name}}” out of {{from}}?",
+        "title_move": "Move “{{name}}” from {{from}} to {{to}}?",
+        "its-space": "its Space",
+        "body": "People in {{from}} can no longer read it, unless they have access another way.",
+        "stops": "These dashboards stop showing them its figures: {{names}}.",
+        "stops_more_one": "These dashboards stop showing them its figures: {{names}}. And {{count, number}} more.",
+        "stops_more_other": "These dashboards stop showing them its figures: {{names}}. And {{count, number}} more.",
+        "confirm": "Take it out",
+        "confirm_move": "Move it",
+        "changed": "“{{name}}” was moved in the meantime. Nothing was changed.",
+        "failed": "Could not move the dataset."
+    },
     "shared-delete": {
         "title": "Delete {{name}}?",
         "body": "This removes it from the shared area for everyone who uses this socio. A deleted copy is kept for recovery.",

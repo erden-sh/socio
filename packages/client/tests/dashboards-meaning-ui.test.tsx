@@ -3,7 +3,7 @@
 import axe from 'axe-core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { DashboardBlocks, type DashboardBlocksProps } from '@socio/plugin-ui/blocks';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
@@ -104,6 +104,10 @@ const box = () =>
         [...one.querySelectorAll('p')].map((line) => line.textContent),
     );
 
+/** A closed box gives the focus back a turn later; a box opened by a bare `click()` before that is closed by it. */
+const focusIsBackOn = (button: HTMLButtonElement) =>
+    act(() => vi.waitFor(() => expect(document.activeElement).toBe(button)));
+
 it('has a button on each card whose figures it can say something of, and says it in a box', async () => {
     render();
     // Not on the refunds, of which nothing is known, nor on a count that has a metric's name.
@@ -113,6 +117,7 @@ it('has a button on each card whose figures it can say something of, and says it
     expect(document.querySelector('[role="dialog"]')!.getAttribute('aria-label')).toBe('What it means: Net sales');
     await act(async () => buttons()[0]!.click());
     expect(box()).toEqual([]);
+    await focusIsBackOn(buttons()[0]!);
     // Each as the chart calls it, and nobody named where the workspace doesn't know them.
     await act(async () => buttons()[1]!.click());
     expect(box()).toEqual([
@@ -142,8 +147,32 @@ it('is reached, opened, read and closed without a mouse', async () => {
         document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(box()).toEqual([]);
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(document.activeElement).toBe(button);
+    await focusIsBackOn(button!);
+});
+
+it('opens the next box for who presses one button right after another', async () => {
+    // The first box would give the focus back only once the second is open, as on a slow machine.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+        render();
+        // As a mouse or a finger does it: down first, which tells a closing box to leave the focus alone.
+        const press = (button: HTMLButtonElement) =>
+            act(async () => {
+                button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+                button.click();
+            });
+        const aTurn = () => act(async () => void vi.advanceTimersByTime(1));
+        const [first, second] = buttons();
+        await press(first!);
+        // A box hears presses outside it from the turn after it opened.
+        await aTurn();
+        await press(first!);
+        await press(second!);
+        await aTurn();
+        expect(box().map(([name]) => name)).toEqual(['Net', 'Back']);
+    } finally {
+        vi.useRealTimers();
+    }
 });
 
 it('leaves it to the panel for who is shown how a figure is worked out', () => {

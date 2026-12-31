@@ -147,6 +147,27 @@ it('serves each user their own data space and refuses other users’ data', asyn
     expect((await f.app.request('/api/data')).status).toBe(401);
 });
 
+it('takes a dataset out of the Space the person was asked about, and out of no other', async () => {
+    const f = await fixture();
+    const { id } = await json<{ id: string }>(f.alice('/data/datasets', 'POST', { name: 'Leads' }));
+    const patch = (body: object) => f.alice(`/data/datasets/${id}`, 'PATCH', body);
+    const now = async () => (await json<DatasetDetail>(f.alice(`/data/datasets/${id}`))).dataset;
+    const leave = { sharedSpaceId: null, fromSpaceId: 'another', name: 'Renamed' };
+    // In another Space by now, and in none: nothing of the change is saved.
+    for (const sharedSpaceId of [f.dot.spaceId!, null]) {
+        await patch({ sharedSpaceId });
+        const refused = await patch(leave);
+        expect([refused.status, ((await refused.json()) as { code: string }).code]).toEqual([
+            409,
+            'dataspace.dataset_moved',
+        ]);
+        expect(await now()).toMatchObject({ name: 'Leads', sharedSpaceId });
+    }
+    await patch({ sharedSpaceId: f.dot.spaceId });
+    expect((await patch({ ...leave, fromSpaceId: f.dot.spaceId })).status).toBe(200);
+    expect(await now()).toMatchObject({ name: 'Renamed', sharedSpaceId: null });
+});
+
 it('accepts a scoped token from a computer for its Dot’s data only', async () => {
     const f = await fixture();
     const token = (await f.platform.data.tokens.forCommand('alice', f.dot.id, 60_000, 'person')).token;

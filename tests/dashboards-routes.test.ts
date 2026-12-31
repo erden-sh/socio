@@ -2847,6 +2847,30 @@ it('says to who edits a dashboard that a check may be of it, and finds nothing t
     expect(refused.problems).toMatchObject(asked);
 });
 
+it('answers what loses its figures without a dataset, to who can delete it', async () => {
+    const f = await fixture({ dashboards: true, metrics: true });
+    const orders = {
+        schema: 1,
+        metric: 'orders',
+        label: 'Orders',
+        meaning: 'Orders paid.',
+        kind: 'flow',
+        source: { dataset: f.dataset.id, table: 'payments' },
+        time: { field: 'paid_on' },
+        measures: [{ name: 'n', op: 'count' }],
+        value: 'n',
+    };
+    await json(f.alice('/metrics', 'POST', { definition: orders }), 201);
+    const id = await makeDraft(f, definitionOf(f.dataset.id));
+    expect(await json(f.alice(`/dashboards/over/${f.dataset.id}`))).toEqual({
+        schema: 1,
+        dashboards: [{ id, title: 'Payments', status: 'draft', spaceId: null }],
+        metrics: [{ metric: 'orders', label: 'Orders' }],
+    });
+    const refused = async (dataset: string) => json(f.bob(`/dashboards/over/${dataset}`), 404);
+    expect(await refused(f.dataset.id)).toEqual(await refused('none'));
+});
+
 it('answers a dashboard anew when a metric it names changes, though the dashboard didn’t', async () => {
     const f = await fixture({ dashboards: true, metrics: true });
     const orders = {
