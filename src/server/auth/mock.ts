@@ -1,5 +1,3 @@
-import { createHash } from 'node:crypto';
-
 import type { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -14,7 +12,9 @@ import {
     createSessionValue,
     readSessionValue,
     SESSION_COOKIE,
+    SESSION_MAX_AGE_SECONDS,
     sessionCookie,
+    sessionIdOf,
 } from './session.js';
 import { signInView } from './sign-in-view.js';
 import { expiredStepUp, StepUpChallenges } from './step-up.js';
@@ -79,15 +79,25 @@ export class MockAuthProvider implements AuthProvider {
             return null;
         }
         return {
-            sessionId: createHash('sha256').update(value).digest('base64url'),
+            sessionId: sessionIdOf(value),
             accountId: id,
         };
     }
-    /** Sessions signed out or replaced here: the cookie alone would still say yes. */
+    /**
+     * Sessions signed out or replaced since this process started: the cookie
+     * alone would still say yes. Which ones ended before that isn't known, so
+     * what was opened from a session older than the process is opened again.
+     */
     private ended = new Set<string>();
+    private readonly startedAt = Math.floor(Date.now() / 1000);
     private replaced: ((from: string, to: string) => void | Promise<void>)[] = [];
     sessionLive(sessionId: string) {
-        return !this.ended.has(sessionId);
+        const issuedAt = Number(sessionId.split('.')[0]);
+        return (
+            !this.ended.has(sessionId) &&
+            issuedAt >= this.startedAt &&
+            Date.now() / 1000 - issuedAt <= SESSION_MAX_AGE_SECONDS
+        );
     }
     onSessionReplaced(listener: (from: string, to: string) => void | Promise<void>) {
         this.replaced.push(listener);
@@ -115,14 +125,11 @@ export class MockAuthProvider implements AuthProvider {
                 return c.json({ error: 'Unknown user.', code: 'auth.mock_user_unknown' }, 400);
             }
             const value = createSessionValue(this.secret, user.id);
-            const sessionId = createHash('sha256').update(value).digest('base64url');
             const before = await this.sessionOf(c.req.raw);
-            // Picked again within the second, it is the same value.
-            this.ended.delete(sessionId);
-            if (before && before.sessionId !== sessionId) {
+            if (before) {
                 if (before.accountId === user.id) {
                     for (const listener of this.replaced) {
-                        await listener(before.sessionId, sessionId);
+                        await listener(before.sessionId, sessionIdOf(value));
                     }
                 }
                 this.ended.add(before.sessionId);

@@ -298,6 +298,9 @@ export function sessionMethod(
 const signedOutCode = (state: DeviceState): DeviceRefusalCode =>
     state === 'revoked_and_erase' ? 'device_revoked' : 'session_ended';
 
+/** Marks a request the landing page made (`landingFor`), for a browser that doesn't say where it comes from. */
+const LANDED_PARAM = 'socio_landed';
+
 /** The session token in a session cookie's value (`<token>.<signature>`, URL-encoded). */
 function sessionToken(value: string): string | undefined {
     let decoded: string;
@@ -2443,6 +2446,41 @@ export class BetterAuthProvider implements AuthProvider {
         ].join('; ');
     }
 
+    /** A page of this origin that goes on to `action` at once, with every cookie (`webSocialLanding`). */
+    private landing(c: Context<AppEnv>, action: string, fields: Record<string, string | undefined>) {
+        c.header(
+            'content-security-policy',
+            "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        );
+        c.header('cache-control', 'no-store');
+        c.header('referrer-policy', 'no-referrer');
+        return c.html(webSocialLanding(action, fields));
+    }
+
+    /**
+     * The landing page for a sign-in that comes in from another site (a
+     * provider's return, an emailed confirmation), if this is one: the
+     * browser holds back the session cookie (SameSite=Strict) there, and the
+     * session it has must be known, for the new one to take its place
+     * (`replaceSession`). The page asks again, once, from this origin.
+     */
+    private landingFor(c: Context<AppEnv>, path: string) {
+        const site = c.req.header('sec-fetch-site');
+        if (
+            c.req.method !== 'GET' ||
+            !(path.startsWith('/callback/') || path === '/verify-email') ||
+            // The cookie came along, or there is none.
+            site === 'same-origin' ||
+            site === 'none' ||
+            this.cookies.hasSession(c.req.raw.headers) ||
+            c.req.query(LANDED_PARAM) !== undefined
+        ) {
+            return undefined;
+        }
+        const fields = Object.fromEntries(new URL(c.req.url).searchParams);
+        return this.landing(c, c.req.path, { ...fields, [LANDED_PARAM]: '1' });
+    }
+
     /**
      * Google and Apple on the website, through Socio's sign-in page: the
      * page's start, and the browser's return from Socio's sign-in page.
@@ -2476,15 +2514,9 @@ export class BetterAuthProvider implements AuthProvider {
         // page of this origin that goes on to `complete` at once by a meta
         // refresh (or a link), a same-origin navigation with every cookie.
         // No script runs on it: the page goes on without JavaScript.
-        app.get(WEB_SOCIAL_CALLBACK_PATH, (c) => {
-            c.header(
-                'content-security-policy',
-                "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-            );
-            c.header('cache-control', 'no-store');
-            c.header('referrer-policy', 'no-referrer');
-            return c.html(webSocialLanding(WEB_SOCIAL_COMPLETE_PATH, { r: query(c, 'r'), error: query(c, 'error') }));
-        });
+        app.get(WEB_SOCIAL_CALLBACK_PATH, (c) =>
+            this.landing(c, WEB_SOCIAL_COMPLETE_PATH, { r: query(c, 'r'), error: query(c, 'error') }),
+        );
         // The landing page's request: the one place a result is redeemed.
         // Same-origin only (a cross-site request is refused before it: it
         // isn't a navigation path).
@@ -2687,6 +2719,10 @@ export class BetterAuthProvider implements AuthProvider {
             ) {
                 return next();
             }
+            const landing = this.landingFor(c, path);
+            if (landing) {
+                return landing;
+            }
             // Signing sessions out through Better Auth ends their devices too
             // (their push subscriptions, audited), before it deletes the sessions.
             // Better Auth's own endpoints read the session without `resolve`:
@@ -2744,6 +2780,10 @@ export class BetterAuthProvider implements AuthProvider {
                     'token',
                     link.emailed === (this.linkVia(link.token) === 'email') ? link.token : 'refused',
                 );
+                forward = new Request(url, c.req.raw);
+            } else if (c.req.query(LANDED_PARAM) !== undefined) {
+                const url = new URL(c.req.url);
+                url.searchParams.delete(LANDED_PARAM);
                 forward = new Request(url, c.req.raw);
             }
             if (path === '/sign-in/social' || path.startsWith('/callback/')) {

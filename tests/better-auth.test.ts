@@ -925,13 +925,21 @@ async function oauth(b: Brain, { callback = (url: URL) => url, jar = new Jar(), 
     const { url } = (await start.json()) as { url: string };
     const authorize = await fetch(url, { redirect: 'manual' });
     const back = callback(new URL(authorize.headers.get('location')!));
-    // The issuer is another site: the browser says so, and it must still work.
+    // The issuer is another site: the browser says so, and holds back the Strict session
+    // cookie. A page of ours takes the return and asks again, with every cookie.
+    const lax = jar.header
+        .split('; ')
+        .filter((pair) => pair && !pair.startsWith(`${b.sessionCookie}=`))
+        .join('; ');
+    const landed = await b.app.request(`${b.origin}${back.pathname}${back.search}`, {
+        headers: { ...(withoutCookies ? {} : { cookie: lax }), 'sec-fetch-site': 'cross-site' },
+    });
+    expect(landed.status).toBe(200);
+    expect(landed.headers.getSetCookie()).toEqual([]);
+    const next = /http-equiv="refresh" content="0;url=([^"]+)"/.exec(await landed.text())![1]!.replaceAll('&amp;', '&');
     const response = jar.store(
-        await b.app.request(`${b.origin}${back.pathname}${back.search}`, {
-            headers: {
-                ...(withoutCookies ? {} : { cookie: jar.header }),
-                'sec-fetch-site': 'cross-site',
-            },
+        await b.app.request(`${b.origin}${next}`, {
+            headers: { ...(withoutCookies ? {} : { cookie: jar.header }), 'sec-fetch-site': 'same-origin' },
         }),
     );
     expect(response.status).toBe(302);
@@ -943,6 +951,17 @@ async function oauth(b: Brain, { callback = (url: URL) => url, jar = new Jar(), 
         signedIn: jar.has(b.sessionCookie),
     };
 }
+
+it('ends the session that a provider’s sign-in takes the place of', async () => {
+    await withFake();
+    const b = await brain(oauthEnv());
+    fake.claims = { sub: 'ada', name: 'Ada', email: 'ada@example.com', email_verified: true };
+    const { jar } = await oauth(b);
+    fake.claims = { sub: 'bob', name: 'Bob', email: 'bob@example.com', email_verified: true };
+    expect((await oauth(b, { jar })).signedIn).toBe(true);
+    const left = b.db.prepare('SELECT u.email FROM auth_session s JOIN auth_user u ON u.id = s.userId').all();
+    expect(left.map((row) => row.email)).toEqual(['bob@example.com']);
+});
 
 it('signs in with OAuth/OIDC (code + PKCE + nonce), admin by group', async () => {
     await withFake();
