@@ -76,7 +76,7 @@ const start = (read = net, ofTwo = false, open = true) => {
         root.render(
             <ExplainRows
                 asked={{
-                    dashboardId: 'db1',
+                    path: '/dashboards/db1/explain',
                     open,
                     body,
                     version: 3,

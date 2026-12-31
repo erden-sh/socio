@@ -54,7 +54,7 @@ const show = async (read: Partial<ExplainedRead> = {}) => {
         root.render(
             <ExplainQuery
                 asked={{
-                    dashboardId: 'db1',
+                    path: '/dashboards/db1/explain',
                     open: true,
                     body,
                     version: 3,
