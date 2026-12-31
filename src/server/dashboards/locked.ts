@@ -109,6 +109,8 @@ export interface LockedForm {
     definition: unknown;
     /** The blocks it is locked for, and `<block>.detail` for a table whose rows alone open to such data. */
     locked: string[];
+    /** The checks over such data, by name. */
+    checks: string[];
 }
 
 /** What this server knows of a definition; a newer one's more may say how a locked block is worked out. */
@@ -132,7 +134,7 @@ const KNOWN = new Set([
  * known, and all that uses them is locked.
  */
 export function lockedForm(definition: unknown, reads: (dataset: string) => boolean, unread = false): LockedForm {
-    const whole = { definition, locked: [] };
+    const whole = { definition, locked: [], checks: [] };
     if (!isObject(definition) || !isObject(definition.sources) || !isObject(definition.blocks)) {
         return whole;
     }
@@ -221,12 +223,16 @@ export function lockedForm(definition: unknown, reads: (dataset: string) => bool
         return [name, { ...own, ...rows }];
     });
     /** A check's name and label: its result, which the run answers, says it couldn't be made. */
+    const closedChecks: string[] = [];
     const checks = Array.isArray(definition.checks)
         ? definition.checks.map((check: unknown) => {
               if (!isObject(check) || !names(check)) {
                   return check;
               }
               const { name, label, severity } = check;
+              if (typeof name === 'string') {
+                  closedChecks.push(name);
+              }
               return {
                   name,
                   label,
@@ -245,6 +251,7 @@ export function lockedForm(definition: unknown, reads: (dataset: string) => bool
             ...(checks ? { checks } : {}),
         },
         locked,
+        checks: closedChecks,
     };
 }
 

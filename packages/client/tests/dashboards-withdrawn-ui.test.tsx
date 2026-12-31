@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
+import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import type { WorkspaceState } from '@socio/shared/types';
 
 import { refreshShown } from '../src/lib/change-channel';
@@ -63,6 +63,7 @@ let root: Root;
 let dashboard: () => Response | Promise<Response>;
 let run: () => unknown;
 let runs: number;
+let detail: () => unknown;
 let asked: number;
 /** The page's own question, as its timer asks it. */
 let tick: (() => void) | undefined;
@@ -73,6 +74,7 @@ beforeEach(() => {
     run = () => salesRun;
     asked = 0;
     runs = 0;
+    detail = () => salesDetail;
     tick = undefined;
     const real = globalThis.setInterval;
     vi.stubGlobal('setInterval', ((run: () => void, ms: number) => {
@@ -92,7 +94,7 @@ beforeEach(() => {
             const answer = await run();
             return answer instanceof Response ? answer : Response.json(answer);
         }
-        return Response.json({});
+        return Response.json(pathname.endsWith('/detail') ? detail() : {});
     });
     const host = document.createElement('div');
     document.body.append(host);
@@ -309,4 +311,90 @@ it('offers to try again when loading it failed', async () => {
     expect(document.body.textContent).not.toContain('Back to Dashboards');
     act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes('Try again'))!.click());
     await until(figures, 'the figures');
+});
+
+/** As the server answers once some of its data is taken back: the page's own questions, then its runs. */
+const taken = (unread = ['by_region', 'check.payouts_match']) => stored({ unread, locked: ['by_region'] });
+const without = () => ({
+    ...salesRun,
+    blocks: { ...salesRun.blocks, by_region: { status: 'no_access', source: 'Acme' } },
+    checks: [],
+});
+const figureOf = (name: string) => document.querySelector(`[data-block="${name}"]`)?.textContent ?? '';
+
+it('drops figures of data that was taken back at once, and has what is left worked out one time', async () => {
+    await open();
+    const kpis = figureOf('kpis');
+    dashboard = () => taken();
+    let answer!: (value: unknown) => void;
+    run = () => new Promise((resolve) => (answer = resolve));
+    await act(async () => tick!());
+    // Before anything new is worked out.
+    await until(() => runs === 2, 'the run');
+    expect(figures()).toBe(false);
+    expect(document.body.textContent).not.toMatch(/431,060|1,418,240/);
+    await act(async () => answer(without()));
+    await until(() => figureOf('kpis') === kpis, 'the others');
+    expect(figureOf('by_region')).toContain('This data is no longer available, or you don’t have access to it.');
+    // Known by now: asked again, nothing more is run.
+    await act(async () => tick!());
+    await act(() => refreshShown());
+    expect(runs).toBe(2);
+    expect(figureOf('kpis')).toBe(kpis);
+});
+
+it('drops them too when the page can’t have the rest just now, and when a run from before answers late', async () => {
+    await open();
+    let late!: (value: unknown) => void;
+    run = () => new Promise((resolve) => (late = resolve));
+    clickOn('Refresh');
+    await until(() => runs === 2, 'the run from before');
+    dashboard = () => taken();
+    run = () => Response.json({ error: 'Too much is asked for.', code: 'http.rate_limited' }, { status: 429 });
+    await act(async () => tick!());
+    await until(() => runs === 3, 'the run after');
+    await act(async () => late(salesRun));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.body.textContent).not.toMatch(/431,060|1,418,240/);
+    // Its Refresh has the rest.
+    run = without;
+    clickOn('Refresh');
+    await until(() => /\d/.test(figureOf('kpis')), 'the others');
+    expect(figureOf('by_region')).not.toMatch(/431,060/);
+});
+
+it('has the figures again once the data is shared again', async () => {
+    dashboard = () => taken();
+    run = without;
+    render(<DashboardPage id="db1" />);
+    await until(() => figureOf('by_region').includes('no longer available'), 'the page without them');
+    dashboard = () => stored();
+    run = () => salesRun;
+    clickOn('Refresh');
+    await until(figures, 'the figures');
+});
+
+it('goes by the names of the locked blocks with a server from before', async () => {
+    await open();
+    dashboard = () => stored({ locked: ['by_region'] });
+    run = without;
+    await act(async () => tick!());
+    await until(() => figureOf('by_region').includes('no longer available'), 'the figures gone');
+    expect(runs).toBe(2);
+});
+
+it('drops what a row had opened to when only that was taken back, and asks for it anew', async () => {
+    await open();
+    const rows = () => document.querySelectorAll('[data-block="by_region"] tr[data-detail]');
+    act(() => document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click());
+    await until(() => rows().length > 1, 'the opened rows');
+    dashboard = () =>
+        stored({
+            unread: ['by_region.detail'],
+            locked: ['by_region.detail'],
+        });
+    detail = () => ({ ...salesDetail, answer: { status: 'no_access', source: 'Acme' } });
+    await act(async () => tick!());
+    await until(() => runs === 2 && figures(), 'the table again');
+    expect([...rows()].map((row) => row.querySelectorAll('td[data-numeric]').length).filter(Boolean)).toEqual([]);
 });

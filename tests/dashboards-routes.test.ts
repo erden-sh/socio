@@ -15,13 +15,14 @@ import { afterEach, expect, it, vi, onTestFinished } from 'vitest';
 import { z } from 'zod';
 
 import { schemaDrift } from '@socio/data/drift';
-import type {
-    DashboardListResponse,
-    DashboardResponse,
-    DashboardReview,
-    DashboardState,
-    DashboardValidation,
-    DashboardVersionsResponse,
+import {
+    takenBack,
+    type DashboardListResponse,
+    type DashboardResponse,
+    type DashboardReview,
+    type DashboardState,
+    type DashboardValidation,
+    type DashboardVersionsResponse,
 } from '@socio/shared/dashboards/api';
 import {
     compareCheck,
@@ -38,6 +39,7 @@ import { MockAuthProvider } from '../src/server/auth/mock.js';
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
 import { dashboardTables } from '../src/server/dashboards/infra/sqlite/schema.js';
 import { DashboardRuns } from '../src/server/dashboards/runs.js';
+import { SpecRunner } from '../src/server/dataspace/query-spec/run.js';
 
 import { unreadIn0780, V0_78_0 } from './helpers/dashboard-releases.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
@@ -1589,6 +1591,51 @@ it('sends a check’s own form again once someone may read its data, whatever co
     expect((await again()).status).toBe(304);
     f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(f.spaceId, f.dataset.id);
     expect((await again()).status).toBe(200);
+});
+
+it('says what someone can’t read any more, whatever copy they kept, also to who may change it, and runs nothing for it', async () => {
+    const f = await fixture();
+    await f.seed(PAYMENTS);
+    const sources = { payments: { dataset: f.dataset.id, table: 'payments' } };
+    const few = { source: 'payments', of: { op: 'count' }, where: { field: 'kind', op: 'is_empty' }, max: 0.25 };
+    const sum = { source: 'payments', measures: [{ name: 'sum', op: 'sum', field: 'amount' }] };
+    const definition = {
+        ...{ schema: 1, title: 'Checks', sources },
+        layout: { rows: [{ blocks: ['total', 'checks'] }] },
+        checks: [{ name: 'few', label: 'Few without a kind', share: few }],
+        blocks: {
+            total: { type: 'tiles', title: 'Total', query: sum, tiles: [{ measure: 'sum', label: 'Sum' }] },
+            checks: { type: 'checks', title: 'Checks', checks: ['few'] },
+        },
+    };
+    const share = (spaceId: string | null) =>
+        f.db.prepare('UPDATE data_datasets SET sharedSpaceId=? WHERE id=?').run(spaceId, f.dataset.id);
+    share(f.spaceId);
+    const id = await shared(f);
+    f.db.prepare('UPDATE dashboards SET definition=? WHERE id=?').run(JSON.stringify(definition), id);
+    const ran = vi.spyOn(SpecRunner.prototype, 'run');
+    onTestFinished(() => ran.mockRestore());
+    const first = await f.bob(`/dashboards/${id}`);
+    const before = ((await first.json()) as DashboardResponse).dashboard;
+    expect(before).not.toHaveProperty('unread');
+    const kept = { 'If-None-Match': first.headers.get('etag')! };
+    expect((await f.bob(`/dashboards/${id}`, 'GET', undefined, kept)).status).toBe(304);
+
+    share(null);
+    const now = ((await (await f.bob(`/dashboards/${id}`, 'GET', undefined, kept)).json()) as DashboardResponse)
+        .dashboard;
+    expect(now).toMatchObject({ canEdit: false, locked: ['total'], unread: ['total', 'check.few'] });
+    expect(takenBack(before, now)).toBe(true);
+    // Not again, for what was gone already; and not when some of it is back.
+    expect(takenBack(now, now)).toBe(false);
+    expect(takenBack(now, before)).toBe(false);
+    // Alice reads it still. Someone who may change the dashboard has it whole, and is told the same.
+    expect((await json<DashboardResponse>(f.alice(`/dashboards/${id}`))).dashboard).not.toHaveProperty('unread');
+    f.db.prepare('UPDATE dashboards SET ownerUserId=?, spaceId=NULL WHERE id=?').run('bob', id);
+    const own = (await json<DashboardResponse>(f.bob(`/dashboards/${id}`))).dashboard;
+    expect(own).toMatchObject({ canEdit: true, definition: { sources }, unread: ['total', 'check.few'] });
+    expect(own).not.toHaveProperty('locked');
+    expect(ran).not.toHaveBeenCalled();
 });
 
 it('runs a window with its comparison windows as two specs, merged into one result', async () => {

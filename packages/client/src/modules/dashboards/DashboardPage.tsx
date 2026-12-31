@@ -11,6 +11,7 @@ import {
     type DashboardDetailResponse,
     type DashboardResponse,
     type DashboardRunResponse,
+    takenBack,
     unlockedSince,
 } from '@socio/shared/dashboards/api';
 import { tileCell } from '@socio/shared/dashboards/blocks';
@@ -184,8 +185,10 @@ function OpenDashboard({ id }: { id: string }) {
     const answeredBy = useRef(new Map<string, number>());
     /** The version of the definition on the page: a run of another is never shown under it. */
     const shownVersion = useRef<number | undefined>(undefined);
-    /** What of the definition on the page the person couldn't read the data of when it loaded. */
-    const shownLocked = useRef<Pick<DashboardResponse['dashboard'], 'locked'>>({});
+    /** What of the definition on the page the person couldn't read the data of when it loaded; none before one has. */
+    const shownLocked = useRef<Pick<DashboardResponse['dashboard'], 'locked' | 'unread'>>(undefined);
+    /** Counts the times figures were dropped with the page staying: its blocks start over, their opened rows too. */
+    const [dropped, setDropped] = useState(0);
     /** What the definition was last loaded again for, a run's version or data the person may read by now: once, never in a loop. */
     const reloadedFor = useRef<number | 'access' | undefined>(undefined);
     /** The tables it was loaded again for because their rows open by now, each once until they do. */
@@ -223,6 +226,23 @@ function OpenDashboard({ id }: { id: string }) {
         setRunning(false);
     }, []);
 
+    /** Drops the figures when some are of data the person can't read by `now`, whatever is still out; tells whether it did. */
+    const dropUnread = useCallback((now: DashboardResponse['dashboard']) => {
+        if (!shownLocked.current || !takenBack(shownLocked.current, now)) {
+            return false;
+        }
+        shownLocked.current = now;
+        asks.current.from = asks.current.last;
+        asking.current?.abort();
+        answeredBy.current.clear();
+        setRun(undefined);
+        setRunError(undefined);
+        setRangeFailed(undefined);
+        setAsked(undefined);
+        setDropped((n) => n + 1);
+        return true;
+    }, []);
+
     const load = useCallback(
         function loadIt() {
             // The person and sign-in the dashboard was opened in: its "Recently viewed" entry is theirs.
@@ -236,6 +256,7 @@ function OpenDashboard({ id }: { id: string }) {
                     }
                     asks.current.from = n;
                     allowed(n);
+                    dropUnread(answer.dashboard);
                     // First in the list's "Recently viewed", only while the page is open for the person
                     // who opened it, in the same sign-in: never after a sign-out or under the next person.
                     if (mounted.current && personRef.current === askedBy && listPrefsSession() === askedIn) {
@@ -268,7 +289,7 @@ function OpenDashboard({ id }: { id: string }) {
                 },
             );
         },
-        [allowed, id, lose, nextAsk, doubtful, stands],
+        [allowed, dropUnread, id, lose, nextAsk, doubtful, stands],
     );
     useEffect(load, [load]);
     /** Drops the page when the person may not see the dashboard any more, which only reading it tells. No other failure changes it. */
@@ -281,7 +302,13 @@ function OpenDashboard({ id }: { id: string }) {
                 undefined,
                 here.current?.signal,
             ).then(
-                () => allowed(n),
+                ({ dashboard }) => {
+                    allowed(n);
+                    // Of its data, some may have been taken back alone: the page has what is left worked out anew.
+                    if (stands(n) && !doubtful(n) && dropUnread(dashboard)) {
+                        load();
+                    }
+                },
                 (refused: unknown) => {
                     if (!stands(n) || !lostAccess(refused)) {
                         return undefined;
@@ -298,7 +325,7 @@ function OpenDashboard({ id }: { id: string }) {
                 },
             );
         },
-        [allowed, id, lose, nextAsk, doubtful, stands],
+        [allowed, dropUnread, id, load, lose, nextAsk, doubtful, stands],
     );
     /** A row or a metric was refused: that one may be gone, or the whole dashboard. */
     const checkAccess = (error: unknown) => {
@@ -462,7 +489,7 @@ function OpenDashboard({ id }: { id: string }) {
                     }
                     awaitingRange.current = false;
                     const newer = answer.version !== shownVersion.current;
-                    if (newer || unlockedSince(shownLocked.current, answer.blocks)) {
+                    if (newer || unlockedSince(shownLocked.current ?? {}, answer.blocks)) {
                         const why = newer ? answer.version : 'access';
                         if (reloadedFor.current !== why) {
                             // Someone saved the dashboard since it loaded, or shared its data with the person:
@@ -631,7 +658,7 @@ function OpenDashboard({ id }: { id: string }) {
             checkAccess(error);
             throw error;
         });
-        const opened = answer.answer.status === 'ok' && shownLocked.current.locked?.includes(`${block}.detail`);
+        const opened = answer.answer.status === 'ok' && shownLocked.current?.locked?.includes(`${block}.detail`);
         if (answer.version !== run.version || opened) {
             // Someone saved the dashboard since its totals ran: load it again (which runs it
             // again) rather than show another version's rows under them. So too when the person
@@ -925,6 +952,7 @@ function OpenDashboard({ id }: { id: string }) {
                 onChange={change}
             />
             <DashboardBlocks
+                key={dropped}
                 def={def}
                 {...(run ? { run } : {})}
                 {...(runError

@@ -335,6 +335,12 @@ export interface DashboardResponse {
          */
         locked?: string[];
         /**
+         * What shows figures of data the person can't read as of this answer, also to who may change the
+         * dashboard: blocks and rows as `locked` names them, and checks as `check.<name>`. What a client shows of
+         * one that wasn't among them before is from before (`takenBack`).
+         */
+        unread?: string[];
+        /**
          * To who edits it (`DASHBOARD_EDIT_FORM`): `POST /dashboards/validate` takes this dashboard's id from
          * them, and then checks as a save over it does. An older server refuses the key.
          */
@@ -348,6 +354,13 @@ export const unlockedSince = (
     { locked = [] }: Pick<DashboardResponse['dashboard'], 'locked'>,
     blocks: Readonly<Record<string, BlockAnswer>>,
 ): boolean => locked.some((name) => Object.hasOwn(blocks, name) && blocks[name]!.status === 'ok');
+
+type Unread = Pick<DashboardResponse['dashboard'], 'locked' | 'unread'>;
+/** Whether the person could read something when `before` was answered that they can't by `now`: its figures are to go. */
+export const takenBack = (before: Unread, now: Unread): boolean => {
+    const known = new Set(before.unread ?? before.locked);
+    return (now.unread ?? now.locked ?? []).some((name) => !known.has(name));
+};
 
 export const createDashboardBody = z
     .object({

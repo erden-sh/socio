@@ -785,6 +785,9 @@ export class Dashboards {
         const open = this.opened(readerOf(userId), dashboard);
         const reading = await this.reading(userId, open.definition, this.answered.get(dashboard));
         const locked = whole && dashboard.canEdit ? [] : lockedOf(open, reading);
+        // Whoever may change it has it whole, whatever of its data they read.
+        const closed = dashboard.canEdit && !edit ? lockedForm(definition, this.datasetsOf(readerOf(userId))) : open;
+        const unread = edit ? [] : [...lockedOf(closed, reading), ...closed.checks.map((name) => `check.${name}`)];
         const unrecorded = reading
             ? await this.ports.metrics!.unrecorded(
                   userId,
@@ -803,12 +806,13 @@ export class Dashboards {
                       dashboard.canEdit ? new Set() : controlsOf(definition, open, reading),
                   ),
               );
-        return shown === definition && !reading
+        return shown === definition && !reading && !unread.length
             ? dashboard
             : {
                   ...dashboard,
                   definition: shown,
                   ...(locked.length ? { locked } : {}),
+                  ...(unread.length ? { unread } : {}),
                   ...(reading ? { notes: notesOf(reading, unrecorded) } : {}),
                   ...(reading && this.hasMetrics(userId)
                       ? {
@@ -912,7 +916,7 @@ export class Dashboards {
         { canEdit, definition }: Pick<DashboardResponse['dashboard'], 'canEdit' | 'definition'>,
     ): LockedForm {
         if (canEdit) {
-            return { definition, locked: [] };
+            return { definition, locked: [], checks: [] };
         }
         const unread = usesMetrics(definition) && !metricDashboard.safeParse(definition).success;
         return lockedForm(definition, this.datasetsOf(reader), unread);
