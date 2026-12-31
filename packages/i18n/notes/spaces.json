@@ -58,5 +58,7 @@
     "others.dashboards": "Heading on a Space's page, above links to the dashboards in that Space.",
     "others.datasets": "Heading on a Space's page, above links to the datasets in that Space.",
     "others.dashboards-error": "Note on a Space's page when the list of its dashboards failed to load.",
-    "others.datasets-error": "Note on a Space's page when the list of its datasets failed to load."
+    "others.datasets-error": "Note on a Space's page when the list of its datasets failed to load.",
+    "others.show-all": "Button beside the heading Dashboards or Datasets on a Space's page, which shows only the first three. Count is how many there are, always more than three.",
+    "others.show-fewer": "The same button once all of them show: back to the first three."
 }

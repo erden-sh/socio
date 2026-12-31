@@ -189,8 +189,6 @@ export function SpaceLibrary({
             onDelete={deletable && (() => setDeleting(deletable))}
         />
     );
-    // The Space's own, so not in a folder of it nor among a search of its pages.
-    const others = !query && !folder && <SpaceOthers key={`${user?.id}:${space.id}`} spaceId={space.id} />;
     return (
         <section
             data-slot="space-library"
@@ -339,8 +337,13 @@ export function SpaceLibrary({
                         </Button>
                     </nav>
                 )}
-                {/* Without pages they come first: below, a phone would show only that there are none. */}
-                {pages.length === 0 && others}
+                {/* The Space's own, so not in a folder of it nor among a search of its pages. */}
+                <SpaceOthers
+                    key={`${user?.id}:${space.id}`}
+                    spaceId={space.id}
+                    besidePages={pages.length > 0}
+                    hidden={!!query || !!folder}
+                />
                 <h2
                     className="m-0 mb-3 flex items-baseline gap-2 text-sm font-medium text-muted-foreground"
                     data-slot="library-count"
@@ -527,7 +530,6 @@ export function SpaceLibrary({
                               : t('spaces:library.empty-hint.none')}
                     </LibraryEmpty>
                 )}
-                {pages.length > 0 && others}
                 {onNewFolder && (
                     <NewFolderDialog
                         open={naming}

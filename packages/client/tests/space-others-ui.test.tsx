@@ -105,10 +105,12 @@ const show = async (pages: PageSummary[] = [], on: string[] = ['dashboards']) =>
     await settle();
 };
 const others = () =>
-    [...host.querySelectorAll('[data-slot="space-others"]')].map((section) => [
-        section.querySelector('h2')!.textContent,
-        ...[...section.querySelectorAll('a')].map((a) => `${a.textContent} ${a.getAttribute('href')}`),
-    ]);
+    [...host.querySelectorAll('[data-slot="space-others"]')]
+        .filter((section) => !section.closest('[hidden]'))
+        .map((section) => [
+            section.querySelector('h2')!.textContent,
+            ...[...section.querySelectorAll('a')].map((a) => `${a.textContent} ${a.getAttribute('href')}`),
+        ]);
 
 it('shows a Space’s dashboards and datasets, each a link, with or without pages', async () => {
     dashboards = [board('b1', 'Sales'), board('b2', 'Stock', { description: 'What is left.' })];
@@ -120,11 +122,11 @@ it('shows a Space’s dashboards and datasets, each a link, with or without page
     await show();
     expect(others()).toEqual(both);
     expect(new Set(asked)).toEqual(new Set(['/api/dashboards?space=s1', '/api/spaces/s1/items']));
-    // Before "No pages yet", and after the pages where there are some.
+    // In the same place however many pages there are: above them.
     expect(host.textContent).toMatch(/Dashboards.*Datasets.*No pages yet/);
     await show([page('p1', 'Notes')]);
     expect(others()).toEqual(both);
-    expect(host.textContent).toMatch(/Notes.*Dashboards.*Datasets/);
+    expect(host.textContent).toMatch(/Dashboards.*Datasets.*Notes/);
 });
 
 it('says nothing where there is nothing the person may open', async () => {
@@ -171,6 +173,39 @@ it('says that a list couldn’t be read, keeps what it has through a hiccup, and
     refused = { '/api/spaces/s1/items': 404 };
     await wait(3_000);
     expect(others()).toEqual([]);
+});
+
+it('shows three of each by name, and all of them when asked', async () => {
+    dashboards = ['Echo', 'Alfa', 'Delta', 'Bravo'].map((title) => board(title, title));
+    items = ['Three', 'One', 'Two'].map((title) => dataset(title, title));
+    await show([page('p1', 'Notes')]);
+    const names = () => others().map(([heading, ...links]) => [heading, ...links.map((link) => link!.split(' ')[0])]);
+    const datasets = ['Datasets', 'One', 'Three', 'Two'];
+    expect(names()).toEqual([['Dashboards', 'Alfa', 'Bravo', 'Delta'], datasets]);
+    const button = (words: string) => [...host.querySelectorAll('button')].filter((b) => b.textContent === words);
+    expect(button('Show all 4')).toHaveLength(1);
+    act(() => button('Show all 4')[0]!.click());
+    expect(names()).toEqual([['Dashboards', 'Alfa', 'Bravo', 'Delta', 'Echo'], datasets]);
+    act(() => button('Show fewer')[0]!.click());
+    expect(names()[0]).toHaveLength(4);
+});
+
+it('steps aside while someone searches the pages, and is back as it was', async () => {
+    dashboards = ['Echo', 'Alfa', 'Delta', 'Bravo'].map((title) => board(title, title));
+    await show([page('p1', 'Notes')]);
+    act(() => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Show all 4')!.click());
+    const search = host.querySelector<HTMLInputElement>('[aria-label="Search pages"]')!;
+    const type = async (words: string) => {
+        act(() => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, words);
+            search.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await settle();
+    };
+    await type('n');
+    expect(others()).toEqual([]);
+    await type('');
+    expect(others()[0]).toHaveLength(5);
 });
 
 it('stays out of a folder', async () => {

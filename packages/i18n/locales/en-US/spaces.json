@@ -88,6 +88,8 @@
         "dashboards": "Dashboards",
         "datasets": "Datasets",
         "dashboards-error": "Couldn’t load this Space’s dashboards.",
-        "datasets-error": "Couldn’t load this Space’s datasets."
+        "datasets-error": "Couldn’t load this Space’s datasets.",
+        "show-all": "Show all {{count, number}}",
+        "show-fewer": "Show fewer"
     }
 }
