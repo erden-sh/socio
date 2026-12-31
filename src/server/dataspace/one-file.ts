@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type DatabaseSyncOptions } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 
 import { datasetBusy } from '@socio/foundation/dataspace/dataset-busy';
@@ -7,10 +7,10 @@ import { datasetBusy } from '@socio/foundation/dataspace/dataset-busy';
 const busy = (error: unknown) => ((error as { errcode?: number } | undefined)?.errcode ?? 0) % 256 === 5;
 
 /** Opens a dataset to write to it. Never makes a file: a dataset that was deleted or moved stays gone. */
-export function openToWrite(path: string) {
+export function openToWrite(path: string, options: DatabaseSyncOptions = {}) {
     const url = pathToFileURL(path);
     url.searchParams.set('mode', 'rw');
-    return new DatabaseSync(url, { allowExtension: false });
+    return new DatabaseSync(url, { allowExtension: false, ...options });
 }
 
 /** Between two tries to bring a file in WAL mode into one. */

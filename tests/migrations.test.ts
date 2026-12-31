@@ -181,8 +181,10 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
     // v20 keeps the images intake tokens add to their rows' cards; v21
     // each dataset's attachment namespace (CB-451); v22 the datasets people
     // shared with plugins' pages (CB-452); v23 the views plugins' manifests
-    // declared and Socio created once; v24 the agent or socio a view or draft came through.
+    // declared and Socio created once; v24 the agent or socio a view or draft came through;
+    // v25 the tables on their way out of a dataset (analytics-90).
     expect(adopted.steps.filter((step) => step.module === 'data').map((step) => step.action)).toEqual([
+        'apply',
         'apply',
         'apply',
         'apply',
@@ -575,6 +577,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['data_plugin_views', 0],
         // CB-452: dataset queries' timings (operations 5).
         ['data_query_runs', 0],
+        // Tables on their way out of a dataset (data 25).
+        ['data_table_moves', 0],
         ['data_view_drafts', 0],
         ['data_view_recent', 0],
         ['data_views', 0],
@@ -2294,6 +2298,7 @@ it('adds grounding refs, issue run links and the data audit’s chat, keeping ev
         'data 22 plugin grants',
         'data 23 plugin views',
         'data 24 agent view drafts',
+        'data 25 table moves',
     ]);
     // Runs keep every column; runs 6 adds their tool calls' extras, none.
     expect(db.prepare('SELECT * FROM agent_runs').all()).toEqual(runs.map((row) => ({ ...row, toolCallExtras: null })));

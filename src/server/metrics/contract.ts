@@ -27,6 +27,8 @@ export interface MetricUse extends MetricPin {
      * nothing is saved yet.
      */
     versionId?: string;
+    /** A draft as it would be published now: in the unit its columns say, not the one it was saved with. */
+    goingLive?: true;
 }
 
 /** A version something is published with: a draft at the revision checked, or one already published. */
@@ -37,7 +39,7 @@ export interface PublishPin extends MetricUse {
 }
 
 /** Whose a version is, and whether others see it. */
-export interface MetricStanding extends Required<MetricUse> {
+export interface MetricStanding extends Required<Omit<MetricUse, 'goingLive'>> {
     ownerUserId: string;
     published: boolean;
 }
@@ -53,6 +55,8 @@ export interface UsedMetric {
     readsParts: boolean[];
     /** Out of use: what uses it already goes on, and nothing new may. */
     archived: boolean;
+    /** The metric's, for its owner alone: it counts a draft's saves too. */
+    revision?: number;
     /** Whether the reader reads its data. Without that they get no figures. */
     reads: boolean;
     /** Its columns no longer say the unit it was saved with, so its figures aren't to be shown. Told only to who reads its data. */
