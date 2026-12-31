@@ -168,10 +168,16 @@ function OpenDashboard({ id }: { id: string }) {
      * Every request that can change or clear the page takes the next number of one counter: a load, a run, a
      * block's run, a question about access. `from` is the number the page was last loaded or cleared at: an
      * answer to anything asked before it changes nothing, whatever it says and however late it comes.
+     * `allowed` is the newest that was answered as only who may see the dashboard is. A refusal of anything
+     * asked before it may be from before the dashboard was shared again, or not: that is asked once more.
      */
-    const asks = useRef({ last: 0, from: 0 });
+    const asks = useRef({ last: 0, from: 0, allowed: 0 });
     const nextAsk = useCallback(() => ++asks.current.last, []);
     const stands = useCallback((n: number) => n > asks.current.from, []);
+    const allowed = useCallback((n: number) => {
+        asks.current.allowed = Math.max(asks.current.allowed, n);
+    }, []);
+    const doubtful = useCallback((n: number) => n < asks.current.allowed, []);
     /** The latest run of the whole page: an older one is dropped, on the same page too. */
     const latest = useRef(0);
     /** The run each block's and check's answer is from: an older one never replaces it. */
@@ -217,64 +223,83 @@ function OpenDashboard({ id }: { id: string }) {
         setRunning(false);
     }, []);
 
-    const load = useCallback(() => {
-        // The person and sign-in the dashboard was opened in: its "Recently viewed" entry is theirs.
-        const askedBy = personRef.current;
-        const askedIn = listPrefsSession();
-        const n = nextAsk();
-        api<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}`).then(
-            (answer) => {
-                if (!stands(n)) {
-                    return;
-                }
-                asks.current.from = n;
-                // First in the list's "Recently viewed", only while the page is open for the person
-                // who opened it, in the same sign-in: never after a sign-out or under the next person.
-                if (mounted.current && personRef.current === askedBy && listPrefsSession() === askedIn) {
-                    noteOpened(askedBy, answer.dashboard.id);
-                }
-                shownVersion.current = answer.dashboard.version;
-                shownLocked.current = answer.dashboard;
-                setLoadError(undefined);
-                setLoaded(answer);
-                setOpen(answer.state?.open ?? {});
-            },
-            (error: unknown) => {
-                if (!stands(n)) {
-                    return;
-                }
-                if (lostAccess(error)) {
-                    lose(error);
-                    return;
-                }
-                // A failed load (the network, the server) isn't an unreadable definition:
-                // the page says so where its figures go, and Refresh tries again.
-                reloadedFor.current = undefined;
-                setLoadError(error);
-                setRunError(error);
-                setRunning(false);
-            },
-        );
-    }, [id, lose, nextAsk, stands]);
+    const load = useCallback(
+        function loadIt() {
+            // The person and sign-in the dashboard was opened in: its "Recently viewed" entry is theirs.
+            const askedBy = personRef.current;
+            const askedIn = listPrefsSession();
+            const n = nextAsk();
+            api<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}`).then(
+                (answer) => {
+                    if (!stands(n)) {
+                        return;
+                    }
+                    asks.current.from = n;
+                    allowed(n);
+                    // First in the list's "Recently viewed", only while the page is open for the person
+                    // who opened it, in the same sign-in: never after a sign-out or under the next person.
+                    if (mounted.current && personRef.current === askedBy && listPrefsSession() === askedIn) {
+                        noteOpened(askedBy, answer.dashboard.id);
+                    }
+                    shownVersion.current = answer.dashboard.version;
+                    shownLocked.current = answer.dashboard;
+                    setLoadError(undefined);
+                    setLoaded(answer);
+                    setOpen(answer.state?.open ?? {});
+                },
+                (error: unknown) => {
+                    if (!stands(n)) {
+                        return;
+                    }
+                    if (lostAccess(error)) {
+                        if (doubtful(n)) {
+                            loadIt();
+                        } else {
+                            lose(error);
+                        }
+                        return;
+                    }
+                    // A failed load (the network, the server) isn't an unreadable definition:
+                    // the page says so where its figures go, and Refresh tries again.
+                    reloadedFor.current = undefined;
+                    setLoadError(error);
+                    setRunError(error);
+                    setRunning(false);
+                },
+            );
+        },
+        [allowed, id, lose, nextAsk, doubtful, stands],
+    );
     useEffect(load, [load]);
     /** Drops the page when the person may not see the dashboard any more, which only reading it tells. No other failure changes it. */
-    const checkShared = useCallback(async () => {
-        const n = nextAsk();
-        await api<DashboardResponse>(
-            `/dashboards/${encodeURIComponent(id)}`,
-            'GET',
-            undefined,
-            here.current?.signal,
-        ).catch((refused: unknown) => {
-            if (stands(n) && lostAccess(refused)) {
-                lose(refused);
-                // A session that ended isn't a dashboard taken back: the shell's own read goes to the sign-in page.
-                if (refused instanceof ApiError && refused.status === 401) {
-                    void refreshShell.current?.();
-                }
-            }
-        });
-    }, [id, lose, nextAsk, stands]);
+    const checkShared = useCallback(
+        async function check(): Promise<void> {
+            const n = nextAsk();
+            await api<DashboardResponse>(
+                `/dashboards/${encodeURIComponent(id)}`,
+                'GET',
+                undefined,
+                here.current?.signal,
+            ).then(
+                () => allowed(n),
+                (refused: unknown) => {
+                    if (!stands(n) || !lostAccess(refused)) {
+                        return undefined;
+                    }
+                    if (doubtful(n)) {
+                        return check();
+                    }
+                    lose(refused);
+                    // A session that ended isn't a dashboard taken back: the shell's own read goes to the sign-in page.
+                    if (refused instanceof ApiError && refused.status === 401) {
+                        void refreshShell.current?.();
+                    }
+                    return undefined;
+                },
+            );
+        },
+        [allowed, id, lose, nextAsk, doubtful, stands],
+    );
     /** A row or a metric was refused: that one may be gone, or the whole dashboard. */
     const checkAccess = (error: unknown) => {
         if (lostAccess(error)) {
@@ -416,7 +441,7 @@ function OpenDashboard({ id }: { id: string }) {
     latestRange.current = { beforeRange, goBack };
 
     const runNow = useCallback(
-        (fresh: boolean) => {
+        function run(fresh: boolean) {
             const n = (latest.current = nextAsk());
             asking.current?.abort();
             const { signal } = (asking.current = new AbortController());
@@ -431,6 +456,7 @@ function OpenDashboard({ id }: { id: string }) {
                 signal,
             ).then(
                 (answer) => {
+                    allowed(n);
                     if (n !== latest.current || !stands(n)) {
                         return;
                     }
@@ -487,6 +513,10 @@ function OpenDashboard({ id }: { id: string }) {
                     if (n !== latest.current || !stands(n) || signal.aborted) {
                         return;
                     }
+                    if (lostAccess(error) && doubtful(n)) {
+                        run(fresh);
+                        return;
+                    }
                     awaitingRange.current = false;
                     if (lostAccess(error)) {
                         lose(error);
@@ -517,7 +547,7 @@ function OpenDashboard({ id }: { id: string }) {
                 },
             );
         },
-        [id, paramsKey, load, lose, nextAsk, stands, t],
+        [allowed, id, paramsKey, load, lose, nextAsk, doubtful, stands, t],
     );
     useEffect(() => {
         if (!def) {
@@ -649,6 +679,7 @@ function OpenDashboard({ id }: { id: string }) {
             here.current?.signal,
         ).then(
             (answer) => {
+                allowed(rerun);
                 // A run of the whole page since then has these figures too.
                 if (n !== latest.current || !stands(rerun) || answer.version !== shownVersion.current) {
                     return;
@@ -675,7 +706,12 @@ function OpenDashboard({ id }: { id: string }) {
             },
             // The page keeps what it shows, while the person may read it; its Refresh asks again.
             (error: unknown) => {
-                if (n === latest.current && stands(rerun) && lostAccess(error)) {
+                if (n !== latest.current || !stands(rerun) || !lostAccess(error)) {
+                    return;
+                }
+                if (doubtful(rerun)) {
+                    void checkShared();
+                } else {
                     lose(error);
                 }
             },

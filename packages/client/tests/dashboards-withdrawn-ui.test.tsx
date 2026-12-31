@@ -89,7 +89,8 @@ beforeEach(() => {
         }
         if (pathname.endsWith('/run')) {
             runs += 1;
-            return Response.json(await run());
+            const answer = await run();
+            return answer instanceof Response ? answer : Response.json(answer);
         }
         return Response.json({});
     });
@@ -211,6 +212,55 @@ it('never shows the figures of a run that was out when it was taken back', async
     await act(async () => answer(salesRun));
     await saysGone();
     expect(runs).toBe(2);
+});
+
+it('asks once more when a late “no” is older than a “yes”, and goes by that', async () => {
+    await open();
+    const late: Array<(value: Response) => void> = [];
+    const held = () => new Promise<Response>((resolve) => late.push(resolve));
+    // Asked while it was taken back, and answered only after it was shared again and asked anew.
+    dashboard = held;
+    await act(async () => tick!());
+    dashboard = () => stored();
+    await act(async () => tick!());
+    const before = asked;
+    await act(async () => late[0]!(withdrawn()));
+    expect(asked).toBe(before + 1);
+    expect(figures()).toBe(true);
+    // A run the same: it is run again.
+    run = held;
+    clickOn('Refresh');
+    await until(() => runs === 2, 'the run');
+    await act(async () => tick!());
+    run = () => salesRun;
+    await act(async () => late[1]!(withdrawn()));
+    await until(() => runs === 3, 'the run again');
+    expect(figures()).toBe(true);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    // The older question can have reached the server last: then the "no" is the newer one.
+    dashboard = held;
+    await act(async () => tick!());
+    dashboard = () => stored();
+    await act(async () => tick!());
+    dashboard = withdrawn;
+    await act(async () => late[2]!(withdrawn()));
+    await saysGone();
+});
+
+it('loads a newer version again when that was refused before a newer “yes”', async () => {
+    await open();
+    let late!: (value: Response) => void;
+    // A save in between makes the page load it again; taken back and shared again meanwhile.
+    run = () => ({ ...salesRun, version: 4 });
+    dashboard = () => new Promise((resolve) => (late = resolve));
+    const before = asked;
+    clickOn('Refresh');
+    await until(() => asked === before + 1, 'the load');
+    dashboard = () => stored({ version: 4 });
+    await act(async () => tick!());
+    await act(async () => late(withdrawn()));
+    await until(() => asked === before + 3 && figures(), 'the load again');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
 });
 
 it('takes no late answer from before it was shared again', async () => {
