@@ -270,7 +270,7 @@ it('shows it as it is now when someone changed it, and why it can’t come back'
 const comparing = (metric: MetricSummary, value: number, more: object = {}) => ({
     schema: 1,
     comparison: {
-        ...{ of: `mark ${metric.revision}`, revision: metric.revision, problems: [], losesDashboards: [] },
+        ...{ of: `mark ${metric.revision}`, revision: metric.revision, problems: [], losesDashboards: [], at: 88 },
         draft: {
             ...{ version: metric.draftVersion, label: metric.label, meaning: metric.meaning, unit: metric.unit },
             figure: { value },
@@ -472,10 +472,13 @@ it('leaves the page of one never published once it is discarded', async () => {
     // One figure, the one they decide by.
     expect(posted('POST /api/metrics/net/query')).toEqual([]);
     expect(text()).not.toContain('What changed');
-    expect(text()).toContain('It’s published together with a dashboard that uses it.');
     // Nobody else can use it, and it is thrown away rather than archived.
     expect(text()).not.toContain('Dashboards you can’t see');
-    expect([...host.querySelectorAll('button')].map((one) => one.textContent)).toEqual(['Discard…']);
+    expect([...host.querySelectorAll('button')].map((one) => one.textContent)).toEqual([
+        'How it’s worked out',
+        'Publish…',
+        'Discard…',
+    ]);
     await click('Discard…');
     await until(() => text().includes('all of it goes'), 'the question');
     await click('Discard draft');
@@ -503,8 +506,136 @@ it('restores one that was archived before it was ever published', async () => {
     server['POST /api/metrics/net/restore'] = () => whole((now = { ...mine, ...first, revision: 7 }));
     await show('/metrics/net', 'Restore the metric to publish this draft.');
     await click('Restore');
-    await until(() => text().includes('published together with a dashboard'), 'how it goes on');
+    await until(() => !!button('Publish…'), 'how it goes on');
     expect(button('Archive…')).toBeUndefined();
+});
+
+it('publishes a metric for the first time', async () => {
+    const draft: MetricSummary = { ...mine, status: 'draft', version: 1, draftVersion: 1 };
+    server['GET /api/metrics/net'] = () => whole(draft);
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(draft, 9_000);
+    server['POST /api/metrics/net/publish'] = () => whole({ ...mine, version: 1, revision: 6 });
+    await show('/metrics/net', '$90');
+    await click('Publish…');
+    await until(() => text().includes('Publish Net sales?'), 'the question');
+    expect(text()).toContain('Everyone who can read its data can see it');
+    // No dashboard has a version of it to stay on.
+    expect(text()).not.toContain('Dashboards keep the version');
+    await click('Publish');
+    await until(() => !host.querySelector('[data-slot="metric-draft"]'), 'the published metric');
+    expect(posted('POST /api/metrics/net/publish')).toEqual([{ version: 1, baseRevision: 5, of: 'mark 5' }]);
+});
+
+/** How a version's figure is worked out, of the metric's save `version`. */
+const explaining = (version: number, value: number, more: object = {}) => ({
+    ...{ schema: 1, version, metric: { ...mine, version: 3 } },
+    answer: {
+        ...{ status: 'ok', value, timeZone: 'UTC', at: 1, range: { from: '2026-10-02', to: '2026-12-30' } },
+        reads: [
+            {
+                ...{ ...mine, version: 3, value, arithmetic: 'paid' },
+                measures: [{ name: 'paid', op: 'sum', value, rows: 4, unit: mine.unit }],
+                data: { dataset: 'ds1', name: 'Shop data', table: 'transactions' },
+                ...{ datedBy: ['paid_at'], leftOut: [{ label: 'Test orders', rows: 2, value: 5 }], definition: {} },
+            },
+        ],
+        ...more,
+    },
+});
+const noRows = { status: 'ok', key: [], dates: [], rows: [], total: { rows: 0, counted: 0 }, truncated: false };
+const panel = () => document.querySelector('[data-slot="explain-panel"]');
+
+it('says how its figure is worked out in the panel dashboards have, and how a draft’s is', async () => {
+    const at = 'POST /api/dashboards/metrics/net/explain';
+    server['GET /api/metrics/net'] = () => whole(waiting);
+    server['POST /api/metrics/net/query'] = () => ({ metric: waiting, value: 10_000, range: null, at: 77 });
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(waiting, 9_000, beside);
+    server[at] = () => explaining(5, 10_000);
+    server[`${at}/rows`] = () => ({ schema: 1, version: 5, answer: { ...noRows, timeZone: 'UTC', at: 1 } });
+    await show('/metrics/net', 'Version 4 is a draft');
+    await until(() => !!button('How version 4 is worked out'), 'the draft’s');
+    // Nothing of it is asked for before someone does.
+    expect(posted(at)).toEqual([]);
+    await click('How it’s worked out');
+    await until(() => !!panel()?.textContent.includes('Shop data, table transactions'), 'where it reads');
+    expect(panel()!.textContent).toContain('Test orders');
+    expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesCollectedVersion 3');
+    // The figure on the page, as of when that was read, so nothing says that it changed.
+    expect(posted(at)).toEqual([{ version: 3, at: 77 }]);
+    expect(panel()!.textContent).not.toContain('This is now');
+    await until(() => posted(`${at}/rows`).length === 1, 'its rows');
+    expect(posted(`${at}/rows`)).toEqual([{ version: 3, at: 77, read: 0 }]);
+    await click('Close');
+    await until(() => !panel(), 'it closed');
+    server[at] = () => explaining(5, 9_000);
+    await click('How version 4 is worked out');
+    await until(() => !!panel()?.textContent.includes('$90'), 'the draft’s figure');
+    // As of when the comparison was read: at another time the last 90 days are others.
+    expect(posted(at).at(-1)).toEqual({ version: 4, at: 88 });
+    // Both open from this page: it says which one it is.
+    expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesCollectedVersion 4, draft');
+});
+
+it('reads the page again when a draft is in another unit than the page says', async () => {
+    const at = 'POST /api/dashboards/metrics/net/explain';
+    const dollars = { ...mine.unit, minorUnits: false } as MetricSummary['unit'];
+    let unit = mine.unit;
+    server['GET /api/metrics/net'] = () => whole(waiting);
+    server['POST /api/metrics/net/draft/compare'] = () => comparing({ ...waiting, unit }, 9_000, beside);
+    server[at] = () => {
+        const answer = explaining(5, 9_000);
+        return { ...answer, metric: { ...answer.metric, unit } };
+    };
+    server[`${at}/rows`] = () => ({ schema: 1, version: 5, answer: { ...noRows, timeZone: 'UTC', at: 1 } });
+    await show('/metrics/net', '$90');
+    unit = dollars;
+    await click('How version 4 is worked out');
+    await until(() => host.querySelector('[data-slot="metric-draft"]')!.textContent.includes('$9,000'), 'the page now');
+    await until(() => !!panel()?.textContent.includes('$9,000'), 'the panel now');
+    // Read again once: from then on they agree.
+    expect(posted(at)).toHaveLength(2);
+});
+
+it('reads the page again when the data is lost while a figure is explained', async () => {
+    server['GET /api/metrics/net'] = () => whole(net);
+    server['POST /api/metrics/net/query'] = () => ({ metric: net, value: 10_000, range: null, at: 77 });
+    server['POST /api/dashboards/metrics/net/explain'] = () => {
+        server['GET /api/metrics/net'] = () => ({ schema: 1, outline });
+        return refuse(404, 'metrics.not_found');
+    };
+    await show('/metrics/net', '$100');
+    await click('How it’s worked out');
+    await until(() => text().includes('Its data is no longer available'), 'what they may still see');
+    expect(text()).not.toContain('$100');
+});
+
+it('reads the page again when the draft explained was saved since, and stays open', async () => {
+    const at = 'POST /api/dashboards/metrics/net/explain';
+    let now = waiting;
+    server['GET /api/metrics/net'] = () => whole(now);
+    server['POST /api/metrics/net/draft/compare'] = () =>
+        comparing(now, now === waiting ? 9_000 : 8_000, { ...beside, at: now === waiting ? 88 : 99 });
+    server[at] = () => ({ ...explaining(now.revision!, 8_000), units: 'cents' });
+    server[`${at}/rows`] = () => ({ schema: 1, version: now.revision, answer: { ...noRows, timeZone: 'UTC', at: 1 } });
+    await show('/metrics/net', '$90');
+    now = { ...waiting, revision: 6 };
+    await click('How version 4 is worked out');
+    await until(() => host.querySelector('[data-slot="metric-draft"]')!.textContent.includes('$80'), 'the page now');
+    await until(() => !!panel()?.textContent.includes('$80.00'), 'the figure in the panel');
+    expect(panel()!.textContent).not.toContain('This is now');
+    // Asked about once the page has the draft now, and as of when that was read; so are its rows, in its units.
+    expect(posted(at)).toEqual([
+        { version: 4, at: 88 },
+        { version: 4, at: 99 },
+    ]);
+    await until(() => posted(`${at}/rows`).length > 0, 'its rows');
+    expect(posted(`${at}/rows`).at(-1)).toEqual({ version: 4, at: 99, units: 'cents', read: 0 });
+    // What is published by is what the page has now.
+    server['POST /api/metrics/net/publish'] = () => refuse(409, 'metrics.conflict');
+    await click('Close');
+    await click('Publish…');
+    await click('Publish');
+    expect(posted('POST /api/metrics/net/publish')).toEqual([{ version: 4, baseRevision: 6, of: 'mark 6' }]);
 });
 
 it('says when the draft couldn’t be read, and that an archived one waits for its metric', async () => {
@@ -555,7 +686,7 @@ it('says whom to ask about someone else’s, with nothing to press', async () =>
     server['POST /api/metrics/net/query'] = () => ({ metric: net, value: 10_582_900, range: null, at: 1 });
     await show('/metrics/net', 'Ask Bob if something should change.');
     await until(() => text().includes('$105,829'), 'its figure');
-    expect(host.querySelectorAll('button')).toHaveLength(0);
+    expect([...host.querySelectorAll('button')].map((one) => one.textContent)).toEqual(['How it’s worked out']);
 });
 
 it('tells who can’t read its data only what it means and whose it is', async () => {
@@ -589,6 +720,98 @@ it('isn’t there without metrics, and says where it is', async () => {
         { label: 'Metrics', to: '/dashboards/metrics' },
         { label: 'Net sales' },
     ]);
+});
+
+describe('its versions', () => {
+    const at = 'POST /api/metrics/net/versions/compare';
+    const out = (version: number, publishedBy = 'u-ada') => ({
+        ...{ version, status: 'published', savedAt: 1, savedBy: publishedBy, publishedBy },
+        publishedAt: Date.UTC(2026, 9, version, 12),
+    });
+    const left = (name: string) => [{ what: 'leaves_out', added: [name], removed: [], changed: [] }];
+    const list = () => host.querySelector('[data-slot="metric-versions"]');
+
+    it('says when each came out, by whom, and what changed since any older one', async () => {
+        const draft = { version: 4, status: 'draft', savedAt: 9, savedBy: 'u-ada' };
+        server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions: [draft, out(3), out(2, 'u-bob'), out(1)] });
+        let asked: unknown[] = [];
+        server[at] = () => {
+            asked = posted(at);
+            const { from, to } = asked.at(-1) as { from: number; to: number };
+            return { schema: 1, from, to, changes: left(`${from} to ${to}`) };
+        };
+        await show('/metrics/net', 'Versions');
+        // The newest says it at once, and the draft has its own place.
+        await until(() => text().includes('2 to 3'), 'what changed last');
+        await until(() => !!list()?.textContent.includes('Version 2published Oct 2, 2026 by Bob'), 'who');
+        expect(list()!.textContent).toContain('Version 3published Oct 3, 2026 by you');
+        expect(list()!.textContent).not.toContain('Version 4');
+        const { violations } = await axe.run(list()!, { rules: { region: { enabled: false } } });
+        expect(violations.map(({ id }) => id)).toEqual([]);
+        const toggles = () => [...list()!.querySelectorAll<HTMLElement>('button[aria-expanded][aria-controls]')];
+        const what = toggles().filter((one) => one.textContent === 'What changed');
+        // Nothing is older than the first.
+        expect(what.map((one) => one.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
+        await act(async () => what[1]!.click());
+        await until(() => text().includes('1 to 2'), 'what changed before');
+        expect(list()!.textContent).toMatch(/Compared with.*Since version 1/);
+        expect(asked).toEqual([
+            { from: 2, to: 3 },
+            { from: 1, to: 2 },
+        ]);
+        await act(async () => what[0]!.click());
+        expect(text()).not.toContain('2 to 3');
+    });
+
+    it('isn’t there with one published version', async () => {
+        server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions: [out(3)] });
+        await show('/metrics/net', 'Dashboards that use it');
+        expect(list()).toBeNull();
+        expect(posted(at)).toEqual([]);
+    });
+
+    it('reads the page again when a version can’t be read any more, and compares what is left', async () => {
+        let versions = [out(3), out(2), out(1)];
+        server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions });
+        server[at] = () => {
+            const { from, to } = posted(at).at(-1) as { from: number; to: number };
+            return versions.some(({ version }) => version === from)
+                ? { schema: 1, from, to, changes: left(`${from} to ${to}`) }
+                : refuse(404, 'metrics.not_found');
+        };
+        await show('/metrics/net', '2 to 3');
+        const toggle = () => host.querySelector<HTMLElement>('[aria-label="What changed in version 3"]')!;
+        await act(async () => toggle().click());
+        // Version 2 is lost while the list is open.
+        versions = [out(3), out(1)];
+        await act(async () => toggle().click());
+        await until(() => text().includes('1 to 3'), 'what is left');
+        expect(list()!.textContent).not.toContain('Version 2');
+        expect(list()!.textContent).toContain('Since version 1');
+        expect(text()).not.toContain('Couldn’t compare');
+    });
+
+    it('shows five versions until someone asks for all', async () => {
+        const versions = [7, 6, 5, 4, 3, 2, 1].map((version) => out(version));
+        server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions });
+        server[at] = () => ({ schema: 1, from: 6, to: 7, changes: left('Test orders') });
+        await show('/metrics/net', 'Versions');
+        const rows = () => list()!.querySelectorAll(':scope > ul > li').length;
+        expect(rows()).toBe(5);
+        await click('Show all 7');
+        expect(rows()).toBe(7);
+    });
+
+    it('says when what changed can’t be told, or couldn’t be read', async () => {
+        server['GET /api/metrics/net'] = () => ({ ...whole(mine), versions: [out(3), out(1)] });
+        server[at] = () => refuse(500, 'x');
+        await show('/metrics/net', 'Couldn’t compare these versions.');
+        // The version between them isn't theirs to read, so which one it is compared with is said.
+        expect(list()!.textContent).toContain('Since version 1');
+        server[at] = () => ({ schema: 1, from: 1, to: 3, hidden: 1 });
+        await click('Try again');
+        await until(() => text().includes('The data behind version 1'), 'why not');
+    });
 });
 
 describe('once its data was deleted', () => {

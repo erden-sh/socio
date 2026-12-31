@@ -15,7 +15,7 @@ import type { ModuleContext, ServerModule } from '../modules/contract.js';
 import { OperationsConfig } from '../operations/contract.js';
 import { Plugins } from '../plugins/contract.js';
 import { WorkspaceSettings } from '../settings/contract.js';
-import { Conversations, Spaces } from '../workspace/contract.js';
+import { Conversations, People, Spaces } from '../workspace/contract.js';
 
 import { dataReads, type DataReads } from './agent-read.js';
 import { dataWrites, type DataWrites } from './agent-write.js';
@@ -38,11 +38,13 @@ export function dashboardsService({ db, services }: Pick<ModuleContext, 'db' | '
     if (!service) {
         const spaces = services.get(Spaces);
         const conversations = services.get(Conversations);
+        const people = services.get(People);
         service = new Dashboards({
             repo: new SqliteDashboards(sqliteData(db)),
             spaces: {
                 spaces: () => spaces.spaces(),
                 readsSpace: (userId, spaceId) => spaces.readsSpace(userId, spaceId),
+                readsSpaceAsAdmin: (userId, spaceId) => spaces.readsSpaceAsAdmin(userId, spaceId),
                 editsSpace: (userId, spaceId) => spaces.editsSpace(userId, spaceId),
                 socioReads: (threadId, spaceId, dotId) => conversations.socioReads(threadId, spaceId, dotId),
             },
@@ -52,12 +54,14 @@ export function dashboardsService({ db, services }: Pick<ModuleContext, 'db' | '
             metrics: {
                 on: (userId) => services.get(Flags).enabled('metrics', userId),
                 used: (...asked) => services.get(MetricUses).used(...asked),
+                over: (...asked) => services.get(MetricUses).over(...asked),
                 unrecorded: (...asked) => services.get(MetricUses).unrecorded(...asked),
                 newerParts: (...asked) => services.get(MetricUses).newerParts(...asked),
                 kept: (...asked) => services.get(MetricUses).kept(...asked),
                 publishWith: (...asked) => services.get(MetricUses).publishWith(...asked),
                 publishProblems: (...asked) => services.get(MetricUses).publishProblems(...asked),
             },
+            personName: (userId) => people.users().find(({ id }) => id === userId)?.name,
             workspaceTimeZone: () =>
                 operationsSettingsView(
                     services.get(WorkspaceSettings).settings(),

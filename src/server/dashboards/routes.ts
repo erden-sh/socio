@@ -37,7 +37,9 @@ import {
     dashboardExplainBody,
     dashboardExplainQueryBody,
     dashboardExplainRowsBody,
+    metricExplainBody,
 } from '@socio/shared/dashboards/explain';
+import { ALONE_BLOCK } from '@socio/shared/dashboards/metric-block';
 import {
     metricDashboardJsonSchema,
     previewBlockBody,
@@ -138,6 +140,10 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     app.get(
         '/dashboards/socio-datasets/:dotId',
         answer((c, userId) => service.socioDatasets(userId, c.req.param('dotId')!)),
+    );
+    app.get(
+        '/dashboards/over/:dataset',
+        answer((c, userId) => service.over(userId, c.req.param('dataset')!)),
     );
     app.post(
         '/dashboards/validate',
@@ -327,6 +333,33 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
                 c.req.raw.signal,
             ),
         ),
+    );
+    // The same of a metric by itself, on its own page.
+    const alone = async (c: Context<AppEnv>) => {
+        const { version, ...asked } = await body(c, metricExplainBody);
+        const metric = c.req.param('name')!;
+        return [
+            { metric, version },
+            { block: ALONE_BLOCK, metric, ...asked },
+        ] as const;
+    };
+    app.post(
+        '/dashboards/metrics/:name/explain',
+        requireFlag(flags, 'metrics'),
+        limit,
+        answer(async (c, userId) => service.explain(userId, ...(await alone(c)), c.req.raw.signal, true)),
+    );
+    app.post(
+        '/dashboards/metrics/:name/explain/rows',
+        requireFlag(flags, 'metrics'),
+        limit,
+        answer(async (c, userId) => service.explainRows(userId, ...(await alone(c)), c.req.raw.signal)),
+    );
+    app.post(
+        '/dashboards/metrics/:name/explain/query',
+        requireFlag(flags, 'metrics'),
+        limit,
+        answer(async (c, userId) => service.explainQuery(userId, ...(await alone(c)), c.req.raw.signal)),
     );
     app.post(
         '/dashboards/:id/detail',

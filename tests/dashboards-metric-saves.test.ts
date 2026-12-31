@@ -8,7 +8,7 @@
 import { rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
 import dashboardWords from '@socio/i18n/locales/en-US/dashboards.json' with { type: 'json' };
@@ -21,6 +21,7 @@ import {
 } from '@socio/shared/dashboards/definition';
 import { usesMetrics } from '@socio/shared/dashboards/metric-refs';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
+import { METRIC_API_LIMITS } from '@socio/shared/metrics/api';
 
 import { dataReads } from '../src/server/dashboards/agent-read.js';
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
@@ -52,6 +53,8 @@ async function fixture(rows: Json[] = []) {
     const f = await metricsWorld(cleanup, rows);
     /** Who may change what is in the Space. */
     const editors = new Set(['alice', 'bob']);
+    /** Who reads the Space only as an admin. */
+    const asAdmin = new Set<string>();
     /** Whether the server has metrics, and who doesn't. */
     const flag = { on: true, without: [] as string[] };
     /** What happens once a dashboard's checks passed, before it goes live. */
@@ -59,11 +62,17 @@ async function fixture(rows: Json[] = []) {
     const store = new SqliteDashboards(sqliteData(f.db));
     const service: Dashboards = new Dashboards({
         repo: store,
-        spaces: { spaces: () => [], readsSpace: () => true, editsSpace: (userId) => editors.has(userId) },
+        spaces: {
+            spaces: () => [],
+            readsSpace: () => true,
+            readsSpaceAsAdmin: (userId) => asAdmin.has(userId),
+            editsSpace: (userId) => editors.has(userId),
+        },
         specs: f.specs,
         metrics: {
             on: (userId) => flag.on && !flag.without.includes(userId),
             used: (...asked) => f.service.used(...asked),
+            over: (...asked) => f.service.over(...asked),
             unrecorded: (...asked) => f.service.unrecorded(...asked),
             newerParts: (...asked) => f.service.newerParts(...asked),
             kept: (...asked) => f.service.kept(...asked),
@@ -73,12 +82,13 @@ async function fixture(rows: Json[] = []) {
             },
             publishProblems: (...asked) => f.service.publishProblems(...asked),
         },
+        personName: (userId) => (userId === 'alice' ? 'Alice' : undefined),
         workspaceTimeZone: () => 'UTC',
     });
     f.draftDashboards.of = (...asked) => service.draftsOver(...asked);
     /** What the server keeps beside a dashboard. */
     const ids = () => f.db.prepare('SELECT metric, version, versionId FROM dashboard_metrics ORDER BY metric').all();
-    return { ...f, dashboards: service, store, flag, editors, ids, meanwhile };
+    return { ...f, dashboards: service, store, flag, editors, asAdmin, ids, meanwhile };
 }
 type World = Awaited<ReturnType<typeof fixture>>;
 
@@ -957,7 +967,10 @@ describe('an unsaved dashboard, tried', () => {
             expect(reads).toBeGreaterThan(0);
             return error;
         };
-        const gone = { status: 404, message: 'There is no such dashboard.' };
+        const gone = {
+            status: 404,
+            message: 'This dashboard isn’t available. It may have been deleted, or it isn’t shared with you.',
+        };
         // The dashboard itself is drawn as before.
         expect(await during(() => f.dashboards.run('alice', id, {}))).toMatchObject({
             blocks: { one: { status: 'ok' } },
@@ -1305,6 +1318,24 @@ describe('where others see it', () => {
         };
         const all = (status: string) => [status, status, status];
 
+        it('says which of them are levels, and the save looked at to its owner alone', async () => {
+            const f = await fixture();
+            await published(f, flow(f.sales));
+            await make(f, { ...flow(f.sales, 'open'), kind: 'balance', time: undefined });
+            const both = dashboard(
+                { a: tiles(month, 'gross_sales'), b: tiles({ metric: 'open' }, 'open') },
+                { metrics: { gross_sales: { version: 1 }, open: { version: 1 } } },
+            );
+            const { id } = (await create(f, both)).dashboard;
+            const said = async (who = 'alice') =>
+                Object.fromEntries((await f.dashboards.review(who, id)).metrics!.map((one) => [one.metric, one]));
+            const { gross_sales, open } = await said();
+            const saved = async (name: string) => (await f.service.read('alice', name)).metric.revision;
+            expect(open).toMatchObject({ draft: true, level: true, saved: await saved('open') });
+            expect(gross_sales).toMatchObject({ saved: await saved('gross_sales') });
+            expect(gross_sales).not.toHaveProperty('level');
+        });
+
         it('shows what goes live, then publishes it all together, once', async () => {
             const { f, id, review, publish, statuses } = await drafted();
             const seen = await review();
@@ -1333,7 +1364,8 @@ describe('where others see it', () => {
             for (const { versionId } of f.ids() as Array<{ versionId: string }>) {
                 expect(JSON.stringify(seen)).not.toContain(versionId);
             }
-            expect(await review()).toEqual({ ...seen, audience: expect.anything() });
+            const metrics = [{ ...seen.metrics![0]!, figure: expect.anything() }];
+            expect(await review()).toEqual({ ...seen, metrics, audience: expect.anything() });
             const done = await publish(seen.review);
             expect(done.dashboard).toMatchObject({ status: 'published', version: 2 });
             expect(await statuses()).toEqual(all('published'));
@@ -1996,8 +2028,64 @@ it('reads as the plain dashboard every client draws, and to edit as it was saved
     // Without the flag nothing beside it, and no word of it inside.
     f.flag.on = false;
     const without = await shown(f, saved);
-    expect(without).toEqual({ ...saved.dashboard, definition: read.definition, notes: { dateless: [] } });
+    expect(without).toEqual({ ...saved.dashboard, definition: read.definition, notes: read.notes });
     expect(JSON.stringify(without)).not.toMatch(/metric/i);
+});
+
+it('says what its figures mean and who defined them, to whoever reads them and to nobody else', async () => {
+    const f = await fixture();
+    // Gross sales over data Bob reads, refunds and so the rate over data only Alice does.
+    await published(f, flow(f.sales));
+    await published(f, refunds(f.ledger));
+    await published(f, rate());
+    const table = (name: string, detail: string) => ({
+        type: 'table',
+        title: 'Regions',
+        query: { metric: name, window: 'this_month', groupBy: ['region'] },
+        label: { column: 'region', label: 'Region' },
+        columns: [{ column: name }],
+        detail: { query: { metric: detail, window: 'this_month', bucket: 'day' } },
+    });
+    const saved = await create(
+        f,
+        dashboard(
+            {
+                sales: tiles(month, 'gross_sales'),
+                same: tiles({ block: 'sales' }, 'gross_sales'),
+                rate: tiles({ metric: 'refund_rate', window: 'this_month' }, 'refund_rate'),
+                both: {
+                    ...{ type: 'bar', title: 'Both', xLabel: 'Month', series: [{ column: 'gross_sales' }] },
+                    query: { metrics: ['gross_sales', 'refunds'], window: 'this_month', bucket: 'month' },
+                },
+                opens: table('gross_sales', 'refunds'),
+                rows: tiles({ source: 'pay', measures: [{ name: 'gross_sales', op: 'count' }] }, 'gross_sales', {
+                    label: 'Rows',
+                }),
+            },
+            {
+                sources: { pay: { dataset: f.sales, table: 'payments' } },
+                metrics: { gross_sales: { version: 1 }, refunds: { version: 1 }, refund_rate: { version: 1 } },
+            },
+        ),
+    );
+    goLive(f, saved);
+    f.editors.delete('bob');
+    const told = async (who: string) =>
+        (await shown(f, (await f.dashboards.read(who, saved.dashboard.id)).answer, who)).notes!.meanings;
+    const sale = { gross_sales: { meaning: 'Payments received.', owner: 'Alice' } };
+    const bobs = { sales: sale, same: sale, opens: sale };
+    f.flag.without.push('bob');
+    // Neither of the others, nor that they are there, nor of a plain count that has a metric's name.
+    expect(await told('bob')).toEqual(bobs);
+    f.flag.without.pop();
+    expect(await told('bob')).toEqual(bobs);
+    expect(Object.keys((await told('alice'))!).sort()).toEqual(['both', 'opens', 'rate', 'sales', 'same']);
+    // Once he may read none of it, nothing is said of it; and someone the workspace doesn't know isn't named.
+    await f.share(f.sales, false);
+    expect(await told('bob')).toBeUndefined();
+    await f.share(f.sales);
+    f.db.prepare("UPDATE metrics SET ownerUserId = 'carol' WHERE name = 'gross_sales'").run();
+    expect((await told('bob'))!.sales).toEqual({ gross_sales: { meaning: 'Payments received.' } });
 });
 
 it('says which blocks have no dates of their own, whoever reads it', async () => {
@@ -2014,7 +2102,7 @@ it('says which blocks have no dates of their own, whoever reads it', async () =>
     );
     for (const on of [true, false]) {
         f.flag.on = on;
-        expect((await shown(f, saved)).notes).toEqual({ dateless: ['now'] });
+        expect((await shown(f, saved)).notes).toMatchObject({ dateless: ['now'] });
     }
 });
 
@@ -2189,7 +2277,7 @@ it('tells the owner and admins which of its metrics aren’t recorded any more, 
     expect((await shown(f, saved)).metrics!.unrecorded).toEqual(told);
     // Beside the figures it is said the same without the flag, by the blocks and not the metric's name.
     const { notes } = await shown(f, saved);
-    expect(notes).toEqual({
+    expect(notes).toMatchObject({
         dateless: [],
         unrecorded: [{ label: 'Open orders', since: '2026-01-02', blocks: ['open'] }],
     });
@@ -2253,6 +2341,108 @@ it('knows which dashboards read a column through a metric, for who sees them', a
     const all = await using('alice', 'amount_cents');
     f.flag.on = false;
     expect(await using('alice', 'amount_cents')).toEqual(all);
+});
+
+it('tells who can delete a dataset what they see that takes figures from it, and never that there is more', async () => {
+    const f = await fixture();
+    const named = (metric: string, title: string, version = 1) => ({
+        ...dashboard({ one: tiles({ metric, window: 'this_month' }, metric) }, { metrics: { [metric]: { version } } }),
+        title,
+    });
+    const over = async (dataset = f.sales) => {
+        const { dashboards, metrics } = await f.dashboards.over('alice', dataset);
+        return [dashboards.map(({ title }) => title), metrics?.map(({ label }) => label)];
+    };
+    expect(await over()).toEqual([[], []]);
+    await published(f, { ...flow(f.sales), label: 'Gross sales' });
+    await published(f, { ...refunds(f.ledger), label: 'Refunds' });
+    await published(f, rate(1, { label: 'Refund rate' }));
+    await create(f, { ...plain(f.sales), title: 'Its own' });
+    await create(f, named('gross_sales', 'By a metric'));
+    await create(f, named('refund_rate', 'By a ratio’s part'));
+    await create(f, named('refunds', 'Of another dataset'));
+    const seen = [
+        ['By a metric', 'By a ratio’s part', 'Its own'],
+        ['Gross sales', 'Refund rate'],
+    ];
+    expect(await over()).toEqual(seen);
+    expect(await over(f.ledger)).toEqual([
+        ['By a ratio’s part', 'Of another dataset'],
+        ['Refund rate', 'Refunds'],
+    ]);
+
+    // Bob's own, which Alice can't see: her answer is the same to the letter.
+    const before = JSON.stringify(await f.dashboards.over('alice', f.sales));
+    await create(f, { ...plain(f.sales), title: 'Bob’s' }, 'bob');
+    await stored(f, { ...flow(f.sales), metric: 'bobs_sales', label: 'Bob’s sales' }, 'bob');
+    expect(JSON.stringify(await f.dashboards.over('alice', f.sales))).toBe(before);
+    expect(before).not.toContain('Bob');
+
+    // Who only reads it is told what someone is told of one that isn't there.
+    const refusal = async (who: string, dataset: string) =>
+        f.dashboards.over(who, dataset).then(
+            () => 'told',
+            ({ status, code, message }) => ({ status, code, message }),
+        );
+    expect(await refusal('bob', f.sales)).toEqual(await refusal('bob', 'none'));
+    expect(await refusal('bob', f.sales)).toMatchObject({ status: 404 });
+
+    // An archived metric loses its figures too. Without the flag no metric is named, and the dashboards still are.
+    await f.service.archive('alice', 'refund_rate', { baseRevision: 2 });
+    expect(await over()).toEqual(seen);
+    f.flag.on = false;
+    expect(await over()).toEqual([seen[0], undefined]);
+});
+
+it('checks again who sees a dashboard after reading it', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await create(f, sales());
+    const give = (owner: string) => f.db.prepare('UPDATE dashboards SET ownerUserId = ?').run(owner);
+    const asked = [
+        async () => (await f.dashboards.over('alice', f.sales)).dashboards.map(({ title }) => title),
+        () => f.dashboards.using('alice', { dataset: f.sales, table: 'payments', column: 'kind' }),
+    ];
+    const { all } = SqliteDashboards.prototype;
+    onTestFinished(() => void vi.restoreAllMocks());
+    for (const titles of asked) {
+        give('alice');
+        expect(await titles()).toEqual(['Acme']);
+        const read = vi.spyOn(SqliteDashboards.prototype, 'all').mockImplementation(function (
+            this: SqliteDashboards,
+            ids,
+        ) {
+            give('bob');
+            return all.call(this, ids);
+        });
+        expect(await titles()).toEqual([]);
+        expect(read).toHaveBeenCalledTimes(1);
+        read.mockRestore();
+    }
+});
+
+it('names no dashboard for a dataset that only another version of its metric reads', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await create(f, sales());
+    const { revision } = (await f.repo.get('gross_sales'))!;
+    await f.service.save('alice', 'gross_sales', {
+        version: 1,
+        baseRevision: revision,
+        definition: flow(f.ledger),
+    } as never);
+    expect((await f.dashboards.over('alice', f.sales)).dashboards).toHaveLength(1);
+    expect((await f.dashboards.over('alice', f.ledger)).dashboards).toEqual([]);
+});
+
+it('names every metric over a dataset, however many answers of the list they take', async () => {
+    const f = await fixture();
+    const many = METRIC_API_LIMITS.listed + 2;
+    for (let n = 0; n < many; n++) {
+        await stored(f, { ...flow(f.sales), metric: `sales_${n}`, label: `Sales ${n}` });
+    }
+    const { metrics } = await f.dashboards.over('alice', f.sales);
+    expect(new Set(metrics!.map(({ metric }) => metric)).size).toBe(many);
 });
 
 it('keeps every period of what a row opens to when one of its metrics counts on another date', async () => {
@@ -2681,6 +2871,17 @@ describe('who sees one', () => {
         expect(await ask(both)).toEqual(counted(2, 1));
         await f.share(f.sales, false);
         expect(await ask(sales())).toEqual(counted(2, 1));
+    });
+
+    it('says how many of the others see it only as admins, never that the person does', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        const saved = await create(f, sales());
+        goLive(f, saved);
+        const ask = (who: string) => f.dashboards.audience(who, saved.dashboard.id);
+        f.asAdmin.add('bob');
+        expect(await ask('alice')).toEqual({ ...counted(2, 0), admins: 1 });
+        expect(await ask('bob')).toEqual(counted(2, 0));
     });
 
     it('counts those without metrics too, who see it all the same', async () => {

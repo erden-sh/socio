@@ -17,7 +17,7 @@ import { GROUPABLE_KINDS, type FieldKind } from '../dataset-query/kinds.js';
 import type { DateBucket, QueryWindow } from '../dataset-query/spec.js';
 import type { MetricKind } from '../metrics/definition.js';
 
-import { DASHBOARD_LIMITS, unreadableDefinition, type DashboardDefinition } from './definition.js';
+import { DASHBOARD_LIMITS, DASHBOARDS_SCHEMA, unreadableDefinition, type DashboardDefinition } from './definition.js';
 import {
     addsUp,
     endsToday,
@@ -233,6 +233,26 @@ export function addMetricBlock(
         return { ok: false, full: 'size' };
     }
     return { ok: true, block, ...(range?.parameters ? { newRange: range.opensOn } : {}), definition };
+}
+
+/** The block of `metricAlone`. */
+export const ALONE_BLOCK = 'figure';
+
+/**
+ * A dashboard of nothing but the metric's figure, never saved: a metric's own page explains its figure as a
+ * dashboard would, over the dates a new dashboard starts at, or as of now for one that has no dates.
+ */
+export function metricAlone(metric: DashboardMetric): MetricDashboard {
+    const { metric: name, label } = metric.definition;
+    const query = { metric: name, ...(datesOf(metric) === 'none' ? {} : { window: FIRST_RANGE }) };
+    return {
+        schema: DASHBOARDS_SCHEMA,
+        title: titled(label),
+        sources: {},
+        metrics: { [name]: { version: metric.version } },
+        layout: { rows: [{ blocks: [ALONE_BLOCK] }] },
+        blocks: { [ALONE_BLOCK]: { type: 'tiles', title: titled(label), query, tiles: [{ measure: name }] } },
+    };
 }
 
 /** A dashboard of one of its blocks over a metric, to run before it is added: nothing else is read for it. */

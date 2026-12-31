@@ -69,6 +69,7 @@ it('puts a draft beside what is published, for its owner alone', async () => {
         range: { from: expect.any(String), to: expect.any(String) },
         problems: [],
         losesDashboards: [],
+        at: expect.any(Number),
     });
     // Rows that come since leave the choice as it is.
     // A socio's write to shared data waits for approval.
@@ -298,4 +299,95 @@ it('tells the owner alone of a published version whose data they can’t read', 
     expect((await f.service.read('bob', 'gross_sales')).metric).not.toHaveProperty('unseenVersion');
     f.db.prepare(`UPDATE metrics SET ownerUserId = 'bob' WHERE name = 'gross_sales'`).run();
     expect((await f.service.read('bob', 'gross_sales')).metric).toMatchObject({ version: 1, unseenVersion: 2 });
+});
+
+it('says what one version says otherwise than any older one, to who reads both', async () => {
+    const f = await metricsWorld(cleanup);
+    await f.share(f.sales);
+    const release = async (definition: Record<string, unknown>) => {
+        await save(f, definition);
+        const { revision, versions } = (await f.repo.get('gross_sales'))!;
+        await f.service.publish('alice', 'gross_sales', { version: versions[0]!.version, baseRevision: revision });
+    };
+    await published(f, flow(f.sales, 'gross_sales', { exclude: [] }));
+    await release(without(f, 'north'));
+    await release(without(f, 'south'));
+    const said = (from: number, to: number, who = 'bob') => f.service.compareVersions(who, 'gross_sales', { from, to });
+    expect(await said(1, 2)).toEqual({
+        ...{ schema: 1, from: 1, to: 2 },
+        changes: [{ what: 'leaves_out', added: ['north'], removed: [], changed: [] }],
+    });
+    expect((await said(2, 3)).changes).toEqual([
+        { what: 'leaves_out', added: ['south'], removed: ['north'], changed: [] },
+    ]);
+    expect((await said(1, 3)).changes).toEqual([{ what: 'leaves_out', added: ['south'], removed: [], changed: [] }]);
+    // A draft is a version to its owner alone.
+    await save(f, without(f, 'west'));
+    expect((await said(3, 4, 'alice')).changes).toHaveLength(1);
+    await expect(said(3, 4)).rejects.toMatchObject(NOT_FOUND);
+    await expect(said(3, 5, 'alice')).rejects.toMatchObject(NOT_FOUND);
+    await f.share(f.sales, false);
+    await expect(said(1, 2)).rejects.toMatchObject(NOT_FOUND);
+});
+
+it('says nothing of a version whose data the person can’t read: that there is one only to its owner', async () => {
+    const f = await metricsWorld(cleanup);
+    await published(f, flow(f.sales));
+    await save(f, flow(f.ledger, 'gross_sales', { label: 'From the ledger' }));
+    const { revision } = (await f.repo.get('gross_sales'))!;
+    await f.service.publish('alice', 'gross_sales', { version: 2, baseRevision: revision });
+    const asked = { from: 1, to: 2 };
+    expect((await f.service.compareVersions('alice', 'gross_sales', asked)).changes).not.toEqual([]);
+    // Bob reads the sales, but not the ledger.
+    await expect(f.service.compareVersions('bob', 'gross_sales', asked)).rejects.toMatchObject(NOT_FOUND);
+    f.db.prepare(`UPDATE metrics SET ownerUserId = 'bob' WHERE name = 'gross_sales'`).run();
+    await expect(f.service.compareVersions('bob', 'gross_sales', asked)).rejects.toMatchObject(NOT_FOUND);
+    // On a dashboard he opens, it is among its versions, as his: then why nothing is told is.
+    f.onBobsDashboard.push({ metric: 'gross_sales', version: 2 });
+    expect(await f.service.compareVersions('bob', 'gross_sales', asked)).toEqual({ schema: 1, ...asked, hidden: 2 });
+});
+
+it('compares no version whose data was deleted, and says which one it is only to its owner, from a dashboard', async () => {
+    const f = await metricsWorld(cleanup);
+    await published(f, flow(f.sales));
+    for (const exclude of [flow(f.ledger).exclude, []]) {
+        await save(f, flow(f.ledger, 'gross_sales', { exclude }));
+        const { revision, versions } = (await f.repo.get('gross_sales'))!;
+        await f.service.publish('alice', 'gross_sales', { version: versions[0]!.version, baseRevision: revision });
+    }
+    f.db.prepare(`UPDATE metrics SET ownerUserId = 'bob' WHERE name = 'gross_sales'`).run();
+    await f.share(f.ledger);
+    f.data.deleteDataset('alice', f.sales);
+    const said = (from: number, to: number) => f.service.compareVersions('bob', 'gross_sales', { from, to });
+    expect((await said(2, 3)).changes).toEqual([expect.objectContaining({ what: 'leaves_out' })]);
+    f.onBobsDashboard.push({ metric: 'gross_sales', version: 1 });
+    expect(await said(1, 3)).toEqual({ schema: 1, from: 1, to: 3, hidden: 1 });
+    await expect(f.service.compareVersions('alice', 'gross_sales', { from: 1, to: 3 })).rejects.toMatchObject(
+        NOT_FOUND,
+    );
+    // Whatever is hidden of the one, the other has to be there, and be his to know of.
+    await expect(said(1, 999)).rejects.toMatchObject(NOT_FOUND);
+    // The newest one's data too: nothing is told of what it counted either.
+    f.data.deleteDataset('alice', f.ledger);
+    await expect(said(1, 3)).rejects.toMatchObject(NOT_FOUND);
+    await expect(said(2, 3)).rejects.toMatchObject(NOT_FOUND);
+});
+
+it('names a ratio’s parts at the versions each version divides', async () => {
+    const f = await metricsWorld(cleanup);
+    await published(f, flow(f.sales));
+    await published(f, refunds(f.sales));
+    await published(f, rate());
+    await save(f, { ...refunds(f.sales), exclude: [] });
+    const { revision } = (await f.repo.get('refunds'))!;
+    await f.service.publish('alice', 'refunds', { version: 2, baseRevision: revision });
+    await save(f, { ...rate(), numerator: { metric: 'refunds', version: 2 } });
+    const { changes } = await f.service.compareVersions('alice', 'refund_rate', { from: 1, to: 2 });
+    expect(changes).toEqual([
+        {
+            ...{ what: 'part', place: 0 },
+            from: { metric: 'refunds', label: expect.any(String), version: 1 },
+            to: { metric: 'refunds', label: expect.any(String), version: 2 },
+        },
+    ]);
 });

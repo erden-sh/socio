@@ -298,8 +298,8 @@ describe('placing datasets (editors only)', () => {
                 name: 'App data',
                 sharedSpaceId: f.open,
             });
-        expect(attempt).toThrow(DataError);
-        expect(attempt).toThrow(SPACE_PLACE_REFUSED);
+        await expect(attempt()).rejects.toThrow(DataError);
+        await expect(attempt()).rejects.toThrow(SPACE_PLACE_REFUSED);
     });
 });
 

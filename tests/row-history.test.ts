@@ -13,6 +13,7 @@ import { memoryTmpdir } from './helpers/memory-tmpdir.js';
 import { WorkspaceStore } from './helpers/stores.js';
 import { testDatabase } from './helpers/test-database.js';
 import { exported } from './support/exported.js';
+import { moved as moveNow } from './support/move-tables.js';
 
 // A write that replaces a dataset row keeps the old one, with who and when, in
 // the same file; nobody sees it yet.
@@ -396,10 +397,12 @@ it('moves history with its table when a promotion moves tables, and keeps it thr
         key: ['k'],
     });
     const source = f.scratch();
-    const moved = f.space.moveToNewDataset('alice', source.id, {
-        name: 'App data',
-        tables: ['items'],
-    });
+    const moved = await moveNow(
+        f.space.moveToNewDataset('alice', source.id, {
+            name: 'App data',
+            tables: ['items'],
+        }),
+    );
     expect(f.space.withHistoryRows(moved.id, 'items').map((r) => r.values)).toEqual([{ k: 'a', v: 1 }]);
     expect(f.space.withHistoryRows(moved.id, 'other')).toEqual([]);
     expect(f.space.withHistoryRows(source.id, 'items')).toEqual([]);

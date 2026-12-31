@@ -5,6 +5,7 @@
  * a key of the web's `dashboards` namespace and its values; each app puts it
  * into words with its own `t`.
  */
+import { windowRange } from '../dataset-query/dates.js';
 import { type DateBucket, NAMED_WINDOWS, type QueryWindow } from '../dataset-query/spec.js';
 import { daysText } from '../locale.js';
 
@@ -17,6 +18,7 @@ import {
     checkDates,
     guardDates,
     quotedDates,
+    rangeParam,
     sameDates,
     type Dates,
     type RangeParam,
@@ -96,7 +98,20 @@ const ownLine = (dates: Exclude<Dates, 'range'>): RangeLine =>
         ? line(`dates.block-${dates}`)
         : line('dates.block', { dates: datesText(dates) });
 
-/** The blocks of a dashboard whose figures are levels, which have no dates to say. */
+/**
+ * On a level, which is as it is now whatever the range says. More of it where the range leaves today out:
+ * a count of today under last month's dates reads as last month's.
+ */
+function nowLine(def: ReadDefinition, params: ParamValues, today: string): RangeLine {
+    const param = rangeParam(def);
+    if (!param) {
+        return line('dates.now');
+    }
+    const { from, to } = windowRange((params[param.name] as QueryWindow | undefined) ?? param.default, today);
+    return line(from <= today && today <= to ? 'dates.now' : 'dates.now-not-range');
+}
+
+/** The blocks of a dashboard whose figures are levels, as they are now. */
 export const datelessBlocks = (
     def: ReadDefinition,
     { metrics, notes }: Pick<DashboardResponse['dashboard'], 'metrics' | 'notes'>,
@@ -107,7 +122,8 @@ export const datelessBlocks = (
  * The line under a block of a dashboard with a date range: the dates it
  * covers, or the figures its text quotes, when they don't follow the range;
  * else for which dates its figures are checked, so a check over other dates
- * never reads as one of these. `levels`: the blocks without dates to say (`datelessBlocks`).
+ * never reads as one of these. `levels`: the blocks that show how much there is now (`datelessBlocks`),
+ * which say so, with a range or without one, to a client that gives `today` in the run's zone.
  * `refused`: the block was to be read and couldn't be, so only dates of its own are to say.
  */
 export function blockDatesLine(
@@ -117,6 +133,7 @@ export function blockDatesLine(
     figures: DashboardFigures,
     levels: readonly string[] = [],
     refused = false,
+    today?: string,
 ): RangeLine | undefined {
     const block = Object.hasOwn(def.blocks, name) ? def.blocks[name] : undefined;
     const dateless = (of: string) => levels.includes(of);
@@ -126,9 +143,15 @@ export function blockDatesLine(
     if ('markdown' in block) {
         const refs = Object.keys(bindingsFor(block.markdown ?? '', figures));
         const dates = quotedDates(def, refs, params, dateless);
+        if (dates === 'now') {
+            return today === undefined ? undefined : nowLine(def, params, today);
+        }
         return dates === 'mixed' ? line('dates.block-mixed') : dates && ownLine(dates);
     }
-    if ((!figures.results[name] && !refused) || dateless(name)) {
+    if (dateless(name)) {
+        return figures.results[name] && today !== undefined ? nowLine(def, params, today) : undefined;
+    }
+    if (!figures.results[name] && !refused) {
         return undefined;
     }
     const dates = blockDates(def, name, params);

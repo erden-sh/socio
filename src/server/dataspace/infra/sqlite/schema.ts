@@ -282,6 +282,15 @@ export const dataViewRecent = sqliteTable(
     (table) => [primaryKey({ columns: [table.userId, table.datasetId, table.tableName] })],
 );
 
+/** Tables on their way into a new dataset, which their old one still has to give up (analytics-90). */
+export const dataTableMoves = sqliteTable('data_table_moves', {
+    datasetId: id().primaryKey(),
+    sourceId: id().notNull(),
+    tables: str().notNull(),
+    mark: str(),
+    createdAt: ms().notNull(),
+});
+
 /** The views a plugin's manifest declared and Socio created, once each (CB-451 follow-up). */
 export const dataPluginViews = sqliteTable(
     'data_plugin_views',
@@ -327,5 +336,6 @@ export const dataTables = [
     dataViewDrafts,
     dataViewRecent,
     dataDatasetFiles,
+    dataTableMoves,
     dataPluginViews,
 ] as const;
