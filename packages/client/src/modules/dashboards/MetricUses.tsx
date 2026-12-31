@@ -89,7 +89,7 @@ export function CountedEarlier({ uses, figure }: { uses: MetricUses; figure: Met
     const alike = earlier.every(({ version }) => version === first.version);
     const others = alike ? earlier.length - 1 : 0;
     return (
-        <p data-slot="counted-earlier">
+        <p data-slot="counted-earlier" className="mt-2">
             <Trans
                 t={t}
                 i18nKey={others ? 'dashboards.metrics:uses.still-others' : 'dashboards.metrics:uses.still'}
