@@ -153,9 +153,12 @@ it('only reads on a tap, whose box stays with a button until a tap elsewhere', a
     expect(tip()).toBeNull();
 });
 
+/** What a browser sends for one tap. */
+const tap = (x: number) =>
+    ['pointerdown', 'pointermove', 'pointerout', 'click'].forEach((type) => pointer(type, x, 'touch'));
+
 it('says a tapped column’s figures without metrics too, until a tap elsewhere, a scroll or another column', () => {
     show(false);
-    const tap = (x: number) => ['pointermove', 'pointerout', 'click'].forEach((type) => pointer(type, x, 'touch'));
     tap(MIDDLE);
     expect(tip()!.textContent).toContain('Nov 2026');
     expect(tip()!.querySelector('button, .tip-hint')).toBeNull();
@@ -179,6 +182,61 @@ it('says a tapped column’s figures without metrics too, until a tap elsewhere,
     pointer('click', MIDDLE, 'mouse');
     expect(tip()).toBeNull();
     expect(asked).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('lets a column go when it is tapped again (with metrics: %s)', (metrics) => {
+    show(metrics);
+    tap(MIDDLE);
+    expect(tip()!.textContent).toContain('Nov 2026');
+    tap(MIDDLE);
+    expect(tip()).toBeNull();
+    tap(MIDDLE);
+    tap(5000);
+    expect(tip()!.textContent).toContain('Dec 2026');
+    tap(5000);
+    expect(tip()).toBeNull();
+    expect(asked).not.toHaveBeenCalled();
+});
+
+it('says a tapped column’s figures under a narrow chart, not over it, and beside the column in a wide one', () => {
+    let width = 0;
+    vi.stubGlobal(
+        'ResizeObserver',
+        class {
+            constructor(private readonly told: (entries: unknown[]) => void) {}
+            observe() {
+                this.told([{ contentRect: { width } }]);
+            }
+            unobserve() {}
+            disconnect() {}
+        },
+    );
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = into;
+    try {
+        for (const [wide, below] of [
+            [300, true],
+            [559, true],
+            [560, false],
+        ] as const) {
+            width = wide;
+            act(() => root.render(null));
+            show(false);
+            tap(MIDDLE);
+            expect([wide, tip()!.hasAttribute('data-below'), tip()!.style.top === '']).toEqual([wide, below, below]);
+        }
+        // Brought into view where it is under the fold.
+        expect(into).toHaveBeenCalledWith({ block: 'nearest' });
+        // A mouse has it beside the column at any width.
+        width = 300;
+        act(() => root.render(null));
+        show(false);
+        pointer('pointermove', MIDDLE, 'mouse');
+        expect(tip()!.hasAttribute('data-below')).toBe(false);
+    } finally {
+        vi.unstubAllGlobals();
+        Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
 });
 
 it('opens the column the arrow keys chose with Enter, and says that it can', () => {

@@ -129,6 +129,14 @@
     box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
     pointer-events: none;
 }
+.series-chart-tip[data-below] {
+    position: sticky;
+    left: 0;
+    width: fit-content;
+    max-width: 100%;
+    margin-top: 4px;
+    box-shadow: none;
+}
 .series-chart-tip .tip-hint {
     margin-top: 6px;
     padding-top: 6px;
