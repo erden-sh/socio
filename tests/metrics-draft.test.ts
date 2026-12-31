@@ -68,6 +68,7 @@ it('puts a draft beside what is published, for its owner alone', async () => {
         changes: [{ what: 'leaves_out', added: ['north'], removed: [], changed: [] }],
         range: { from: expect.any(String), to: expect.any(String) },
         problems: [],
+        losesDashboards: [],
     });
     // Rows that come since leave the choice as it is.
     // A socio's write to shared data waits for approval.
@@ -268,4 +269,33 @@ it('refuses who isn’t its owner the same with a comparison as without', async 
     for (const of of [{}, { of: 'x' }]) {
         await expect(f.service.publish('bob', 'gross_sales', { ...pin, ...of })).rejects.toMatchObject(NOT_FOUND);
     }
+});
+
+it('names the dashboards that discarding the draft would leave without it, also through a ratio', async () => {
+    const f = await metricsWorld(cleanup);
+    await published(f, flow(f.sales));
+    await make(f, refunds(f.sales));
+    await make(f, rate());
+    const idOf = async (name: string) => (await f.repo.get(name))!.versions[0]!.id!;
+    const [draft, ratio] = [await idOf('refunds'), await idOf('refund_rate')];
+    // What is on a dashboard is told by the ids of the versions there: here only the ratio.
+    f.draftDashboards.of = async (_reader, ids) => (ids.includes(ratio) ? [{ id: 'd1', title: 'Refunds' }] : []);
+    const { losesDashboards, revision } = await compared(f, 'refunds');
+    expect(draft).not.toBe(ratio);
+    expect(losesDashboards).toEqual([{ id: 'd1', title: 'Refunds' }]);
+    const { dashboards } = await f.service.discard('alice', 'refunds', { version: 1, baseRevision: revision });
+    expect(dashboards).toEqual(losesDashboards);
+});
+
+it('tells the owner alone of a published version whose data they can’t read', async () => {
+    const f = await metricsWorld(cleanup);
+    await published(f, flow(f.sales));
+    expect((await f.service.read('alice', 'gross_sales')).metric).not.toHaveProperty('unseenVersion');
+    await save(f, flow(f.ledger, 'gross_sales'));
+    const { revision } = (await f.repo.get('gross_sales'))!;
+    await f.service.publish('alice', 'gross_sales', { version: 2, baseRevision: revision });
+    // Bob reads the sales, but not the ledger that version 2 counts.
+    expect((await f.service.read('bob', 'gross_sales')).metric).not.toHaveProperty('unseenVersion');
+    f.db.prepare(`UPDATE metrics SET ownerUserId = 'bob' WHERE name = 'gross_sales'`).run();
+    expect((await f.service.read('bob', 'gross_sales')).metric).toMatchObject({ version: 1, unseenVersion: 2 });
 });

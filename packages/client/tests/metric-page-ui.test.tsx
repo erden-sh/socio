@@ -270,7 +270,7 @@ it('shows it as it is now when someone changed it, and why it can’t come back'
 const comparing = (metric: MetricSummary, value: number, more: object = {}) => ({
     schema: 1,
     comparison: {
-        ...{ of: `mark ${metric.revision}`, revision: metric.revision, problems: [] },
+        ...{ of: `mark ${metric.revision}`, revision: metric.revision, problems: [], losesDashboards: [] },
         draft: {
             ...{ version: metric.draftVersion, label: metric.label, meaning: metric.meaning, unit: metric.unit },
             figure: { value },
@@ -403,7 +403,12 @@ it('names the dashboards that lose a draft before it is discarded, and the metri
     const told = vi.spyOn(toast, 'message').mockReturnValue('');
     let now = waiting;
     server['GET /api/metrics/net'] = () => whole(now);
-    server['POST /api/metrics/net/draft/compare'] = () => comparing(waiting, 9_000, beside);
+    // One of them over a ratio that divides the draft: the list of those that use it themselves doesn't have it.
+    const losesDashboards = [
+        { id: 'd1', title: 'Trying things out' },
+        { id: 'd3', title: 'Over a ratio' },
+    ];
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(waiting, 9_000, { ...beside, losesDashboards });
     const use = { status: 'draft', version: 4 };
     server['GET /api/metrics/net/dashboards'] = () => ({
         schema: 1,
@@ -421,12 +426,32 @@ it('names the dashboards that lose a draft before it is discarded, and the metri
     await click('Discard…');
     const asked = document.querySelector('[data-slot="metric-discard"]')!;
     await until(() => asked.isConnected && asked.textContent!.includes('Version 3 stays as it is.'), 'the question');
-    expect([...asked.querySelectorAll('li')].map((one) => one.textContent)).toEqual(['Trying things out']);
+    expect([...asked.querySelectorAll('li')].map((one) => one.textContent)).toEqual([
+        'Trying things out',
+        'Over a ratio',
+    ]);
     await click('Discard draft');
     await until(() => !host.querySelector('[data-slot="metric-draft"]'), 'the page without a draft');
     expect(posted('POST /api/metrics/net/discard')).toEqual([{ version: 4, baseRevision: 5 }]);
     expect(told.mock.calls).toEqual([['These drafts of yours used it and need another one now: refund_rate.']]);
     told.mockRestore();
+});
+
+it('says what stays of one whose published version its owner can’t read', async () => {
+    const hidden: MetricSummary = { ...mine, status: 'draft', version: 4, draftVersion: 4, unseenVersion: 3 };
+    server['GET /api/metrics/net'] = () => whole(hidden);
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(hidden, 9_000);
+    await show('/metrics/net', 'Version 4 is a draft');
+    await until(() => text().includes('the data behind version 3'), 'why it doesn’t say what changed');
+    // They haven't seen what publishing it would change.
+    expect(button('Publish…')).toBeUndefined();
+    expect(text()).toContain('It’s published together with a dashboard that uses it.');
+    // Others may use what is published, and it can be archived.
+    expect(text()).toContain('Dashboards you can’t see');
+    expect(button('Archive…')).toBeDefined();
+    await click('Discard…');
+    await until(() => text().includes('Version 3 stays as it is.'), 'the question');
+    expect(text()).not.toContain('all of it goes');
 });
 
 it('leaves the page of one never published once it is discarded', async () => {

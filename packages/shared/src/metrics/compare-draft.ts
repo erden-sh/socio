@@ -6,6 +6,7 @@ import type { VersionChange } from '../dashboards/newer-version.js';
 import type { ClosedRange } from '../dataset-query/dates.js';
 import type { SpecProblem } from '../dataset-query/spec.js';
 
+import type { MetricDashboard } from './api.js';
 import type { PartsFigure } from './compare-parts.js';
 import type { METRICS_SCHEMA } from './definition.js';
 import type { MetricUnit } from './units.js';
@@ -36,6 +37,8 @@ export interface DraftComparison {
     range?: ClosedRange;
     /** What keeps the draft from being published. */
     problems: SpecProblem[];
+    /** What discarding the draft would leave without it, as `MetricDiscarded.dashboards` then names them. */
+    losesDashboards: MetricDashboard[];
     /** The data changed each time while the figures were read: what is between them isn't only the definitions'. */
     unsteady?: true;
 }

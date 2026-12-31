@@ -1048,6 +1048,7 @@ export class Metrics implements MetricUsesShape {
         const def = readMetricDefinition(shown.definition);
         const owner = reader.userId === metric.ownerUserId;
         const draft = metric.versions.find((v) => !isPublished(v));
+        const newest = owner ? (await access.find(metric.name))?.versions.find(isPublished) : undefined;
         // Also beside an older version that wasn't a ratio yet.
         const newerParts = owner ? await this.partsSince(access, metric.name) : [];
         return {
@@ -1071,6 +1072,9 @@ export class Metrics implements MetricUsesShape {
             // It counts a draft's saves too, which nobody else may know of.
             ...(owner ? { revision: metric.revision } : {}),
             ...(draft ? { draftVersion: draft.version } : {}),
+            ...(newest && !metric.versions.some((v) => v.version === newest.version)
+                ? { unseenVersion: newest.version }
+                : {}),
             ...(newerParts.length ? { newerParts } : {}),
             canEdit: owner && metric.archivedAt === null,
             ...(owner && isPerson(reader)
@@ -2387,6 +2391,7 @@ export class Metrics implements MetricUsesShape {
                     schema: METRICS_SCHEMA,
                     comparison: {
                         ...told,
+                        losesDashboards: (await this.usingDraft(reader, is.id)).dashboards,
                         draft: { ...draft, ...(counts ? { figure: counts } : {}) },
                         ...(published ? { published: { ...published, ...(counted ? { figure: counted } : {}) } } : {}),
                         ...(flows
@@ -2460,7 +2465,7 @@ export class Metrics implements MetricUsesShape {
             unit && (await this.reading(access, def, draft.parts)),
             was && (await this.reading(access, before!, current!.parts, current!.id)),
         ];
-        return { told: { ...told, of }, reads, state: await this.stateOf(userId, reads.flat()) };
+        return { id: draft.id, told: { ...told, of }, reads, state: await this.stateOf(userId, reads.flat()) };
     }
 
     /** What keeps a draft from being published now, as publishing it would say, but for Erden's check. */
@@ -2864,9 +2869,7 @@ export class Metrics implements MetricUsesShape {
                 return { gone: what, id };
             },
         );
-        const over = id ? await this.ports.repo.draftsUsing(reader.userId, id) : [];
-        // A dashboard is seen without its metrics' data: one over a ratio this reader can't read is lost to it too.
-        const lost = [id, ...over.map((draft) => draft.id)].filter((one) => typeof one === 'string');
+        const { over, dashboards } = await this.usingDraft(reader, id);
         const freed = gone === 'metric';
         const pin = { metric: name, version: body.version };
         return {
@@ -2879,8 +2882,16 @@ export class Metrics implements MetricUsesShape {
                 this.access(reader),
                 over.map((draft) => draft.name),
             ),
-            dashboards: (await this.ports.draftDashboards?.(reader, lost)) ?? [],
+            dashboards,
         };
+    }
+
+    /** The person's other drafts that use the draft `id`, and their dashboards that do, themselves or through one of those. */
+    private async usingDraft(reader: DataReader, id: string | null | undefined) {
+        const over = id ? await this.ports.repo.draftsUsing(reader.userId, id) : [];
+        // A dashboard is seen without its metrics' data: one over a ratio this reader can't read is lost to it too.
+        const lost = [id, ...over.map((draft) => draft.id)].filter((one) => typeof one === 'string');
+        return { over, dashboards: (await this.ports.draftDashboards?.(reader, lost)) ?? [] };
     }
 
     /** The metric as the reader sees it now; null when they see nothing of it. */

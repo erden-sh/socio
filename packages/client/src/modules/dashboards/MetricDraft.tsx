@@ -14,7 +14,6 @@ import { api } from '../../lib/api';
 
 import { useDifference } from './difference';
 import { METRIC_RANGE } from './metric-range';
-import type { MetricUses } from './MetricUses';
 import { Problems } from './publish-parts';
 import { VersionChanges } from './VersionChanges';
 
@@ -27,7 +26,6 @@ export type DraftChange = 'publish' | 'discard';
 
 interface MetricDraftProps {
     metric: Metric;
-    uses: MetricUses;
     /** Something is being changed. */
     busy: boolean;
     /** Publishes or discards the draft of this comparison. */
@@ -42,7 +40,7 @@ interface MetricDraftProps {
  * one comparison, which goes back with their choice (`DraftComparison.of`), and
  * which belongs to one answer about the metric, as its figure does.
  */
-function WordedMetricDraft({ metric, uses, busy, onChange, onStale }: MetricDraftProps) {
+function WordedMetricDraft({ metric, busy, onChange, onStale }: MetricDraftProps) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards.newer', 'dashboards']);
     const [read, setRead] = useState<{ of: Metric; comparison?: DraftComparison | null }>();
     const [asking, setAsking] = useState<{ what: DraftChange; of: string }>();
@@ -76,14 +74,16 @@ function WordedMetricDraft({ metric, uses, busy, onChange, onStale }: MetricDraf
     }, [newer, onStale]);
     const { label } = metric;
     const version = metric.draftVersion!;
-    const first = metric.status === 'draft';
+    /** What is published now, though they may not read it; nothing for a metric never published. */
+    const published = metric.unseenVersion ?? (metric.status === 'published' ? metric.version : undefined);
+    const first = published === undefined;
     const archived = metric.archivedAt !== undefined;
     const asked = asking && comparison?.of === asking.of ? asking.what : undefined;
     const press = async (what: DraftChange) => {
         await onChange(what, comparison!);
         setAsking(undefined);
     };
-    const losing = (uses.dashboards ?? []).filter((one) => one.version === version);
+    const losing = comparison?.losesDashboards ?? [];
     return (
         <section
             aria-labelledby="metric-draft"
@@ -118,7 +118,7 @@ function WordedMetricDraft({ metric, uses, busy, onChange, onStale }: MetricDraf
                             {comparison.changes ? (
                                 <VersionChanges changes={comparison.changes} />
                             ) : (
-                                <p>{t('dashboards.newer:changes-hidden', { version: metric.version })}</p>
+                                <p>{t('dashboards.newer:changes-hidden', { version: published })}</p>
                             )}
                         </div>
                     )}
@@ -128,10 +128,10 @@ function WordedMetricDraft({ metric, uses, busy, onChange, onStale }: MetricDraf
                         label={comparison.draft.label}
                     />
                     {archived && <p>{t('dashboards.metrics:draft.archived')}</p>}
-                    {/* Nobody publishes one for the first time without having seen how it is worked out. */}
-                    {first && !archived && <p>{t('dashboards.metrics:draft.with-dashboard')}</p>}
+                    {/* Nobody publishes here what they haven't seen worked out, or at least what it changes. */}
+                    {!comparison.changes && !archived && <p>{t('dashboards.metrics:draft.with-dashboard')}</p>}
                     <div className="flex flex-wrap gap-2">
-                        {!archived && !first && (
+                        {!archived && comparison.changes && (
                             <Button
                                 className="max-[700px]:min-h-11"
                                 disabled={busy || comparison.problems.length > 0}
@@ -178,16 +178,11 @@ function WordedMetricDraft({ metric, uses, busy, onChange, onStale }: MetricDraf
                     action={t('dashboards.metrics:discard.action')}
                     onClose={() => setAsking(undefined)}
                     onConfirm={() => press('discard')}
-                    disabled={!uses.dashboards && !uses.failed}
                     field={
-                        (!!losing.length || uses.failed) && (
+                        losing.length > 0 && (
                             <div className="grid gap-1 text-sm [overflow-wrap:anywhere]">
-                                <p>
-                                    {uses.failed
-                                        ? t('dashboards.metrics:discard.unknown')
-                                        : t('dashboards.metrics:discard.dashboards')}
-                                </p>
-                                <ul className="grid list-disc gap-1 pl-5 empty:hidden">
+                                <p>{t('dashboards.metrics:discard.dashboards')}</p>
+                                <ul className="grid list-disc gap-1 pl-5">
                                     {losing.map(({ id, title }) => (
                                         <li key={id}>{title}</li>
                                     ))}
@@ -198,7 +193,7 @@ function WordedMetricDraft({ metric, uses, busy, onChange, onStale }: MetricDraf
                 >
                     {first
                         ? t('dashboards.metrics:discard.all')
-                        : t('dashboards.metrics:discard.line', { version: metric.version })}
+                        : t('dashboards.metrics:discard.line', { version: published })}
                 </ConfirmDelete>
             )}
         </section>

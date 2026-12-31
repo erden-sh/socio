@@ -66,7 +66,6 @@
         "all": "The metric was never published, so all of it goes. You can’t undo this.",
         "line": "Version {{version, number}} stays as it is. You can’t undo this.",
         "dashboards": "These dashboards use the draft. They’ll say it’s gone until you choose another version:",
-        "unknown": "Couldn’t load which of your dashboards use the draft. Those that do will say it’s gone.",
         "metrics": "These drafts of yours used it and need another one now: {{names, list}}.",
         "action": "Discard draft"
     },

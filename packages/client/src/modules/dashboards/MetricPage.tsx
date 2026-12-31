@@ -167,6 +167,8 @@ function Whole({
     const ownerId = metric.ownerUserId;
     const owner = usePeopleNames(ownerId === me ? [] : [ownerId], {})[ownerId]?.name;
     const navigate = useNavigate();
+    /** Never published: a draft may also be all that its owner can read of it. */
+    const unpublished = metric.status === 'draft' && metric.unseenVersion === undefined;
     const [asking, setAsking] = useState(false);
     const [busy, setBusy] = useState(false);
     const [refused, setRefused] = useState<Refusal>();
@@ -281,7 +283,6 @@ function Whole({
             {metric.draftVersion !== undefined && ownerId === me && (
                 <MetricDraft
                     metric={metric}
-                    uses={uses}
                     busy={busy}
                     onStale={onStale}
                     onChange={(what, { of, revision, draft }) =>
@@ -292,9 +293,9 @@ function Whole({
                     }
                 />
             )}
-            <MetricUsesList uses={uses} version={metric.version} own={metric.status === 'draft'} />
+            <MetricUsesList uses={uses} version={metric.version} own={unpublished} />
             {/* One never published is discarded instead. */}
-            {metric.canArchive && metric.status === 'published' && (
+            {metric.canArchive && !unpublished && (
                 <div className="border-t pt-4">
                     <Button variant="outline" className="max-[700px]:min-h-11" onClick={() => setAsking(true)}>
                         {t('dashboards.metrics:archive.open')}

@@ -53,7 +53,6 @@
     "discard.all": "Text under discard.first.",
     "discard.line": "Text under discard.title. {{version}} is the version that is published.",
     "discard.dashboards": "In that dialog, over the names of the person's own dashboards that use the draft.",
-    "discard.unknown": "In that dialog, in place of discard.dashboards, when they couldn't load.",
     "discard.metrics": "Short message once a draft is discarded. {{names}} are other draft metrics of the person's, ratios that divided it.",
     "discard.action": "Button of that dialog.",
     "archived.title": "Heading of a box on an archived metric's page.",
