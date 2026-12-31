@@ -69,6 +69,7 @@ import {
     type MetricChoicesResponse,
     type MetricFigure,
     type MetricNewerParts,
+    type PublishPartsBody,
     type NewerPart,
     type MetricListItem,
     type MetricListResponse,
@@ -1816,6 +1817,71 @@ export class Metrics implements MetricUsesShape {
         }
     }
 
+    /**
+     * `POST /metrics/:name/newer-parts/publish`: the ratio over the parts its
+     * owner compared, saved and published in one unit of work. Erden's check, which
+     * takes seconds, runs before it, over what is then written: where the ratio, a
+     * version taken or anything checked isn't what it was, nothing is.
+     */
+    async publishParts(userId: string, name: string, body: PublishPartsBody): Promise<MetricResponse> {
+        await this.owned(userId, name);
+        const writer = writerOf(userId);
+        const reader = readerOf(userId);
+        const first = await this.overParts(userId, name, body);
+        await this.passesErden(userId, [first.going], first.parts).catch(async (error: unknown) => {
+            // What it refuses is of what they compared: where that isn't so any more, they're told that instead.
+            if (error instanceof MetricError && error.code === METRIC_ROUTE_CODES.invalid) {
+                await this.overParts(userId, name, body);
+            }
+            throw error;
+        });
+        await this.ports.repo
+            .together(async () => {
+                const now = await this.overParts(userId, name, body);
+                if (canonicalJson(now) !== canonicalJson(first)) {
+                    throw new MetricMoved('revision', name);
+                }
+                const { going, fits, revision } = now;
+                const { definition, version, unit } = going;
+                const save = this.saved(writer, definition, fits);
+                if (!(await this.ports.repo.save(name, version, save, revision))) {
+                    throw new MetricMoved('revision', name);
+                }
+                const draft = { metric: name, version, revision: revision + 1, formula: save.formula, unit };
+                await this.ports.repo.publish([draft], userId, save.savedAt);
+            })
+            .catch(async (error: unknown) => {
+                throw await this.refusalOf(reader, error);
+            });
+        return this.read(userId, name, first.going.version);
+    }
+
+    /** A ratio over newer versions of its parts, as it would be saved now; refused where they aren't those `take` names. */
+    private async overParts(userId: string, name: string, { of, take }: PublishPartsBody) {
+        const access = this.access(userId);
+        const metric = await access.find(name);
+        const current = metric?.versions.find(isPublished);
+        const before = definitionOf(current);
+        const newer = (await this.partsSince(access, name)).filter((part) => Object.hasOwn(take, part.metric));
+        const same =
+            newer.length === Object.keys(take).length && newer.every((part) => take[part.metric] === part.newer);
+        if (!metric || !before || !same || (await this.partsNow(userId, name, this.now()))?.told.of !== of) {
+            throw await this.conflict(access.reader, name);
+        }
+        const { revision } = metric;
+        const saved = await this.toSave(writerOf(userId), name, {
+            ...{ version: current!.version, baseRevision: revision },
+            definition: withParts(before, newer),
+        });
+        const { version, definition, unit, parts: ids } = saved;
+        const parts: VersionedMetric[] = [];
+        for (const pin of [definition.numerator!, definition.denominator!]) {
+            const part = (await this.pinned(access, pin))!.version;
+            parts.push({ definition: definitionOf(part)!, version: pin.version, unit: part.unit });
+        }
+        return { revision, going: { definition, version, unit }, fits: { unit, parts: ids }, parts };
+    }
+
     /** What a ratio's owner is told of its newer parts now, but for the figures; how each way is read; and the state of all that. */
     private async partsNow(userId: string, name: string, at: number) {
         const access = this.access(userId);
@@ -1872,7 +1938,18 @@ export class Metrics implements MetricUsesShape {
         const draft = metric!.versions.find((v) => !isPublished(v));
         const periods = COMPARED_PERIODS.map((period) => ({ period, ...windowRange(period, today) }));
         const compared = { metric: name, label: def.label, version: current.version, ways, periods };
-        const of = canonicalJson({ ...compared, parts: parts.map(({ kept: _, ...part }) => part) });
+        // Every version it is made of, by its last save, and whose it is: also what the page doesn't show of them.
+        const madeOf = [[metric!.ownerUserId, current.id, current.revision]];
+        for (const pin of [def.numerator!, def.denominator!]) {
+            const { ownerUserId, versions } = (await access.find(pin.metric))!;
+            const newest = newer.find((part) => part.metric === pin.metric)?.newer;
+            for (const { version, id, revision } of versions) {
+                if (version === pin.version || version === newest) {
+                    madeOf.push([ownerUserId, id, revision]);
+                }
+            }
+        }
+        const of = canonicalJson({ ...compared, parts: parts.map(({ kept: _, ...part }) => part), madeOf });
         return {
             told: {
                 ...{ ...compared, parts, at, of: createHash('sha256').update(of).digest('base64url') },

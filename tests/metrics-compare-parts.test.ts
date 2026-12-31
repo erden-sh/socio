@@ -279,6 +279,12 @@ const use = async (f: MetricsWorld, name: string, archived: boolean) => {
     const { revision } = (await f.repo.get(name))!;
     await f.service.archive('alice', name, { baseRevision: revision }, archived);
 };
+/** Other words for a published version, which everybody sees at once. */
+const reword = async (f: MetricsWorld, definition: Record<string, unknown>, version = 1) => {
+    const name = String(definition.metric);
+    const { revision } = (await f.repo.get(name))!;
+    await f.service.save('alice', name, { version, baseRevision: revision, definition });
+};
 const EUR = { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } };
 /** Everything that can change under an open comparison, and what somebody who then decides by it is told. */
 it.each<[string, (f: MetricsWorld) => unknown, number]>([
@@ -298,6 +304,16 @@ it.each<[string, (f: MetricsWorld) => unknown, number]>([
         },
         409,
     ],
+    ['the ratio is described otherwise', (f) => reword(f, rate(1, { meaning: 'What came back.' })), 409],
+    ['the part in use gets other words', (f) => reword(f, flow(f.sales, 'gross_sales', { meaning: 'Paid.' }), 1), 409],
+    [
+        'the newer version gets other words',
+        (f) => reword(f, flow(f.sales, 'gross_sales', { ...SOUTH, meaning: 'Paid.' }), 2),
+        409,
+    ],
+    ['the other part gets other words', (f) => reword(f, { ...refunds(f.sales), meaning: 'Paid back.' }), 409],
+    ['the part is taken over', (f) => f.repo.handOver('gross_sales', 'alice', 'bob', 3), 409],
+    ['the other part is taken over', (f) => f.repo.handOver('refunds', 'alice', 'bob', 3), 409],
     ['the ratio is put out of use', (f) => use(f, 'refund_rate', true), 409],
     ['the ratio is taken over', (f) => metricOwnership(f.db).transfer({ from: 'alice', to: 'bob' } as never), 403],
     ['the part gets a still newer version', (f) => next(f, flow(f.sales, 'gross_sales', { exclude: [] })), 409],
