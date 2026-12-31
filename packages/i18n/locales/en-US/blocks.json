@@ -44,6 +44,7 @@
         "points": "{{value, number(maximumFractionDigits: 1)}} pts"
     },
     "recorded": {
+        "so-far": "{{days}}, so far.",
         "on": "Recorded on {{day}}.",
         "on-list": "Recorded before the period’s last day: {{parts, list}}.",
         "on-part": "{{name}} ({{day}})",

@@ -171,10 +171,14 @@ function ConfirmMove({
     };
     const after =
         action === 'unshare'
-            ? t('dashboards:move.unshare-after')
-            : dashboard.spaceId === null
-              ? t('dashboards:move.draft-after-personal')
-              : t('dashboards:move.draft-after', { space });
+            ? dashboard.needsMetrics
+                ? t('dashboards:move.unshare-after-metrics')
+                : t('dashboards:move.unshare-after')
+            : dashboard.needsMetrics
+              ? t('dashboards:move.draft-after-metrics')
+              : dashboard.spaceId === null
+                ? t('dashboards:move.draft-after-personal')
+                : t('dashboards:move.draft-after', { space });
     return (
         <ConfirmDelete
             slot="dashboard-move"

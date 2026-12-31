@@ -502,6 +502,8 @@ export const REFERENCES: Reference[] = [
     owns('metric_kept_parts', 'ownerUserId', 'users'),
     // Figures read from a dataset go with it, whoever's metric they are.
     owns('metric_samples', 'datasetId', 'datasets'),
+    // What a lost draft read: known as deleted by this, also once it is purged.
+    history('metric_lost_versions', 'datasetId', 'datasets'),
     // An Erden project is the workspace's: every admin edits it, so it stays
     // for the others, with its saves naming who made them.
     history('erden_projects', 'createdBy', 'users'),

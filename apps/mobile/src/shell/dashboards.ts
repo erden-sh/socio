@@ -4,6 +4,7 @@ import {
     DASHBOARD_RUN_CODES,
     type BlockAnswer,
     type DashboardMetricsInfo,
+    type DashboardNotes,
     type DashboardRouteCode,
     type DashboardRunCode,
     type DashboardRunResponse,
@@ -63,6 +64,7 @@ import { acceptParam, encodeWindow, offeredWindows } from '@socio/shared/dashboa
 import { checksOtherDates, RANGE_PARAM, rangeDays, rangeParam, sameDates } from '@socio/shared/dashboards/range';
 import {
     blockDatesLine,
+    datelessBlocks,
     checkDatesLine,
     rangeChoices,
     rangeFailedLine,
@@ -80,6 +82,7 @@ import {
     sampledOn,
     saysWhy,
     tileRecorded,
+    tileSoFar,
     usesDay,
     whenNotes,
 } from '@socio/shared/dashboards/recorded-notes';
@@ -492,7 +495,7 @@ export interface TileView {
     readonly empty: boolean;
     /** Why there is none; null when that isn't known. */
     readonly none: Words | null;
-    /** The day its figure is from, and that of the one it is compared with, where that isn't its period's last. */
+    /** The days a partial figure is of; the day it is from, and that of the one it is compared with, where that isn't its period's last. */
     readonly recorded: readonly Words[];
     readonly change: ChangeView | null;
     readonly versus: Line | null;
@@ -887,7 +890,11 @@ function tilesView(
             empty: value === null,
             none: value === null && said.none ? recordedWords(said.none) : null,
             recorded:
-                value === null ? [] : [said.on, said.against].flatMap((note) => (note ? [recordedWords(note)] : [])),
+                value === null
+                    ? []
+                    : [result && tileSoFar(result, tile.measure), said.on, said.against].flatMap((note) =>
+                          note ? [recordedWords(note)] : [],
+                      ),
             change:
                 result && tile.comparison
                     ? tileChange(tileCell(result, tile.measure), tileCell(result, tile.comparison), column, tile.better)
@@ -1338,6 +1345,7 @@ export interface BlocksInput {
     readonly details: Readonly<Record<string, RowDetail>>;
     /** The metrics each block shows (`DashboardMetricsInfo.blocks`). */
     readonly metrics?: DashboardMetricsInfo | undefined;
+    readonly notes?: DashboardNotes | undefined;
     /** The device's clock, for "Checked 3 minutes ago". */
     readonly now: number;
     /** The words for values that have none of their own, in the app's language ("No value", "Yes"). */
@@ -1405,7 +1413,7 @@ function blockView(
         kept: note
             ? dashboards(note.of === 'line' ? 'block.line-from' : 'block.from', { time: keptTime(note.at, input.now) })
             : null,
-        dates: (ranged && blockDatesLine(def, name, run.params, figures, input.metrics?.blocks)) || null,
+        dates: (ranged && blockDatesLine(def, name, run.params, figures, datelessBlocks(def, input))) || null,
         explains: explainable(input.metrics, name),
         zones: result ? whenNotes(result).map(recordedWords) : [],
     };

@@ -1049,6 +1049,8 @@ export interface DataSpecsShape {
     listing(reader: DataReader): { sources: DataSourceSummary[]; ownScratchOnly: boolean };
     /** Whether a person may read a dataset now: the check a run makes, without running or auditing anything. */
     readsDataset(userId: string, datasetId: string): boolean;
+    /** Whether a dataset was deleted, or purged since. It says nothing of who could read it: the caller has to. */
+    datasetGone(datasetId: string): boolean;
     /** What tells a dataset's data now from any other time: it changes with every write. The data space's 404 for who can't read it. */
     dataVersion(userId: string, datasetId: string): string;
     /**

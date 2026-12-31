@@ -53,9 +53,10 @@ export function daysBetween({ from, to }: ClosedRange, today: string): { days: s
     });
     const partsOf = (day: string) => format.formatToParts(utc(day)).map(({ value }) => value);
     const [first, last] = [partsOf(from), partsOf(to)];
-    // What both begin or end with, such as their month, is said once.
+    // What both begin or end with, such as their month, is said once: not the month of two years.
     let [before, after] = [0, 0];
-    while (before < first.length && first[before] === last[before]) {
+    const oneYear = from.slice(0, 4) === to.slice(0, 4);
+    while (oneYear && before < first.length && first[before] === last[before]) {
         before += 1;
     }
     while (after < first.length - before && first.at(-1 - after) === last.at(-1 - after)) {
@@ -440,6 +441,20 @@ function notAddedUp(
             ...(some ? { parts: named(labels) } : {}),
         });
     });
+}
+
+/** Why a tile's figure is marked partial: the days it is of, up to today. Nothing for one that isn't, or without its dates. */
+export function tileSoFar(
+    { columns, window, windows, today }: Pick<SpecResult, 'columns' | 'window' | 'windows'> & { today?: string },
+    measure: string,
+): RecordedText | undefined {
+    const column = columns.find(({ name }) => name === measure);
+    const own = [window, ...(windows ?? [])].find((one) => one && (!column?.window || one.label === column.window));
+    if (!own || today === undefined || !(column?.partial ?? own.partial)) {
+        return undefined;
+    }
+    const to = own.to.slice(0, 10) > today ? today : own.to.slice(0, 10);
+    return text('so-far', { days: daysBetween({ from: own.from.slice(0, 10), to }, today).days });
 }
 
 /** A tile's own note and that of what it is compared with, over the dates its figure is of; and why it has none. */

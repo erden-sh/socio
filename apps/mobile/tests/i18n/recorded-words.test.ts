@@ -56,6 +56,7 @@ it('has every line in en-XA too, with no raw key, English or gap left', () => {
     const { recorded } = JSON.parse(readFileSync(file, 'utf8')) as { recorded: Record<string, string> };
     const names = [
         'day',
+        'days',
         'name',
         'first',
         'second',

@@ -289,6 +289,21 @@ describe('the confirmation', () => {
         expect(own.reader.act).toHaveBeenCalledWith('draft', 3, undefined);
     });
 
+    it('says to who doesn’t have metrics that they can’t publish or share it again', async () => {
+        const own = screen({ ...published, needsMetrics: true });
+        const metrics = 'until an admin turns on metrics for you.';
+        await own.choose('dashboard-draft');
+        expect(sheet().options.message).toBe(
+            `3 other people in Everyday will no longer see it. It uses metrics, so you can’t publish it again ${metrics}`,
+        );
+        act(() => sheet().pick(1));
+        await settle();
+        await own.choose('dashboard-unshare');
+        expect(sheet().options.message).toBe(
+            `3 other people in Everyday will no longer see it. It moves to your own list with its versions. It uses metrics, so you can’t share it to a Space again ${metrics}`,
+        );
+    });
+
     it('says who will see a draft once published, and how many can’t read all of it, when that is known', async () => {
         await screen(draft, {
             ask: async () => ({ status: 'ready', dashboard: draft, others: 3, withoutData: 1 }),
@@ -512,6 +527,22 @@ describe('a dashboard lost while it shows', () => {
         });
         expect(timed.frames.at(-1)).toEqual(['Dashboard', true]);
         expect(bar.title).toBe('Acme sales');
+        // What the server says of it comes to the screen, for someone without metrics too.
+        const { dashboard: _, ...rest } = open;
+        act(() => {
+            const notes = { unrecorded: [{ label: 'Open orders', since: '2020-11-30', blocks: [] }] };
+            const own = { ...published, status: 'draft', needsMetrics: true, notes };
+            state = {
+                ...rest,
+                dashboard: { ...kept.dashboard, dashboard: { ...kept.dashboard.dashboard, ...own } },
+                error,
+            };
+            listeners.forEach((listener) => listener());
+        });
+        expect(byId('dashboard-draft')!.props.children).toBe(
+            'Draft: only you can see it. It uses metrics, so you can’t publish it until an admin turns on metrics for you.',
+        );
+        expect(JSON.stringify(renderer!.toJSON())).toContain('The nightly history of Open orders stopped on');
         expect(last.screen).toBe('Dashboard/db1');
         act(() => {
             state = lost;

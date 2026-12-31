@@ -160,6 +160,13 @@ it('says a tile’s day and that of what it is compared with, or why there is no
     expect(read('tile', answer([OPEN], [none]))).toEqual([
         ...['Open', '—', 'Not recorded at the end of November. Last recorded November 3.'],
     ]);
+    // Of a period that isn't over: which days it is of.
+    const window = { label: 'this_month', from: '2026-12-01', to: '2026-12-31', partial: true };
+    expect(
+        read('tile', answer([OPEN], [{ values: { open: 40 } }], { window, windows: [] })).map((line) =>
+            line.replaceAll(/\s/g, ' '),
+        ),
+    ).toEqual(['Open', '40', 'December 1 – 10, so far.', 'Partial']);
     // Of its last day, or no balance at all: as ever.
     expect(read('tile', answer([OPEN], [{ values: { open: 40 } }]))).toEqual(['Open', '40']);
     expect(read('tile', answer([OPEN], [{ values: { open: null } }]))).toEqual([

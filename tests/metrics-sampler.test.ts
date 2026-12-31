@@ -37,7 +37,6 @@ async function world(rows: Array<Record<string, unknown>> = ROWS) {
     const samples = new SqliteMetricSamples(sqliteData(f.db));
     const clock = { now: NIGHT, zone: 'UTC' };
     const pins: string[] = [];
-    const off = new Set<string>();
     const log: string[] = [];
     const run = vi.fn(f.specs.run);
     /** What a read is counted with, for a test with few of them; and what happens while the minute's reads are used up. */
@@ -49,7 +48,6 @@ async function world(rows: Array<Record<string, unknown>> = ROWS) {
             samples,
             specs: { ...f.specs, run, longestReadMs: () => 30_000 },
             pinnedVersions: async () => pins,
-            enabled: (userId) => !off.has(userId),
             workspaceTimeZone: () => clock.zone,
             log: (line) => log.push(line),
             now: () => clock.now,
@@ -70,7 +68,7 @@ async function world(rows: Array<Record<string, unknown>> = ROWS) {
             figure ? figure.value : (groups?.map(({ group, value }) => [group, value]) ?? state),
         ]);
     const id = (metric: string) => f.service.versionId('alice', { metric, version: 1 });
-    return { ...f, samples, clock, pins, off, log, run, sampler, level, day, id, set };
+    return { ...f, samples, clock, pins, log, run, sampler, level, day, id, set };
 }
 
 it.each([
@@ -381,8 +379,6 @@ it('samples what is published and in use: the newest version, what dashboards pi
     await stored(f, ratioMetric(1, { metric: 'turnover', numerator: pin('gross_sales'), denominator: pin('stock') }));
     await publishAsIs(f, 'turnover');
     expect(await ids()).toEqual([orders, stock].sort());
-    f.off.add('alice');
-    expect(await ids()).toEqual([]);
 });
 
 it('says why a level has no value, reads it as nobody but its owner, and tries again later', async () => {
@@ -567,7 +563,7 @@ it('stops waiting for room when it leads no more', async () => {
     const sampler = new MetricSampler({
         ...{ metrics: f.service, repo: f.repo, samples: f.samples, pinnedVersions: async () => [] },
         specs: { ...f.specs, run: f.run },
-        ...{ enabled: () => true, workspaceTimeZone: () => 'UTC', log: () => {}, now: () => f.clock.now },
+        ...{ workspaceTimeZone: () => 'UTC', log: () => {}, now: () => f.clock.now },
     });
     const ticking = sampler.tick();
     await vi.waitFor(() => expect(f.began).toHaveLength(5));
@@ -714,9 +710,6 @@ it('counts whose metrics it records, which is what stops when they leave', async
     // Out of use, it still is for a published dashboard that shows it.
     f.pins.push(await f.id('open_orders'));
     expect(await recorded()).toBe(1);
-    f.off.add('alice');
-    expect(await recorded()).toBe(0);
-    f.off.clear();
     // Handed over with the rest, it goes on with the new owner's access, if they have any.
     metricOwnership(f.db).transfer({ from: 'alice', to: 'bob', fromName: 'Alice', toName: 'Bob' });
     expect([await recorded(), await recorded('bob')]).toEqual([0, 1]);

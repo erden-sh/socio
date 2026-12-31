@@ -54,6 +54,7 @@ import {
     type ShareDashboardBody,
     type MoveDashboardBody,
     type PublishDashboardBody,
+    type DashboardNotes,
 } from '@socio/shared/dashboards/api';
 import {
     blockingChecks,
@@ -95,6 +96,7 @@ import {
 } from '@socio/shared/dashboards/metric-refs';
 import type { CompareVersionsBody, CompareVersionsResponse } from '@socio/shared/dashboards/newer-version';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
+import { blockHasWindow } from '@socio/shared/dashboards/range';
 import {
     blockSource,
     dashboardTimeZone,
@@ -118,7 +120,7 @@ import {
     type SpecProblem,
     type SpecValidation,
 } from '@socio/shared/dataset-query/spec';
-import { METRIC_ROUTE_CODES, type MetricProblem } from '@socio/shared/metrics/api';
+import { METRIC_ROUTE_CODES, type MetricProblem, type UnrecordedMetric } from '@socio/shared/metrics/api';
 
 import {
     draftsOnly,
@@ -230,6 +232,33 @@ const newerOf = ({ canEdit }: Pick<DashboardSummary, 'canEdit'>, reading: Metric
         ),
     );
 
+/** What everyone is told beside the figures (`DashboardNotes`); `unrecorded` is this person's to know. */
+function notesOf(
+    { info: { names, blocks, details }, expanded }: MetricReading,
+    unrecorded: readonly UnrecordedMetric[],
+): DashboardNotes {
+    const def = readDashboardDefinition(expanded.definition);
+    const uses = (name: string, metric: string) => {
+        const info = names[name];
+        return name === metric || (!!info && 'parts' in info && !!info.parts?.some((part) => part.metric === metric));
+    };
+    return {
+        dateless: def ? Object.keys(blocks).filter((name) => !blockHasWindow(def, name)) : [],
+        ...(unrecorded.length
+            ? {
+                  unrecorded: unrecorded.map(({ metric, ...told }) => ({
+                      ...told,
+                      // One only in the rows a block opens to isn't in the block's own answer.
+                      blocks: Object.entries(blocks).flatMap(([block, shown]) =>
+                          shown.some((name) => uses(name, metric) && !details?.[block]?.includes(name)) ? [block] : [],
+                      ),
+                  })),
+              }
+            : {}),
+    };
+}
+
+const CANT_CHANGE = 'You can see this dashboard but not change it.';
 const reviewFirst = () =>
     new DashboardError(
         'Look at what this dashboard publishes before you publish it, on the web.',
@@ -443,7 +472,10 @@ export class Dashboards {
         this.runs = new DashboardRuns({ specs: ports.specs, levels: ports.metrics });
     }
 
-    /** Whether a person may name metrics in a dashboard (`DashboardMetrics.on`). */
+    /**
+     * Whether a person may name metrics in a dashboard (`DashboardMetrics.on`), and is told what those of one are.
+     * Without, they open one that uses metrics as any other, but neither change nor publish it.
+     */
     hasMetrics(userId: string): boolean {
         return this.ports.metrics?.on(userId) ?? false;
     }
@@ -489,8 +521,14 @@ export class Dashboards {
         return space === null ? d.ownerUserId === userId : this.ports.spaces.editsSpace(userId, space);
     }
 
-    private summary(who: string | DataReader, d: StoredDashboardSummary): DashboardSummary {
-        const canEdit = this.edits(who, d);
+    /** `edits`, and for one that uses metrics, whether they have those: what a save, publishing and sharing need. */
+    private changes(who: string | DataReader, d: StoredDashboard | StoredDashboardListing): boolean {
+        const metrics = 'outline' in d ? d.outline.usesMetrics : usesMetrics(d.definition);
+        return this.edits(who, d) && (!metrics || this.hasMetrics(readerOf(who).userId));
+    }
+
+    private summary(who: string | DataReader, d: StoredDashboard | StoredDashboardListing): DashboardSummary {
+        const canEdit = this.changes(who, d);
         return {
             id: d.id,
             title: d.title,
@@ -506,6 +544,7 @@ export class Dashboards {
             ...(this.mayMove(who, d, 'returned_to_draft') ? { canReturnToDraft: true as const } : {}),
             ...(this.mayMove(who, d, 'unshared') ? { canUnshare: true as const } : {}),
             ...(this.mayMove(who, d, 'shared') ? { canShare: true as const } : {}),
+            ...(!canEdit && this.edits(who, d) ? { needsMetrics: true as const } : {}),
         };
     }
 
@@ -516,9 +555,15 @@ export class Dashboards {
      * only while they edit it; a draft nobody else sees they may always take
      * back, even where they no longer edit. They share one in no Space only
      * to a Space they edit (`to`; without it, whether it could be shared at
-     * all). Never an agent or a socio.
+     * all), and one with metrics only while they have those, as more people get
+     * to see it. Never an agent or a socio.
      */
-    private mayMove(who: string | DataReader, d: StoredDashboardSummary, move: DashboardMove, to?: string) {
+    private mayMove(
+        who: string | DataReader,
+        d: StoredDashboard | StoredDashboardListing,
+        move: DashboardMove,
+        to?: string,
+    ) {
         const reader = readerOf(who);
         if (reader.kind !== 'user' || reader.agent || reader.plugin !== undefined) {
             return false;
@@ -527,7 +572,11 @@ export class Dashboards {
             return false;
         }
         if (move === 'shared') {
-            return d.spaceId === null && (to === undefined || this.ports.spaces.editsSpace(reader.userId, to));
+            return (
+                d.spaceId === null &&
+                this.changes(reader, d) &&
+                (to === undefined || this.ports.spaces.editsSpace(reader.userId, to))
+            );
         }
         return move === 'unshared'
             ? d.spaceId !== null && (d.status === 'draft' || this.edits(reader, d))
@@ -537,8 +586,7 @@ export class Dashboards {
     /** A dashboard the person sees, else a 404 (a dashboard they can't see is one that isn't there). */
     private async visible(who: string | DataReader, id: string) {
         const d = await this.ports.repo.get(id);
-        // Until the server runs metrics, so a dashboard with some has its figures, it isn't there without the flag.
-        if (!d || !this.sees(who, d) || (usesMetrics(d.definition) && !this.hasMetrics(readerOf(who).userId))) {
+        if (!d || !this.sees(who, d)) {
             throw notFound();
         }
         return d;
@@ -546,8 +594,8 @@ export class Dashboards {
 
     private async editable(who: string | DataReader, id: string) {
         const d = await this.visible(who, id);
-        if (!this.edits(who, d)) {
-            throw forbidden('You can see this dashboard but not change it.');
+        if (!this.changes(who, d)) {
+            throw forbidden(CANT_CHANGE);
         }
         return d;
     }
@@ -603,11 +651,9 @@ export class Dashboards {
             userId,
             space === undefined || space === 'none' ? readable : readable.filter((id) => id === space),
         );
-        const metrics = this.hasMetrics(userId);
         return rows.filter(
             (d) =>
                 this.sees(reader, d) &&
-                (metrics || !d.outline.usesMetrics) &&
                 (space === undefined || (space === 'none' ? d.spaceId === null : d.spaceId === space)),
         );
     }
@@ -632,6 +678,11 @@ export class Dashboards {
         return [...new Map(drafts.map(({ id, title }) => [id, { id, title }])).values()].sort(
             (a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id),
         );
+    }
+
+    /** Which newer versions of a metric people chose not to be told of, dropped as it is removed (`MetricDashboardsShape`). */
+    forgetMetric(metric: string) {
+        return this.ports.repo.forgetKept(metric);
     }
 
     /** The titles of the dashboards the person sees that read the column, themselves or through a metric, by title. */
@@ -692,29 +743,29 @@ export class Dashboards {
     }
 
     /**
-     * An answered dashboard as a client gets it. To edit (`whole`), it is as it was
-     * saved, for who may change it; to read, as every client draws it: its metrics filled in, its checks in
+     * An answered dashboard as a client gets it. To edit (`edit`), it is as it was
+     * saved, for who may change it, and with its metrics named for who has them; to read, as every client draws it: its metrics filled in, its checks in
      * `readerForm`. What its metrics are comes beside it for who has them.
      */
     async shown(
         userId: string,
         dashboard: DashboardResponse['dashboard'],
-        whole: boolean,
+        edit: boolean,
     ): Promise<DashboardResponse['dashboard']> {
         const { definition } = dashboard;
+        const whole = edit && (!usesMetrics(definition) || this.hasMetrics(userId));
         const open = this.opened(readerOf(userId), dashboard);
         const reading = await this.reading(userId, open.definition, this.answered.get(dashboard));
         const locked = whole && dashboard.canEdit ? [] : lockedOf(open, reading);
-        const unrecorded =
-            reading && this.hasMetrics(userId)
-                ? await this.ports.metrics!.unrecorded(
-                      userId,
-                      // That one is a level, and why it stopped, says something of its data: its owner knows both.
-                      [...reading.used.values()].flatMap(({ standing, parts, reads }) =>
-                          [standing, ...parts].filter((one) => reads || one.ownerUserId === userId),
-                      ),
-                  )
-                : [];
+        const unrecorded = reading
+            ? await this.ports.metrics!.unrecorded(
+                  userId,
+                  // That one is a level, and why it stopped, says something of its data: its owner knows both.
+                  [...reading.used.values()].flatMap(({ standing, parts, reads }) =>
+                      [standing, ...parts].filter((one) => reads || one.ownerUserId === userId),
+                  ),
+              )
+            : [];
         const shown = whole
             ? asWritten(dashboard, open, reading)
             : readerForm(
@@ -730,6 +781,7 @@ export class Dashboards {
                   ...dashboard,
                   definition: shown,
                   ...(locked.length ? { locked } : {}),
+                  ...(reading ? { notes: notesOf(reading, unrecorded) } : {}),
                   ...(reading && this.hasMetrics(userId)
                       ? {
                             metrics: {
@@ -744,12 +796,21 @@ export class Dashboards {
 
     /**
      * An answered dashboard's definition as its author wrote it, as far as the reader may know it: an agent's.
+     * Without the flag, its metrics are filled in: the agent has no other way to know what one is.
      * `newer`: by metric, the version published since the one it uses, for the person who may move it.
      */
     async written(who: string | DataReader, dashboard: DashboardResponse['dashboard']) {
         const open = this.opened(readerOf(who), dashboard);
         const reading = await this.reading(who, open.definition, this.answered.get(dashboard));
-        return { definition: asWritten(dashboard, open, reading), newer: newerOf(dashboard, reading) };
+        const definition =
+            reading && !this.hasMetrics(readerOf(who).userId)
+                ? withoutControls(
+                      reading.drawn,
+                      lockedOf(open, reading),
+                      controlsOf(dashboard.definition, open, reading),
+                  )
+                : asWritten(dashboard, open, reading);
+        return { definition, newer: newerOf(dashboard, reading) };
     }
 
     /**
@@ -780,18 +841,25 @@ export class Dashboards {
      * `PUT /dashboards/:id/newer`: the person stays on the versions the dashboard uses, and isn't told again of
      * those newer ones. What names no such version of its metrics changes nothing.
      */
-    async keepVersions(userId: string, id: string, { keep }: KeepVersionsBody): Promise<DashboardResponse> {
-        const d = await this.editable(userId, id);
-        const used = await this.usedNow(userId, savedMetrics(d));
-        const told = used.flatMap(({ standing: { metric }, newer }) => {
-            const version = Object.hasOwn(keep, metric) ? keep[metric]! : undefined;
-            return version === null || (version !== undefined && newer !== undefined && version <= newer)
-                ? [[metric, version] as const]
-                : [];
+    async keepVersions(userId: string, id: string, { keep, version }: KeepVersionsBody): Promise<DashboardResponse> {
+        await this.editable(userId, id);
+        // With the write: in between, the metric could be removed and the dashboard get another of its name.
+        await this.ports.repo.together(async () => {
+            const d = await this.editable(userId, id);
+            if (version !== undefined && version !== d.version) {
+                return;
+            }
+            const used = await this.usedNow(userId, savedMetrics(d));
+            const told = used.flatMap(({ standing: { metric }, newer }) => {
+                const version = Object.hasOwn(keep, metric) ? keep[metric]! : undefined;
+                return version === null || (version !== undefined && newer !== undefined && version <= newer)
+                    ? [[metric, version] as const]
+                    : [];
+            });
+            if (told.length) {
+                await this.ports.repo.keepFrom(id, userId, Object.fromEntries(told), this.now());
+            }
         });
-        if (told.length) {
-            await this.ports.repo.keepFrom(id, userId, Object.fromEntries(told), this.now());
-        }
         return (await this.read(userId, id)).answer;
     }
 
@@ -1704,8 +1772,12 @@ export class Dashboards {
             if (!this.mayMove(userId, stored, 'shared', to)) {
                 throw forbidden(MOVE_REFUSED.shared);
             }
-        } else if (!this.edits(userId, stored) && (published || !this.mayMove(userId, stored, 'unshared'))) {
-            throw forbidden('You can see this dashboard but not change it.');
+        } else if (
+            published
+                ? !this.changes(userId, stored)
+                : !this.edits(userId, stored) && !this.mayMove(userId, stored, 'unshared')
+        ) {
+            throw forbidden(CANT_CHANGE);
         }
         const d: StoredDashboard = {
             ...stored,
@@ -1713,13 +1785,10 @@ export class Dashboards {
             ...(published ? { status: 'published' as const } : {}),
         };
         const metrics = usesMetrics(d.definition) ? this.ports.metrics : undefined;
-        // None is there for people who don't have dashboards, nor one with metrics for who don't have those (`visible`).
+        // None is there for people who don't have dashboards.
         const people = this.ports.specs
             .activePeople()
-            .filter(
-                (person) =>
-                    this.sees(person, d) && (this.ports.has?.(person) ?? true) && (!metrics || metrics.on(person)),
-            );
+            .filter((person) => this.sees(person, d) && (this.ports.has?.(person) ?? true));
         const used = (await metrics?.used(userId, savedMetrics(d), 'dashboard')) ?? [];
         const sources = [
             ...Object.values(readDashboardDefinition(d.definition)?.sources ?? {}),
@@ -1742,9 +1811,11 @@ export class Dashboards {
         return { schema: DASHBOARDS_SCHEMA, people: people.length, withoutData: withoutData.length };
     }
 
-    /** `DELETE /dashboards/:id`: soft, by someone who may change it. */
+    /** `DELETE /dashboards/:id`: soft, by someone who may change it, or could if they had metrics. */
     async remove(userId: string, id: string): Promise<{ ok: true }> {
-        await this.editable(userId, id);
+        if (!this.edits(userId, await this.visible(userId, id))) {
+            throw forbidden(CANT_CHANGE);
+        }
         if (!(await this.ports.repo.remove(id, userId, this.now()))) {
             throw notFound();
         }
@@ -1895,17 +1966,13 @@ export class Dashboards {
 
     /**
      * How the metrics of `d` run once its reads are done: a unit, or an access, that
-     * changed meanwhile gives no figure. One who lost metrics altogether is answered
-     * as they are from then on: as if the dashboard weren't there.
+     * changed meanwhile gives no figure.
      */
     private async afterReads(
         who: string | DataReader,
         d: Pick<StoredDashboard, 'definition' | 'metrics'>,
     ): Promise<MetricRuns | undefined> {
         const { metrics } = await this.readable(who, d);
-        if (!this.hasMetrics(readerOf(who).userId)) {
-            throw notFound();
-        }
         return metrics;
     }
 
@@ -2160,7 +2227,14 @@ export class Dashboards {
         /** Whether a past level may be behind it: shown as what was recorded, with its day, never worked out. */
         recorded = false,
     ) {
+        /** How a figure is worked out is for who has metrics, also by the time it is answered. */
+        const told = () => {
+            if (!this.hasMetrics(readerOf(who).userId)) {
+                throw notFound();
+            }
+        };
         const { d, def, metrics, used, values, ctx, moment } = await this.runnable(who, id, body);
+        told();
         const source = blockSource(def as DashboardDefinition, body.block);
         /** The plans behind it: its block's, or what the rows of that open to, which only shows with the block. */
         const plans = source ? [source.block, ...(body.detail ? [`${body.block}.detail`] : [])] : [];
@@ -2181,7 +2255,9 @@ export class Dashboards {
         const metric = used?.get(body.metric);
         /** As `run` checks after its reads: a unit, or an access, that changed meanwhile gives no figure. */
         const settled = async <Read>(answer: Read): Promise<Read | NotRun> => {
-            return refusedIn(await this.afterReads(who, d)) ?? answer;
+            const after = await this.afterReads(who, d);
+            told();
+            return refusedIn(after) ?? answer;
         };
         const asked = { version: d.version, metric, zone: dashboardTimeZone(d.definition as DashboardDefinition, ctx) };
         const refused = (notRun: NotRun) => ({ ...asked, notRun });
@@ -2218,8 +2294,8 @@ export class Dashboards {
 
     /**
      * `POST /dashboards/:id/explain`: how one figure of a block is worked
-     * out, over all the block shows or in one of its rows, for whoever may
-     * open the dashboard.
+     * out, over all the block shows or in one of its rows, for whoever has
+     * metrics and may open the dashboard.
      */
     async explain(
         who: string | DataReader,
@@ -2245,7 +2321,11 @@ export class Dashboards {
         }
         const { metric, version } = used.standing;
         // Someone may have saved it since it was read.
-        const saves = await this.ports.repo.metricVersions(id, metric, at);
+        const saves = (await this.ports.repo.metricVersions(id, metric, at)).map(({ savedAt, uses }) => ({
+            savedAt,
+            // Before the metric was made, its name was another's.
+            uses: savedAt < used.madeAt ? null : uses,
+        }));
         const before = saves.findIndex(({ uses }) => uses !== version);
         const moved = before > 0 && saves.slice(before).some(({ uses }) => uses !== null && uses !== version);
         return moved ? todayIn(zone, saves[before - 1]!.savedAt) : undefined;
