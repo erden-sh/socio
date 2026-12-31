@@ -712,6 +712,7 @@ describe('its versions', () => {
         expect(what.map((one) => one.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
         await act(async () => what[1]!.click());
         await until(() => text().includes('1 to 2'), 'what changed before');
+        expect(list()!.textContent).toMatch(/Compared with.*Since version 1/);
         expect(asked).toEqual([
             { from: 2, to: 3 },
             { from: 1, to: 2 },
@@ -732,7 +733,7 @@ describe('its versions', () => {
         server[at] = () => refuse(500, 'x');
         await show('/metrics/net', 'Couldn’t compare these versions.');
         // The version between them isn't theirs to read, so which one it is compared with is said.
-        expect(list()!.textContent).toContain('Compared withVersion 1');
+        expect(list()!.textContent).toContain('Since version 1');
         server[at] = () => ({ schema: 1, from: 1, to: 3, hidden: 1 });
         await click('Try again');
         await until(() => text().includes('The data behind version 1'), 'why not');

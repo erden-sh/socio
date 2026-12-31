@@ -94,8 +94,12 @@ export function MetricVersions({
                             </div>
                             {older.length > 0 && (
                                 <div id={place} hidden={from === undefined} className="grid gap-2">
-                                    {/* Also when the one before it isn't there for them to read. */}
-                                    {from !== undefined && (older.length > 1 || from !== version - 1) && (
+                                    {from !== undefined && older.length === 1 && (
+                                        <p className="text-muted-foreground">
+                                            {t('dashboards.metrics:versions.since', { version: from })}
+                                        </p>
+                                    )}
+                                    {from !== undefined && older.length > 1 && (
                                         <label className="flex flex-wrap items-center gap-2 text-muted-foreground">
                                             {t('dashboards.metrics:versions.compared-with')}
                                             <Select

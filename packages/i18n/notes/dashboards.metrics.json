@@ -65,6 +65,7 @@
     "versions.what": "Button in that list: shows what the version says otherwise than an older one.",
     "versions.what-in": "versions.what for screen readers.",
     "versions.compared-with": "Before a menu of the older versions.",
+    "versions.since": "Over what changed, when there is only one older version to compare with.",
     "versions.error": "In place of what changed. A button to try again follows.",
     "archived.title": "Heading of a box on an archived metric's page.",
     "archived.line": "In that box.",
