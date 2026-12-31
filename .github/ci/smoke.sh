@@ -94,9 +94,10 @@ for s in "${scenarios[@]}"; do
     echo "::endgroup::"
 done
 
-# add-block needs metrics and dashboards on, on an internal deployment: a
-# second server, on a fresh database and port, so the scenarios above keep
-# testing what customers run (both flags off). The same fake model serves it.
+# add-block needs metrics on (an internal deployment): a second server, on a
+# fresh database and port, so the scenarios above keep testing what customers
+# run (metrics off by default; dashboards is on either way). The same fake
+# model serves it.
 stop_server
 rm -f "$db" "${db}-wal" "${db}-shm"
 port="$(free_port)"
@@ -104,14 +105,23 @@ while [ "$port" = "$model_port" ]; do port="$(free_port)"; done
 base="http://127.0.0.1:${port}"
 start_server "$port" "$db" SOCIO_DEPLOYMENT_KIND=internal FEATURE_FLAGS=dashboards=on,metrics=on
 wait_ready 30 "$base/api/auth/session" "$server_pid:$port" "$model_pid:$model_port"
+# With metrics off, add-block checks that its routes answer 404 and passes
+# without adding a block, so a server that didn't turn the flag on would pass
+# here unseen. Its output must not take that path.
 flag_scenarios=(add-block)
+flag_out="$(mktemp)"
 for s in "${flag_scenarios[@]}"; do
     echo "::group::ui-smoke: $s (metrics and dashboards on)"
-    if ! node scripts/ui-smoke.mjs --base "$base" --scenario "$s"; then
+    if ! node scripts/ui-smoke.mjs --base "$base" --scenario "$s" >"$flag_out" 2>&1; then
         echo "::error::ui-smoke scenario $s failed"
         failed=1
+    elif grep -q 'metrics is off here' "$flag_out"; then
+        echo "::error::ui-smoke scenario $s ran with metrics off"
+        failed=1
     fi
+    cat "$flag_out"
     echo "::endgroup::"
 done
+rm -f "$flag_out"
 
 exit "$failed"
