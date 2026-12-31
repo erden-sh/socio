@@ -53,7 +53,7 @@
         "too-many-to-sort": "There are too many rows here to sort, so the first ones shown could be wrong. Narrow them down on the web, for example with a filter.",
         "figure-gone": "The metric this block shows is gone. Someone who can edit this dashboard can choose something else on the web.",
         "figure-changed": "What these amounts are in has changed. They aren’t shown until the person who defined them confirms it.",
-        "spec-problems": "This block’s query no longer fits its data. Someone who can edit this dashboard can fix it on the web.",
+        "spec-problems": "This block no longer fits its data. Someone who can edit this dashboard can fix it on the web.",
         "table-missing": "The table this block reads is gone.",
         "timeout": "This block took too long to read. Pull to try again.",
         "timeout-range": "This block took too long to read. Choose a shorter date range, or pull to try again.",
