@@ -5,4 +5,7 @@ import type { FlagKey } from '@socio/shared/flags';
  * weren't written: navigation, search, Markdown, `llms.txt`, what agents list, and its address. A guide everyone
  * sees can't link to one. A line goes away when its feature is released.
  */
-export const FLAGGED_GUIDES: Readonly<Record<string, FlagKey>> = {};
+export const FLAGGED_GUIDES: Readonly<Record<string, FlagKey>> = {
+    '/docs/metrics': 'metrics',
+    '/docs/metric-figures': 'metrics',
+};
