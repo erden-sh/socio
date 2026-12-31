@@ -535,6 +535,35 @@ const openRow = () =>
     act(async () => document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click());
 const gone = () => !document.querySelector('[data-block], .status-pill, [data-slot="dashboard-kept"]');
 
+it('leaves a row kept open alone while it isn’t among those shown', async () => {
+    const kept = '["Nowhere"]';
+    server.dashboard = () => ({ ...stored(3), state: { params: {}, open: { by_region: [kept] } } });
+    render('/dashboards/db1');
+    const block = () => document.querySelector('[data-block="by_region"]')!;
+    await until(() => !!block()?.querySelector('button.block-fold'), 'the table');
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(requests.filter(({ path }) => /\/(detail|state)$/.test(path))).toEqual([]);
+    expect(runs()).toHaveLength(1);
+    expect(block().querySelector('[role="alert"], [data-detail], [aria-expanded="true"]')).toBeNull();
+    // Opening another keeps it, for when its row is back.
+    await openRow();
+    const saves = () => requests.filter((r) => r.path.endsWith('/state'));
+    await until(() => saves().length === 1, 'the save');
+    expect(saves()[0]!.body).toEqual({ open: { by_region: [kept, expect.any(String)] } });
+});
+
+it('says which version of the dashboard the rows it keeps open are of', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    await openRow();
+    const saves = () => requests.filter((r) => r.path.endsWith('/state'));
+    await until(() => saves().length === 1, 'the save');
+    expect(saves()[0]).toMatchObject({
+        search: `?version=${salesRun.version}`,
+        body: { open: { by_region: [expect.any(String)] } },
+    });
+});
+
 it.each([401, 403, 404])('clears the page when a row is refused with the dashboard (%i)', async (status) => {
     render('/dashboards/db1');
     await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
