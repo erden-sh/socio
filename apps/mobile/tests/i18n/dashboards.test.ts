@@ -163,6 +163,7 @@ const DASHBOARD_FILES = [
     'screens/dashboards.tsx',
     'screens/dashboard.tsx',
     'screens/dashboard-actions.tsx',
+    'screens/dashboard-unrecorded.tsx',
     'screens/dashboard-blocks.tsx',
     'screens/dashboard-chart.tsx',
 ];

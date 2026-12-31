@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 
 import { BarChart, DashboardBlocks, DataTable, LineChart, StatTile } from '@socio/plugin-ui/blocks';
 import type { ReadDefinition } from '@socio/shared/dashboards/definition';
-import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import type { SpecColumn, SpecResult, SpecRow, SpecWindow } from '@socio/shared/dataset-query/result';
 import type { NotSampled } from '@socio/shared/metrics/samples';
 
 // A level's past figures on a dashboard: the day one is from when that isn't its
@@ -84,6 +84,27 @@ it('says on a tile which day its figure is from, or why there is none', () => {
     expect(why({ why: 'owner_left' })).toBe('Not recorded: its owner had left.');
     expect(why({ why: 'owner_no_access' })).toBe('Not recorded: its owner could no longer read the data.');
     expect(why({ never: 'filtered' })).toBe('Not recorded for a part of the rows: only for all of them.');
+});
+
+it('says on a tile marked partial which days it is of', () => {
+    const lines = (window: Partial<SpecWindow>, more: Partial<SpecResult> = {}) => {
+        const drawn = tile(81_200, { window: { ...NOVEMBER, partial: true, ...window }, ...more });
+        return [
+            drawn.textContent!.includes('Partial'),
+            drawn.querySelector('.tile-line')?.textContent.replaceAll(/\s/g, ' '),
+        ];
+    };
+    const DECEMBER = { label: 'this_month', from: '2026-12-01', to: '2026-12-31' };
+    // Up to today, however long the period goes on.
+    expect(lines(DECEMBER)).toEqual([true, 'December 1 – 10, so far.']);
+    expect(lines({ ...DECEMBER, to: '2026-12-10' })).toEqual([true, 'December 1 – 10, so far.']);
+    expect(lines({ label: 'today', from: '2026-12-10', to: '2026-12-10' })).toEqual([true, 'December 10, so far.']);
+    expect(lines({ from: '2025-12-11', to: '2026-12-10' })).toEqual([
+        true,
+        'December 11, 2025 – December 10, 2026, so far.',
+    ]);
+    expect(lines({ partial: false })).toEqual([false, undefined]);
+    expect(tile(null, { window: { ...DECEMBER, partial: true } }).querySelector('.tile-line')).toBeNull();
 });
 
 it('says on a tile when the figure it is compared with is of another day, or missing', () => {

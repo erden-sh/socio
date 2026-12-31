@@ -25,7 +25,7 @@ const between = (from: string, to: string) => ({ between: [from, to] as [string,
 
 async function world() {
     /** Who has metrics. */
-    const off = new Set<string>();
+    const recording = { on: true };
     const paid = (id: string, amount_cents: number, paid_on: string) => ({ id, amount_cents, kind: 'charge', paid_on });
     const f = await metricsWorld(cleanup, [
         paid('a', 500, '2026-11-20T10:00:00Z'),
@@ -36,7 +36,7 @@ async function world() {
         samples: f.samples,
         pinnedVersions: async () => f.pinned,
         specs: f.specs,
-        enabled: (id) => !off.has(id),
+        records: () => recording.on,
         isAdmin: (id) => f.admins.has(id),
         audit: () => {},
         workspaceTimeZone: () => 'UTC',
@@ -68,7 +68,7 @@ async function world() {
     const ask = (range: ReturnType<typeof between>, bucket?: 'day' | 'month', metric = 'open_orders', who = 'alice') =>
         service.query(who, metric, { range, ...(bucket ? { bucket } : {}) });
     return {
-        off,
+        recording,
         ...f,
         service,
         keep,
@@ -325,10 +325,10 @@ it('says before its first night whether a level is recorded from now on, by what
         value: null,
         whyNotRecorded: 'It is recorded each night from now on. Earlier dates stay empty.',
     });
-    // Its owner has no metrics, or has left: it isn't, and nothing is promised.
-    f.off.add('alice');
+    // Nobody has metrics any more, or its owner has left: it isn't, and nothing is promised.
+    f.recording.on = false;
     expect(await untried()).toBeUndefined();
-    f.off.clear();
+    f.recording.on = true;
     f.left.add('alice');
     expect(await untried()).toBeUndefined();
     f.left.clear();

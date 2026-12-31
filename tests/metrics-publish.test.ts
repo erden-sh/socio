@@ -4,6 +4,8 @@
  */
 import { afterEach, expect, it } from 'vitest';
 
+import type { MetricResponse } from '@socio/shared/metrics/api';
+
 import {
     flowMetric as flow,
     make,
@@ -122,7 +124,7 @@ it('archives a metric out of use: what names it still reads it, nothing new may'
         [undefined, undefined],
         [undefined, undefined],
     ]);
-    const { metric } = await f.service.archive('alice', 'refunds', { baseRevision: 2 });
+    const { metric } = (await f.service.archive('alice', 'refunds', { baseRevision: 2 })) as MetricResponse;
     expect(metric).toMatchObject({ archivedAt: expect.any(Number), canEdit: false, revision: 3 });
     expect([await may('alice'), await may('bob'), await may(agent)]).toEqual([
         [undefined, true],
@@ -150,7 +152,7 @@ it('archives a metric out of use: what names it still reads it, nothing new may'
         '$ same_formula',
     ]);
     await f.service.archive('alice', 'returned', { baseRevision: 2 });
-    const back = await f.service.archive('alice', 'refunds', { baseRevision: 3 }, false);
+    const back = (await f.service.archive('alice', 'refunds', { baseRevision: 3 }, false)) as MetricResponse;
     expect(back.metric).not.toHaveProperty('archivedAt');
 });
 

@@ -30,5 +30,6 @@ export const MetricDashboardsLive = (db: DatabaseSync, services: ModuleServicesA
             shows: async (reader, versionId) => on(reader) && (await dashboards().shows(reader, versionId)),
             drafts: async (reader, versionIds) => (on(reader) ? dashboards().draftsOver(reader, versionIds) : []),
             using: async (reader, versionIds) => (on(reader) ? dashboards().savedOver(reader, versionIds) : []),
+            forget: (metric) => dashboards().forgetMetric(metric),
         };
     });

@@ -8,6 +8,7 @@
 import { type DateBucket, NAMED_WINDOWS, type QueryWindow } from '../dataset-query/spec.js';
 import { daysText } from '../locale.js';
 
+import type { DashboardResponse } from './api.js';
 import type { ReadDefinition } from './definition.js';
 import { bindingsFor, blockUnverified, type DashboardCheckResult, type DashboardFigures } from './evaluate.js';
 import {
@@ -95,22 +96,28 @@ const ownLine = (dates: Exclude<Dates, 'range'>): RangeLine =>
         ? line(`dates.block-${dates}`)
         : line('dates.block', { dates: datesText(dates) });
 
+/** The blocks of a dashboard whose figures are levels, which have no dates to say. */
+export const datelessBlocks = (
+    def: ReadDefinition,
+    { metrics, notes }: Pick<DashboardResponse['dashboard'], 'metrics' | 'notes'>,
+): readonly string[] =>
+    notes?.dateless ?? Object.keys(metrics?.blocks ?? {}).filter((name) => !blockHasWindow(def, name));
+
 /**
  * The line under a block of a dashboard with a date range: the dates it
  * covers, or the figures its text quotes, when they don't follow the range;
  * else for which dates its figures are checked, so a check over other dates
- * never reads as one of these. `metrics`: the metrics each block shows; one
- * without a window is a level, which has no dates to say.
+ * never reads as one of these. `levels`: the blocks without dates to say (`datelessBlocks`).
  */
 export function blockDatesLine(
     def: ReadDefinition,
     name: string,
     params: ParamValues,
     figures: DashboardFigures,
-    metrics: Readonly<Record<string, readonly string[]>> = {},
+    levels: readonly string[] = [],
 ): RangeLine | undefined {
     const block = Object.hasOwn(def.blocks, name) ? def.blocks[name] : undefined;
-    const dateless = (of: string) => Object.hasOwn(metrics, of) && !blockHasWindow(def, of);
+    const dateless = (of: string) => levels.includes(of);
     if (!block || block.type === 'unsupported') {
         return undefined;
     }

@@ -156,6 +156,7 @@ export const DataSpecsLive = Layer.effect(
             sources: (reader) => readerSources(space, reader),
             listing: (reader) => readerListing(space, reader),
             readsDataset: (userId, id) => space.readsDataset(userId, id),
+            datasetGone: (id) => space.datasetGone(id),
             dataVersion: (userId, id) => space.datasetVersion(userId, id),
             readersKnown: (userId, id) => space.readersKnown(userId, id),
             activePeople: () => space.viewPeople().flatMap((person) => (person.active ? [person.id] : [])),

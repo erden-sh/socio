@@ -61,6 +61,7 @@ import {
     METRIC_API_LIMITS,
     METRIC_ROUTE_CODES,
     type ArchiveMetricBody,
+    type TakeOverMetricBody,
     type CreateMetricBody,
     type DiscardMetricBody,
     type KeepPartsBody,
@@ -74,7 +75,11 @@ import {
     type NewerPart,
     type MetricListItem,
     type MetricListResponse,
+    type MetricDataGone,
+    type MetricGone,
     type MetricOutline,
+    type MetricRemoved,
+    type MetricsDataGone,
     type MetricPin,
     type MetricProblem,
     type MetricResponse,
@@ -196,6 +201,7 @@ export interface MetricsPorts {
     /** Specs checked, run and described against live tables as a reader (`DataSpecs`). */
     specs: Pick<
         DataSpecsShape,
+        | 'datasetGone'
         | 'validate'
         | 'declaredFields'
         | 'fieldKinds'
@@ -207,14 +213,14 @@ export interface MetricsPorts {
     >;
     /** The version ids published dashboards use, which stay recorded. */
     pinnedVersions: () => Promise<string[]>;
-    /** Whether a person has metrics: only what they own is recorded then. Without it nothing is said of a level's first night. */
-    enabled?: (userId: string) => boolean;
+    /** Whether levels are recorded: while anyone has metrics. Without it nothing is said of a level's first night. */
+    records?: () => boolean;
     /** Whether an active person is a workspace admin. */
     isAdmin: (userId: string) => boolean;
-    /** The workspace's audit: a metric taken over from someone who left. */
+    /** The workspace's audit: a metric taken over, or removed for good. */
     audit: (entry: {
         actor: string;
-        action: 'transfer';
+        action: 'transfer' | 'delete';
         targetKind: 'metric';
         targetId: string;
         detail: string;
@@ -231,6 +237,8 @@ export interface MetricsPorts {
     draftDashboards?: MetricDashboardsShape['drafts'];
     /** The dashboards the reader sees that use one of these versions (`MetricDashboardsShape.using`). */
     dashboardsUsing?: MetricDashboardsShape['using'];
+    /** What dashboards keep of a metric by its name, dropped with it (`MetricDashboardsShape.forget`). */
+    forgetOnDashboards?: MetricDashboardsShape['forget'];
     /** Erden's check before drafts go live, for whom it is `on`. */
     erden?: Pick<ErdenChecksShape, 'metrics'> & { on: (userId: string) => boolean };
     now?: () => number;
@@ -310,6 +318,17 @@ function countedQuery(def: MetricDefinition) {
 const uncheckedOf = (counted: CountedRows): Pick<MetricTry, 'amountsUnchecked'> =>
     amountsUnchecked(counted) ? { amountsUnchecked: true } : {};
 const isPublished = (version: Pick<StoredMetricVersion, 'publishedAt'>) => version.publishedAt !== null;
+
+/** Whether a version was last saved before its owner took it over without ever having read its data. */
+const isUnseen = ({ unseenTo }: Pick<StoredMetric, 'unseenTo'>, { revision }: Pick<StoredMetricVersion, 'revision'>) =>
+    unseenTo !== null && revision <= unseenTo;
+
+/** Why an admin could take a metric over, as the audit says it. */
+const TAKEN_WHY: Record<'left' | 'unreadable' | 'gone', string> = {
+    left: ', who is no longer active',
+    unreadable: ', who can’t read its data',
+    gone: ', as its data was deleted',
+};
 
 /** The reasons a level isn't recorded that don't pass by themselves. */
 const LASTING: readonly unknown[] = ['owner_left', 'owner_no_access', 'unit_changed'] satisfies MetricSampleState[];
@@ -419,6 +438,18 @@ interface Checked {
     parts?: MetricParts;
 }
 
+/** Which metric of its name one is, once published: by its first version's id, which no other ever has and no answer names. */
+const identityOf = ({ versions }: Pick<StoredMetricWithVersions, 'versions'>) => {
+    const id = versions.findLast(isPublished)?.id;
+    return id ? createHash('sha256').update(id).digest('base64url') : undefined;
+};
+/**
+ * Whether a request to change one whose data was deleted means this one. An owner's revisions go on past every
+ * one they knew of the name; an admin's may be of another person's before, so they say which.
+ */
+const isMeant = (metric: StoredMetricWithVersions, userId: string, id: string | undefined) =>
+    id === undefined ? metric.ownerUserId === userId : id === identityOf(metric);
+
 /** Where a metric stands among those to pick from: what can be added first, then by label; a name settles a tie. */
 type PickPlace = Pick<MetricListItem, 'metric' | 'label'> & { cannotAdd?: unknown };
 const byPick = (a: PickPlace, b: PickPlace) =>
@@ -514,7 +545,7 @@ export class Metrics implements MetricUsesShape {
             const part = await this.pinned(access, pin, pin.id);
             // Someone else's draft under the same name is no more there for this person than none.
             const there = part && (isPublished(part.version) || part.metric.ownerUserId === access.reader.userId);
-            if (!there && goneParts) {
+            if (!there && goneParts && !(part === undefined && (await this.partRemoved(pin)))) {
                 continue;
             }
             const under = dataOf(part?.version);
@@ -531,10 +562,12 @@ export class Metrics implements MetricUsesShape {
         const { reader } = access;
         const metric = await access.find(name);
         const versions: StoredMetricVersion[] = [];
+        const owner = metric?.ownerUserId === reader.userId;
         for (const version of metric?.versions ?? []) {
             // A ratio that lost a part stays its owner's to correct, discard or archive.
             if (
-                (await this.sees(access, metric!, version, { goneParts: metric!.ownerUserId === reader.userId })) ||
+                (!(owner && isUnseen(metric, version)) &&
+                    (await this.sees(access, metric!, version, { goneParts: owner }))) ||
                 (isPublished(version) &&
                     version.id &&
                     (await this.ports.onDashboard?.(reader, {
@@ -555,12 +588,11 @@ export class Metrics implements MetricUsesShape {
     /** A metric with the versions the reader may read the definition of, else a 404: by their data, or as its owner. */
     private async readable(access: Access, name: string) {
         const metric = await this.visible(access, name);
-        if (metric.ownerUserId === access.reader.userId) {
-            return metric;
-        }
+        const { userId } = access.reader;
+        const owner = metric.ownerUserId === userId;
         const versions: StoredMetricVersion[] = [];
         for (const version of metric.versions) {
-            if (await this.sees(access, metric, version)) {
+            if (owner ? !isUnseen(metric, version) : await this.sees(access, metric, version)) {
                 versions.push(version);
             }
         }
@@ -570,9 +602,110 @@ export class Metrics implements MetricUsesShape {
         return { ...metric, versions };
     }
 
-    /** One the reader's person may change, at the revision they saw. */
+    /** Whether nothing can be counted by a version any more: its dataset was deleted, or a part's of a ratio. */
+    private async versionGone(access: Access, version: StoredMetricVersion): Promise<boolean> {
+        const data = dataOf(version);
+        if (!data || 'dataset' in data) {
+            return !!data && this.ports.specs.datasetGone(data.dataset);
+        }
+        for (const pin of data.parts) {
+            const part = await this.pinned(access, pin, pin.id);
+            // One that is only missing was a draft someone discarded, over data that is there.
+            if (part ? await this.versionGone(access, part.version) : await this.partRemoved(pin)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether a part that isn't there, removed, discarded or in other hands since, counted data that was deleted. */
+    private async partRemoved({ id }: SavedPin) {
+        const lost = id === null ? undefined : await this.ports.repo.lostVersion(id);
+        return !!lost && (lost.datasetId === null || this.ports.specs.datasetGone(lost.datasetId));
+    }
+
+    /**
+     * A metric whose data was deleted, every version's, for who may clear it up
+     * themselves: its owner, and an admin of a published one, whether or not
+     * they ever read its data. So what they are told is `goneTo`'s to say, never a definition.
+     */
+    private async dataGone(access: Access, name: string): Promise<StoredMetricWithVersions | undefined> {
+        const { reader } = access;
+        if (!isPerson(reader)) {
+            return undefined;
+        }
+        const metric = await access.find(name);
+        const theirs =
+            metric?.ownerUserId === reader.userId ||
+            (metric?.versions.some(isPublished) && this.ports.isAdmin(reader.userId));
+        if (!metric || !theirs || !metric.versions.length) {
+            return undefined;
+        }
+        for (const version of metric.versions) {
+            if (!(await this.versionGone(access, version))) {
+                return undefined;
+            }
+        }
+        return metric;
+    }
+
+    /** What its owner or an admin is told of one, and may do. */
+    private goneTo(
+        userId: string,
+        { name, ownerUserId, revision, archivedAt, versions }: StoredMetricWithVersions,
+        pinned: ReadonlySet<string | null>,
+    ): MetricDataGone {
+        const id = identityOf({ versions });
+        const published = versions.some(isPublished);
+        const archived = archivedAt !== null;
+        return {
+            metric: name,
+            ownerUserId,
+            revision,
+            ...(id === undefined ? {} : { id }),
+            version: versions[0]!.version,
+            status: published ? 'published' : 'draft',
+            ...(archived ? { archivedAt } : {}),
+            ...(versions.some(({ id }) => id !== null && pinned.has(id)) ? { onDashboards: true as const } : {}),
+            ...(archived ? {} : { canArchive: true as const }),
+            ...(ownerUserId === userId || archived ? {} : { canTakeOver: true as const }),
+            ...(archived || !published ? { canRemove: true as const } : {}),
+        };
+    }
+
+    /** `GET /metrics/data-gone`: those of the person's, and for an admin everyone's published ones, by name. */
+    async withoutData(userId: string): Promise<MetricsDataGone> {
+        const all = await this.ports.repo.all();
+        const access = this.access(userId, all);
+        const gone: StoredMetricWithVersions[] = [];
+        for (const { name } of all) {
+            const metric = await this.dataGone(access, name);
+            if (metric) {
+                gone.push(metric);
+            }
+        }
+        const pinned = new Set(gone.length ? await this.ports.pinnedVersions() : []);
+        return { schema: METRICS_SCHEMA, metrics: gone.map((metric) => this.goneTo(userId, metric, pinned)) };
+    }
+
+    /**
+     * One the reader's person may change, at the revision they saw. A version whose data was deleted is
+     * still its owner's to save over other data or to discard, or its draft would stand in the way for good.
+     */
     private async editable(reader: DataReader, name: string, baseRevision?: number) {
-        const metric = await this.visible(this.access(reader), name);
+        const access = this.access(reader);
+        let metric = (await this.dataGone(access, name)) ?? (await this.visible(access, name));
+        if (metric.ownerUserId === reader.userId && isPerson(reader)) {
+            const { versions } = (await access.find(name))!;
+            const seen = new Set(metric.versions);
+            const theirs = [];
+            for (const version of versions) {
+                if (seen.has(version) || (await this.versionGone(access, version))) {
+                    theirs.push(version);
+                }
+            }
+            metric = { ...metric, versions: theirs };
+        }
         if (metric.ownerUserId !== reader.userId) {
             throw new MetricError('Only its owner can change this metric.', 403, METRIC_ROUTE_CODES.forbidden);
         }
@@ -583,11 +716,21 @@ export class Metrics implements MetricUsesShape {
     }
 
     private async conflict(reader: DataReader, name: string) {
+        const current = await this.read(reader, name).then(
+            ({ metric }) => metric,
+            async (error: unknown) => {
+                // Nothing beside it for who is still told of one whose data was deleted; a 404 for anyone else.
+                if (await this.dataGone(this.access(reader), name)) {
+                    return undefined;
+                }
+                throw error;
+            },
+        );
         return new MetricError(
             'Someone changed this metric since you opened it. Read it again, then make your change.',
             409,
             METRIC_ROUTE_CODES.conflict,
-            { current: (await this.read(reader, name)).metric },
+            current ? { current } : {},
         );
     }
 
@@ -757,14 +900,33 @@ export class Metrics implements MetricUsesShape {
     /** The dashboards the reader can open that use the metric, each with the version it shows. */
     async dashboards(who: string | DataReader, name: string): Promise<MetricDashboardsResponse> {
         const access = this.access(who);
-        await this.visible(access, name);
-        // Over any version: one the reader doesn't see otherwise is no secret on a dashboard they open.
-        const stored = (await access.find(name))?.versions ?? [];
+        // Who is told of one whose data was deleted, too: they decide whether it goes for good.
+        const seen = (await this.dataGone(access, name)) ?? (await this.visible(access, name));
+        // Over any version: one the reader doesn't see otherwise is no secret on a dashboard they open. By their ids:
+        // what used another metric of the name, since removed, isn't over this one.
+        const stored = (await access.find(seen.name))!.versions;
         const versions = new Map(stored.flatMap(({ id, version }) => (id === null ? [] : [[id, version]])));
         const using = (await this.ports.dashboardsUsing?.(access.reader, [...versions.keys()])) ?? [];
         return {
             schema: METRICS_SCHEMA,
             dashboards: using.map(({ versionId, ...use }) => ({ ...use, version: versions.get(versionId)! })),
+        };
+    }
+
+    /** One whose data was deleted, as its owner or an admin sees it; nothing for any other metric or person. */
+    async openGone(userId: string, name: string): Promise<MetricGone | undefined> {
+        const metric = await this.dataGone(this.access(userId), name);
+        if (!metric) {
+            return undefined;
+        }
+        const shown = metric.versions.find(isPublished) ?? metric.versions[0]!;
+        const wrote = metric.ownerUserId === userId && shown.savedBy === userId && !isUnseen(metric, shown);
+        return {
+            schema: METRICS_SCHEMA,
+            dataGone: {
+                ...this.goneTo(userId, metric, new Set(await this.ports.pinnedVersions())),
+                ...(wrote ? { definition: shown.definition } : {}),
+            },
         };
     }
 
@@ -781,8 +943,16 @@ export class Metrics implements MetricUsesShape {
             throw notFound();
         }
         // Others see a published version from the save it was published with: its drafts stay its owner's.
-        const from = reader.userId === metric.ownerUserId ? 0 : (shown.publishedRevision ?? 0);
-        const wordings = await this.ports.repo.wordings(name, shown.version, from, METRIC_API_LIMITS.wordings);
+        const from =
+            reader.userId === metric.ownerUserId ? (metric.unseenTo ?? -1) + 1 : (shown.publishedRevision ?? 0);
+        const saves = await this.ports.repo.wordings(name, shown.version, from, METRIC_API_LIMITS.wordings);
+        // Of a save by an owner before over data its owner now doesn't read, or that was deleted since, they aren't told.
+        const wordings: typeof saves = [];
+        for (const save of saves) {
+            if (save.savedBy === reader.userId || (await this.sees(access, metric, { ...shown, ...save }))) {
+                wordings.push(save);
+            }
+        }
         const unitChanged = (await this.sees(access, metric, shown)) && (await this.unitChange(access, shown));
         const recording = await this.recording(reader, metric, shown);
         return {
@@ -964,12 +1134,15 @@ export class Metrics implements MetricUsesShape {
                     : coded('$.metric', 'metric_renamed', 'A metric keeps its name: what uses it names it.'),
             );
         }
-        const fits =
+        const fits: Checked =
             def.kind === 'ratio'
                 ? await this.checkRatio(access, def, how)
                 : liveProblems(this.ports.specs, reader, def);
         problems.push(...fits.problems);
-        const same = how.wording || how.trying ? undefined : await this.sameFormula(access, def, how.of ?? def.metric);
+        const same =
+            how.wording || how.trying
+                ? undefined
+                : await this.sameFormula(access, def, how.of ?? def.metric, fits.parts);
         if (same) {
             problems.push(this.formulaTaken(same));
         }
@@ -986,8 +1159,8 @@ export class Metrics implements MetricUsesShape {
     }
 
     /** A live metric the reader sees that counts the same; one they can't see is never named. */
-    private async sameFormula(access: Access, def: MetricDefinition, except: string) {
-        for (const same of await this.ports.repo.withFormula(formulaKey(def), except)) {
+    private async sameFormula(access: Access, def: MetricDefinition, except: string, parts?: MetricParts) {
+        for (const same of await this.ports.repo.withFormula(formulaKey(def), except, parts)) {
             const metric = await access.find(same.metric);
             const version = metric?.versions.find((v) => v.version === same.version);
             if (version && (await this.sees(access, metric!, version))) {
@@ -1696,6 +1869,7 @@ export class Metrics implements MetricUsesShape {
                     ...(reads && (await this.unitChange(access, version)) ? { unitChanged: true as const } : {}),
                     // By its own data: the version meant may be over some they don't read.
                     ...(await this.newerThan(access, found)),
+                    madeAt: found.metric.createdAt,
                 };
             }),
         );
@@ -1731,7 +1905,11 @@ export class Metrics implements MetricUsesShape {
         }
         for (const pin of data.parts) {
             const part = await this.pinned(access, pin, pin.id);
-            if (!part || part.metric.archivedAt !== null || told.some((one) => one.metric === pin.metric)) {
+            if (!part) {
+                // Taking a newer one of the other would put whatever has this one's name in its place.
+                return [];
+            }
+            if (part.metric.archivedAt !== null || told.some((one) => one.metric === pin.metric)) {
                 continue;
             }
             // A ratio can't be a part of another: a version that became one leaves those before it.
@@ -2104,7 +2282,7 @@ export class Metrics implements MetricUsesShape {
     }: Pick<LevelAsk['use'], 'metric' | 'versionId'>): Promise<UntriedLevel | undefined> {
         const metric = await this.ports.repo.get(name);
         const version = metric?.versions.find(({ id }) => id === versionId);
-        if (!metric || !version || !this.ports.enabled) {
+        if (!metric || !version || !this.ports.records) {
             return undefined;
         }
         if (!isPublished(version)) {
@@ -2115,7 +2293,7 @@ export class Metrics implements MetricUsesShape {
             return metric.archivedAt === null ? 'old_version' : undefined;
         }
         const { ownerUserId: userId } = metric;
-        if (!this.ports.enabled(userId) || !this.ports.specs.activePeople().includes(userId)) {
+        if (!this.ports.records() || !this.ports.specs.activePeople().includes(userId)) {
             return undefined;
         }
         const [owned] = await this.used({ kind: 'user', userId }, [{ metric: name, version: version.version }], 'data');
@@ -2326,13 +2504,29 @@ export class Metrics implements MetricUsesShape {
         return { drafts, going, parts: [...parts.values()] };
     }
 
-    /** Taken out of use by its owner, or brought back; one that already is, is answered as it is. */
-    async archive(userId: string, name: string, body: ArchiveMetricBody, archived = true): Promise<MetricResponse> {
+    /**
+     * Taken out of use by its owner, or brought back; one that already is, is answered as it is.
+     * An admin may take one out of use whose data was deleted; nobody brings that back.
+     */
+    async archive(
+        userId: string,
+        name: string,
+        body: ArchiveMetricBody,
+        archived = true,
+    ): Promise<MetricResponse | MetricGone> {
         const reader = readerOf(userId);
         const check = async () => {
-            const metric = await this.editable(reader, name);
+            const gone = await this.dataGone(this.access(reader), name);
+            if (gone && !archived) {
+                throw new MetricError(
+                    'The data this metric counts was deleted, so it can’t be brought back.',
+                    409,
+                    METRIC_ROUTE_CODES.dataGone,
+                );
+            }
+            const metric = gone ?? (await this.editable(reader, name));
             const done = (metric.archivedAt !== null) === archived;
-            if (!done && metric.revision !== body.baseRevision) {
+            if ((gone && !isMeant(gone, userId, body.id)) || (!done && metric.revision !== body.baseRevision)) {
                 throw await this.conflict(reader, name);
             }
             return done;
@@ -2346,7 +2540,50 @@ export class Metrics implements MetricUsesShape {
         } catch (error) {
             throw await this.refusalOf(reader, error);
         }
-        return this.read(reader, name);
+        return (await this.openGone(userId, name)) ?? this.read(reader, name);
+    }
+
+    /**
+     * Removed for good, with every save and all that was recorded of it, and its
+     * name free: only one whose data was deleted, by its owner or an admin, and a
+     * published one only once it is archived. What used it says that it is gone.
+     */
+    async remove(userId: string, name: string, { baseRevision, id }: ArchiveMetricBody): Promise<MetricRemoved> {
+        const reader = readerOf(userId);
+        const check = async () => {
+            const access = this.access(reader);
+            const gone = await this.dataGone(access, name);
+            // A 404 for who can't see it, and a 403 for who isn't its owner, as with any change.
+            const metric = gone ?? (await this.editable(reader, name));
+            if (gone && !isMeant(gone, userId, id)) {
+                throw await this.conflict(reader, name);
+            }
+            if (!gone || !this.goneTo(userId, gone, new Set()).canRemove) {
+                throw new MetricError(
+                    'Only an archived metric whose data was deleted can be removed.',
+                    409,
+                    METRIC_ROUTE_CODES.notRemovable,
+                );
+            }
+            if (metric.revision !== baseRevision) {
+                throw await this.conflict(reader, name);
+            }
+            return metric;
+        };
+        await this.checkedTwice(check, async ({ ownerUserId }) => {
+            if (!(await this.ports.repo.remove(name, baseRevision, userId))) {
+                throw await this.conflict(reader, name);
+            }
+            await this.ports.forgetOnDashboards?.(name);
+            this.ports.audit({
+                actor: userId,
+                action: 'delete',
+                targetKind: 'metric',
+                targetId: name,
+                detail: `removed for good, as its data was deleted${ownerUserId === userId ? '' : `; it was ${ownerUserId}’s`}`,
+            });
+        });
+        return { schema: METRICS_SCHEMA, removed: name };
     }
 
     /** Why a write that moved on under it didn't happen; any other error as it is. */
@@ -2396,18 +2633,27 @@ export class Metrics implements MetricUsesShape {
     /**
      * A metric whose owner has left, or can't read its data any more, made the
      * admin's who asks, if they read it: anyone who changes a metric must. Only a published one: another person's
-     * draft is never seen. A person's data given to someone else takes its
+     * draft is never seen. One whose data was deleted any admin may take: they get to save a
+     * version over other data, not to read what it was. A person's data given to someone else takes its
      * metrics along without this (`infra/sqlite/ownership.ts`).
      */
-    async takeOver(userId: string, name: string): Promise<MetricResponse> {
+    async takeOver(
+        userId: string,
+        name: string,
+        { id }: TakeOverMetricBody = {},
+    ): Promise<MetricResponse | MetricGone> {
         const reader = readerOf(userId);
         const check = async () => {
             const access = this.access(reader);
-            const { ownerUserId } = await this.visible(access, name);
+            const gone = await this.dataGone(access, name);
+            const { ownerUserId } = gone ?? (await this.visible(access, name));
             if (ownerUserId === userId) {
                 return undefined;
             }
-            const why = await this.mayTakeOver(access, name);
+            if (gone && !isMeant(gone, userId, id)) {
+                throw await this.conflict(reader, name);
+            }
+            const why = gone ? ('gone' as const) : await this.mayTakeOver(access, name);
             if (!why) {
                 throw new MetricError(
                     'Only a workspace admin who can read its data can take over a metric, once its owner has left or can’t read that data.',
@@ -2418,17 +2664,22 @@ export class Metrics implements MetricUsesShape {
             return { ownerUserId, why };
         };
         await this.checkedTwice(check, async (from) => {
-            if (from && (await this.ports.repo.handOver(name, from.ownerUserId, userId, this.now()))) {
+            if (
+                from &&
+                (await this.ports.repo.handOver(name, from.ownerUserId, userId, this.now(), {
+                    unseen: from.why === 'gone',
+                }))
+            ) {
                 this.ports.audit({
                     actor: userId,
                     action: 'transfer',
                     targetKind: 'metric',
                     targetId: name,
-                    detail: `taken over from ${from.ownerUserId}, who ${from.why === 'left' ? 'is no longer active' : 'can’t read its data'}`,
+                    detail: `taken over from ${from.ownerUserId}${TAKEN_WHY[from.why]}`,
                 });
             }
         });
-        return this.read(reader, name);
+        return (await this.openGone(userId, name)) ?? this.read(reader, name);
     }
 
     /**

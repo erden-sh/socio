@@ -56,6 +56,8 @@ export interface DashboardBlocksProps {
     blockErrorText?: BlockErrorText;
     /** The page has the dashboard's date range: a block with other dates says which, and one that follows it for which dates it is checked. */
     dates?: boolean;
+    /** The blocks without dates of their own to say (`datelessBlocks`). */
+    dateless?: readonly string[];
     /** How a figure is worked out: with it, each block over metrics has a small button that asks for it. */
     explain?: { metrics: DashboardMetricsInfo; open: (asked: ExplainAsked) => void };
 }
@@ -248,7 +250,7 @@ function OneBlock({
     const params = props.run?.params ?? {};
     const dates =
         props.dates && props.run && !props.failed
-            ? blockDatesLine(props.def, name, params, figures, props.explain?.metrics.blocks)
+            ? blockDatesLine(props.def, name, params, figures, props.dateless)
             : undefined;
     /** Under the block: whose dates, since when it is from, and whose days its levels are recorded by. */
     const kept = (

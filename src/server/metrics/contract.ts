@@ -59,6 +59,8 @@ export interface UsedMetric {
     unitChanged?: true;
     /** The newest version published since this one whose data the reader reads, whether or not they read this one's. */
     newer?: number;
+    /** When the metric was made: what named one of its name before meant another. */
+    madeAt: number;
 }
 
 /** A level's samples over some dates, whole and by a split. */
@@ -171,6 +173,8 @@ export interface MetricDashboardsShape {
         reader: DataReader,
         versionIds: readonly string[],
     ): Promise<Array<Omit<MetricDashboardUse, 'version'> & { versionId: string }>>;
+    /** Drops what is kept by a metric's name, as it is removed: another may take the name. Part of the caller's unit of work. */
+    forget(metric: string): Promise<void>;
 }
 
 export class MetricDashboards extends Context.Service<MetricDashboards, MetricDashboardsShape>()(

@@ -28,7 +28,9 @@ import {
 } from '@socio/shared/dashboards/kept';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
 import { checksOtherDates, onlyRangeDiffers, RANGE_PARAM, rangeParam } from '@socio/shared/dashboards/range';
+import { datelessBlocks } from '@socio/shared/dashboards/range-lines';
 import { blockSource, type ParamValue, type ParamValues } from '@socio/shared/dashboards/resolve';
+import { unrecordedOf } from '@socio/shared/dashboards/unrecorded';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 import { MODULE_IDS } from '@socio/shared/modules';
@@ -700,7 +702,7 @@ function OpenDashboard({ id }: { id: string }) {
         );
     }
     const { dashboard } = loaded;
-    const [first, ...others] = dashboard.metrics?.unrecorded ?? [];
+    const unrecorded = unrecordedOf(dashboard);
     /** What shows from before the last refresh: the header says so and offers to try again, for every block. */
     const older = runError ? undefined : keptFigures(def, run);
     /** Not while the range asked for next loads. */
@@ -820,16 +822,12 @@ function OpenDashboard({ id }: { id: string }) {
         >
             {dashboard.status === 'draft' && (
                 <p data-slot="dashboard-draft" className="mb-4 rounded-md border bg-muted/50 px-3 py-2 text-sm">
-                    {t('dashboards:page.draft')}
+                    {dashboard.needsMetrics ? t('dashboards:page.draft-metrics') : t('dashboards:page.draft')}
                 </p>
             )}
             {/* It says whether the figures are up to date, so it comes with the first of them, and stays while others load. */}
-            {dashboard.metrics && first && (!!lastRun || !!runError) && (
-                <UnrecordedMetrics
-                    unrecorded={[first, ...others]}
-                    info={dashboard.metrics}
-                    run={runError || older ? undefined : run}
-                />
+            {(!!lastRun || !!runError) && (
+                <UnrecordedMetrics unrecorded={unrecorded} run={runError || older ? undefined : run} />
             )}
             {dashboard.metrics && <NewerVersions dashboardId={id} info={dashboard.metrics} />}
             {Object.entries(dashboard.metrics?.names ?? {}).map(
@@ -876,6 +874,7 @@ function OpenDashboard({ id }: { id: string }) {
                 open={open}
                 onOpen={openRows}
                 dates={!!range}
+                dateless={datelessBlocks(def, dashboard)}
                 {...(dashboard.metrics ? { explain: { metrics: dashboard.metrics, open: setAsked } } : {})}
             />
             {dashboard.canEdit && metrics && (

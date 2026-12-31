@@ -22,6 +22,7 @@ import {
     publishPartsBody,
     queryMetricBody,
     saveMetricBody,
+    takeOverMetricBody,
     tryMetricBody,
     validateMetricBody,
 } from '@socio/shared/metrics/api';
@@ -99,9 +100,18 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
         limit,
         answer(async (c, userId) => service.create(userId, await body(c, createMetricBody)), 201),
     );
+    // No metric's name has a dash.
+    app.get(
+        '/metrics/data-gone',
+        answer((_, userId) => service.withoutData(userId)),
+    );
     app.get(
         '/metrics/:name',
-        answer((c, userId) => service.open(userId, c.req.param('name')!, versionAsked(c))),
+        answer(async (c, userId) => {
+            const name = c.req.param('name')!;
+            const version = versionAsked(c);
+            return (await service.openGone(userId, name)) ?? service.open(userId, name, version);
+        }),
     );
     app.get(
         '/metrics/:name/dashboards',
@@ -146,8 +156,18 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
         ),
     );
     app.post(
+        '/metrics/:name/remove',
+        limit,
+        answer(async (c, userId) => service.remove(userId, c.req.param('name')!, await body(c, archiveMetricBody))),
+    );
+    app.post(
         '/metrics/:name/take-over',
-        answer((c, userId) => service.takeOver(userId, c.req.param('name')!)),
+        limit,
+        answer(async (c, userId) => {
+            // An app from before it could say which one sends none.
+            const asked = parsed(takeOverMetricBody, await c.req.json().catch(() => ({})));
+            return service.takeOver(userId, c.req.param('name')!, asked);
+        }),
     );
     app.post(
         '/metrics/:name/discard',
