@@ -181,7 +181,7 @@ it('says why the other values have no figure where theirs don’t add up: under 
             },
         );
     // Beside another figure it says of which.
-    const ofOpen = line.replace('Other values', 'Open, Other values');
+    const ofOpen = line.replace('Other values', 'Other values under Open');
     expect(read('table', result(null)).filter((text) => text.includes('added up'))).toEqual([ofOpen]);
     expect(read('table', result(8)).join()).not.toContain('added up');
     const bars = { ...BLOCKS.compared, x: 'region', xLabel: 'Region', bucket: undefined, comparison: undefined };

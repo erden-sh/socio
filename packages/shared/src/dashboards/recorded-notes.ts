@@ -348,29 +348,33 @@ export const isNotAddedUp = (
     !(recorded?.[column] && 'notSampled' in recorded[column]) &&
     !amountsUnchecked?.includes(column);
 
-/** That the other values together have no figure in these `columns`, unless they have one at another time. */
+/**
+ * That the other values together have no figure in these `columns`, or none before the one they have now. Nothing
+ * where one lacks it after another has it, which no answer of today's figure does.
+ */
 function notAddedUp(
-    result: Pick<SpecResult, 'rows'> & OthersOf,
+    result: Pick<SpecResult, 'columns' | 'rows'> & OthersOf,
     columns: ReadonlyMap<string, string>,
     lineNames: readonly string[],
 ): RecordedText[] {
-    const lines = result.rows.flatMap((row, line) => (row.other ? [{ row, line }] : []));
-    const lack = [...columns].filter(
-        ([column]) =>
-            lines.some(({ row }) => isNotAddedUp(result, row, column)) &&
-            lines.every(({ row }) => (row.values[column] ?? null) === null),
+    const time = result.columns.find(({ role }) => role === 'time')?.name;
+    const step = ({ values }: SpecRow) => String((time === undefined ? null : values[time]) ?? '');
+    const others = result.rows.filter(({ other }) => other);
+    const lack = [...columns].filter(([column]) => others.some((row) => isNotAddedUp(result, row, column)));
+    const has = (row: SpecRow) => lack.some(([column]) => (row.values[column] ?? null) !== null);
+    const empty = result.rows.flatMap((row, line) =>
+        lack.some(([column]) => isNotAddedUp(result, row, column)) ? [{ row, name: lineNames[line]! }] : [],
     );
-    const others = lack.flatMap(([column, label]) =>
-        lines
-            .filter(({ row }) => isNotAddedUp(result, row, column))
-            .map(({ line }) =>
-                lack.length < columns.size
-                    ? text('named', { first: label, second: lineNames[line]! })
-                    : lineNames[line]!,
-            ),
-    );
-    const once = new Map(others.map((name) => [JSON.stringify(name), name]));
-    return once.size ? [text('not-added-up', { others: atMost([...once.values()]) })] : [];
+    const known = others.filter(has);
+    if (!empty.length || !empty.every(({ row }) => known.every((one) => step(row) < step(one)))) {
+        return [];
+    }
+    return [
+        text(`not-added-up${known.length ? '-earlier' : ''}${lack.length < columns.size ? '-under' : ''}`, {
+            others: named(empty.map(({ name }) => name)),
+            ...(lack.length < columns.size ? { parts: named(lack.map(([, label]) => label)) } : {}),
+        }),
+    ];
 }
 
 /** A tile's own note and that of what it is compared with, over the dates its figure is of; and why it has none. */
@@ -623,7 +627,8 @@ export function recordedNotes(
     );
     reasons.push(
         ...emptyReasons(result, own, lineNames, total !== undefined && !!totals, bucket),
-        ...notAddedUp(result, own, lineNames),
+        // A row called by its month doesn't show that it is of the other values.
+        ...(time === undefined ? notAddedUp(result, own, lineNames) : []),
     );
     /** The columns whose rows, of another day than their total, don't add up to it, where they otherwise would. */
     const apart = columns.filter(({ column, dated }) => {

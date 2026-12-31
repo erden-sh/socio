@@ -179,6 +179,17 @@ it('says once that the other values have no figure since theirs don’t add up, 
     // Of figures that aren't recorded ones, or whose amounts nobody could count, it isn't known.
     expect(said(others(null), { sampled: undefined })).toEqual([]);
     expect(said(others(null), { amountsUnchecked: ['open'] })).toEqual([]);
+    // By month too: none before the figure of today, and nothing where it isn't the last one there is.
+    const month = (time: string, open: number | null) => others(open, { values: { month: time, region: null, open } });
+    const monthly = (...rows: SpecRow[]) => {
+        byRegion(rows, { sampled: true, columns: [MONTH, REGION, OPEN] });
+        return notes();
+    };
+    expect(monthly(month('2026-10-01', null), month('2026-11-01', null), month('2026-12-01', 3000))).toEqual([
+        'There are no earlier figures for Other values, because these figures can’t be added up.',
+    ]);
+    expect(monthly(month('2026-10-01', null), month('2026-11-01', null))).toEqual([line]);
+    expect(monthly(month('2026-10-01', 3000), month('2026-11-01', null))).toEqual([]);
     // A chart says it under itself.
     const props = { title: 'By region', x: 'region', xLabel: 'Region', series: chart.series };
     render(<BarChart {...props} result={answer([REGION, OPEN], [north, others(null)], { sampled: true })} />);
