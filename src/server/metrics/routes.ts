@@ -114,6 +114,10 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
         }),
     );
     app.get(
+        '/metrics/:name/dashboards',
+        answer((c, userId) => service.dashboards(userId, c.req.param('name')!)),
+    );
+    app.get(
         '/metrics/:name/choices',
         answer((c, userId) => service.choices(userId, c.req.param('name')!, versionAsked(c))),
     );
