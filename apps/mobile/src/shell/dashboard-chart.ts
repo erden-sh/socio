@@ -34,6 +34,8 @@ const MARKS: readonly SeriesMark[] = ['solid', 'hatch', 'dots', 'cross', 'back-h
 const DASHES = [undefined, '6 3', '1.5 3', '8 3 2 3', '3 3', '10 4'] as const;
 /** A comparison line's dash. */
 export const COMPARISON_DASH = '4 4';
+/** The web's dash of the step into a week or month that isn't over, whichever dash the line has. */
+export const PARTIAL_DASH = '2 3';
 
 /** A slot's chart color (1 to 4), pattern and line dash, as the web's `patterns.tsx`. */
 export const seriesLook = (slot: number) => ({
@@ -103,11 +105,13 @@ export interface ChartGeometry {
     readonly unverified: readonly number[];
     /**
      * Each series' line, and a dot at each value with no neighbor to draw a line to (`dots`). Several values
-     * together are no next point of it, but dots of their own (`rest`).
+     * together are no next point of it, but dots of their own (`rest`). The steps into a bucket that isn't
+     * over (`model.partial`) are left out of `path`, for lines of their own (`partial`): they look like a drop.
      */
     readonly lines: readonly {
         readonly slot: number;
         readonly path: string;
+        readonly partial: string;
         readonly dots: readonly ChartDot[];
         readonly rest: readonly ChartDot[];
     }[];
@@ -148,7 +152,10 @@ function finiteGeometry(geometry: Omit<ChartGeometry, 'drawable'>) {
         ...geometry.unverified,
         ...geometry.lines.flatMap((line) => [...line.dots, ...line.rest].flatMap((dot) => [dot.x, dot.y])),
     ];
-    const paths = [...geometry.bars.map((bar) => bar.path), ...geometry.lines.map((line) => line.path)];
+    const paths = [
+        ...geometry.bars.map((bar) => bar.path),
+        ...geometry.lines.flatMap((line) => [line.path, line.partial]),
+    ];
     const comparison = geometry.comparison;
     if (comparison?.kind === 'line') {
         paths.push(comparison.path);
@@ -168,8 +175,13 @@ function isolatedDots(values: readonly (number | null)[], x: (i: number) => numb
     );
 }
 
-/** A line through the values, broken at each missing one. */
-function linePath(values: readonly (number | null)[], x: (i: number) => number, y: (v: number) => number) {
+/** A line through the values, broken at each missing one, and without the step into those `apart`. */
+function linePath(
+    values: readonly (number | null)[],
+    x: (i: number) => number,
+    y: (v: number) => number,
+    apart: readonly boolean[] = [],
+) {
     let path = '';
     let pen = false;
     values.forEach((value, i) => {
@@ -177,11 +189,27 @@ function linePath(values: readonly (number | null)[], x: (i: number) => number, 
             pen = false;
             return;
         }
-        path += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(value).toFixed(1)}`;
+        path += `${pen && !apart[i] ? 'L' : 'M'}${x(i).toFixed(1)},${y(value).toFixed(1)}`;
         pen = true;
     });
     return path;
 }
+
+/** The steps into those `apart` alone, each between two values. */
+const stepsInto = (
+    apart: readonly boolean[],
+    values: readonly (number | null)[],
+    x: (i: number) => number,
+    y: (v: number) => number,
+) =>
+    values
+        .map((value, i) => {
+            const before = values[i - 1] ?? null;
+            return apart[i] && value !== null && before !== null
+                ? linePath([before, value], (n) => x(i - 1 + n), y)
+                : '';
+        })
+        .join('');
 
 /**
  * A tick's value in scientific notation in the reader's locale, with `digits` significant digits
@@ -401,7 +429,7 @@ export function chartGeometry(
     const labels = place(axisLabels(model, every, (drawn) => place(drawn).length === drawn.length));
     const zero = y(Math.max(min, Math.min(max, 0)));
     const bars: ChartBar[] = [];
-    const lines: { slot: number; path: string; dots: ChartDot[]; rest: ChartDot[] }[] = [];
+    const lines: { slot: number; path: string; partial: string; dots: ChartDot[]; rest: ChartDot[] }[] = [];
     let comparison: ChartGeometry['comparison'] = null;
     if (kind === 'bar') {
         const inner = band * 0.7;
@@ -449,12 +477,17 @@ export function chartGeometry(
             };
         }
     } else {
-        const lined = (values: readonly (number | null)[]) => {
+        const lined = (values: readonly (number | null)[], apart: readonly boolean[] = []) => {
             const own = values.map((value, i) => (model.others?.[i] ? null : value));
             const rest = values.flatMap((v, i) => (model.others?.[i] && v !== null ? [{ x: center(i), y: y(v) }] : []));
-            return { path: linePath(own, center, y), dots: isolatedDots(own, center, y), rest };
+            return {
+                path: linePath(own, center, y, apart),
+                partial: stepsInto(apart, own, center, y),
+                dots: isolatedDots(own, center, y),
+                rest,
+            };
         };
-        series.forEach((values, slot) => lines.push({ slot, ...lined(values) }));
+        series.forEach((values, slot) => lines.push({ slot, ...lined(values, model.partial) }));
         if (model.comparison) {
             const { path, dots, rest } = lined(model.comparison.values);
             comparison = { kind: 'line', path, dots: [...dots, ...rest] };
