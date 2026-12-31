@@ -14,7 +14,7 @@
         "kept": "From {{time}}",
         "kept-line": "Small line from {{time}}",
         "no-access": "You don’t have access to {{source}}",
-        "no-access-data": "You don’t have access to this data",
+        "no-access-data": "This data is no longer available, or you don’t have access to it.",
         "empty": "Nothing to show for this period",
         "limited": "{{shown, number}} of {{of, number}} shown",
         "limited-total": "{{shown, number}} of {{of, number}} shown. The total counts all {{of, number}}.",

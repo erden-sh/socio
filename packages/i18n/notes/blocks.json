@@ -10,7 +10,7 @@
     "state.kept": "Short note under a block of a dashboard that still shows earlier figures: when they were read. {{time}} is a time like \"12:37 PM\", with the date when it isn't today. The line under the dashboard's title says why.",
     "state.kept-line": "Short note under a row of number tiles on a dashboard whose figures are new, but whose small trend lines (a little line chart under each figure) still show earlier ones: when those were read. {{time}} is a time like \"12:37 PM\", with the date when it isn't today.",
     "state.no-access": "On a card, in place of its figures: the viewer can't read where they come from. {{source}} is the name the page gives it (not translated).",
-    "state.no-access-data": "On a dashboard's card, under its title, in place of its figures: the viewer can't read the data they come from.",
+    "state.no-access-data": "On a dashboard's card, under its title, in place of its figures: the data they come from was deleted, or the viewer isn't allowed to read it. It must not say which, or that there is such data.",
     "state.empty": "Shown in place of a block's chart or table when its query returned nothing for the chosen period.",
     "state.limited": "Note under a chart or table that shows only its first groups, such as the 20 largest customers: {{shown}} is how many are shown, {{of}} how many there are.",
     "state.limited-total": "As state.limited, where the table also has a total: it is of all the groups ({{of}}), not only of those shown ({{shown}}), so the rows above it don't add up to it.",
