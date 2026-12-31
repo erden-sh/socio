@@ -96,6 +96,7 @@
     "dashboards:review": ["dashboards", "blocks"],
     "dashboards:metric": ["dashboards", "dashboards.metrics", "dashboards.add"],
     "dashboards:compare": ["dashboards", "blocks", "dashboards.newer"],
+    "dashboards:newer-parts": ["dashboards", "blocks", "dashboards.newer"],
     "erden": ["erden"],
     "erden:project": ["erden"],
     "data:dataset": ["dataspace", "dataspace.dataset"],
