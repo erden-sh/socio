@@ -68,7 +68,12 @@
     },
     "earlier": {
         "line": "You are reading an earlier save.",
-        "back": "Read the newest"
+        "back": "Read the newest",
+        "bring-back": "Bring this save back",
+        "is-back": "The save of <time/> is back, as a new save.",
+        "same": "The newest save has the same files.",
+        "changed": "Someone saved this project in the meantime. Read the newest first, or bring this save back all the same.",
+        "failed": "This save couldn’t be brought back. Try again in a moment."
     },
     "words": {
         "kind-of": "A kind of <words/>",
@@ -93,8 +98,44 @@
         "more-rules_one": "{{count, number}} more rule is in the files.",
         "more-rules_other": "{{count, number}} more rules are in the files."
     },
+    "first": {
+        "title": "What does your workspace talk about?",
+        "line": "Start with a word that people understand differently, such as “customer”.",
+        "add": "Add the first word"
+    },
+    "write": {
+        "change": "Change “{{word}}”",
+        "word": "Word",
+        "meaning": "Meaning",
+        "rules_one": "Its rule stays as it is. Rules are changed in Files.",
+        "rules_other": "Its rules stay as they are. Rules are changed in Files.",
+        "also": "{{files}} has this word too. Only the text you change here is replaced.",
+        "empty": "A text can’t be empty here. Take it out in Files.",
+        "theirs": "{{name}} changed this in the meantime. It says now:",
+        "someones": "Someone changed this in the meantime. It says now:",
+        "said": "“{{text}}”",
+        "none": "Nothing: the text was taken out.",
+        "keep": "Keep {{name}}’s",
+        "keep-theirs": "Keep theirs",
+        "save-mine": "Save mine",
+        "gone": "Someone took this word out of the project in the meantime. What you typed is still here.",
+        "in-file": "This can only be changed in <file/>. What you typed is still here.",
+        "long-word": "A word can have up to {{max, number}} characters here. Write a longer one in Files.",
+        "too-long": "This text is too long to change here. Change it in <file/>.",
+        "wait": "That was a lot of saves in a minute. What you typed is still here, and you can save again in a moment.",
+        "add": "Add a word",
+        "added": "Added <word/>.",
+        "twin": "“{{word}}” is in this project already.",
+        "go": "Go to it",
+        "add-in_one": "Add in {{count, number}} second",
+        "add-in_other": "Add in {{count, number}} seconds",
+        "save-in_one": "Save in {{count, number}} second",
+        "save-in_other": "Save in {{count, number}} seconds",
+        "failed": "This couldn’t be saved. Try again in a moment."
+    },
     "edit": {
         "edit": "Edit",
+        "edit-files": "Edit files",
         "save": "Save",
         "cancel": "Cancel",
         "done": "Done",
@@ -162,6 +203,7 @@
     "leave": {
         "title": "Leave without saving?",
         "line": "Your changes to {{files}} will be lost.",
+        "word": "What you typed will be lost.",
         "leave": "Leave without saving",
         "stay": "Keep editing"
     },

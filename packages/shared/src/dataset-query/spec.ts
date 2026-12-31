@@ -389,6 +389,13 @@ export interface FirstGroups {
     over?: { from: string; to: string };
     /** Dates whose groups count too: those the figures are shown beside. */
     beside?: { from: string; to: string };
+    /** Those very groups, chosen already, each by its values in the order of `groupBy`; `of`: among how many. */
+    chosen?: { groups: ReadonlyArray<ReadonlyArray<string | number | boolean | null>>; of: number };
+}
+
+/** Every group, up to `most` of them, for the server to choose from: more rows than an answer has. */
+export interface EveryGroup {
+    most: number;
 }
 
 /** A spec's segments as a list, whichever form it used. */

@@ -65,6 +65,31 @@ class Thing {
         return this.kinds.has('class') ? 'class' : [...this.kinds][0];
     }
 }
+/** The file a word is shown to be in: its meaning's or, without one, its label's; else the first that says what it is. */
+const fileOf = ({ labels, meanings, files }: Thing, languages: readonly string[]) =>
+    (chosen(meanings, languages) ?? chosen(labels, languages))?.file ?? [...files][0];
+/** The same for one address, of all these files say, and whether it is a word there. */
+export function wordFile(
+    statements: Iterable<{ file: string; says: string; object: Term }>,
+    languages: readonly string[],
+) {
+    const thing = new Thing();
+    for (const { file, says, object } of statements) {
+        noteWord(thing, says, object, file);
+    }
+    return { home: fileOf(thing, languages), isWord: !!thing.kind };
+}
+/** Whether it is a word that is shown: something says what kind it is, and it has an address of the project's or another's own. */
+const isShown = (iri: string, { kind }: Thing) =>
+    !!kind && !iri.startsWith('_:') && !iri.startsWith('http://www.w3.org/');
+/** The words that show, of all the words files say in their order, each with every label it has. */
+export function shownWords(statements: Iterable<{ iri: string; file: string; says: string; object: Term }>) {
+    const things = new Map<string, Thing>();
+    for (const { iri, file, says, object } of statements) {
+        noteWord(of(things, iri, Thing), says, object, file);
+    }
+    return [...things].flatMap(([iri, thing]) => (isShown(iri, thing) ? [{ iri, labels: thing.labels }] : []));
+}
 /** What the rules files say of one thing. */
 class Rule {
     shape = false;
@@ -93,7 +118,7 @@ const cut = (text: string, most: number) =>
  * as it is spoken where they are or anywhere else. Then in English, in none,
  * and the first there is.
  */
-function chosen<T extends ErdenText>(texts: readonly T[], languages: readonly string[]): T | undefined {
+export function chosen<T extends ErdenText>(texts: readonly T[], languages: readonly string[]): T | undefined {
     for (const wanted of [...languages.map((tag) => tag.toLowerCase()), 'en']) {
         const language = wanted.split('-')[0]!;
         for (const fits of [
@@ -153,13 +178,14 @@ export function wordsOf(
     const shortName = (iri: string) => short(lastName(iri) || iri, ERDEN_WORD_LIMITS.name);
     const textOf = ({ text, lang }: ErdenText, most: number = ERDEN_WORD_LIMITS.text): ErdenText => ({
         text: short(text, most),
+        ...(text.length > most ? { cut: true } : {}),
         ...(lang ? { lang } : {}),
     });
 
     const words: { iri: string; thing: Thing; kind: Kind }[] = [];
     for (const [iri, thing] of things) {
         const { kind, kinds, labels, meanings } = thing;
-        if (kind && !iri.startsWith('_:') && !iri.startsWith('http://www.w3.org/')) {
+        if (kind && isShown(iri, thing)) {
             words.push({ iri, thing, kind });
             rest ||= kinds.size > 1;
         } else {
@@ -227,7 +253,7 @@ export function wordsOf(
     const read = shown.map(({ iri, thing, kind }): ErdenWord => {
         const label = chosen(thing.labels, languages);
         const meaning = chosen(thing.meanings, languages);
-        const file = (meaning ?? label)?.file ?? [...thing.files][0]!;
+        const file = fileOf(thing, languages)!;
         const broader = [...thing.broader[kind]];
         rest ||= broader.length > most;
         const kept = new Map<number, string>();
@@ -244,6 +270,7 @@ export function wordsOf(
         }
         return {
             kind,
+            iri,
             name: shortName(iri),
             ...(label ? { label: textOf(label) } : {}),
             ...(meaning ? { meaning: textOf(meaning) } : {}),
