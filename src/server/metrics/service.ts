@@ -42,7 +42,7 @@ import { RateLimits } from '@socio/foundation/http/rate-limits';
 import type { LevelSamples as KeptSamples } from '@socio/shared/dashboards/level-results';
 import { metricChoices } from '@socio/shared/dashboards/metric-block';
 import { readsOf } from '@socio/shared/dashboards/metric-refs';
-import { addDays, containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
+import { addDays, bucketCuts, containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     coded,
@@ -303,6 +303,18 @@ const answeredFigure = ({ value, why, missing }: Figure) => ({
 });
 const seriesOf = (steps: ReadonlyArray<NotedFigure & { from: string }>) =>
     steps.map(({ from, figure, note }) => ({ from, ...answeredFigure(figure), ...(note ? { sample: note } : {}) }));
+
+/** The same, each step that the range or today cuts with how many of its days count, by the dashboards' rule. */
+const withCuts = (
+    series: ReturnType<typeof seriesOf>,
+    range: MetricTry['range'],
+    bucket: DateBucket | undefined,
+    today: string,
+): NonNullable<MetricTry['series']> =>
+    series.map((step) => {
+        const [cut] = (bucket && range && bucketCuts([{ start: step.from.slice(0, 10), range }], bucket, today)) ?? [];
+        return cut ? { ...step, cut } : step;
+    });
 
 /** A figure asked for: over which days, by which steps, and when. */
 interface Asked {
@@ -1185,6 +1197,11 @@ export class Metrics implements MetricUsesShape {
             Pick<MetricFigure, 'sample'>
     > {
         const top = await this.counted(reader, first, how);
+        const today = todayIn(how.timeZone ?? this.ports.workspaceTimeZone(), how.at);
+        // A balance is of one day of its step: no days of it are missing.
+        const ofDays = [first, second].some((one) => one && one.definition.kind !== 'balance');
+        const cutBy = (series: ReturnType<typeof seriesOf>, range: MetricTry['range']) =>
+            ofDays ? withCuts(series, range, how.bucket, today) : series;
         if (!second) {
             const { whole, note, unchecked, parts, steps, range } = top;
             return {
@@ -1192,7 +1209,7 @@ export class Metrics implements MetricUsesShape {
                 ...(note ? { sample: note } : {}),
                 ...unchecked,
                 parts,
-                ...(steps ? { series: seriesOf(steps) } : {}),
+                ...(steps ? { series: cutBy(seriesOf(steps), range) } : {}),
                 range,
             };
         }
@@ -1202,6 +1219,7 @@ export class Metrics implements MetricUsesShape {
         const below = new Map(bottom.steps?.map((step) => [step.from, step]));
         const none: NotedFigure = { figure: { value: null, why: 'no_rows' } };
         const note = noteOfBoth(top.note, bottom.note);
+        const range = top.range ?? bottom.range;
         return {
             ...answeredFigure(over(top.whole, bottom.whole)),
             ...(note ? { sample: note } : {}),
@@ -1223,16 +1241,19 @@ export class Metrics implements MetricUsesShape {
             ],
             ...(top.steps && bottom.steps
                 ? {
-                      series: seriesOf(
-                          top.steps.map(({ from, figure, note: mine }) => {
-                              const under = below.get(from) ?? none;
-                              const note = noteOfBoth(mine, under.note);
-                              return { from, figure: over(figure, under.figure), ...(note ? { note } : {}) };
-                          }),
+                      series: cutBy(
+                          seriesOf(
+                              top.steps.map(({ from, figure, note: mine }) => {
+                                  const under = below.get(from) ?? none;
+                                  const note = noteOfBoth(mine, under.note);
+                                  return { from, figure: over(figure, under.figure), ...(note ? { note } : {}) };
+                              }),
+                          ),
+                          range,
                       ),
                   }
                 : {}),
-            range: top.range ?? bottom.range,
+            range,
         };
     }
 
