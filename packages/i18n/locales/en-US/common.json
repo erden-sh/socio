@@ -1,4 +1,8 @@
 {
     "product": "Socio",
-    "deactivated": "This account is deactivated. Ask an admin to reactivate it."
+    "deactivated": "This account is deactivated. Ask an admin to reactivate it.",
+    "startFailed": {
+        "message": "{{product}} couldn’t finish loading.",
+        "button": "Try again"
+    }
 }

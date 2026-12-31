@@ -1,0 +1,172 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { CHUNK_RELOAD_KEY } from '../src/shell/chunk-reload';
+import code from '../src/shell/start-check.js?raw';
+
+// The page's own check (StartCheck.tsx), as the browser runs it: the text of
+// the script, with the few things it touches in this test's hands. How real
+// browsers report a lost script is the smoke test's and the PR's matter.
+
+const HEALTHY = () => Promise.resolve({ ok: true });
+let undo: Array<() => void> = [];
+beforeEach(() => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    document.body.innerHTML = '<div id="root"><p>The page</p><input></div>';
+});
+afterEach(() => {
+    undo.forEach((work) => work());
+    undo = [];
+    vi.useRealTimers();
+    document.body.removeAttribute('style');
+});
+
+/** Loads the page: its check runs. A second load of the same tab shares `storage`. */
+function load({ health = HEALTHY, storage = new Map<string, string>(), words = {} as Record<string, string> } = {}) {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const reload = vi.fn();
+    const page = {} as { __socioStarted: () => void };
+    const run = new Function(
+        'document',
+        'window',
+        'location',
+        'sessionStorage',
+        'fetch',
+        'addEventListener',
+        `${code}`,
+    ) as (...given: unknown[]) => void;
+    const script = document.createElement('script');
+    Object.assign(script.dataset, words);
+    const shown = new Proxy(document, {
+        get: (target, key) => {
+            const value = key === 'currentScript' ? script : Reflect.get(target, key, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+        },
+    });
+    const store = {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (k: string, v: string) => storage.set(k, v),
+    };
+    const fetched = vi.fn(health);
+    run(
+        shown,
+        page,
+        { reload },
+        storage ? store : undefined,
+        fetched,
+        (type: string, heard: (event: unknown) => void) => listeners.set(type, heard),
+    );
+    undo.push(() => page.__socioStarted());
+    const lose = () => listeners.get('error')!({ target: { tagName: 'SCRIPT', type: 'module' } });
+    return {
+        storage,
+        reload,
+        fetched,
+        lose,
+        loseImport: (message: string) => listeners.get('unhandledrejection')!({ reason: new TypeError(message) }),
+        hear: (type: string, event: unknown) => listeners.get(type)!(event),
+        type: () => listeners.get('input')!({}),
+        start: () => page.__socioStarted(),
+        settle: () => vi.advanceTimersByTimeAsync(0),
+    };
+}
+const notice = () => document.querySelector('[role="alert"]');
+
+it('does nothing on a page that starts', async () => {
+    const page = load();
+    page.start();
+    page.lose();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([page.reload.mock.calls.length, page.fetched.mock.calls.length, notice()]).toEqual([0, 0, null]);
+});
+
+it.each([
+    'Failed to fetch dynamically imported module: https://acme.example.com/a.js',
+    'error loading dynamically imported module: https://acme.example.com/a.js',
+    'Importing a module script failed.',
+])('reloads once when a script is lost: %s', async (message) => {
+    for (const how of ['script', 'import']) {
+        const page = load();
+        if (how === 'script') {
+            page.lose();
+        } else {
+            page.loseImport(message);
+        }
+        page.lose();
+        await page.settle();
+        expect([page.reload.mock.calls.length, notice()]).toEqual([1, null]);
+    }
+});
+
+it('says so when the reload didn’t help, and shares its mark with the app’s own reload', async () => {
+    const first = load();
+    first.lose();
+    await first.settle();
+    expect([...first.storage]).toEqual([[CHUNK_RELOAD_KEY, '1000000']]);
+    vi.setSystemTime(1_029_999);
+    const second = load({ storage: first.storage });
+    second.lose();
+    await second.settle();
+    expect([second.reload.mock.calls.length, notice()?.textContent]).toEqual([
+        0,
+        'Socio couldn’t finish loading.Try again',
+    ]);
+    second.start();
+    // Another tab has a mark of its own; half a minute later this one may try again.
+    const other = load();
+    other.lose();
+    vi.setSystemTime(1_030_001);
+    const later = load({ storage: first.storage });
+    later.lose();
+    await later.settle();
+    expect([other.reload.mock.calls.length, later.reload.mock.calls.length]).toEqual([1, 1]);
+});
+
+it.each<[string, Parameters<typeof load>[0], ((page: ReturnType<typeof load>) => void)?]>([
+    ['something was typed', {}, (page) => page.type()],
+    ['the server is away', { health: () => Promise.reject(new TypeError('Failed to fetch')) }],
+    ['the server refuses', { health: () => Promise.resolve({ ok: false }) }],
+    ['the server doesn’t answer in 5 seconds', { health: () => new Promise(() => {}) }],
+    ['the browser keeps no storage', { storage: null as never }],
+])('says so and reloads nothing by itself when %s', async (_, options, before) => {
+    const page = load(options);
+    before?.(page);
+    page.lose();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect([page.reload.mock.calls.length, !!notice()]).toEqual([0, true]);
+    document.querySelector('button')!.click();
+    expect(page.reload).toHaveBeenCalledTimes(1);
+});
+
+it('keeps what is typed while it asks the server', async () => {
+    let answer = (_: { ok: boolean }) => {};
+    const page = load({ health: () => new Promise((resolve) => (answer = resolve)) });
+    page.lose();
+    page.type();
+    answer({ ok: true });
+    await page.settle();
+    expect([page.reload.mock.calls.length, !!notice()]).toEqual([0, true]);
+});
+
+it('says so after 30 seconds without an answer, and takes it back when the app starts after all', async () => {
+    const page = load({ words: { message: 'No terminó de cargar.', button: 'Reintentar' } });
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(notice()).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(notice()!.textContent).toBe('No terminó de cargar.Reintentar');
+    // Before the page's text, which it pushes down instead of covering it.
+    expect([document.body.firstElementChild, document.body.style.overflow]).toEqual([notice(), 'auto']);
+    page.start();
+    expect([notice(), document.body.style.overflow, page.reload.mock.calls.length]).toEqual([null, '', 0]);
+});
+
+it('leaves other failures alone', async () => {
+    const page = load();
+    page.hear('error', { target: { tagName: 'IMG' } });
+    page.hear('error', { target: { tagName: 'SCRIPT', type: '' } });
+    page.hear('error', { target: window });
+    page.loseImport('Something else');
+    page.hear('unhandledrejection', {});
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect([page.reload.mock.calls.length, notice()]).toEqual([0, null]);
+});

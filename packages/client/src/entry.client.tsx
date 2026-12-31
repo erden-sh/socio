@@ -7,6 +7,8 @@ import { resumeRecording } from './modules/settings/performance/recorder';
 import { installChunkReload } from './shell/chunk-reload';
 import { installPresence } from './shell/presence';
 
+// The app's code is here: the page's own check for that is over (StartCheck.tsx).
+window.__socioStarted?.();
 // After a deploy, a route module that fails to import reloads the page
 // (React Router does that itself). Other dynamic imports (the editor,
 // passkeys) reload once through Vite's preload error.

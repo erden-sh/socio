@@ -16,6 +16,7 @@ import { polledLoadersSkipped } from './hooks/use-tab-refresh';
 import { I18nRoot, usePageLocale } from './i18n/I18nRoot';
 import { routeI18n } from './i18n/page-i18n';
 import { web } from './lib/web-context';
+import { StartCheck } from './shell/StartCheck';
 import { DEFAULT_DOCUMENT_APPEARANCE, ThemeProvider } from './shell/theme';
 import { AppError } from './views/RouteError';
 import './globals.css';
@@ -55,7 +56,7 @@ export const meta: MetaFunction = () => [
 
 /**
  * The document around every page, error pages included. The theme script
- * comes first: a file (the CSP allows no inline script without the nonce)
+ * is a file (the CSP allows no inline script without the nonce)
  * that sets the theme class on <html> before the first paint, which
  * `suppressHydrationWarning` lets differ from the server's markup.
  * `lang` and `dir` are the page's locale (the root loader's), and every
@@ -78,48 +79,49 @@ export function Layout({ children }: { children: ReactNode }) {
             className={scheme}
             suppressHydrationWarning
         >
-            <head>
-                <script src="/theme-init.js" />
-                <meta charSet="UTF-8" />
-                {/* The favicon comes from <Meta /> (root or the active route), so a
+            <I18nRoot>
+                <head>
+                    <StartCheck nonce={pageNonce} />
+                    <script src="/theme-init.js" />
+                    <meta charSet="UTF-8" />
+                    {/* The favicon comes from <Meta /> (root or the active route), so a
             workspace brand can override the built-in in the initial HTML
             (CB-300). Installable as an app (CB-113); scripts/locals/app-icon.mjs
             renders the favicon and the icons from a Local (Sebas). The
             browser fetches the manifest without cookies unless told to, and
             an auth proxy in front of Socio (Cloudflare Access) then sends it
             to its sign-in page. */}
-                <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
-                <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-                {/* resizes-content: Android's keyboard shrinks the page as an
+                    <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
+                    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+                    {/* resizes-content: Android's keyboard shrinks the page as an
             iPhone's does with useVisibleHeight (CB-102). */}
-                <meta
-                    name="viewport"
-                    content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content"
-                />
-                {/* The browser's bar: Socio's classic colors, or the canvas of another palette. */}
-                <meta
-                    name="theme-color"
-                    content={classic ? '#f8f7f4' : '#edf5f7'}
-                    media={scheme ? (scheme === 'light' ? undefined : 'not all') : '(prefers-color-scheme: light)'}
-                    suppressHydrationWarning
-                />
-                <meta
-                    name="theme-color"
-                    content={classic ? '#141415' : '#10191e'}
-                    media={scheme ? (scheme === 'dark' ? undefined : 'not all') : '(prefers-color-scheme: dark)'}
-                    suppressHydrationWarning
-                />
-                <Meta />
-                <Links nonce={pageNonce} />
-            </head>
-            <body>
-                <div id="root">
-                    <I18nRoot>
+                    <meta
+                        name="viewport"
+                        content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content"
+                    />
+                    {/* The browser's bar: Socio's classic colors, or the canvas of another palette. */}
+                    <meta
+                        name="theme-color"
+                        content={classic ? '#f8f7f4' : '#edf5f7'}
+                        media={scheme ? (scheme === 'light' ? undefined : 'not all') : '(prefers-color-scheme: light)'}
+                        suppressHydrationWarning
+                    />
+                    <meta
+                        name="theme-color"
+                        content={classic ? '#141415' : '#10191e'}
+                        media={scheme ? (scheme === 'dark' ? undefined : 'not all') : '(prefers-color-scheme: dark)'}
+                        suppressHydrationWarning
+                    />
+                    <Meta />
+                    <Links nonce={pageNonce} />
+                </head>
+                <body>
+                    <div id="root">
                         <ThemeProvider appearance={appearance}>{children}</ThemeProvider>
-                    </I18nRoot>
-                </div>
-                <Scripts nonce={pageNonce} />
-            </body>
+                    </div>
+                    <Scripts nonce={pageNonce} />
+                </body>
+            </I18nRoot>
         </html>
     );
 }

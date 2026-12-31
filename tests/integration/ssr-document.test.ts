@@ -644,7 +644,7 @@ it('sends the old Settings address, and sections a member may not open, to Gener
     expect(page.html).toContain('Service accounts');
 }, 60_000);
 
-it('nonces every inline script with its own response’s nonce, and loads the theme first', async () => {
+it('nonces every inline script with its own response’s nonce, and checks for its start and loads the theme first', async () => {
     const first = await document('/', 'alice');
     const second = await document('/settings/workspace', 'bob');
     const third = await document('/');
@@ -655,7 +655,13 @@ it('nonces every inline script with its own response’s nonce, and loads the th
         // The theme script is a file and runs first, in <head>, blocking, before
         // any stylesheet applies. (React puts the charset and viewport meta tags
         // and the preloads ahead of it; they don't paint.)
-        expect(scripts[0]!.attributes).toBe(' src="/theme-init.js"');
+        // Before it only the check that the app starts (StartCheck.tsx), which
+        // paints nothing and which no missing file may hold up.
+        expect(scripts[0]!.body).toContain('__socioStarted');
+        expect(scripts[0]!.attributes).toContain(
+            'data-message="Socio couldn’t finish loading." data-button="Try again"',
+        );
+        expect(scripts[1]!.attributes).toBe(' src="/theme-init.js"');
         expect(html.indexOf('/theme-init.js')).toBeLessThan(html.indexOf('</head>'));
         expect(html.indexOf('/theme-init.js')).toBeLessThan(html.indexOf('rel="stylesheet"'));
         const inline = scripts.filter(({ body }) => body.trim());
