@@ -35,7 +35,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Fixed
 
-- **Going to another address while a page is opening no longer brings you back to the old one.** In Safari and Firefox, that happened about every second time on a slow connection.
+- **Going to another address while a page is opening no longer brings you back to the old one.** In Safari and Firefox, that often happened on a slow connection.
 
 ## v0.81.3 (2026-12-31)
 
