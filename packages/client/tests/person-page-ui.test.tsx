@@ -612,10 +612,11 @@ it('transfers everything by default: every kind ticked, active people only, then
 
 it('says that the metrics they published move, only where there are some', async () => {
     const data = () => document.querySelector('[data-slot="transfer-kind"][data-kind="data"]')!.textContent;
-    const { items } = assets.kinds.find(({ kind }) => kind === 'data')!;
+    const owned = assets.kinds.find(({ kind }) => kind === 'data')!;
     for (const metric of [false, true]) {
         if (metric) {
-            items.push({ id: 'net_sales', name: 'net_sales', type: 'metric' });
+            // Not among the items, of which only some are sent.
+            owned.metrics = 1;
         }
         await open(admin, '/settings/people/cleo?tab=owns');
         await until(() => all('person-owned-kind').length === 5, 'the owned kinds');
@@ -625,7 +626,7 @@ it('says that the metrics they published move, only where there are some', async
         act(() => root.unmount());
         root = createRoot(host);
     }
-    items.pop();
+    delete owned.metrics;
 });
 
 it('warns before a partial transfer, keeps data with apps, and sends the chosen kinds', async () => {

@@ -384,8 +384,8 @@ export function useAssetWords() {
     const { t } = useTranslation(['settings.person']);
     const assetTitle = (kind: AssetKind) => t(`settings.person:assets.${kind}.title`);
     /** What moves of the kind. */
-    const assetWhat = ({ kind, items }: OwnedKind) =>
-        kind === 'data' && items.some(({ type }) => type === 'metric')
+    const assetWhat = ({ kind, metrics }: OwnedKind) =>
+        kind === 'data' && metrics
             ? t('settings.person:assets.data.what-metrics')
             : t(`settings.person:assets.${kind}.what`);
     /** "3 schedules", "1 Space membership". */
