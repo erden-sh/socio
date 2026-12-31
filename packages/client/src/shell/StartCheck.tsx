@@ -42,12 +42,13 @@ export function StartCheck({ nonce }: { nonce: string | undefined }) {
     const { t, i18n } = useTranslation('common');
     const serverNonce = useContext(ServerNonce);
     // An error page can come without the dictionaries: the script has English.
-    const words = (key: 'startFailed.message' | 'startFailed.button') =>
+    const words = (key: 'startFailed.message' | 'startFailed.typed' | 'startFailed.button') =>
         i18n.exists(`common:${key}`) ? t(key, { product: t('product') }) : undefined;
     return (
         <script
             nonce={serverNonce ?? nonce}
             data-message={words('startFailed.message')}
+            data-typed={words('startFailed.typed')}
             data-button={words('startFailed.button')}
             dangerouslySetInnerHTML={{ __html: code }}
         />

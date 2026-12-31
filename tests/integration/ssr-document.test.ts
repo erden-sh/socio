@@ -659,7 +659,7 @@ it('nonces every inline script with its own response’s nonce, and checks for i
         // paints nothing and which no missing file may hold up.
         expect(scripts[0]!.body).toContain('__socioStarted');
         expect(scripts[0]!.attributes).toContain(
-            'data-message="Socio couldn’t finish loading." data-button="Try again"',
+            'data-message="Socio couldn’t finish loading." data-typed="Trying again clears what you typed." data-button="Try again"',
         );
         expect(scripts[1]!.attributes).toBe(' src="/theme-init.js"');
         expect(html.indexOf('/theme-init.js')).toBeLessThan(html.indexOf('</head>'));

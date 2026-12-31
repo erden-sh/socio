@@ -2,5 +2,6 @@
     "product": "The product's name, a brand: usually keep it as is. Shown, for example, as the author of automatic comments and history entries on an issue.",
     "deactivated": "What a deactivated person sees when they try to sign in, in any app and by any way. Only an admin can reactivate an account.",
     "startFailed.message": "At the top of a page whose program never arrived over the network, so nothing on it works. Read out by screen readers. One short sentence; {{product}} is the product’s name.",
+    "startFailed.typed": "After “couldn’t finish loading”, only when the person has typed something on the page: a warning before they press the button, so that they can copy it first. Short.",
     "startFailed.button": "The button beside that sentence; it loads the page again."
 }

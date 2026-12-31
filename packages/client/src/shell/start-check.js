@@ -5,28 +5,43 @@
     var tried = false;
     var lost = [];
     var notice;
+    var warning;
     function shift(transform) {
         var root = document.getElementById('root');
         if (root) {
             root.style.transform = transform;
         }
     }
+    function colors(dark) {
+        return dark ? 'background:#161616;color:#fff' : 'background:#fff;color:#161616';
+    }
+    function warnTyped() {
+        warning.hidden = !typed;
+        warning.textContent = typed ? element.dataset.typed || 'Trying again clears what you typed.' : '';
+    }
     function show() {
         if (over || notice) {
             return;
         }
         var words = element.dataset;
+        var scheme = document.documentElement.style.colorScheme;
+        var dark = scheme ? scheme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
         notice = document.createElement('div');
         var button = document.createElement('button');
         notice.setAttribute('role', 'alert');
         notice.setAttribute('data-start-notice', '');
         notice.style.cssText =
-            'box-sizing:border-box;width:100%;padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;font:16px/1.5 system-ui,sans-serif;background:Canvas;color:CanvasText;border-bottom:1px solid GrayText';
+            'box-sizing:border-box;width:100%;padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;font:16px/1.5 system-ui,sans-serif;border-bottom:1px solid;' +
+            colors(dark);
         notice.textContent = words.message || 'Socio couldn’t finish loading.';
+        warning = document.createElement('span');
+        warnTyped();
+        notice.append(warning);
         button.type = 'button';
         button.textContent = words.button || 'Try again';
         button.style.cssText =
-            'min-width:44px;min-height:44px;padding:8px 16px;font:inherit;background:ButtonFace;color:ButtonText;border:1px solid GrayText;border-radius:8px;cursor:pointer';
+            'min-width:44px;min-height:44px;padding:8px 16px;font:inherit;border:1px solid;border-radius:8px;cursor:pointer;' +
+            colors(!dark);
         button.onclick = function () {
             fetchLost().then(reload, reload);
             setTimeout(reload, 5000);
@@ -95,6 +110,9 @@
         'input',
         function () {
             typed = true;
+            if (notice) {
+                warnTyped();
+            }
         },
         true,
     );

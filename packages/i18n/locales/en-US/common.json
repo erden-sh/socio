@@ -3,6 +3,7 @@
     "deactivated": "This account is deactivated. Ask an admin to reactivate it.",
     "startFailed": {
         "message": "{{product}} couldn’t finish loading.",
+        "typed": "Trying again clears what you typed.",
         "button": "Try again"
     }
 }

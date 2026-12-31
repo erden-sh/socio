@@ -12,11 +12,13 @@ const HEALTHY = (_?: string) => Promise.resolve({ ok: true, blob: () => Promise.
 let undo: Array<() => void> = [];
 beforeEach(() => {
     vi.useFakeTimers({ now: 1_000_000 });
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
     document.body.innerHTML = '<div id="root"><p>The page</p><input></div>';
 });
 afterEach(() => {
     undo.forEach((work) => work());
     undo = [];
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     document.body.removeAttribute('style');
 });
@@ -144,6 +146,36 @@ it.each<[string, Parameters<typeof load>[0], ((page: ReturnType<typeof load>) =>
     document.querySelector('button')!.click();
     await page.settle();
     expect(page.reload).toHaveBeenCalledTimes(1);
+});
+
+it('warns that the button clears what was typed, only once something was', async () => {
+    const page = load();
+    page.type();
+    page.lose();
+    expect(notice()!.textContent).toBe('Socio couldn’t finish loading.Trying again clears what you typed.Try again');
+    page.start();
+    const later = load({ words: { typed: 'Se borra lo escrito.' } });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(notice()!.textContent).toBe('Socio couldn’t finish loading.Try again');
+    later.type();
+    expect(notice()!.textContent).toBe('Socio couldn’t finish loading.Se borra lo escrito.Try again');
+});
+
+it.each([
+    ['dark', false, 'rgb(22, 22, 22)', 'rgb(255, 255, 255)'],
+    ['light', true, 'rgb(255, 255, 255)', 'rgb(22, 22, 22)'],
+    ['', true, 'rgb(22, 22, 22)', 'rgb(255, 255, 255)'],
+])('has colors of its own, in the page’s scheme “%s” or else the system’s', async (scheme, dark, back, front) => {
+    document.documentElement.style.colorScheme = scheme;
+    vi.stubGlobal('matchMedia', () => ({ matches: dark }));
+    load({ storage: null as never }).lose();
+    const styles = [notice()!, document.querySelector('button')!].map((node) => (node as HTMLElement).style);
+    expect(styles.map(({ backgroundColor, color }) => [backgroundColor, color])).toEqual([
+        [back, front],
+        [front, back],
+    ]);
+    document.documentElement.removeAttribute('style');
+    vi.unstubAllGlobals();
 });
 
 it('waits out a short gap in the network, for 5 seconds', async () => {
