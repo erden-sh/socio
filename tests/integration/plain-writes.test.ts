@@ -125,6 +125,8 @@ const KNOWN = new Map<string, number>([
     // Runtime lease mutations all run inside transaction()/transactionSync();
     // CB-232 adds contract versions and work take-over, likewise.
     ['packages/data/src/runtime-ownership.ts', 20],
+    // The links of app and plugin sessions: each write inside its `transaction()`.
+    ['packages/data/src/app-session-links.ts', 3],
     // Store, split into slices; the 4 writes store.ts had, unchanged: its
     // seed row stays, the rest moved.
     ['src/server/settings/store.ts', 1],

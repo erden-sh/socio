@@ -101,7 +101,7 @@ it('mirrors the migrated apps tables exactly, and only those', () => {
         )
         .all()
         .map((row) => String(row.name));
-    expect(created).toHaveLength(8);
+    expect(created).toHaveLength(9);
     expect(appsTables.map((table) => getTableName(table)).sort()).toEqual(created);
     // Every module's migrations together leave them as mirrored.
     const workspace = new WorkspaceStore(testDatabase());
