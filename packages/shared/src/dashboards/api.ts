@@ -413,7 +413,8 @@ export const showsUnread = (
     ) ||
     metrics.some((metric) => {
         const is = named && Object.hasOwn(named.names, metric) ? named.names[metric]! : undefined;
-        return !!is && 'reads' in is && !is.reads;
+        // One that is gone, such as a draft that was discarded, has no figure for anyone.
+        return !!is && ('gone' in is || is.reads === false);
     });
 
 export const createDashboardBody = z

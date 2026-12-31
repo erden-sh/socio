@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 
-import type { DashboardResponse } from '@socio/shared/dashboards/api';
+import { showsUnread, type DashboardResponse, type FiguresShown } from '@socio/shared/dashboards/api';
 
 import { api, ApiError } from '../../lib/api';
 import { useLiveTopic } from '../../lib/change-channel';
@@ -12,50 +12,123 @@ export const STILL_SHARED_MS = 25_000;
 /** Whether the person can't read the dashboard any more: signed out, no access, or it (or Dashboards) is gone. */
 export const lostAccess = (error: unknown) => error instanceof ApiError && [401, 403, 404].includes(error.status);
 
+type Dashboard = DashboardResponse['dashboard'];
+
 /**
- * Asks by itself whether the person may still see a dashboard, for a page beside the dashboard's own: every so often
- * while it is in view, and at once when its tab comes back. Only the dashboard is read, and nothing is run.
+ * The one order of everything a page asks for about a dashboard, and what the newest answer about access allows.
+ *
+ * Every request that can change or clear the page takes the next number: a load, a run, a publish, a question about
+ * access. An answer to anything asked for before the page was cleared changes nothing, whatever it says and however
+ * late it comes. A question still out makes no earlier one old, only an answer to a later one does: with a slow
+ * connection there may always be one out.
+ */
+export function useAccessOrder() {
+    /**
+     * `from`: the number the page was last loaded or cleared at. `allowed`: the newest that was answered as only who
+     * may see the dashboard is. A refusal of anything asked before it may be from before the dashboard was shared
+     * again, or not: that is asked once more.
+     */
+    const order = useRef({ last: 0, from: 0, allowed: 0 });
+    /** The newest answer about what the person can't read the data of. */
+    const newest = useRef<{ n: number; dashboard?: Dashboard }>({ n: 0 });
+    const left = useRef(false);
+    useEffect(() => {
+        left.current = false;
+        return () => {
+            left.current = true;
+        };
+    }, []);
+    return useMemo(() => {
+        const allow = (n: number) => {
+            order.current.allowed = Math.max(order.current.allowed, n);
+        };
+        const isDoubtful = (n: number) => n < order.current.allowed;
+        /** Whether figures are of data the newest answer says the person can't read. */
+        const isUnread = (figures: FiguresShown) =>
+            !!newest.current.dashboard && showsUnread(newest.current.dashboard, figures);
+        return {
+            next: () => ++order.current.last,
+            allow,
+            isDoubtful,
+            isUnread,
+            /** Whether the page was cleared, loaded anew or left since `n` was asked. */
+            isCleared: (n: number) => left.current || n <= order.current.from,
+            /** The page is as loaded at `n`. */
+            loaded: (n: number) => {
+                order.current.from = n;
+            },
+            /** Whatever is still out was asked for before now, and brings nothing back. */
+            clear: () => {
+                order.current.from = order.current.last;
+            },
+            /** Keeps what a dashboard asked for at `n` says, unless a newer answer has: tells whether any of `figures` has to go. */
+            heard: (n: number, dashboard: Dashboard, figures: FiguresShown) => {
+                if (isDoubtful(n)) {
+                    return false;
+                }
+                allow(n);
+                newest.current = { n, dashboard };
+                return isUnread(figures);
+            },
+            /** Whether figures asked for at `n` are of data the person was since told not to read. */
+            isOutdated: (n: number, figures: FiguresShown) => n < newest.current.n && isUnread(figures),
+        };
+    }, []);
+}
+export type AccessOrder = ReturnType<typeof useAccessOrder>;
+
+/**
+ * Asks whether the person may still see the dashboard on a page, which nothing tells it: every so often while the page
+ * is in view, and at once when its tab comes back. Only the dashboard is read, and nothing is run.
  */
 export function useStillShared(
     path: string,
+    access: AccessOrder,
     page: {
         /** It shows something, or says why it can't. */
         state: 'open' | 'failed' | 'loading';
-        /** Another whenever the page is read anew: an answer to a question from before that says nothing of it. */
-        reads: () => number;
+        shows: () => FiguresShown;
         load: () => unknown;
-        lost: (refused: unknown) => void;
-        heard: (now: DashboardResponse['dashboard']) => void;
+        /** Takes every figure off (`AccessOrder.clear`), and the page stays. */
+        clear: () => void;
+        /** The page is as if opened without access. */
+        lose: (refused: unknown) => void;
     },
 ) {
     const { refresh } = useShell();
     const latest = useRef({ ...page, refresh });
     latest.current = { ...page, refresh };
-    const last = useRef(0);
-    /** The next question's number; whatever was asked before says nothing any more. */
-    const next = useCallback(() => ++last.current, []);
-    const ask = async () => {
-        const n = next();
-        const reads = page.reads();
-        const stands = () => n === last.current && reads === latest.current.reads();
-        try {
-            const { dashboard } = await api<DashboardResponse>(path);
-            if (stands()) {
-                latest.current.heard(dashboard);
+    const asks = useMemo(() => {
+        const ask = async (): Promise<void> => {
+            const n = access.next();
+            let dashboard;
+            try {
+                ({ dashboard } = await api<DashboardResponse>(path));
+            } catch (refused) {
+                return refusal(n, refused);
             }
-        } catch (refused) {
-            if (!stands() || !lostAccess(refused)) {
+            // Of its data, some may have been taken back alone: the page has what is left worked out anew.
+            if (!access.isCleared(n) && access.heard(n, dashboard, latest.current.shows())) {
+                latest.current.clear();
+                void latest.current.load();
+            }
+        };
+        /** Of anything asked for at `n`: the page goes when the person may not see the dashboard any more. No other failure changes it. */
+        const refusal = async (n: number, refused: unknown): Promise<void> => {
+            if (access.isCleared(n) || !lostAccess(refused)) {
                 return;
             }
-            latest.current.lost(refused);
+            if (access.isDoubtful(n)) {
+                return ask();
+            }
+            latest.current.lose(refused);
             // A session that ended isn't a dashboard taken back: the shell's own read goes to the sign-in page.
             if (refused instanceof ApiError && refused.status === 401) {
-                void latest.current.refresh();
+                void latest.current.refresh?.();
             }
-        }
-    };
-    const asking = useRef(ask);
-    asking.current = ask;
+        };
+        return { ask, refusal };
+    }, [access, path]);
     const isOpen = page.state === 'open';
     useEffect(() => {
         if (!isOpen) {
@@ -63,14 +136,12 @@ export function useStillShared(
         }
         const timer = setInterval(() => {
             if (document.visibilityState !== 'hidden') {
-                void asking.current();
+                void asks.ask();
             }
         }, STILL_SHARED_MS);
-        return () => {
-            clearInterval(timer);
-            next();
-        };
-    }, [isOpen, next]);
+        return () => clearInterval(timer);
+    }, [isOpen, asks]);
     // One that couldn't be read may be there by then.
-    useLiveTopic('dashboards', () => (isOpen ? ask() : page.state === 'failed' ? page.load() : undefined));
+    useLiveTopic('dashboards', () => (isOpen ? asks.ask() : page.state === 'failed' ? page.load() : undefined));
+    return asks;
 }

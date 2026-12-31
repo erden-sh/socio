@@ -11,7 +11,7 @@ import {
     type DashboardSummary,
     type ReviewedMetric,
     type ReviewedPart,
-    showsUnread,
+    type FiguresShown,
 } from '@socio/shared/dashboards/api';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import { datesText } from '@socio/shared/dashboards/range-lines';
@@ -37,7 +37,7 @@ import { PublishAudience } from './PublishAudience';
 import { ReviewFigure } from './ReviewFigure';
 import { send } from './send';
 import { ShareDashboard } from './ShareDashboard';
-import { lostAccess, useStillShared } from './still-shared';
+import { lostAccess, useAccessOrder, useStillShared, type AccessOrder } from './still-shared';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -50,12 +50,22 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const withoutSaves = (metrics: readonly ReviewedMetric[] = []) =>
     metrics.map(({ saved: _, figure: _figure, ...said }) => said);
 
-/** The review and the dashboard it is of: read again when someone saved it in between. */
-async function readBoth(path: string): Promise<Loaded> {
+/** What a review shows figures of. A metric whose unit is told has one, or a panel that says it. */
+const figuresOf = ({ checks, metrics = [] }: DashboardReview): FiguresShown => ({
+    checks,
+    metrics: metrics.filter(({ unit, figure }) => unit || figure).map(({ metric }) => metric),
+});
+
+/** The review and the dashboard it is of: read again when someone saved it in between, or its data was taken back. */
+async function readBoth(path: string, access: AccessOrder): Promise<Loaded> {
     for (let tries = 0; ; tries++) {
+        const n = access.next();
         const review = await api<DashboardReview>(`${path}/review`);
+        const then = access.next();
         const { dashboard } = await api<DashboardResponse>(path);
-        if (dashboard.version === review.version || dashboard.status === 'published') {
+        access.heard(then, dashboard, {});
+        const isOfIt = dashboard.version === review.version || dashboard.status === 'published';
+        if (isOfIt && !access.isOutdated(n, figuresOf(review))) {
             return { review, dashboard };
         }
         if (tries === 2) {
@@ -98,10 +108,13 @@ function Review({ id }: { id: string }) {
     const buttons = useRef<HTMLDivElement>(null);
     /** The dashboard as they shared it from here, until that is read. */
     const shared = useRef<DashboardSummary>(undefined);
+    /** The order of everything asked for, and what the newest answer allows. */
+    const access = useAccessOrder();
     const load = useCallback(async () => {
         const n = ++latest.current;
+        const asked = access.next();
         try {
-            const { review, dashboard } = await readBoth(path);
+            const { review, dashboard } = await readBoth(path, access);
             if (n !== latest.current) {
                 return;
             }
@@ -126,46 +139,38 @@ function Review({ id }: { id: string }) {
                 void navigate(path, { replace: true });
             }
         } catch (failure) {
-            if (n === latest.current) {
+            if (n === latest.current && lostAccess(failure) && access.isDoubtful(asked)) {
+                // It may be from before the dashboard was shared again.
+                await reload.current?.();
+            } else if (n === latest.current) {
                 // What was there may not be how it is any more: only the error, until it loads.
                 setLoaded(undefined);
                 setError(failure);
             }
         }
-    }, [path, navigate]);
+    }, [access, path, navigate]);
+    const reload = useRef(load);
+    reload.current = load;
     /** The page is left: what is still being read is for nobody. */
     const leave = useCallback(() => void latest.current++, []);
-    /** Takes every figure off the page: what is still being read, or published, was asked for before, and brings none back. */
-    const cleared = useRef(0);
+    /** Takes every figure off the page. */
     const clear = useCallback(() => {
+        access.clear();
         leave();
-        cleared.current++;
         setLoaded(undefined);
         setBefore(undefined);
         setFound([]);
         setRefused(undefined);
         setBusy(false);
-    }, [leave]);
-    /** The person may not see the dashboard any more. */
-    const lose = useCallback(
-        (failure: unknown) => {
-            clear();
-            setError(failure);
-        },
-        [clear],
-    );
-    useStillShared(path, {
+    }, [access, leave]);
+    const { refusal } = useStillShared(path, access, {
         state: loaded ? 'open' : error ? 'failed' : 'loading',
-        reads: () => latest.current,
+        shows: () => (loaded ? figuresOf(loaded.review) : {}),
         load,
-        lost: lose,
-        heard: (now) => {
-            // By what shows, as on the dashboard's own page: its data may be taken back alone, and more than once.
-            const metrics = loaded?.review.metrics?.filter(({ figure }) => figure).map(({ metric }) => metric);
-            if (showsUnread(now, { checks: loaded?.review.checks, metrics })) {
-                clear();
-                void load();
-            }
+        clear,
+        lose: (refused) => {
+            clear();
+            setError(refused);
         },
     });
     /** Whether the person went somewhere else: a publish that ends after that doesn't take them back. */
@@ -205,7 +210,7 @@ function Review({ id }: { id: string }) {
     }
     const { review, dashboard } = loaded;
     const publish = async () => {
-        const since = cleared.current;
+        const n = access.next();
         setBusy(true);
         setRefused(undefined);
         const answer = await send<DashboardResponse>(`${path}/publish`, 'POST', {
@@ -225,11 +230,25 @@ function Review({ id }: { id: string }) {
         }
         // Not a 403: they may see it still, and only not publish it.
         if (lostAccess(answer.error) && (answer.error as ApiError).status !== 403) {
-            lose(answer.error);
+            if (access.isCleared(n)) {
+                // Of before the page was cleared: what it shows by now is newer. Only that nothing was published.
+                toast.error(errorText(answer.error, t('dashboards:move.error')));
+                return;
+            }
+            setBusy(false);
+            await refusal(n, answer.error);
             return;
         }
-        if (answer.checks && since !== cleared.current) {
-            // Of before the figures were taken off the page: only that it was stopped.
+        if (access.isCleared(n)) {
+            toast.error(
+                answer.checks
+                    ? t('dashboards:failing.publish-unread')
+                    : errorText(answer.error, t('dashboards:move.error')),
+            );
+            return;
+        }
+        if (answer.checks && access.isOutdated(n, { checks: answer.checks })) {
+            // Their figures are of data that was taken back since: only that it was stopped.
             toast.error(t('dashboards:failing.publish-unread'));
             setBusy(false);
             return;
