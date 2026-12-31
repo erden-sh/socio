@@ -2,7 +2,7 @@
 import axe from 'axe-core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { DashboardResponse } from '@socio/shared/dashboards/api';
 import type { AddedBlock, WrittenDashboard } from '@socio/shared/dashboards/metric-block';
@@ -107,6 +107,9 @@ const draw = (metric = net, definition = written(range), status = 'draft') =>
     );
 
 it('previews each choice alone over the page’s dates, once, and gives the one chosen', async () => {
+    // The dashboard opens on the year to date, and a chart's step goes by its length so far: by month in December.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 11, 15, 15) });
+    onTestFinished(() => void vi.useRealTimers());
     await show();
     expect(labels()).toEqual(['One figure', 'Over time', 'Split by Region']);
     expect(Object.keys(previews[0]!.definition.blocks)).toEqual(['net']);
