@@ -204,6 +204,17 @@ it('says how many of the rows are on the page, not how many were read', async ()
     expect([cells().length, says()]).toEqual([100, 'The first 100 of 12,400 rows.']);
     await more();
     expect([cells().length, says()]).toEqual([120, 'The first 120 of 12,400 rows.']);
+    // Sorted by a date, the same; and of those with an amount while no other is on the page.
+    const level = { truncated: true, oldestFirst: true, dates: [{ ...field('ordered_on', 'date'), label: 'Ordered' }] };
+    const some = many.map((one, i) => ({ ...one, counted: i < 70, brings: { charges: i < 70 ? '1' : null } }));
+    answer = () => listed(some, { ...level, total: { rows: 600, counted: 600 } });
+    await show();
+    expect(says()).toBe('The 50 oldest of 600 rows, by Ordered.');
+    answer = () => listed(some, { ...level, total: { rows: 600, counted: 70 } });
+    await show();
+    expect(says()).toBe('The 50 oldest of 70 rows with an amount, by Ordered.');
+    await more();
+    expect(says()).toBe('The first 100 of 600 rows. 530 rows have no amount.');
 });
 
 it('names a row by its person or its file, as the table does', async () => {
@@ -256,4 +267,104 @@ it('says there are too many rows, which asking again won’t change, and lets an
     answer = () => listed(TWO);
     await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
     await until(() => says() === 'All 2 rows add up to $1,250.50.', 'the rows');
+});
+
+it('names the date a level’s rows go by, how many there are, and who each is about, under headings', async () => {
+    const open = {
+        ...net,
+        arithmetic: 'open',
+        measures: [{ name: 'open', op: 'count', value: 2, unit: { unit: 'count' }, rows: 2 }],
+    };
+    const level = { ...open, unit: { unit: 'count' }, value: 2 } as unknown as ExplainedRead;
+    const one = (id: string, client: string | null, ordered_on: string) =>
+        row({ id, client, ordered_on }, { open: '1' });
+    const rows = [one('o1', 'Ada', '2025-11-05'), one('o2', null, '2025-11-12')];
+    const dates = [{ ...field('ordered_on', 'date'), label: 'Ordered' }];
+    const of = (more: object = {}) =>
+        listed(rows, { title: undefined, about: field('client', 'text'), dates, oldestFirst: true, ...more });
+    const said = async (more?: object) => {
+        answer = () => of(more);
+        start(level);
+        await until(() => !!host.querySelector('tbody tr'), 'the rows');
+        return host.querySelector('.explain-rows > p')!.textContent;
+    };
+    expect(await said()).toBe('All 2 rows, oldest first by Ordered.');
+    // A column without a name of its own is written as words.
+    expect(host.querySelector('thead')!.textContent).toBe('IdClient · Ordered');
+    expect([...host.querySelectorAll('tbody th')].map((cell) => cell.textContent)).toEqual([
+        'o1Ada · Nov 5, 2025',
+        'o2Nov 12, 2025',
+    ]);
+    const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
+    expect(violations.map(({ id }) => id)).toEqual([]);
+    expect(await said({ truncated: true, total: { rows: 1_240, counted: 1_240 } })).toBe(
+        'The 2 oldest of 1,240 rows, by Ordered.',
+    );
+    // Without who or when, neither is said, nor a heading for them.
+    expect(await said({ about: undefined, dates: [], oldestFirst: undefined })).toBe('All 2 rows.');
+    expect(host.querySelector('thead')!.textContent).toBe('Id');
+});
+
+it('names a row by its number as it is stored, whether or not a status stands beside it', async () => {
+    const number = { ...field('order_number', 'number'), label: 'Order number', settings: { decimals: 0 } };
+    const rows = [1042.1, 1042.2].map((order_number) => row({ order_number, status: 'open' }, { charges: '1' }));
+    for (const also of [undefined, field('status', 'text')]) {
+        answer = () => listed(rows, { title: number, numbered: true, also, dates: [] });
+        await show();
+        const beside = also ? 'open' : '';
+        expect([...host.querySelectorAll('tbody th')].map((cell) => cell.textContent)).toEqual([
+            `Order number 1042.1${beside}`,
+            `Order number 1042.2${beside}`,
+        ]);
+    }
+});
+
+it('never calls rows the oldest where one without an amount, however old, comes after them', async () => {
+    const one = (id: string, ordered_on: string, amount: string | null) => row({ id, ordered_on }, { charges: amount });
+    // The first of November has no amount, so it comes last.
+    const rows = [one('o2', '2025-11-02', '100'), one('o3', '2025-11-03', '200'), one('o1', '2025-11-01', null)];
+    const level = {
+        title: undefined,
+        dates: [{ ...field('ordered_on', 'date'), label: 'Ordered' }],
+        oldestFirst: true,
+    };
+    const says = () => host.querySelector('.explain-rows > p')!.textContent;
+    const said = async (some: typeof rows, more: object) => {
+        answer = () => listed(some, { ...level, ...more });
+        await show();
+        return says();
+    };
+    const total = { rows: 3, counted: 2 };
+    expect(await said(rows, { total })).toBe(
+        'All 3 rows, oldest first by Ordered. The one without an amount is at the end.',
+    );
+    // Of those with an amount, the ones given are the oldest.
+    const truncated = true;
+    expect(await said(rows.slice(0, 2), { truncated, total: { rows: 9, counted: 7 } })).toBe(
+        'The 2 oldest of 7 rows with an amount, by Ordered.',
+    );
+    // Given some without one as well, they are the oldest of nothing.
+    expect(await said(rows, { truncated, total: { rows: 9, counted: 2 } })).toBe(
+        'The first 3 of 9 rows. 7 rows have no amount.',
+    );
+    // The figure they add up to.
+    const more = one('o4', '2025-11-04', '124750');
+    expect(await said([rows[0]!, rows[1]!, more, rows[2]!], { total: { rows: 4, counted: 3 } })).toBe(
+        'The 3 rows with an amount add up to $1,250.50, oldest first by Ordered. The one without an amount is at the end.',
+    );
+});
+
+it('says of a list of only the rows without an amount what they go by, and nothing of any others', async () => {
+    const dates = [{ ...field('ordered_on', 'date'), label: 'Ordered' }];
+    const one = (day: string) => row({ customer: 'Ada', ordered_on: `2025-11-0${day}` }, { charges: null });
+    const level = { dates, oldestFirst: true };
+    const said = async (more: object) => {
+        answer = () => listed([one('1'), one('2')], { ...level, ...more });
+        start(net, false, true, ['charges']);
+        await until(() => !!host.querySelector('tbody tr'), 'the rows');
+        return host.querySelector('.explain-rows > p')!.textContent;
+    };
+    expect(await said({ total: { rows: 2, counted: 0 } })).toBe('2 rows have no amount. Oldest first by Ordered.');
+    expect(await said({ truncated: true, total: { rows: 9, counted: 0 } })).toBe('The 2 oldest of 9 rows, by Ordered.');
+    expect(await said({ total: { rows: 2, counted: 0 }, oldestFirst: undefined })).toBe('2 rows have no amount.');
 });

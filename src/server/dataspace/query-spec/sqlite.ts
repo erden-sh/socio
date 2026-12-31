@@ -211,5 +211,6 @@ export const SQLITE: Dialect = {
     real: (x) => `(${x}) * 1.0`,
     total: (op) => op,
     arith: (op, parts) => `(${parts.map((p) => p.sql).join({ add: ' + ', sub: ' - ', mul: ' * ' }[op])})`,
+    mostDecided: 50_000,
     orderTerm: (term) => term,
 };

@@ -699,14 +699,15 @@ export class SpecRunner {
      * Nobody waits for a run any more: it stops. One the analytics process has
      * goes on for `ABANDONED_MS`, for whoever reloads the page or refreshes it
      * again to join. When it was the asker's time that ran out it is left to
-     * finish, since they are still there: asked again, it is ready.
+     * finish, since they are still there: asked again, it is ready. One they go
+     * on without (`outOfTime`) stops at once: what they ask next needs its place.
      */
     private abandon(shared: Shared, reason: DataError) {
         const stop = () => {
             shared.abort.abort(reason);
             shared.forget();
         };
-        if (!shared.begun) {
+        if (!shared.begun || reason.code === 'dataspace.query_timeout') {
             stop();
         } else if (reason.code !== 'dataspace.analytics_busy') {
             shared.stopping = setTimeout(stop, ABANDONED_MS).unref();
@@ -956,14 +957,22 @@ export function shapeResult(
         }
         const brought = rows.filter(({ brings }) => Object.values(brings!).some((amount) => amount !== null)).length;
         const [first] = raw.rows;
+        const told = (name: string) => (first && index.has(name) ? scalar(first[index.get(name)!]) : null);
         const all =
-            first && index.has('c_n')
+            first && told('c_n') !== null
                 ? { rows: Number(first[index.get('c_n')!]), counted: Number(first[index.get('c_c')!]) }
                 : undefined;
-        const truncated = raw.truncated || (all?.rows ?? raw.rows.length) > rows.length;
+        // Too many to decide over (`mostDecided`) are more than it gives.
+        const many = !!first && index.has('c_n') && !all;
+        const truncated = raw.truncated || many || (all?.rows ?? raw.rows.length) > rows.length;
         // Without a count of their own, all there are is known only when these are.
         const totals = all ?? (truncated ? null : { rows: rows.length, counted: brought });
-        return { ...base, truncated, columns, rows, totals, ...users() };
+        const by = told('c_by') === null ? undefined : behind.oldest?.[Number(told('c_by'))];
+        const decided = {
+            ...(by === undefined ? {} : { by }),
+            ...(Number(told('c_same')) ? { same: true as const } : {}),
+        };
+        return { ...base, truncated, columns, rows, totals, behind: decided, ...users() };
     }
     if (plan.mode === 'rows') {
         const keyCount = Math.max(plan.keys.length, 1);

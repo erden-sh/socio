@@ -1020,6 +1020,10 @@ export const ANALYTICS_KILL_MS = 5_000;
 export const engineBusy = () =>
     new DataError('Too many analytical jobs at once; try again in a few seconds.', 429, 'dataspace.analytics_busy');
 
+/** The time its asker gave a query is over, who goes on without it: it stops at once, unless someone else waits for it. */
+export const outOfTime = () =>
+    new DataError('The query took longer than it was given, so it was stopped.', 504, 'dataspace.query_timeout');
+
 /**
  * A read of a dashboard a person opened. On an analytical table it waits its
  * turn, until the run's `signal`, where another is refused when many wait, and
