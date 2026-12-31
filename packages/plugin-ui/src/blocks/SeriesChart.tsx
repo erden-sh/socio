@@ -184,8 +184,12 @@ export function SeriesChart(props: PointsProps | ModelProps) {
     const tip = useRef<HTMLDivElement>(null);
     const drawing = useRef<SVGSVGElement>(null);
     const tapped = by === 'touch' && active !== null;
-    /** The column a tap had chosen before the touch there is now: tapped again, it is let go. */
-    const chosen = useRef<number | null>(null);
+    const held = tapped ? active : null;
+    /**
+     * The column a tap held when the touch there is now began: tapped again, it is let go. Undefined between
+     * touches, and for a tap that some phones send as a click alone.
+     */
+    const chosen = useRef<number | null | undefined>(undefined);
     /** Under the chart, where beside the column it would cover it. */
     const below = block && tapped && width < BESIDE_TAPPED;
     useEffect(() => {
@@ -198,7 +202,11 @@ export function SeriesChart(props: PointsProps | ModelProps) {
             }
         };
         document.addEventListener('pointerdown', elsewhere);
-        return () => document.removeEventListener('pointerdown', elsewhere);
+        document.addEventListener('click', elsewhere);
+        return () => {
+            document.removeEventListener('pointerdown', elsewhere);
+            document.removeEventListener('click', elsewhere);
+        };
     }, [tapped]);
     const [tipLeft, setTipLeft] = useState<number | null>(null);
     const [scrolled, setScrolled] = useState(0);
@@ -449,9 +457,12 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                   }
                 : {})}
             onPointerDown={() => {
-                chosen.current = tapped ? active : null;
+                chosen.current = held;
             }}
             onPointerMove={(event) => {
+                if (event.pointerType === 'touch' && chosen.current === undefined) {
+                    chosen.current = held;
+                }
                 setBy(event.pointerType === 'touch' ? 'touch' : 'mouse');
                 setInside(pick(event.clientX, event.currentTarget.getBoundingClientRect()).inside);
             }}
@@ -462,19 +473,23 @@ export function SeriesChart(props: PointsProps | ModelProps) {
                 }
             }}
             // The finger scrolls the page.
-            onPointerCancel={() => setActive(null)}
+            onPointerCancel={() => {
+                setActive(null);
+                chosen.current = undefined;
+            }}
             onClick={(event) => {
                 const touched = (event.nativeEvent as PointerEvent).pointerType === 'touch';
+                const before = chosen.current === undefined ? held : chosen.current;
+                chosen.current = undefined;
                 if (!touched && !explain) {
                     return;
                 }
                 const at = pick(event.clientX, event.currentTarget.getBoundingClientRect());
                 if (touched) {
                     setBy('touch');
-                    if (at.index === chosen.current) {
+                    if (at.index === before) {
                         setActive(null);
                     }
-                    chosen.current = null;
                 } else if (explain && at.inside && explain.can(at.index)) {
                     const mark = (event.target as Element).closest('[data-series]')?.getAttribute('data-series');
                     explain.open(at.index, mark ? Number(mark) : undefined, event.currentTarget);

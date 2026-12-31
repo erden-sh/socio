@@ -163,13 +163,8 @@ it('says a tapped column’s figures without metrics too, until a tap elsewhere,
     expect(tip()!.textContent).toContain('Nov 2026');
     expect(tip()!.querySelector('button, .tip-hint')).toBeNull();
     expect(chart().getAttribute('data-tapped')).toBe('true');
-    // On some phones a tap is a click alone.
     pointer('pointerdown', 0, 'touch', document.body);
     expect(tip()).toBeNull();
-    pointer('click', MIDDLE, 'touch');
-    expect(tip()!.textContent).toContain('Nov 2026');
-    pointer('click', 5000, 'touch');
-    expect(tip()!.textContent).toContain('Dec 2026');
     // The finger went on to scroll the page.
     pointer('pointermove', MIDDLE, 'touch');
     pointer('pointercancel', MIDDLE, 'touch');
@@ -184,16 +179,28 @@ it('says a tapped column’s figures without metrics too, until a tap elsewhere,
     expect(asked).not.toHaveBeenCalled();
 });
 
-it.each([true, false])('lets a column go when it is tapped again (with metrics: %s)', (metrics) => {
+/** What some phones send for one: a click alone. */
+const clickAlone = (x: number, on?: Element) => pointer('click', x, 'touch', on);
+
+it.each([
+    ['with metrics', true, tap],
+    ['without', false, tap],
+    ['with metrics, a click alone', true, clickAlone],
+    ['without, a click alone', false, clickAlone],
+])('lets a column go when it is tapped again, or something else is (%s)', (_, metrics, touch) => {
     show(metrics);
-    tap(MIDDLE);
+    touch(MIDDLE);
     expect(tip()!.textContent).toContain('Nov 2026');
-    tap(MIDDLE);
+    touch(MIDDLE);
     expect(tip()).toBeNull();
-    tap(MIDDLE);
-    tap(5000);
+    touch(MIDDLE);
+    touch(5000);
     expect(tip()!.textContent).toContain('Dec 2026');
-    tap(5000);
+    touch(5000);
+    expect(tip()).toBeNull();
+    touch(MIDDLE);
+    expect(tip()!.textContent).toContain('Nov 2026');
+    clickAlone(0, document.body);
     expect(tip()).toBeNull();
     expect(asked).not.toHaveBeenCalled();
 });
