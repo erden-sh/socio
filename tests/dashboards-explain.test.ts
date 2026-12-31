@@ -1253,6 +1253,63 @@ it('gives no rows or query of a draft whose parts are in other units by then', a
     expect((await f.dashboards.explainQuery('alice', pin, again)).answer.status).toBe('ok');
 });
 
+it('looks over each metric with its figure, both of one save, also when it or a part is saved meanwhile', async () => {
+    const f = await alone();
+    await make(f, flowMetric(f.sales));
+    await make(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    const names = ['refund_rate', 'gross_sales'];
+    const { dashboard } = await f.dashboards.create('alice', {
+        definition: {
+            ...{ schema: 1, title: 'Acme', sources: {}, layout: { rows: [{ blocks: names }] } },
+            metrics: Object.fromEntries(names.map((name) => [name, { version: 1 }])),
+            blocks: Object.fromEntries(
+                names.map((name) => [
+                    name,
+                    {
+                        ...{ type: 'tiles', title: name, tiles: [{ measure: name }] },
+                        query: { metric: name, window: 'this_month' },
+                    },
+                ]),
+            ),
+        },
+    } as never);
+    const review = async () => {
+        const { metrics } = await f.dashboards.review('alice', dashboard.id);
+        return Object.fromEntries(metrics!.map((one) => [one.metric, one]));
+    };
+    // What its own page explains, whatever dates the block has.
+    const first = await review();
+    for (const name of names) {
+        const { answer } = await f.how(name, 1);
+        const { value, range } = answer as ExplainedFigure;
+        expect(first[name]!.figure).toMatchObject({ value: Number(value), range });
+    }
+    const query = f.dashboards['runs'].query.bind(f.dashboards['runs']);
+    for (const name of ['refunds', 'gross_sales']) {
+        const { revision, version } = (await f.service.read('alice', name)).metric;
+        const { definition } = (await f.repo.get(name))!.versions[0]!;
+        let saved = false;
+        const spy = vi.spyOn(f.dashboards['runs'], 'query').mockImplementation(async (...asked) => {
+            const answer = await query(...asked);
+            if (!saved) {
+                saved = true;
+                const south = [{ label: 'South', when: { field: 'region', op: 'is', value: 'south' } }];
+                const now = { ...(definition as Json), meaning: `Without the south: ${name}.`, exclude: south };
+                await f.service.save('alice', name, { version, baseRevision: revision!, definition: now });
+            }
+            return answer;
+        });
+        const during = await review();
+        spy.mockRestore();
+        // All of it is of the save that came meanwhile: the part's words, and the ratio's figure.
+        const part = during.refund_rate!.parts!.find(({ metric }) => metric === name)!;
+        expect(part.meaning).toContain('Without the south');
+        const { answer } = await f.how('refund_rate', 1);
+        expect(during.refund_rate!.figure).toMatchObject({ value: Number((answer as ExplainedFigure).value) });
+    }
+});
+
 it('shows a figure only if the definition didn’t change while it was read: a metric’s own, and a dashboard’s', async () => {
     const f = await drafting();
     const { dashboard } = await f.dashboards.create('alice', {
