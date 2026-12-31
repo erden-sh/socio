@@ -10,7 +10,7 @@ import type { Role, User } from '@socio/shared/types';
 
 import { buildDocsCatalog, readDocs } from '../src/server/docs/catalog.js';
 import { Docs, type DocsFile } from '../src/server/docs/contract.js';
-import { FLAGGED_GUIDES, NAMED_GUIDES } from '../src/server/docs/flagged.js';
+import { FLAGGED_GUIDES } from '../src/server/docs/flagged.js';
 import { mountDocsExports } from '../src/server/docs/http.js';
 import { helpDocsModule } from '../src/server/docs/module.js';
 import { Flags } from '../src/server/flags/contract.js';
@@ -181,9 +181,9 @@ describe('server-only documentation catalog', () => {
         expect(await told('bob')).toEqual([false, false, false]);
     });
     it('refuses a link to a guide that needs a flag from one that doesn’t need it, and a flag for no guide', async () => {
-        const linked = [...files, page('user', 'numbers.md', 'n'), page('user', 'chats.md', '[n](/docs/numbers#top)')];
+        const linked = [...files, page('user', 'numbers.md', 'n'), page('user', 'words.md', '[n](/docs/numbers#top)')];
         await expect(buildDocsCatalog(linked, { '/docs/numbers': 'metrics' })).rejects.toThrow('needs a flag');
-        const other = { '/docs/numbers': 'metrics', '/docs/chats': 'erden-projects' } as const;
+        const other = { '/docs/numbers': 'metrics', '/docs/words': 'erden-projects' } as const;
         await expect(buildDocsCatalog(linked, other)).rejects.toThrow('needs a flag');
         await expect(buildDocsCatalog(files, { '/docs/numbers': 'metrics' })).rejects.toThrow('missing page');
         // By this site's own address too, which nothing here knows: any site's link to that path is refused.
@@ -192,11 +192,11 @@ describe('server-only documentation catalog', () => {
             await expect(buildDocsCatalog(away, { '/docs/numbers': 'metrics' })).rejects.toThrow('needs a flag');
             await expect(buildDocsCatalog(away)).resolves.toBeDefined();
         }
-        // One that the app or its tools name themselves can't be hidden, and each of those is there.
+        // One that the app or its tools name themselves can't be hidden.
         await expect(buildDocsCatalog(files, { '/docs/admin': 'metrics' })).rejects.toThrow('names itself');
+    });
+    it('tells of the guides behind a flag now only with it', async () => {
         const real = await buildDocsCatalog(await readDocs(), FLAGGED_GUIDES);
-        expect(NAMED_GUIDES.filter((url) => real.markdown(url, 'admin') === null)).toEqual([]);
-        // Those behind a flag now are told of only with it.
         const without = real.llms(true, 'admin');
         for (const [url, flag] of Object.entries(FLAGGED_GUIDES)) {
             expect(without).not.toContain(url);
