@@ -284,12 +284,27 @@ it('never calls rows the oldest where one without an amount, however old, comes 
         oldestFirst: true,
     };
     const says = () => host.querySelector('.explain-rows > p')!.textContent;
-    answer = () => listed(rows, { ...level, total: { rows: 3, counted: 2 } });
-    await show();
-    expect(says()).toBe('All 3 rows. 1 row has no amount. Oldest first by Ordered, those without an amount last.');
-    answer = () => listed(rows.slice(0, 2), { ...level, truncated: true, total: { rows: 3, counted: 2 } });
-    await show();
-    expect(says()).toBe(
-        'The first 2 of 3 rows. 1 row has no amount. Oldest first by Ordered, those without an amount last.',
+    const said = async (some: typeof rows, more: object) => {
+        answer = () => listed(some, { ...level, ...more });
+        await show();
+        return says();
+    };
+    const total = { rows: 3, counted: 2 };
+    expect(await said(rows, { total })).toBe(
+        'All 3 rows, oldest first by Ordered. The one without an amount is at the end.',
+    );
+    // Of those with an amount, the ones given are the oldest.
+    const truncated = true;
+    expect(await said(rows.slice(0, 2), { truncated, total: { rows: 9, counted: 7 } })).toBe(
+        'The 2 oldest of 7 rows with an amount, by Ordered.',
+    );
+    // Given some without one as well, they are the oldest of nothing.
+    expect(await said(rows, { truncated, total: { rows: 9, counted: 2 } })).toBe(
+        'The first 3 of 9 rows. 7 rows have no amount.',
+    );
+    // The figure they add up to.
+    const more = one('o4', '2025-11-04', '124750');
+    expect(await said([rows[0]!, rows[1]!, more, rows[2]!], { total: { rows: 4, counted: 3 } })).toBe(
+        'The 3 rows with an amount add up to $1,250.50, oldest first by Ordered. The one without an amount is at the end.',
     );
 });

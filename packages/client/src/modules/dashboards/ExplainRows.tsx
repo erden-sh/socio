@@ -115,32 +115,35 @@ function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedR
     const summed = !truncated && amounts && addsUp(read, answer);
     /** What a level's rows are sorted by, the oldest first; said of more than one. */
     const by = answer.oldestFirst && rows.length > 1 && answer.dates[0] ? headingOf(answer.dates[0]) : undefined;
-    const says = truncated
-        ? total
-            ? by && !without
-                ? t('dashboards:explain.rows.oldest-of', { count: rows.length, total: total.rows, by })
-                : t('dashboards:explain.rows.first-of', { count: rows.length, total: total.rows })
-            : t('dashboards:explain.rows.first', { count: rows.length })
-        : !summed
-          ? by && !without
-              ? t('dashboards:explain.rows.all-oldest', { count: rows.length, by })
-              : t('dashboards:explain.rows.all', { count: rows.length })
-          : counted < rows.length
-            ? t('dashboards:explain.rows.with-amount-add-up', { count: counted, value, more })
-            : t('dashboards:explain.rows.add-up', { count: rows.length, value });
-    // Where the sentence itself doesn't say it. The rows without an amount come after the others, however old.
-    const sorted =
-        by &&
-        (without
-            ? t('dashboards:explain.rows.oldest-first-apart', { by })
-            : summed && t('dashboards:explain.rows.oldest-first', { by }));
+    // Those without an amount come after the others, however old they are.
+    const end = by && without > 0 && t('dashboards:explain.rows.at-end', { count: without });
+    const count = rows.length;
+    const lacks = without > 0 && t('dashboards:explain.rows.without', { count: without });
+    const cut = () =>
+        !total
+            ? [t('dashboards:explain.rows.first', { count })]
+            : by && !without
+              ? [t('dashboards:explain.rows.oldest-of', { count, total: total.rows, by })]
+              : by && count <= total.counted
+                ? [t('dashboards:explain.rows.oldest-of-amounts', { count, total: total.counted, by })]
+                : [t('dashboards:explain.rows.first-of', { count, total: total.rows }), lacks];
+    const whole = () =>
+        by
+            ? [t('dashboards:explain.rows.all-oldest', { count, by }), end]
+            : [t('dashboards:explain.rows.all', { count }), lacks];
+    const sum = () =>
+        counted === count
+            ? [
+                  t('dashboards:explain.rows.add-up', { count, value }),
+                  by && t('dashboards:explain.rows.oldest-first', { by }),
+              ]
+            : by
+              ? [t('dashboards:explain.rows.with-amount-add-up-oldest', { count: counted, value, by }), end]
+              : [t('dashboards:explain.rows.with-amount-add-up', { count: counted, value, more })];
+    const says = truncated ? cut() : summed ? sum() : whole();
     return (
         <div className="explain-rows">
-            <p className="explain-quiet">
-                {[says, without > 0 && !summed && t('dashboards:explain.rows.without', { count: without }), sorted]
-                    .filter(Boolean)
-                    .join(' ')}
-            </p>
+            <p className="explain-quiet">{says.filter(Boolean).join(' ')}</p>
             <table>
                 <thead>
                     <tr>
