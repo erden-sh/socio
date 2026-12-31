@@ -30,6 +30,8 @@ export class HostCookies {
         readonly secure: boolean,
         private prefix = 'cb',
         private warn: (message: string) => void = console.warn,
+        /** What `session_here` says for a session cookie's value; undefined for none. */
+        private nameSession: (value: string) => string | undefined = () => undefined,
     ) {}
 
     /** The session cookie's name in the browser. */
@@ -70,10 +72,11 @@ export class HostCookies {
      * `SameSite=Lax`, so it comes along where the session cookie (Strict)
      * stays behind: on a provider's return and on a link in an email.
      */
-    hereSetCookie(value: string, maxAgeSeconds: number): string {
+    hereSetCookie(value: string, maxAgeSeconds?: number): string {
         return [
             `${this.secure ? HOST : ''}${this.prefix}.session_here=${value}`,
-            `Max-Age=${maxAgeSeconds}`,
+            // None, like a session cookie without "remember me": until the browser closes.
+            ...(maxAgeSeconds === undefined ? [] : [`Max-Age=${maxAgeSeconds}`]),
             'Path=/',
             'HttpOnly',
             ...(this.secure ? ['Secure'] : []),
@@ -128,11 +131,18 @@ export class HostCookies {
      */
     outgoing(setCookies: readonly string[]): string[] {
         const out = this.renamed(setCookies);
-        // The name beside the session cookie goes with it (a sign-out, an expired session).
-        const cleared = out.some(
-            (header) => header.startsWith(`${this.sessionCookie}=`) && /;\s*max-age=0(;|$)/i.test(header),
-        );
-        return cleared ? [...out, this.hereSetCookie('', 0)] : out;
+        // The name beside the session cookie comes, renews and goes with it.
+        const start = `${this.sessionCookie}=`;
+        const session = out.filter((header) => header.startsWith(start)).pop();
+        if (!session) {
+            return out;
+        }
+        const age = /;\s*max-age=(\d+)/i.exec(session)?.[1];
+        if (age === '0') {
+            return [...out, this.hereSetCookie('', 0)];
+        }
+        const here = this.nameSession(session.slice(start.length).split(';')[0]!);
+        return here ? [...out, this.hereSetCookie(here, age ? Number(age) : undefined)] : out;
     }
 
     private renamed(setCookies: readonly string[]): string[] {

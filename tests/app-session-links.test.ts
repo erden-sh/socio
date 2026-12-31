@@ -360,12 +360,25 @@ it('tells the local sign-in’s sessions apart, and ends them with their time an
     const [hereId, elsewhereId] = [await idOf(here), await idOf(elsewhere)];
     await provider.logout(request(here));
     expect([provider.sessionLive(hereId), provider.sessionLive(elsewhereId)]).toEqual([false, true]);
-    const now = Date.now();
-    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + (SESSION_MAX_AGE_SECONDS + 60) * 1000);
-    expect(provider.sessionLive(elsewhereId)).toBe(false);
-    // Started again, it can't know who signed out before.
-    clock.mockReturnValue(now + 60_000);
+    // Started again, even within the same second, it can't know who signed out before.
     expect(new MockAuthProvider(DEFAULT_MOCK_USERS, SECRET).sessionLive(hereId)).toBe(false);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + (SESSION_MAX_AGE_SECONDS + 60) * 1000);
+    expect(provider.sessionLive(elsewhereId)).toBe(false);
+});
+
+it('opens an app again after a restart with the local sign-in', async () => {
+    const w = await world('mock');
+    w.addApp('alice');
+    const browser = new Jar();
+    await w.call(browser, '/api/auth/mock/login', { userId: 'alice' });
+    const app = await w.openApp(browser);
+    // What a new process has of its own: its name, and no list of ended sessions.
+    const { process, ended } = new MockAuthProvider(DEFAULT_MOCK_USERS, SECRET) as unknown as Record<string, unknown>;
+    Object.assign(w.auth.provider, { process, ended });
+    expect(await w.ask(app)).toBe(401);
+    const again = await w.openApp(browser);
+    await w.call(browser, '/api/auth/logout', {});
+    expect(await w.ask(again)).toBe(401);
 });
 
 it.each(['/stream', '/slow', '/socket'])('ends what is still open when its session ends: %s', async (path) => {

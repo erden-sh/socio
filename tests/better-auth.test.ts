@@ -58,6 +58,7 @@ const PASSWORD = 'correct-horse-battery';
 /** Cookies across requests, as a browser keeps them. */
 class Jar {
     private cookies = new Map<string, string>();
+    private until = new Map<string, number>();
     store(response: Response) {
         for (const header of response.headers.getSetCookie()) {
             const [pair] = header.split(';');
@@ -68,12 +69,17 @@ class Jar {
                 this.cookies.delete(name);
             } else {
                 this.cookies.set(name, value);
+                const age = /max-age=(\d+)/i.exec(header)?.[1];
+                this.until.set(name, age ? Date.now() + Number(age) * 1000 : Infinity);
             }
         }
         return response;
     }
     get header() {
-        return [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+        return [...this.cookies]
+            .filter(([name]) => Date.now() < (this.until.get(name) ?? Infinity))
+            .map(([k, v]) => `${k}=${v}`)
+            .join('; ');
     }
     has(name: string) {
         return this.cookies.has(name);
@@ -965,7 +971,7 @@ async function oauth(
     };
 }
 
-/** A site with a provider, and Ada signed in through it in one browser, which has made a request since. */
+/** A site with a provider, and Ada signed in through it in one browser. */
 async function adaByProvider(env: Record<string, string> = {}, mailer?: Mailer) {
     await withFake();
     const b = await brain(oauthEnv(env), mailer);
@@ -975,7 +981,6 @@ async function adaByProvider(env: Record<string, string> = {}, mailer?: Mailer) 
     };
     as('ada');
     const { jar } = await oauth(b);
-    expect((await b.call(jar, '/api/workspace')).status).toBe(200);
     return { b, as, jar };
 }
 
@@ -1013,12 +1018,30 @@ it('ends the session another tab has signed in meanwhile, not only the one the s
         jar,
         callback: async (url) => {
             expect((await b.signIn('carol@example.com', PASSWORD, jar)).response.status).toBe(200);
+            // The callback is this browser's very next request.
             expect(sessionsLeft(b)).toEqual(['carol@example.com']);
-            expect((await b.call(jar, '/api/workspace')).status).toBe(200);
             return url;
         },
     });
     expect(signedIn).toBe(true);
+    expect(sessionsLeft(b)).toEqual(['bob@example.com']);
+});
+
+it('ends a session renewed since, after the first cookies have run out', async () => {
+    const day = 24 * 60 * 60 * 1000;
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'], now: start });
+    cleanups.push(() => void vi.useRealTimers());
+    const { b, as, jar } = await adaByProvider();
+    vi.setSystemTime(start + 2 * day);
+    const renewed = (await b.call(jar, '/api/workspace')).headers.getSetCookie();
+    expect(renewed).toEqual([
+        expect.stringMatching(/^cb\.session_token=.*Max-Age=604800/),
+        expect.stringMatching(/^cb\.session_here=.*Max-Age=604800/),
+    ]);
+    vi.setSystemTime(start + 8 * day);
+    as('bob');
+    expect((await oauth(b, { jar })).signedIn).toBe(true);
     expect(sessionsLeft(b)).toEqual(['bob@example.com']);
 });
 
@@ -1047,7 +1070,7 @@ it.each(['/api/auth/logout', '/api/auth/sign-out'])(
         const answer = await b.call(before, '/api/workspace');
         expect(answer.headers.getSetCookie()).toEqual([
             expect.stringMatching(
-                /^__Host-cb\.session_here=[\w-]+\.[\w-]{43}; Max-Age=604800; Path=\/; HttpOnly; Secure; SameSite=Lax$/,
+                /^__Host-cb\.session_here=[\w-]+\.[\w-]{43}; Max-Age=604[78]\d\d; Path=\/; HttpOnly; Secure; SameSite=Lax$/,
             ),
         ]);
         expect(before.get('__Host-cb.session_here')).toBe(jar.get('__Host-cb.session_here'));

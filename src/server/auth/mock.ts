@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { Hono } from 'hono';
 import { z } from 'zod';
 
@@ -79,24 +81,28 @@ export class MockAuthProvider implements AuthProvider {
             return null;
         }
         return {
-            sessionId: sessionIdOf(value),
+            sessionId: this.idOf(value),
             accountId: id,
         };
     }
     /**
      * Sessions signed out or replaced since this process started: the cookie
      * alone would still say yes. Which ones ended before that isn't known, so
-     * what was opened from a session older than the process is opened again.
+     * a session's id names the process too: after a restart the same cookie
+     * has another id, and what was opened before is opened again.
      */
     private ended = new Set<string>();
-    private readonly startedAt = Math.floor(Date.now() / 1000);
+    private readonly process = randomUUID();
+    private idOf(value: string) {
+        return `${this.process}.${sessionIdOf(value)}`;
+    }
     private replaced: ((from: string, to: string) => void | Promise<void>)[] = [];
     sessionLive(sessionId: string) {
-        const issuedAt = Number(sessionId.split('.')[0]);
+        const [process, issuedAt] = sessionId.split('.');
         return (
             !this.ended.has(sessionId) &&
-            issuedAt >= this.startedAt &&
-            Date.now() / 1000 - issuedAt <= SESSION_MAX_AGE_SECONDS
+            process === this.process &&
+            Date.now() / 1000 - Number(issuedAt) <= SESSION_MAX_AGE_SECONDS
         );
     }
     onSessionReplaced(listener: (from: string, to: string) => void | Promise<void>) {
@@ -129,7 +135,7 @@ export class MockAuthProvider implements AuthProvider {
             if (before) {
                 if (before.accountId === user.id) {
                     for (const listener of this.replaced) {
-                        await listener(before.sessionId, sessionIdOf(value));
+                        await listener(before.sessionId, this.idOf(value));
                     }
                 }
                 this.ended.add(before.sessionId);

@@ -589,7 +589,7 @@ export class BetterAuthProvider implements AuthProvider {
         /** Account email's words, in each recipient's language (`useServerText` adds their preferences). */
         private text: ServerTextShape,
     ) {
-        this.cookies = new HostCookies(settings.secure, COOKIE_PREFIX);
+        this.cookies = new HostCookies(settings.secure, COOKIE_PREFIX, undefined, (value) => this.nameSession(value));
         this.emailSender = mailer
             ? emailSignInLinks(
                   mailer,
@@ -1496,10 +1496,11 @@ export class BetterAuthProvider implements AuthProvider {
             this.devices().touch(session.deviceId, now);
             this.requestDevices.set(request, session.deviceId);
         } else {
-            // A browser names its session beside the session cookie (`replaceSession`).
+            // For a browser signed in before its session was named beside the cookie.
             const here = this.hereValue(response.session.id);
-            if (!this.cookies.hasHere(request.headers, here)) {
-                setHeader?.('Set-Cookie', this.cookies.hereSetCookie(here, SESSION_SECONDS));
+            if (!headers.getSetCookie().length && !this.cookies.hasHere(request.headers, here)) {
+                const left = Math.max(1, Math.floor((toMs(session.expiresAt) - now) / 1000));
+                setHeader?.('Set-Cookie', this.cookies.hereSetCookie(here, left));
             }
         }
         this.recordActivity(response.user.id);
@@ -1639,6 +1640,17 @@ export class BetterAuthProvider implements AuthProvider {
         return id && here === this.hereValue(id) ? read('id', id) : undefined;
     }
 
+    /** The name that goes with a browser's session cookie; a device's session has none. */
+    private nameSession(value: string) {
+        const token = sessionToken(value);
+        const row = token
+            ? (this.database().prepare('SELECT id, deviceId FROM auth_session WHERE token = ?').get(token) as
+                  | { id: string; deviceId: string | null }
+                  | undefined)
+            : undefined;
+        return row && !row.deviceId ? this.hereValue(row.id) : undefined;
+    }
+
     /** A session's id, signed: a browser can name the session it was given, and no other. */
     private hereValue(sessionId: string) {
         const signature = createHmac('sha256', this.settings.secret)
@@ -1718,7 +1730,13 @@ export class BetterAuthProvider implements AuthProvider {
         if (!this.cookies.hasSession(request.headers)) {
             return null;
         }
-        const found = await (await this.auth()).api.getSession({ headers: this.cookies.incoming(request.headers) });
+        const found = await (
+            await this.auth()
+        ).api.getSession({
+            headers: this.cookies.incoming(request.headers),
+            // Its renewed cookie would go nowhere from here.
+            query: { disableRefresh: true },
+        });
         if (!found || (found.user as { banned?: unknown }).banned) {
             return null;
         }
@@ -3408,7 +3426,10 @@ export class BetterAuthProvider implements AuthProvider {
                 }
                 const session = await (
                     await this.auth()
-                ).api.getSession({ headers: this.cookies.incoming(c.req.raw.headers) });
+                ).api.getSession({
+                    headers: this.cookies.incoming(c.req.raw.headers),
+                    query: { disableRefresh: true },
+                });
                 if (!session) {
                     return c.json({ error: 'Sign in to continue.', code: 'sign_in' }, 401);
                 }
