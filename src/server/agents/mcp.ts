@@ -255,6 +255,7 @@ export function mcpRoutes(platform: AgentMcpSources, origins?: string[]) {
                 person,
                 origin,
                 docs: platform.docs,
+                has: (flag) => !!platform.flags?.enabled(flag, person.id),
                 ...(platform.data ? { data: platform.data } : {}),
                 ...(platform.writes ? { writes: platform.writes } : {}),
                 ...(metrics ? { metrics } : {}),
