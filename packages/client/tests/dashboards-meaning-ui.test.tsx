@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { DashboardBlocks, type DashboardBlocksProps } from '@socio/plugin-ui/blocks';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
+import type { CountChanges } from '@socio/shared/dashboards/recount';
 
 globalThis.ResizeObserver ??= class {
     observe() {}
@@ -56,6 +57,9 @@ const def = readDashboardDefinition({
 })!;
 const NET = { meaning: 'Payments received minus refunds.', owner: 'Ada' };
 const BACK = { meaning: 'Money given back.' };
+const left = (how: 'added' | 'removed' | 'changed', ...names: string[]): CountChanges => ({
+    changes: [{ what: 'leaves_out', how, names }],
+});
 const meanings = { tiles: { net: NET }, chart: { net: NET, refunds: BACK } };
 
 let root: Root;
@@ -167,6 +171,51 @@ it('says why the figure may be another elsewhere, by day and by name, and no mor
         ['Net', 'Payments received minus refunds.', 'Defined by Ada'],
         ['Back', 'Money given back.', `On January 5, 2020, a new way to count this was published. ${stays}`],
     ]);
+});
+
+it.each<[string, CountChanges, string | undefined]>([
+    ['more left out', left('added', 'Gift cards'), 'also leaves out “Gift cards”'],
+    ['less', left('removed', 'Test orders', 'Staff'), 'no longer leaves out “Test orders” and “Staff”'],
+    ['other rows', left('changed', 'Test orders'), 'leaves out other rows as “Test orders”'],
+    [
+        'another date',
+        { changes: [{ what: 'date', from: 'Ordered', to: 'Shipped' }] },
+        'goes by Shipped instead of Ordered',
+    ],
+    ['a date without a label', { changes: [{ what: 'date' }] }, 'goes by another date'],
+    ['only verified rows', { changes: [{ what: 'verified', how: 'only' }] }, 'counts only verified rows'],
+    ['all rows', { changes: [{ what: 'verified', how: 'all' }] }, 'also counts rows that aren’t verified'],
+    ['others verified', { changes: [{ what: 'verified', how: 'other' }] }, 'takes other rows as verified'],
+    ['other data', { changes: [{ what: 'table' }] }, 'reads other data'],
+    [
+        'another currency',
+        { changes: [{ what: 'currency', from: 'USD', to: 'EUR' }] },
+        'is in euros instead of US dollars',
+    ],
+    ['a part', { changes: [{ what: 'part', names: ['Payments'] }] }, 'counts “Payments” in a new way'],
+    ['no words', { changes: [{ what: 'other' }] }, undefined],
+    [
+        'words and none',
+        { changes: [...left('added', 'Gift cards').changes, { what: 'other' }] },
+        'also leaves out “Gift cards” and counts differently',
+    ],
+    [
+        'more than two',
+        { changes: [...left('added', 'Gift cards').changes, { what: 'table' }], more: 3 },
+        'also leaves out “Gift cards”, reads other data, and makes 3 more changes',
+    ],
+    [
+        'one a later server knows',
+        { changes: [{ what: 'moon' } as never, { what: 'table' }] },
+        'counts differently and reads other data',
+    ],
+])('says what the new way does: %s', async (_, changes, said) => {
+    const at = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    const start = 'On December 31, Ada published a new way to count this';
+    const stays = 'This dashboard keeps counting it the way it did before, until one of its editors changes that.';
+    render({ meanings: { tiles: { net: { ...NET, recounted: { at, by: 'Ada', changes } } } } });
+    await act(async () => buttons()[0]!.click());
+    expect(box()[0]![2]).toBe(said ? `${start}: it ${said}. ${stays}` : `${start}. ${stays}`);
 });
 
 it('is reached, opened, read and closed without a mouse', async () => {

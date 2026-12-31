@@ -19,6 +19,7 @@ import type { AmountUnit, MetricUnit } from '../metrics/units.js';
 import { type BlockAnswer, drawnAt } from './api.js';
 import { dashboardName, type DASHBOARDS_SCHEMA } from './definition.js';
 import { paramValues } from './params.js';
+import type { CountChanges } from './recount.js';
 
 export const dashboardExplainBody = z
     .object({
@@ -54,7 +55,7 @@ export type ExplainedWords = Omit<ExplainedMetric, 'unit'> &
         /** The day since which the dashboard uses this version, when it used another one before. */
         since?: string;
         /** The newest version published since, when it came out, where it counts otherwise and the person reads its data. */
-        recounted?: { version: number; publishedAt: number };
+        recounted?: { version: number; publishedAt: number; changes?: CountChanges };
     };
 
 /** One of the sums or counts a figure is made of. */
