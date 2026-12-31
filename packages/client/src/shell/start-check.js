@@ -173,6 +173,7 @@
         }, 3000);
     });
     setTimeout(show, 30000);
+    window.__socioTyped = () => typed;
     window.__socioStarted = function () {
         over = true;
         if (!notice) {

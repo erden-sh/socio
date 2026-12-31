@@ -5,6 +5,7 @@ import { HydratedRouter } from 'react-router/dom';
 import { installMirrorDiscoveryGuard } from './modules/plugins/mirror-discovery';
 import { resumeRecording } from './modules/settings/performance/recorder';
 import { installChunkReload } from './shell/chunk-reload';
+import { holdReloadWhileLeaving } from './shell/leaving';
 import { installPresence } from './shell/presence';
 
 // The app's code is here: the page's own check for that is over (StartCheck.tsx).
@@ -13,6 +14,7 @@ window.__socioStarted?.();
 // (React Router does that itself). Other dynamic imports (the editor,
 // passkeys) reload once through Vite's preload error.
 installChunkReload();
+holdReloadWhileLeaving();
 // Whether this tab is in use, for Dots' notifications (CB-114): the
 // shell's poll reports it, and hiding the tab says it's away.
 installPresence();
