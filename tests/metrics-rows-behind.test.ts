@@ -11,8 +11,9 @@ import { addAmounts, exactAmount, rowsBehind } from '@socio/shared/metrics/rows-
 
 import { missingQuestions } from '../src/server/dashboards/missing-questions.js';
 import { SpecRunner } from '../src/server/dataspace/query-spec/run.js';
+import { SQLITE } from '../src/server/dataspace/query-spec/sqlite.js';
 
-import { specFixture } from './helpers/spec-fixture.js';
+import { specFixture, type SpecTable } from './helpers/spec-fixture.js';
 
 const DAY = { from: '2026-11-01', to: '2026-11-30' };
 const row = (id: number, more: Record<string, unknown> = {}) => ({
@@ -66,32 +67,34 @@ const MANY = (({ next, pick }) =>
     })))(numbers(7));
 const of = (kind: string) => ({ field: 'kind', op: 'is', value: kind });
 
+const PAYMENTS: SpecTable = {
+    name: 'payments',
+    columns: [
+        { name: 'id', type: 'INTEGER', primaryKey: true },
+        { name: 'paid_on', type: 'TEXT', analyticalType: 'DATE' },
+        { name: 'entered_on', type: 'TEXT', analyticalType: 'DATE' },
+        { name: 'made_at', type: 'DATETIME' },
+        { name: 'region', type: 'TEXT' },
+        { name: 'kind', type: 'TEXT' },
+        { name: 'cents', type: 'INTEGER' },
+        { name: 'price', type: 'NUMERIC' },
+        { name: 'precise', type: 'TEXT', analyticalType: 'DECIMAL(18,2)' },
+        { name: 'note', type: 'TEXT' },
+        { name: 'is_test', type: 'BOOLEAN' },
+    ],
+    rows: ROWS,
+    settings: [
+        { column: 'paid_on', kind: 'date' },
+        { column: 'entered_on', kind: 'date' },
+    ],
+};
+
 describe.each(['sqlite', 'duckdb'] as const)('on %s', (engine) => {
     let f: Awaited<ReturnType<typeof specFixture>>;
     beforeAll(async () => {
         f = await specFixture(
             [
-                {
-                    name: 'payments',
-                    columns: [
-                        { name: 'id', type: 'INTEGER', primaryKey: true },
-                        { name: 'paid_on', type: 'TEXT', analyticalType: 'DATE' },
-                        { name: 'entered_on', type: 'TEXT', analyticalType: 'DATE' },
-                        { name: 'made_at', type: 'DATETIME' },
-                        { name: 'region', type: 'TEXT' },
-                        { name: 'kind', type: 'TEXT' },
-                        { name: 'cents', type: 'INTEGER' },
-                        { name: 'price', type: 'NUMERIC' },
-                        { name: 'precise', type: 'TEXT', analyticalType: 'DECIMAL(18,2)' },
-                        { name: 'note', type: 'TEXT' },
-                        { name: 'is_test', type: 'BOOLEAN' },
-                    ],
-                    rows: ROWS,
-                    settings: [
-                        { column: 'paid_on', kind: 'date' },
-                        { column: 'entered_on', kind: 'date' },
-                    ],
-                },
+                PAYMENTS,
                 {
                     name: 'many',
                     columns: [
@@ -409,4 +412,116 @@ it('writes and adds amounts without rounding', () => {
     expect(addAmounts(['1', '2026-11-01'])).toBe('NaN');
     expect(addAmounts(['0.1', '0.2', '-0.05'])).toBe('0.25');
     expect(addAmounts(['9007199254740993', '0.01', '-0.01', '1'])).toBe('9007199254740994');
+});
+
+it.each(['sqlite', 'duckdb'] as const)(
+    'decides over all rows what it is asked to, though it gives only some: %s',
+    async (engine) => {
+        const f = await specFixture([PAYMENTS], {}, {}, { engine });
+        const real = { field: 'is_test', op: 'is', value: false };
+        const measures = ['charge', 'refund'].map((kind) => ({
+            name: `${kind}s`,
+            op: 'sum',
+            field: 'cents',
+            where: of(kind),
+        }));
+        const ids = (rows: { values: Record<string, unknown> }[]) => rows.map(({ values }) => values.id);
+        try {
+            const run = async (of: object, limit = 2, query: object = {}) => {
+                const spec = { measures, filter: real, source: { dataset: f.dataset.id, table: 'payments' }, ...query };
+                const figure = { behind: { measures: ['charges', 'refunds'], limit, ...of } };
+                const { rows, total, truncated, by, same } = rowsBehind(
+                    (await f.run(spec as never, { figure })) as SpecResult,
+                );
+                return { ids: ids(rows), total, truncated, by, same };
+            };
+            // Row 10 wasn't paid on a day, so not all of them have that date: they go by the next one.
+            const all = { rows: 8, counted: 7 };
+            expect(await run({ oldest: ['paid_on', 'made_at', 'entered_on'] })).toEqual({
+                ...{ ids: [1, 2], total: all, truncated: true, by: 'made_at', same: undefined },
+            });
+            // Of those that have it, by it: the oldest are given, however many there are.
+            const paid = { filter: { all: [real, { field: 'paid_on', op: 'is_not_empty' }] } };
+            expect(await run({ oldest: ['paid_on', 'made_at'] }, 2, paid)).toMatchObject({
+                ids: [6, 1],
+                by: 'paid_on',
+            });
+            // The one without an amount stays last.
+            expect((await run({ oldest: ['paid_on'] }, 500, paid)).ids).toEqual([6, 1, 9, 3, 2, 7, 4]);
+            // None of them all have: in the order as ever, and it says so by naming none.
+            expect(await run({ oldest: ['paid_on'] }, 500)).toMatchObject({ by: undefined, total: all });
+            // One value in all of them, or only in those given.
+            expect(await run({ same: 'region' })).toMatchObject({ same: undefined, total: all });
+            const west = { filter: { all: [real, { field: 'region', op: 'is', value: 'West' }] } };
+            expect(await run({ same: 'region' }, 2, west)).toMatchObject({ same: true, truncated: true });
+            expect(await run({ same: 'note' }, 500)).toMatchObject({ same: undefined });
+            const nothing = { filter: { field: 'region', op: 'is', value: 'North' } };
+            expect(await run({ oldest: ['made_at'], same: 'region' }, 2, nothing)).toMatchObject({
+                ids: [],
+                by: undefined,
+            });
+        } finally {
+            f.close();
+        }
+    },
+);
+
+it.each(['sqlite', 'duckdb'] as const)(
+    'gives the rows that lack an amount by their date alone, whatever else they bring: %s',
+    async (engine) => {
+        const columns = [
+            { name: 'id', type: 'INTEGER', primaryKey: true },
+            { name: 'ordered_on', type: 'TEXT', analyticalType: 'DATE' },
+            ...['price', 'shipping'].map((name) => ({ name, type: 'INTEGER' })),
+        ];
+        const row = (id: number, price: number | null, shipping: number | null) => ({
+            ...{ id, ordered_on: `2026-11-0${id}`, price, shipping },
+        });
+        // The oldest brings nothing at all; the next at least its shipping.
+        const rows = [row(1, null, null), row(2, null, 5), row(3, 70, 5), row(4, null, 5)];
+        const orders = { name: 'orders', columns, rows, settings: [{ column: 'ordered_on', kind: 'date' }] };
+        const f = await specFixture([orders as typeof PAYMENTS], {}, {}, { engine });
+        try {
+            const measures = ['price', 'shipping'].map((field) => ({ name: field, op: 'sum', field }));
+            const spec = { measures, source: { dataset: f.dataset.id, table: 'orders' } };
+            const list = async (more: object, limit = 500) => {
+                const behind = { measures: ['price', 'shipping'], limit, oldest: ['ordered_on'], ...more };
+                const answer = rowsBehind((await f.run(spec as never, { figure: { behind } })) as SpecResult);
+                return answer.rows.map(({ values }) => values.id);
+            };
+            expect(await list({ lacking: ['price'] })).toEqual([1, 2, 4]);
+            expect(await list({ lacking: ['price'] }, 1)).toEqual([1]);
+            // Of all of them, those that bring something come first.
+            expect(await list({})).toEqual([2, 3, 4, 1]);
+        } finally {
+            f.close();
+        }
+    },
+);
+
+it('decides nothing over more rows than SQLite reads twice in a moment, and claims nothing of them', async () => {
+    const f = await specFixture([PAYMENTS]);
+    const measures = [{ name: 'n', op: 'count' }];
+    const source = { dataset: f.dataset.id, table: 'payments' };
+    const run = async (most: number) => {
+        SQLITE.mostDecided = most;
+        const figure = { behind: { measures: ['n'], limit: 2, oldest: ['made_at'], same: 'note' } };
+        return rowsBehind((await f.run({ source, measures } as never, { figure })) as SpecResult);
+    };
+    const usual = SQLITE.mostDecided!;
+    try {
+        const all = await run(ROWS.length);
+        expect([all.by, all.total, all.truncated]).toEqual([
+            'made_at',
+            { rows: ROWS.length, counted: ROWS.length },
+            true,
+        ]);
+        const many = await run(ROWS.length - 1);
+        expect([many.by, many.same, many.total, many.truncated]).toEqual([undefined, undefined, undefined, true]);
+        // The rows as ever: by their key, where no date counts them.
+        expect(many.rows.map(({ values }) => values.id)).toEqual([1, 2]);
+    } finally {
+        SQLITE.mostDecided = usual;
+        f.close();
+    }
 });

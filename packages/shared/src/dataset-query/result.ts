@@ -206,6 +206,8 @@ export interface SpecResult {
     excluded?: { rows: number; value: Record<string, number | null> };
     /** More rows than the caps allowed were left out (totals are still whole). */
     truncated: boolean;
+    /** Of the rows behind a figure: the date they are sorted by, and whether all have one value (`BehindAsked`). */
+    behind?: { by?: string; same?: true };
     /** Asked for its first groups alone, with more there: how many are shown, and of how many. */
     limited?: { groups: number; of: number };
     /** The spec's zone, and today in it. */
