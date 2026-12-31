@@ -47,7 +47,8 @@ async function put(id: string, body: SaveErdenProjectBody) {
     return { error, ...(Array.isArray(data.problems) ? { problems: data.problems as SpecProblem[] } : {}) };
 }
 
-async function whoSaved(id: string, after: number, revision: number): Promise<Omit<Theirs, 'files'>> {
+/** Who saved after one save, up to another: their name when it was one person, and when. */
+export async function whoSaved(id: string, after: number, revision: number): Promise<Omit<Theirs, 'files'>> {
     const { saves } = await api<{ saves: ErdenProjectSave[] }>(`/erden/projects/${encodeURIComponent(id)}/saves`).catch(
         () => ({ saves: [] }),
     );
@@ -100,4 +101,29 @@ export async function saveProject(from: ErdenProject, drafts: Drafts): Promise<S
     } catch (error) {
         return { status: 'refused', error };
     }
+}
+
+/**
+ * Makes the files what they were in this earlier save, as a new save on top of
+ * the newest one they knew of when it was read. Undefined: they are the same.
+ * Whoever saved since isn't written over: that is refused as a conflict.
+ */
+export async function bringBack({ id, files, latestRevision }: ErdenProject): Promise<ErdenProject | undefined> {
+    const newest = await api<ErdenProject>(`/erden/projects/${encodeURIComponent(id)}?revision=${latestRevision}`);
+    if (newest.latestRevision !== latestRevision) {
+        // Also when the files are those of the newest one they knew: that isn't the newest anymore.
+        throw new ApiError('Someone changed this project since it was read.', 409, ERDEN_PROJECT_CODES.conflict);
+    }
+    const paths = new Set([...Object.keys(newest.files), ...Object.keys(files)]);
+    const changes = [...paths].flatMap((path) =>
+        files[path] === newest.files[path] ? [] : [[path, files[path] ?? null] as const],
+    );
+    if (!changes.length) {
+        return undefined;
+    }
+    const answer = await put(id, { baseRevision: latestRevision, files: Object.fromEntries(changes) });
+    if (!answer.project) {
+        throw answer.error;
+    }
+    return answer.project;
 }

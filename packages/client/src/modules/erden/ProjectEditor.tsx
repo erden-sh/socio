@@ -5,6 +5,7 @@ import { Link, useSearchParams, type To } from 'react-router';
 import { Trans, useTranslation } from '@socio/i18n/react';
 import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import { ERDEN_FILE_NAME, ERDEN_SHAPES_SUFFIX, erdenFilesInOrder, type ErdenProject } from '@socio/shared/erden/api';
+import { startOf } from '@socio/shared/erden/example';
 import { listFormat } from '@socio/shared/locale';
 import { MODULE_IDS } from '@socio/shared/modules';
 
@@ -16,19 +17,11 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { BothChanged } from './BothChanged';
 import { CheckResult, NoCheck, type Checking } from './CheckResult';
-import { drafted, draftKind, lineNow, startOf, withDraft, type Drafts, type Files } from './edits';
+import { drafted, draftKind, lineNow, withDraft, type Drafts, type Files } from './edits';
+import { LeaveDialog, type Leaving } from './LeaveDialog';
 import { saveProject, type SaveAnswer, type Theirs } from './save-project';
 import { TurtleEditor } from './turtle-editor';
 
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -77,7 +70,7 @@ export function ProjectEditor({
     /** Counts the texts that came from outside the editor: each opens it anew. */
     const [opened, setOpened] = useState(0);
     const [adding, setAdding] = useState(false);
-    const [leaving, setLeaving] = useState<{ leave: () => void; stay: () => void }>();
+    const [leaving, setLeaving] = useState<Leaving>();
 
     const files = drafted(base.files, drafts);
     const names = erdenFilesInOrder(files);
@@ -424,30 +417,11 @@ export function ProjectEditor({
                     )}
                 </section>
             </div>
-            <AlertDialog
-                open={!!leaving}
-                onOpenChange={(shown) => {
-                    if (!shown) {
-                        leaving?.stay();
-                        setLeaving(undefined);
-                    }
-                }}
-            >
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>{t('erden:leave.title')}</AlertDialogTitle>
-                        <AlertDialogDescription className="wrap-anywhere">
-                            {t('erden:leave.line', { files: listFormat().format(changed) })}
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <Button variant="outline" onClick={() => leaving?.leave()}>
-                            {t('erden:leave.leave')}
-                        </Button>
-                        <AlertDialogAction autoFocus>{t('erden:leave.stay')}</AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
+            <LeaveDialog
+                leaving={leaving}
+                line={t('erden:leave.line', { files: listFormat().format(changed) })}
+                onStay={() => setLeaving(undefined)}
+            />
         </WorkspacePage>
     );
 }
