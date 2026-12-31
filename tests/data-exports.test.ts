@@ -297,6 +297,12 @@ describe('exports, one after another', () => {
             }),
         ).toThrow('busy');
         expect(asked.state('ada', third).state).toBe('ready');
+        // An end is told however often, and not for longer because somebody asks.
+        const { id: given } = ask('given');
+        await vi.waitFor(() => expect(asked.state('ada', given).state).toBe('ready'), 10_000);
+        asked.give('ada', given, (_, file) => file.take().body.destroy());
+        expect([asked.state('ada', given).state, asked.state('ada', given).state]).toEqual(['taken', 'taken']);
+        await vi.waitFor(() => expect(() => asked.state('ada', given)).toThrow('any more'), 5_000);
         clearInterval(asking);
         await vi.waitFor(() => expect(f.files()).toEqual([]), 10_000);
         expect(() => asked.give('ada', third, () => undefined)).toThrow(expect.objectContaining(code('export_gone')));

@@ -60,17 +60,15 @@ export class AskedExports {
     /**
      * How the person's export goes, or why it failed, its file's refusal
      * included: a browser that downloads it tells the page nothing. Asking keeps
-     * it, until its end was told.
+     * it while it goes on. Its end is told until its time is up, however often:
+     * an answer can get lost.
      */
     state(userId: string, id: string): DatasetExportState {
         const one = this.of(userId, id);
         if (one.error) {
-            this.drop(id, one);
             throw one.error;
         }
-        if (one.state === 'taken') {
-            this.drop(id, one);
-        } else {
+        if (one.state !== 'taken') {
             this.keep(id, one);
         }
         return { id, state: one.state };

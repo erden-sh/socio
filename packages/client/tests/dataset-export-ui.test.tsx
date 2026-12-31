@@ -18,7 +18,7 @@ let host: HTMLElement;
 let root: Root;
 let calls: string[];
 /** What the server says of the export, one answer after another; the last stays. */
-let answers: Array<DatasetExportState['state'] | Response | 'offline'>;
+let answers: Array<DatasetExportState['state'] | Response | 'offline' | 'hangs'>;
 let downloads: string[];
 
 beforeEach(() => {
@@ -39,6 +39,11 @@ beforeEach(() => {
         const said = answers.length > 1 ? answers.shift()! : answers[0]!;
         if (said === 'offline') {
             throw new TypeError('Failed to fetch');
+        }
+        if (said === 'hangs') {
+            return new Promise<Response>((_, reject) => {
+                init.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+            });
         }
         return said instanceof Response ? said : Response.json({ id: 'e1', state: said });
     });
@@ -209,4 +214,27 @@ it('is free for the next person while the first one’s request still hangs', as
     expect(calls.at(-1)).toBe('DELETE /api/data/exports/old');
     expect(button().textContent).toContain('Preparing the file…');
     expect(toast.error).not.toHaveBeenCalled();
+});
+
+it('doesn’t wait forever for an answer: neither the first, nor one after the file was offered', async () => {
+    answers = ['hangs'];
+    await press();
+    await act(() => vi.advanceTimersByTimeAsync(11_000));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(button().textContent).toContain('Export CSV');
+
+    // One answer that never comes is asked for again.
+    answers = ['ready', 'hangs', 'taken'];
+    await press();
+    await act(() => vi.advanceTimersByTimeAsync(12_000));
+    expect(downloads).toHaveLength(1);
+    expect(button().textContent).toContain('Export CSV');
+    expect(toast.error).toHaveBeenCalledTimes(1);
+
+    answers = ['ready', 'hangs'];
+    await press();
+    await act(() => vi.advanceTimersByTimeAsync(72_000));
+    expect(toast.error).toHaveBeenCalledTimes(2);
+    expect(calls.at(-1)).toBe('DELETE /api/data/exports/e1');
+    expect(button().textContent).toContain('Export CSV');
 });

@@ -352,9 +352,10 @@ it('makes an export while its person asks how it goes, and gives its file once, 
     expect(file.headers.get('content-length')).toBe('9');
     expect(await file.text()).toBe('a\r\nAcme\r\n');
     expect(await (await f.bob(`${csv}/file`)).json()).toMatchObject({ code: 'dataspace.export_gone' });
-    // The page hears that it was fetched, once.
-    expect(await json(f.bob(csv))).toMatchObject({ state: 'taken' });
-    expect((await f.bob(csv)).status).toBe(404);
+    // The page hears that it was fetched, again when the first answer got lost.
+    for (let n = 0; n < 2; n++) {
+        expect(await json(f.bob(csv))).toMatchObject({ state: 'taken' });
+    }
 
     // What isn't theirs, isn't there, or was canceled.
     expect((await f.alice(`/data/datasets/${id}/exports`, 'POST', { format: 'sqlite' })).status).toBe(404);
@@ -371,8 +372,9 @@ it('makes an export while its person asks how it goes, and gives its file once, 
     expect((await f.bob(`/data/datasets/${id}`, 'DELETE')).status).toBe(200);
     expect(await (await f.bob(`${late}/file`)).json()).toMatchObject({ code: 'dataspace.dataset_not_found' });
     // Which only the page can tell them: the browser downloads it by itself.
-    expect(await (await f.bob(late)).json()).toMatchObject({ code: 'dataspace.dataset_not_found' });
-    expect(await (await f.bob(late)).json()).toMatchObject({ code: 'dataspace.export_gone' });
+    for (let n = 0; n < 2; n++) {
+        expect(await (await f.bob(late)).json()).toMatchObject({ code: 'dataspace.dataset_not_found' });
+    }
 });
 
 it('looks at access again once an export is made, and gives the file although the database was busy', async () => {
