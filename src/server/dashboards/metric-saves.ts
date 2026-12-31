@@ -11,6 +11,7 @@
  */
 import {
     checkDashboardDefinition,
+    checkFilledInDefinition,
     DASHBOARD_LIMITS,
     withoutSchemaRef,
     type DashboardDefinition,
@@ -241,7 +242,7 @@ function pageOver(def: MetricDashboard, known: ReadonlyMap<string, DashboardMetr
     );
     const expanded = expandMetricDashboard(def, all);
     const shown = expandMetricDashboard(def, known);
-    const whole = checkDashboardDefinition(expanded.definition);
+    const whole = checkFilledInDefinition(expanded.definition);
     // The stand-ins' table isn't one of the page's.
     const tables = Object.values(expanded.definition.sources).filter((source) => source !== UNKNOWN_TABLE);
     const tooMany = tables.length > DASHBOARD_LIMITS.sources;

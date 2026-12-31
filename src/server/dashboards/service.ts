@@ -320,12 +320,18 @@ function detailPairs(def: DashboardDefinition, plans?: ExpandedDashboard['plans'
         const at = specPath(['blocks', name, 'detail', 'query']);
         const parentQuery = reads(plans?.get(shown.block)?.query)[0]?.query ?? shown.query;
         const counted = reads(plans?.get(name)?.detail);
+        const metric = parentQuery !== shown.query || counted.length > 0;
         if (!counted.length) {
-            return [{ at, parentQuery, detailQuery: block.detail.query as SourceQuery }];
+            return [{ at, metric, parentQuery, detailQuery: block.detail.query as SourceQuery }];
         }
-        return counted.map(({ query }) => ({ at, detailQuery: query, parentQuery: tableFor(parentQuery, query) }));
+        return counted.map(({ query }) => ({
+            ...{ at, metric, detailQuery: query, parentQuery: tableFor(parentQuery, query) },
+        }));
     });
 }
+
+/** A spec's check, or what it was refused with. */
+type CheckedSpec = { done: ReturnType<DashboardsPorts['specs']['validate']> } | { failed: unknown };
 
 /** The open rows kept per table block. */
 const OPEN_ROWS = 200;
@@ -1205,11 +1211,20 @@ export class Dashboards {
         {
             tolerateUnreadable = false,
             plans,
+            only,
+            checkedSpecs = new Map(),
         }: {
             /** An unsaved run: a source the reader can't read isn't a problem; its blocks answer `no_access`. */
             tolerateUnreadable?: boolean;
             /** What its metric queries run as: those are checked, not the ones `def` shows in their place. */
             plans?: ExpandedDashboard['plans'];
+            /**
+             * For a plugin's page: what has no metrics, or only the queries over them. Those beyond the most
+             * that are checked are each a problem of their own then, not one of the whole definition.
+             */
+            only?: 'plain' | 'metrics';
+            /** The specs checked so far, for a definition checked in parts: the cap is for all of them. */
+            checkedSpecs?: Map<string, CheckedSpec>;
         } = {},
     ): SpecProblem[] {
         const queries: Array<{
@@ -1223,6 +1238,9 @@ export class Dashboards {
         }> = [];
         for (const [name, block] of Object.entries(def.blocks)) {
             const add = (query: SourceQuery, path: string[], plan?: MetricPlan | MetricsMissing) => {
+                if (only && (only === 'metrics') !== !!plan) {
+                    return;
+                }
                 if (plan && 'missing' in plan) {
                     // Nothing is known of what it reads: what stands in its place for clients is no query.
                     return;
@@ -1242,7 +1260,7 @@ export class Dashboards {
                 add(block.detail.query as SourceQuery, ['blocks', name, 'detail', 'query'], plan?.detail);
             }
         }
-        (def.checks ?? []).forEach((check, i) =>
+        (only === 'metrics' ? [] : (def.checks ?? [])).forEach((check, i) =>
             queries.push(...checkSides(check, i).map((side) => ({ ...side, whole: true }))),
         );
 
@@ -1250,9 +1268,21 @@ export class Dashboards {
         const unreadable = new Set<string>();
         // One spec checked once: the same spec from another block or switch value answers from here.
         // A spec that is refused (a source the reader can't read) is remembered too, and counts to the cap.
-        type Checked = { done: ReturnType<DashboardsPorts['specs']['validate']> } | { failed: unknown };
-        const checkedSpecs = new Map<string, Checked>();
         let capped = false;
+        const limitProblem = (path: string): SpecProblem => ({
+            path,
+            code: DASHBOARD_PROBLEM_CODES.checkLimit,
+            params: { max: DASHBOARD_LIMITS.liveChecks },
+            message: `This dashboard needs more than ${DASHBOARD_LIMITS.liveChecks} different queries checked (blocks, tables, checks and switch values together). Remove some blocks, checks or switch values.`,
+        });
+        /** Whether there is nothing more to check, once the cap is reached at `path`. */
+        const ends = (path: string) => {
+            if (capped && only === 'metrics') {
+                problems.push(limitProblem(path));
+                capped = false;
+            }
+            return capped;
+        };
         /** A spec's check, from the memo or run now; undefined once the cap is reached (`capped`). */
         const check = (spec: QuerySpec) => {
             const memo = JSON.stringify(spec);
@@ -1277,9 +1307,6 @@ export class Dashboards {
         // Each block query's answer columns, for every parameter value that changes them.
         const answers = new Map<string, QueryAnswer[]>();
         for (const { query, path, own = (p: string) => p, whole, answered: planned } of queries) {
-            if (capped) {
-                break;
-            }
             const source = Object.hasOwn(def.sources, query.source) ? def.sources[query.source] : undefined;
             if (!source || !('dataset' in source)) {
                 continue;
@@ -1345,21 +1372,23 @@ export class Dashboards {
                     }
                 }
             }
+            if (ends(at)) {
+                break;
+            }
         }
-        const limitProblem = (): SpecProblem => ({
-            path: '$',
-            code: DASHBOARD_PROBLEM_CODES.checkLimit,
-            params: { max: DASHBOARD_LIMITS.liveChecks },
-            message: `This dashboard needs more than ${DASHBOARD_LIMITS.liveChecks} different queries checked (blocks, tables, checks and switch values together). Remove some blocks, checks or switch values.`,
-        });
-        if (capped) {
-            problems.push(limitProblem());
-            return uniqueProblems(problems);
+        if (!capped) {
+            problems.push(...columnProblems(def, answers));
+            for (const pair of detailPairs(def, plans).filter(
+                ({ metric }) => !only || (only === 'metrics') === metric,
+            )) {
+                problems.push(...this.detailProblems(def, check, pair));
+                if (ends(pair.at)) {
+                    break;
+                }
+            }
         }
-        problems.push(...columnProblems(def, answers));
-        problems.push(...this.detailProblems(def, check, plans));
         if (capped) {
-            problems.push(limitProblem());
+            problems.push(limitProblem('$'));
         }
         return uniqueProblems(problems);
     }
@@ -1374,61 +1403,59 @@ export class Dashboards {
     private detailProblems(
         def: DashboardDefinition,
         check: (spec: QuerySpec) => SpecValidation | undefined,
-        plans?: ExpandedDashboard['plans'],
+        { at, parentQuery, detailQuery }: ReturnType<typeof detailPairs>[number],
     ): SpecProblem[] {
         const problems: SpecProblem[] = [];
         // Resolved as a run resolves them: the workspace's zone is the one a query without its own reads in.
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone() };
-        for (const { at, parentQuery, detailQuery } of detailPairs(def, plans)) {
-            const bothDatasets = [parentQuery, detailQuery].every((q) => {
-                const source = Object.hasOwn(def.sources, q.source) ? def.sources[q.source] : undefined;
-                return !!source && 'dataset' in source;
+        const bothDatasets = [parentQuery, detailQuery].every((q) => {
+            const source = Object.hasOwn(def.sources, q.source) ? def.sources[q.source] : undefined;
+            return !!source && 'dataset' in source;
+        });
+        if (!bothDatasets) {
+            return problems;
+        }
+        const { combos, tooMany } = queryCombos(def, {
+            source: parentQuery.source,
+            parent: parentQuery,
+            detail: detailQuery,
+        });
+        if (tooMany) {
+            problems.push({
+                path: at,
+                message: `The table and its detail make more than ${SWITCH_COMBINATIONS} queries together through their parameters, so the detail can't be checked; use fewer.`,
             });
-            if (!bothDatasets) {
+            return problems;
+        }
+        for (const values of combos) {
+            const parent = resolveBlockQuery(def, parentQuery, values, ctx);
+            const detail = resolveBlockQuery(def, detailQuery, values, ctx);
+            // Their own problems are reported with their queries.
+            if (!parent.ok || !detail.ok) {
                 continue;
             }
-            const { combos, tooMany } = queryCombos(def, {
-                source: parentQuery.source,
-                parent: parentQuery,
-                detail: detailQuery,
-            });
-            if (tooMany) {
-                problems.push({
-                    path: at,
-                    message: `The table and its detail make more than ${SWITCH_COMBINATIONS} queries together through their parameters, so the detail can't be checked; use fewer.`,
-                });
+            const found = detailProblems(parent.spec, detail.spec);
+            problems.push(...found.map((message) => ({ path: at, message })));
+            if (found.length) {
                 continue;
             }
-            for (const values of combos) {
-                const parent = resolveBlockQuery(def, parentQuery, values, ctx);
-                const detail = resolveBlockQuery(def, detailQuery, values, ctx);
-                // Their own problems are reported with their queries.
-                if (!parent.ok || !detail.ok) {
-                    continue;
-                }
-                const found = detailProblems(parent.spec, detail.spec);
-                problems.push(...found.map((message) => ({ path: at, message })));
-                if (found.length) {
-                    continue;
-                }
-                try {
-                    for (const spec of detailProbes(parent.spec, detail.spec)) {
-                        const checked = check(spec);
-                        if (!checked) {
-                            return problems;
-                        }
-                        for (const p of checked.problems) {
-                            problems.push({
-                                path: at,
-                                message: `The detail can't be narrowed to a row of the table: ${p.message}`,
-                            });
-                        }
+            try {
+                for (const spec of detailProbes(parent.spec, detail.spec)) {
+                    const checked = check(spec);
+                    if (!checked) {
+                        return problems;
                     }
-                } catch (error) {
-                    // A source they can't read is reported with its query.
-                    if (!(error instanceof DataError && error.status === 404)) {
-                        throw error;
+                    for (const p of checked.problems) {
+                        problems.push({
+                            path: at,
+                            message: `The detail can't be narrowed to a row of the table: ${p.message}`,
+                        });
                     }
+                }
+            } catch (error) {
+                // A source they can't read is reported with its query.
+                if (!(error instanceof DataError && error.status === 404)) {
+                    throw error;
                 }
             }
         }
@@ -1958,7 +1985,7 @@ export class Dashboards {
             params: withoutValues(values, await this.withheld(who, d)),
             timeZone: dashboardTimeZone(def, ctx),
             windows: NAMED_WINDOWS,
-            blocks: metrics ? this.stillShown(def, blocks, await this.afterReads(who, d), dated) : blocks,
+            blocks: metrics ? this.stillShown(who, def, blocks, await this.afterReads(who, d), dated) : blocks,
             checks,
             ...this.draftsOf(who, used),
             at,
@@ -2014,7 +2041,7 @@ export class Dashboards {
                     ...{ fresh: false, at: ctx.at, signal },
                     metrics: steppedPlans(def!, metrics, {}, ctx),
                 });
-                return this.stillShown(def!, blocks, await this.afterReads(userId, side), true);
+                return this.stillShown(userId, def!, blocks, await this.afterReads(userId, side), true);
             },
             async () => {
                 await this.editable(userId, id);
@@ -2028,6 +2055,7 @@ export class Dashboards {
 
     /** A run's answers, but for the blocks whose metrics `after` refuses; `dated` as `run`'s. */
     private stillShown(
+        who: string | DataReader,
         def: ReadDefinition,
         blocks: DashboardRunResponse['blocks'],
         after: MetricRuns | undefined,
@@ -2036,10 +2064,22 @@ export class Dashboards {
         return Object.fromEntries(
             Object.entries(blocks).map(([name, answer]) => {
                 const now = after?.get(blockSource(def as DashboardDefinition, name)!.block);
-                const shown = now && 'status' in now ? now : answer;
+                const shown = now ? this.toldTo(who, 'status' in now ? now : answer) : answer;
                 return [name, dated ? shown : undated(shown)];
             }),
         );
+    }
+
+    /**
+     * An answer over metrics as it is given: what went wrong may name what a metric is made of, or what it can be
+     * split by, which is for who has metrics as it is answered. For others the code says enough.
+     */
+    private toldTo(who: string | DataReader, answer: BlockAnswer): BlockAnswer {
+        if (answer.status !== 'error' || answer.message === undefined || this.hasMetrics(readerOf(who).userId)) {
+            return answer;
+        }
+        const { message: _, ...told } = answer;
+        return told;
     }
 
     /** The metrics among `used` that are still drafts, for who has metrics; nothing without any. */
@@ -2111,7 +2151,7 @@ export class Dashboards {
             schema: DASHBOARDS_SCHEMA,
             params: values,
             timeZone: dashboardTimeZone(def, ctx),
-            blocks: now ? this.stillShown(def, blocks, now.metrics) : blocks,
+            blocks: now ? this.stillShown(who, def, blocks, now.metrics) : blocks,
             checks,
             ...this.draftsOf(who, now?.used),
             ...((onPage || how.drawn) && now ? { definition: now.def } : {}),
@@ -2166,7 +2206,11 @@ export class Dashboards {
             throw invalid(checked.problems);
         }
         const { definition, plans } = checked.expanded;
-        const live = this.liveProblems(who, definition, { tolerateUnreadable: true, plans });
+        // What has no metrics first, so that the most checks there may be are used up by them only for themselves.
+        const checkedSpecs = new Map<string, CheckedSpec>();
+        const live = (['plain', 'metrics'] as const).flatMap((only) =>
+            this.liveProblems(who, definition, { tolerateUnreadable: true, plans, only, checkedSpecs }),
+        );
         const { page, stopped } = pageProblems(checked.definition, [
             ...checked.stopped,
             ...authored(checked.expanded, live),
@@ -2174,11 +2218,9 @@ export class Dashboards {
         if (page.length) {
             throw invalid(page);
         }
-        // What is wrong may say how a metric is worked out, which is for who has metrics.
-        const told = this.hasMetrics(readerOf(who).userId);
         const answers = [...stopped].map(([name, { message }]): [string, NotRun] => [
             name,
-            { status: 'error', code: DASHBOARD_RUN_CODES.specProblems, ...(told ? { message } : {}) },
+            { status: 'error', code: DASHBOARD_RUN_CODES.specProblems, message },
         ]);
         return { ...checked, stopped: new Map(answers) };
     }
@@ -2209,7 +2251,7 @@ export class Dashboards {
             signal,
         );
         const shown = after
-            ? this.rowStillShown(def, body.block, answer, (await after()).metrics)
+            ? this.rowStillShown(who, def, body.block, answer, (await after()).metrics)
             : openedRow(answer, body.block);
         return { schema: DASHBOARDS_SCHEMA, answer: shown };
     }
@@ -2482,13 +2524,14 @@ export class Dashboards {
         const { d, def, metrics, values, ctx, moment } = await this.runnable(who, id, body);
         const answer = await this.rowDetail(who, def, values, ctx, body, moment, metrics, signal);
         const found = metrics
-            ? this.rowStillShown(def, body.block, answer, await this.afterReads(who, d), dated)
+            ? this.rowStillShown(who, def, body.block, answer, await this.afterReads(who, d), dated)
             : openedRow(answer, body.block);
         return { schema: DASHBOARDS_SCHEMA, version: d.version, answer: found };
     }
 
     /** A row's answer over metrics as `stillShown` gives a block's: those of its table count as well as its own. */
     private rowStillShown(
+        who: string | DataReader,
         def: ReadDefinition,
         block: string,
         answer: BlockAnswer | 'row_not_found' | 'no_detail',
@@ -2501,7 +2544,7 @@ export class Dashboards {
             return now && 'status' in now ? [now] : [];
         })[0];
         // Only then whether the row is there, which says something of the figures too.
-        const found = refused ?? openedRow(answer, block);
+        const found = this.toldTo(who, refused ?? openedRow(answer, block));
         return dated ? found : undated(found);
     }
 
