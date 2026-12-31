@@ -993,18 +993,13 @@ function OpenDashboard({ id }: { id: string }) {
                         const found = result.rows.find((one) => tableRowKey(result, one, label) === row);
                         return found && (found.values[metric] ?? null);
                     }}
-                    compared={(block, metric) => {
+                    compared={(block, metric, comparison) => {
                         const answer = run?.blocks[block];
-                        const of = def.blocks[block];
-                        const beside =
-                            of?.type === 'tiles'
-                                ? of.tiles.find((tile) => tile.measure === metric)?.comparison
-                                : undefined;
-                        if (answer?.status !== 'ok' || !beside) {
+                        if (answer?.status !== 'ok') {
                             return undefined;
                         }
-                        const days = comparedDays(answer.result, metric, beside)?.range;
-                        return days && { days, value: tileCell(answer.result, beside) ?? null };
+                        const days = comparedDays(answer.result, metric, comparison)?.range;
+                        return days && { days, value: tileCell(answer.result, comparison) ?? null };
                     }}
                     readAt={(block) => (run?.blocks[block]?.status === 'ok' ? readAt(run, block) : undefined)}
                     onChanged={rerunBlock}

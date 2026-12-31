@@ -91,6 +91,8 @@ export interface ExplainAsked {
     /** Of what the block's rows open to, rather than of the block itself. */
     detail?: true;
     metric?: string;
+    /** The column its tile compares it with, for a tile that does: another of the block may not, or with other days. */
+    comparison?: string;
     /**
      * One of its rows, by its key (`tableRowKey`) and as the block calls it: "Nov 2026".
      * `split`: what the block calls the one field it is split by.
@@ -323,7 +325,7 @@ function OneBlock({
         });
     };
     /** The button for them; none without any. */
-    const corner = (label: string, figures: readonly Named[]) => {
+    const corner = (label: string, figures: readonly Named[], comparison?: string) => {
         const metrics = explained(figures.map(({ column }) => column));
         const meanings = explain ? [] : meaningsOf(figures, props.meanings?.[name]);
         if (meanings.length) {
@@ -332,7 +334,12 @@ function OneBlock({
         return explain && metrics.length
             ? {
                   corner: (
-                      <ExplainButton label={label} onOpen={(from) => explain.open({ block: name, metrics, from })} />
+                      <ExplainButton
+                          label={label}
+                          onOpen={(from) =>
+                              explain.open({ block: name, metrics, from, ...(comparison ? { comparison } : {}) })
+                          }
+                      />
                   ),
               }
             : {};
@@ -396,7 +403,7 @@ function OneBlock({
                     ...(above ? { above } : {}),
                     ...(asOf ? { asOf } : {}),
                     ...(state ? { state } : {}),
-                    ...corner(tile.label, [{ column: tile.measure, label: tile.label }]),
+                    ...corner(tile.label, [{ column: tile.measure, label: tile.label }], tile.comparison),
                 };
             });
             return (

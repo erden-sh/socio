@@ -62,8 +62,12 @@ export interface ExplainPanelProps {
     waiting: boolean;
     /** The figure the page shows, in the row with this key if there is one, or undefined when it shows none to compare with. */
     shown: (block: string, metric: string, row?: string) => SpecCell | undefined;
-    /** What the page compares the block's figure with, a comparison's own figure and days; nothing without one. */
-    compared?: (block: string, metric: string) => { days: ClosedRange; value: SpecCell } | undefined;
+    /** The figure of the column that the block's figure is compared with, and its days; nothing without those. */
+    compared?: (
+        block: string,
+        metric: string,
+        comparison: string,
+    ) => { days: ClosedRange; value: SpecCell } | undefined;
     /** When the block's figures on the page were read; undefined when it shows none. */
     readAt: (block: string) => number | undefined;
     /** The block's figure has changed since. */
@@ -350,7 +354,9 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                             shownToo={sameFigure(props.shown(block, metric, row), result.value, unit)}
                             // Of the figure shown there: a row's own days may be fewer.
                             compared={
-                                row === undefined && !answer.changed ? props.compared?.(block, metric) : undefined
+                                row === undefined && !answer.changed && asked.comparison
+                                    ? props.compared?.(block, metric, asked.comparison)
+                                    : undefined
                             }
                         />
                     )

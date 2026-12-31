@@ -476,16 +476,15 @@ export function tileSoFar(
     return text(isRolling(own.label) ? 'dates' : 'so-far', { days: daysBetween({ from, to }, today).days });
 }
 
-type Dated = Pick<SpecResult, 'columns' | 'window' | 'windows'> & { today?: string };
-/** The days up to today of the window a column is of; without one, of the answer's own. */
-function daysOf({ columns, window, windows, today }: Dated, name: string): ClosedRange | undefined {
+type Dated = Pick<SpecResult, 'columns' | 'window' | 'windows'>;
+/**
+ * The days of the window a column is of; without one, of the answer's own. All of them, those after today too:
+ * chosen dates count the rows dated then.
+ */
+function daysOf({ columns, window, windows }: Dated, name: string): ClosedRange | undefined {
     const label = columns.find((column) => column.name === name)?.window;
     const of = [window, ...(windows ?? [])].find((one) => one && (!label || one.label === label));
-    if (!of || today === undefined) {
-        return undefined;
-    }
-    const to = of.to.slice(0, 10);
-    return { from: of.from.slice(0, 10), to: to > today ? today : to };
+    return of && { from: of.from.slice(0, 10), to: of.to.slice(0, 10) };
 }
 
 /**

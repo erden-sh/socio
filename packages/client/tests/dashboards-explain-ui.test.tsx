@@ -1508,3 +1508,36 @@ it('says which days the figure is compared with, and their figure', async () => 
     compared(null);
     expect(await says()).toContain(`Nothing to compare with in ${formatDays('2025-10-01', '2025-10-31')}.`);
 });
+
+it.each([
+    ['first', 0],
+    ['second', 1],
+])('says it of the tile that was clicked, where only the %s of two of one metric is compared', async (_, at) => {
+    const { blocks } = server.dashboard.dashboard.definition as unknown as {
+        blocks: Record<string, { tiles: object[] }>;
+    };
+    const [tile] = blocks.total!.tiles;
+    const two = [0, 1].map((i) => ({
+        ...tile,
+        label: `Net ${i}`,
+        ...(i === at ? { comparison: 'net:previous' } : {}),
+    }));
+    blocks.total!.tiles = two;
+    const total = server.run.blocks.total as unknown as { result: Record<string, unknown> };
+    const of = result(125_050);
+    total.result = {
+        ...of,
+        columns: [...of.columns, { ...money('net:previous'), window: 'previous_period' }],
+        totals: { ...of.totals, 'net:previous': 100_000 },
+        window: { label: 'previous_month', from: '2025-11-01', to: '2025-11-30', partial: false },
+        windows: [{ label: 'previous_period', from: '2025-10-01', to: '2025-10-31', partial: false }],
+    };
+    await page();
+    for (const [i] of two.entries()) {
+        await open(i);
+        await until(() => !!panel()?.querySelector('.explain-figure'), 'the figure');
+        expect(panel()!.textContent!.includes('Compared with')).toBe(i === at);
+        await escape();
+        await until(() => !panel(), 'it to close');
+    }
+});
