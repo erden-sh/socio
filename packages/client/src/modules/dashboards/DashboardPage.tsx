@@ -891,6 +891,12 @@ function OpenDashboard({ id }: { id: string }) {
                     {dashboard.needsMetrics ? t('dashboards:page.draft-metrics') : t('dashboards:page.draft')}
                 </p>
             )}
+            {/* Its owner looks for Edit; others who may change what is in the Space aren't told each time they open it. */}
+            {dashboard.status === 'published' && dashboard.needsMetrics && dashboard.ownerUserId === person && (
+                <p data-slot="dashboard-no-edit" className="mb-4 rounded-md border bg-muted/50 px-3 py-2 text-sm">
+                    {t('dashboards:page.no-edit-metrics')}
+                </p>
+            )}
             {/* It says whether the figures are up to date, so it comes with the first of them, and stays while others load. */}
             {(!!lastRun || !!runError) && (
                 <UnrecordedMetrics unrecorded={unrecorded} run={runError || older ? undefined : run} />

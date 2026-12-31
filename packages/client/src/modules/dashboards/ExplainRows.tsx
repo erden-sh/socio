@@ -161,15 +161,21 @@ function Name({ row, answer }: { row: ExplainedRow; answer: ExplainedRows }) {
     );
     const has = ({ field }: ExplainedField) => Object.hasOwn(row.values, field);
     const { title } = answer;
-    const titled = title && has(title) ? text(row.values[title.field], title as FieldDisplay) : '';
+    const { also } = answer;
+    const named = title && has(title) ? text(row.values[title.field], title as FieldDisplay) : '';
+    // A number that tells rows apart names them, as "Order 1042": it isn't an amount.
+    const titled =
+        named && also && title?.kind === 'number' ? `${title.label} ${String(row.values[title.field])}` : named;
     const key = answer.key
         .filter(has)
         .map((field) => text(row.values[field.field], field as FieldDisplay))
         .join(', ');
+    const beside = also && has(also) ? text(row.values[also.field], also as FieldDisplay) : '';
     const day = rowDay(row, answer);
     return (
         <th scope="row">
             {titled || <span className="explain-key">{key || t('dashboards:explain.rows.unnamed')}</span>}
+            {beside && <span className="explain-day">{beside}</span>}
             {day && <span className="explain-day">{day}</span>}
         </th>
     );
