@@ -236,7 +236,7 @@ function OneBlock({
     const id = `block-${name}`;
     const answer: BlockAnswer | undefined = props.run?.blocks[name];
     const result = answer?.status === 'ok' ? answer.result : undefined;
-    const refused = answer?.status === 'error' && !answer.step ? answer : undefined;
+    const refused = answer?.status === 'error' ? answer : undefined;
     const inRange = !!refused && !!props.dates && blockDates(props.def, name, props.run?.params ?? {}) === 'range';
     const hint = refused && props.blockErrorHint?.(refused.code, refused.message);
     const state: BlockStatus | undefined = props.failed
