@@ -90,6 +90,12 @@ const show = async (at: string, shows: string) => {
     return router;
 };
 const button = (name: string) => [...document.querySelectorAll('button')].find((one) => one.textContent === name);
+const type = (words: string) =>
+    act(async () => {
+        const input = host.querySelector('input')!;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, words);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
 const click = (name: string) => act(async () => button(name)!.click());
 
 it('lists the metrics without waiting for a figure, and asks only for those on the screen', async () => {
@@ -153,6 +159,35 @@ it('asks for the figure of a draft again when the list has a later save of it', 
     await act(() => router.navigate('/dashboards/metrics?archived='));
     await until(() => text().includes('$6'), 'the figure of the later save');
     expect(text()).toContain('Without test orders.');
+});
+
+it('shows what the list says of a published metric now, also to who isn’t its owner', async () => {
+    let now: MetricListItem = net;
+    server['GET /api/metrics'] = () => ({ schema: 1, metrics: [now] });
+    server['POST /api/metrics/net/query'] = () => ({ metric: now, value: 100_00, range: null, at: 1 });
+    await show('/dashboards/metrics', '$100');
+    // Its owner gives it another name, which leaves its version as it is; a search finds it by that.
+    now = { ...net, label: 'Sales after refunds' };
+    await type('after refunds');
+    await until(() => text().includes('Sales after refunds'), 'its name now');
+    await until(() => text().includes('$100'), 'its figure');
+});
+
+it('doesn’t say of a search that nothing matches while it is on its way', async () => {
+    let answer!: (list: object) => void;
+    server['GET /api/metrics'] = (query) =>
+        query.get('q') === 'sales'
+            ? new Promise((resolve) => (answer = resolve))
+            : { schema: 1, metrics: query.has('q') ? [] : [mine] };
+    await show('/dashboards/metrics', 'Net sales');
+    await type('nothing like it');
+    await until(() => text().includes('No metrics match.'), 'that there is none');
+    await type('sales');
+    expect(text()).not.toContain('No metrics match.');
+    expect(host.querySelector('[aria-busy="true"]')).not.toBeNull();
+    await until(() => answer, 'the question');
+    await act(async () => answer({ schema: 1, metrics: [mine] }));
+    await until(() => text().includes('Net sales'), 'the list');
 });
 
 it('doesn’t say that nothing matches before the other list is there', async () => {

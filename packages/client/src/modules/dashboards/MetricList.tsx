@@ -121,7 +121,7 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
                         {t('dashboards:page.retry')}
                     </Button>
                 </div>
-            ) : !found ? (
+            ) : !found || (!current && !found.metrics.length) ? (
                 <div aria-busy="true" className="grid gap-4">
                     <span className="sr-only">{t('dashboards.add:loading')}</span>
                     <Skeleton className="h-14" />
