@@ -132,7 +132,10 @@ function OpenDashboard({ id }: { id: string }) {
     const { t } = useTranslation(['dashboards']);
     const errorText = useErrorText(['dashboards']);
     const [search, setSearch] = useSearchParams();
-    const person = useShell().workspace.user.id;
+    const { workspace, refresh } = useShell();
+    const person = workspace.user.id;
+    const refreshShell = useRef(refresh);
+    refreshShell.current = refresh;
     // Another person in the shell: saves still waiting for the one before are dropped.
     useEffect(() => signedInAs(person), [person]);
     const [loaded, setLoaded] = useState<DashboardResponse>();
@@ -262,7 +265,15 @@ function OpenDashboard({ id }: { id: string }) {
             'GET',
             undefined,
             here.current?.signal,
-        ).catch((refused: unknown) => stands(n) && lostAccess(refused) && lose(refused));
+        ).catch((refused: unknown) => {
+            if (stands(n) && lostAccess(refused)) {
+                lose(refused);
+                // A session that ended isn't a dashboard taken back: the shell's own read goes to the sign-in page.
+                if (refused instanceof ApiError && refused.status === 401) {
+                    void refreshShell.current?.();
+                }
+            }
+        });
     }, [id, lose, nextAsk, stands]);
     /** A row or a metric was refused: that one may be gone, or the whole dashboard. */
     const checkAccess = (error: unknown) => {

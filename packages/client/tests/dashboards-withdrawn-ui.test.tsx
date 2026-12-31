@@ -26,6 +26,7 @@ globalThis.ResizeObserver ??= class {
     disconnect() {}
 } as unknown as typeof ResizeObserver;
 
+const shellReads = vi.fn();
 const shell = {
     workspace: {
         user: { id: 'u-bob', name: 'Bob', role: 'member' },
@@ -33,6 +34,7 @@ const shell = {
         spaces: [],
         dots: [],
     } as unknown as WorkspaceState,
+    refresh: () => shellReads(),
 } as unknown as Shell;
 
 const stored = () =>
@@ -156,6 +158,20 @@ it('asks at once when its tab comes back, and not while nobody sees it', async (
     dashboard = stored;
     await act(() => refreshShown());
     await until(figures, 'the figures again');
+});
+
+it('takes a session that ended for no dashboard taken back: the shell goes to the sign-in page', async () => {
+    await open();
+    shellReads.mockClear();
+    dashboard = () => Response.json({ error: 'Sign in first.', code: 'auth.required' }, { status: 401 });
+    await act(async () => tick!());
+    await until(() => !figures(), 'the figures gone');
+    expect(shellReads).toHaveBeenCalledOnce();
+    expect(document.body.textContent).not.toMatch(/isn’t available|Back to Dashboards|Acme/);
+    // One that was taken back is no reason to look at the session.
+    dashboard = withdrawn;
+    await act(() => refreshShown());
+    expect(shellReads).toHaveBeenCalledOnce();
 });
 
 it.each([

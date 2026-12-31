@@ -2372,6 +2372,28 @@ it('returns a published dashboard to its owner’s draft, keeping its history, s
     ]);
 });
 
+it('answers who may not see one that was unshared, returned to draft, deleted or never there with the same words', async () => {
+    const f = await fixture();
+    const answers: unknown[] = [];
+    const asked = async (id: string) => {
+        const answer = await f.bob(`/dashboards/${id}`);
+        answers.push([answer.status, answer.headers.get('ETag'), await answer.json()]);
+    };
+    for (const [path, method] of [
+        ['/unshare', 'POST'],
+        ['/draft', 'POST'],
+        ['', 'DELETE'],
+    ] as const) {
+        const id = await shared(f);
+        expect((await json<DashboardResponse>(f.bob(`/dashboards/${id}`))).dashboard.version).toBe(2);
+        expect((await f.alice(`/dashboards/${id}${path}`, method, { baseVersion: 2 })).status).toBe(200);
+        await asked(id);
+    }
+    await asked('db_never');
+    const error = 'This dashboard isn’t available. It may have been deleted, or it isn’t shared with you.';
+    expect(answers).toEqual(Array(4).fill([404, null, { error, code: 'dashboards.not_found' }]));
+});
+
 it('unshares a dashboard into its owner’s own list, a draft or published as it was', async () => {
     const f = await fixture();
     const id = await shared(f);
