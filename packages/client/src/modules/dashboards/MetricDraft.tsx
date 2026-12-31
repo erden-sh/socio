@@ -12,6 +12,7 @@ import type { CompareDraftResponse, DraftComparison, DraftSide } from '@socio/sh
 import { onDemand } from '../../i18n/on-demand';
 import { api } from '../../lib/api';
 
+import { Basis } from './Basis';
 import { useDifference } from './difference';
 import { useMetricExplain } from './metric-explain';
 import { METRIC_RANGE } from './metric-range';
@@ -32,6 +33,9 @@ export type OnRefused = (failure: unknown) => boolean;
 
 interface MetricDraftProps {
     metric: Metric;
+    draft: ReturnType<typeof useDraftComparison>;
+    /** What is published stands above with its figure, of the same answer. */
+    alone: boolean;
     /** Something is being changed. */
     busy: boolean;
     /** Publishes or discards the draft of this comparison. */
@@ -41,20 +45,16 @@ interface MetricDraftProps {
     onRefused: OnRefused;
 }
 
-/**
- * The draft of a metric, for its owner: its figure beside that of what is
- * published, what it changes, and publishing or discarding it. All of it is of
- * one comparison, which goes back with their choice (`DraftComparison.of`), and
- * which belongs to one answer about the metric, as its figure does.
- */
-function WordedMetricDraft({ metric, busy, onChange, onStale, onRefused }: MetricDraftProps) {
-    const { t } = useTranslation(['dashboards.metrics', 'dashboards.newer', 'dashboards']);
+/** The draft beside what is published, for its owner: `newer` when either was saved since the page was read. */
+export function useDraftComparison(metric: Metric, on: boolean, onStale: () => void, onRefused: OnRefused) {
     const [read, setRead] = useState<{ of: Metric; comparison?: DraftComparison | null }>();
-    const [asking, setAsking] = useState<{ what: DraftChange; of: string }>();
     const now = read?.of === metric ? read : undefined;
     /** The metric's revision when there was no draft to compare, though it says there is one. */
     const none = useRef<number>(undefined);
     useEffect(() => {
+        if (!on) {
+            return;
+        }
         const ended = new AbortController();
         const at = `/metrics/${encodeURIComponent(metric.metric)}/draft/compare`;
         api<CompareDraftResponse>(at, 'POST', undefined, ended.signal).then(
@@ -74,7 +74,7 @@ function WordedMetricDraft({ metric, busy, onChange, onStale, onRefused }: Metri
             },
         );
         return () => ended.abort();
-    }, [metric, onRefused]);
+    }, [metric, on, onRefused]);
     const comparison = now?.comparison;
     // Saved, published or discarded since the page was read: that is read again before anything of it is shown.
     const newer = comparison === null || (!!comparison && comparison.revision > (metric.revision ?? 0));
@@ -83,6 +83,20 @@ function WordedMetricDraft({ metric, busy, onChange, onStale, onRefused }: Metri
             onStale();
         }
     }, [newer, onStale]);
+    return { now, newer };
+}
+
+/**
+ * The draft of a metric, for its owner: its figure beside that of what is
+ * published, what it changes, and publishing or discarding it. All of it is of
+ * one comparison, which goes back with their choice (`DraftComparison.of`), and
+ * which belongs to one answer about the metric, as its figure does.
+ */
+function WordedMetricDraft({ metric, draft, alone, busy, onChange, onStale, onRefused }: MetricDraftProps) {
+    const { t } = useTranslation(['dashboards.metrics', 'dashboards.newer', 'dashboards']);
+    const { now, newer } = draft;
+    const comparison = now?.comparison;
+    const [asking, setAsking] = useState<{ what: DraftChange; of: string }>();
     const { label } = metric;
     const version = metric.draftVersion!;
     /** What is published now, though they may not read it; nothing for a metric never published. */
@@ -133,7 +147,7 @@ function WordedMetricDraft({ metric, busy, onChange, onStale, onRefused }: Metri
             ) : (
                 <>
                     <div className="grid gap-1">
-                        <Figures comparison={comparison} level={metric.kind === 'balance'} />
+                        <Figures {...{ comparison, alone }} level={metric.kind === 'balance'} />
                         {comparison.draft.unit &&
                             how.link(
                                 first ? t('dashboards:explain.how') : t('dashboards.metrics:draft.how', { version }),
@@ -237,7 +251,16 @@ function WordedMetricDraft({ metric, busy, onChange, onStale, onRefused }: Metri
 export const MetricDraft = onDemand(['dashboards.newer'], WordedMetricDraft);
 
 /** The draft's figure; and, where the owner can read what is published, that one before it and how far they are apart. */
-function Figures({ comparison, level }: { comparison: DraftComparison; level: boolean }) {
+function Figures({
+    comparison,
+    alone,
+    level,
+}: {
+    comparison: DraftComparison;
+    /** The published figure stands above, with its dates: only the draft's is said, and how far they are apart. */
+    alone: boolean;
+    level: boolean;
+}) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards.newer', 'dashboards']);
     const said = useRangeWords();
     const difference = useDifference();
@@ -253,16 +276,19 @@ function Figures({ comparison, level }: { comparison: DraftComparison; level: bo
             ? t(`dashboards:explain.empty.${figure.empty ?? 'unknown'}`)
             : formatFigure(figure.value, columnOf(side));
     };
-    const sides = published ? [published, draft] : [draft];
+    const sides = published && !alone ? [published, draft] : [draft];
     return (
         <div className="grid gap-1">
             <dl className="flex flex-wrap gap-x-8 gap-y-3">
                 {sides.map((side) => (
                     <div key={side.version}>
-                        <dt className="text-muted-foreground">
+                        <dt className={published ? 'text-muted-foreground' : 'sr-only'}>
                             {published ? t('dashboards.newer:version', { version: side.version }) : draft.label}
                         </dt>
-                        <dd className="text-2xl font-semibold tabular-nums">{textOf(side)}</dd>
+                        <dd className="flex flex-wrap items-center gap-3 text-2xl font-semibold tabular-nums">
+                            {textOf(side)}
+                            {!published && side.unit && <Basis unit={side.unit} />}
+                        </dd>
                     </div>
                 ))}
                 {published && !unsteady && (
@@ -274,15 +300,17 @@ function Figures({ comparison, level }: { comparison: DraftComparison; level: bo
                     </div>
                 )}
             </dl>
-            <p className="text-muted-foreground">
-                {level && !range
-                    ? t('dashboards.metrics:now')
-                    : range &&
-                      t('dashboards.metrics:dates', {
-                          dates: said(datesText(METRIC_RANGE)),
-                          days: daysText(range.from, range.to),
-                      })}
-            </p>
+            {!alone && (
+                <p className="text-muted-foreground">
+                    {level && !range
+                        ? t('dashboards.metrics:now')
+                        : range &&
+                          t('dashboards.metrics:dates', {
+                              dates: said(datesText(METRIC_RANGE)),
+                              days: daysText(range.from, range.to),
+                          })}
+                </p>
+            )}
             {unsteady && <p>{t('dashboards.newer:unsteady')}</p>}
         </div>
     );

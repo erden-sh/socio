@@ -79,7 +79,6 @@
         "by-you": "published {{day}} by you",
         "what": "What changed",
         "what-in": "What changed in version {{version, number}}",
-        "compared-with": "Compared with",
         "since": "Since version {{version, number}}",
         "error": "Couldn’t compare these versions."
     },

@@ -156,21 +156,15 @@ it('lists each metric with its meaning, its basis and its figure over the dashbo
     expect(picked).toEqual([['net_sales', 1]]);
 });
 
-it('tells a ratio’s owner under it that a part has a newer version, with a way to compare', async () => {
+it('leaves a newer version of a ratio’s part to the pages where its owner decides', async () => {
     const newerParts = [{ metric: 'orders', version: 1, newer: 2, label: 'Orders' }];
     const rate = summary('refund_rate', 'Refund rate', { kind: 'ratio', unit: { unit: 'percent' } });
     listed = () => ({ schema: 1, metrics: [{ ...rate, newerParts }, open] });
     figures.refund_rate = () => figure(rate, 0.05);
     show();
     await until(() => text().includes('$42,302'), 'the figures');
-    const line = row('Refund rate').querySelector('[data-slot="newer-parts-line"]')!;
-    expect(line.textContent).toBe('Refund rate uses Orders, which has a newer definition. Compare');
-    // A link of its own, and not a part of the button that picks the metric.
-    expect(line.closest('button')).toBeNull();
-    expect(line.querySelector('a')!.getAttribute('href')).toBe('/metrics/refund_rate/newer-parts');
-    expect(document.querySelectorAll('[data-slot="newer-parts-line"]')).toHaveLength(1);
-    const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
-    expect(violations.map(({ id }) => id)).toEqual([]);
+    expect(row('Refund rate').textContent).not.toContain('newer');
+    expect(document.querySelector('[data-slot="newer-parts-line"]')).toBeNull();
 });
 
 it('goes on without a figure that takes too long, or fails', async () => {

@@ -14,7 +14,6 @@ import type { OnRefused } from './MetricDraft';
 import { VersionChanges } from './VersionChanges';
 
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 
 /** How many are shown before the person asks for all. */
@@ -23,8 +22,8 @@ const day = dateTimeFormat({ month: 'short', day: 'numeric', year: 'numeric' });
 
 /**
  * The published versions the person reads, newest first, once there are two:
- * when each came out, by whom, and what it says otherwise than an older one of
- * their choice. `answer`: the answer about the metric they are from; what is compared belongs to it too.
+ * when each came out, by whom, and what it says otherwise than the one before
+ * it. `answer`: the answer about the metric they are from; what is compared belongs to it too.
  */
 export function MetricVersions({
     metric,
@@ -40,8 +39,8 @@ export function MetricVersions({
     const { t } = useTranslation(['dashboards.metrics', 'dashboards']);
     const me = useShell().workspace.user.id;
     const [all, setAll] = useState(false);
-    /** By version, the older one it is compared with; null while it is closed. The newest is open from the start. */
-    const [chosen, setChosen] = useState<Readonly<Record<number, number | null>>>({});
+    /** Those they opened or closed. The newest is open from the start. */
+    const [chosen, setChosen] = useState<Readonly<Record<number, boolean>>>({});
     const id = useId();
     const published = versions.filter(({ status }) => status === 'published');
     const others = [...new Set(published.flatMap(({ publishedBy }) => publishedBy ?? []))].filter((who) => who !== me);
@@ -54,11 +53,9 @@ export function MetricVersions({
             <h2 className="font-semibold">{t('dashboards.metrics:versions.title')}</h2>
             <ul className="w-full divide-y text-sm">
                 {(all ? published : published.slice(0, FIRST)).map(({ version, publishedAt, publishedBy }, i) => {
-                    const older = published.slice(i + 1);
-                    const asked = chosen[version];
-                    // One that has left the list since isn't compared with any more.
-                    const picked = asked && !older.some((one) => one.version === asked) ? older[0]?.version : asked;
-                    const from = picked === undefined && i === 0 ? older[0]?.version : (picked ?? undefined);
+                    /** The one before it that they may read. */
+                    const before = published[i + 1]?.version;
+                    const open = chosen[version] ?? i === 0;
                     const on = publishedAt === undefined ? '' : day.format(publishedAt);
                     const name = publishedBy && names[publishedBy]?.name;
                     const place = `${id}-${version}`;
@@ -75,19 +72,14 @@ export function MetricVersions({
                                           ? t('dashboards.metrics:versions.by', { day: on, name })
                                           : t('dashboards.metrics:versions.on', { day: on })}
                                 </span>
-                                {older.length > 0 && (
+                                {before !== undefined && (
                                     <Button
                                         variant="link"
                                         className="group h-auto gap-1 p-0 has-[>svg]:px-0 max-[700px]:min-h-11 max-[700px]:basis-full max-[700px]:justify-start min-[701px]:ml-auto"
-                                        aria-expanded={from !== undefined}
+                                        aria-expanded={open}
                                         aria-controls={place}
                                         aria-label={t('dashboards.metrics:versions.what-in', { version })}
-                                        onClick={() =>
-                                            setChosen({
-                                                ...chosen,
-                                                [version]: from === undefined ? older[0]!.version : null,
-                                            })
-                                        }
+                                        onClick={() => setChosen({ ...chosen, [version]: !open })}
                                     >
                                         <ChevronRight
                                             aria-hidden="true"
@@ -97,42 +89,18 @@ export function MetricVersions({
                                     </Button>
                                 )}
                             </div>
-                            {older.length > 0 && (
-                                <div id={place} hidden={from === undefined} className="grid gap-2">
-                                    {from !== undefined && older.length === 1 && (
-                                        <p className="text-muted-foreground">
-                                            {t('dashboards.metrics:versions.since', { version: from })}
-                                        </p>
-                                    )}
-                                    {from !== undefined && older.length > 1 && (
-                                        <label className="flex flex-wrap items-center gap-2 text-muted-foreground">
-                                            {t('dashboards.metrics:versions.compared-with')}
-                                            <Select
-                                                value={String(from)}
-                                                onValueChange={(value) =>
-                                                    setChosen({ ...chosen, [version]: Number(value) })
-                                                }
-                                            >
-                                                <SelectTrigger
-                                                    className="w-auto text-foreground max-[700px]:min-h-11"
-                                                    aria-label={t('dashboards.metrics:versions.compared-with')}
-                                                >
-                                                    <SelectValue />
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    {older.map((one) => (
-                                                        <SelectItem key={one.version} value={String(one.version)}>
-                                                            {t('dashboards.metrics:versions.version', {
-                                                                version: one.version,
-                                                            })}
-                                                        </SelectItem>
-                                                    ))}
-                                                </SelectContent>
-                                            </Select>
-                                        </label>
-                                    )}
-                                    {from !== undefined && (
-                                        <Changed {...{ metric, from, answer, onRefused }} to={version} />
+                            {before !== undefined && (
+                                <div id={place} hidden={!open} className="grid gap-2">
+                                    {open && (
+                                        <>
+                                            {/* One between them isn't theirs to read. */}
+                                            {before < version - 1 && (
+                                                <p className="text-muted-foreground">
+                                                    {t('dashboards.metrics:versions.since', { version: before })}
+                                                </p>
+                                            )}
+                                            <Changed {...{ metric, answer, onRefused }} from={before} to={version} />
+                                        </>
                                     )}
                                 </div>
                             )}
