@@ -668,9 +668,9 @@ function socioIdentity(
 }
 
 /**
- * A socio session's response body: it ends when the grant is revoked
- * (here, by another runtime's signal, or the 5-s re-check), and its
- * tracking ends with it.
+ * A response body that ends with the access it was given under: a socio's
+ * grant (revoked here, by another runtime's signal, or the 5-s re-check) or
+ * a person's session (`whileSession`). Its tracking ends with it.
  */
 function untilRevoked(
     body: ReadableStream<Uint8Array>,
@@ -711,6 +711,50 @@ function untilRevoked(
             return reader.cancel(reason).catch(() => undefined);
         },
     });
+}
+
+/** How often an open request or socket asks again whether the session it came with goes on. */
+export const SESSION_RECHECK_MS = 5_000;
+
+/**
+ * Calls `ended` once a person's session on the apps host has ended, asking
+ * every `SESSION_RECHECK_MS` until the returned function is called. A read
+ * that fails is no answer: the next one tells.
+ */
+function whenSessionEnds(session: () => Promise<unknown>, ended: () => void) {
+    const timer = setInterval(() => {
+        session().then(
+            (live) => {
+                if (!live) {
+                    clearInterval(timer);
+                    ended();
+                }
+            },
+            () => undefined,
+        );
+    }, SESSION_RECHECK_MS);
+    timer.unref?.();
+    return () => clearInterval(timer);
+}
+
+/**
+ * A person's request as long as it runs: `signal` aborts when they go away
+ * or their session ends (`ended` then), and `done` stops watching.
+ */
+function whileSession(c: Context, session: () => Promise<unknown>) {
+    const abort = new AbortController();
+    const stop = () => abort.abort();
+    const gone = c.req.raw.signal;
+    gone.addEventListener('abort', stop, { once: true });
+    const unwatch = whenSessionEnds(session, stop);
+    return {
+        signal: abort.signal,
+        ended: () => abort.signal.aborted && !gone.aborted,
+        done: () => {
+            unwatch();
+            gone.removeEventListener('abort', stop);
+        },
+    };
 }
 
 /** One socio session request on an app's origin. */
@@ -937,6 +981,7 @@ async function servePlugin(
     // Every identity header is signed for the ingress, which passes a
     // plugin none it doesn't cover.
     signFor(target, c.req.method, path, headers);
+    const open = whileSession(c, () => plugins.sessionByHash(id, session.sessionHash));
     let response: IncomingMessage;
     try {
         response = await forward(
@@ -946,9 +991,13 @@ async function servePlugin(
             headers,
             ['GET', 'HEAD'].includes(c.req.method) ? null : c.req.raw.body,
             settings,
-            c.req.raw.signal,
+            open.signal,
         );
     } catch {
+        open.done();
+        if (open.ended()) {
+            return plainRefusal(401);
+        }
         return appPage(502, `${plugin.manifest.name} isn’t answering`, [
             'The plugin service did not answer. Another replica is tried on the next request.',
         ]);
@@ -960,11 +1009,12 @@ async function servePlugin(
     const empty = c.req.method === 'HEAD' || status === 204 || status === 304 || status < 200;
     if (empty) {
         response.resume();
+        open.done();
     }
-    return new Response(empty ? null : capped(response, settings.maxResponseBytes), {
-        status: status < 200 ? 502 : status,
-        headers: out,
-    });
+    return new Response(
+        empty ? null : untilRevoked(capped(response, settings.maxResponseBytes), response, open.signal, open.done),
+        { status: status < 200 ? 502 : status, headers: out },
+    );
 }
 
 /**
@@ -1477,6 +1527,7 @@ export function appsProxy(
             Object.assign(headers, target.headers);
         }
         signFor(target, method, path, headers);
+        const open = whileSession(c, () => apps.sessionByHash(app.id, session.sessionHash));
         let response: IncomingMessage;
         try {
             response = await forward(
@@ -1486,9 +1537,13 @@ export function appsProxy(
                 headers,
                 ['GET', 'HEAD'].includes(method) ? null : c.req.raw.body,
                 settings,
-                c.req.raw.signal,
+                open.signal,
             );
         } catch (error) {
+            open.done();
+            if (open.ended()) {
+                return plainRefusal(401);
+            }
             if (error instanceof AppError) {
                 return new Response('Request is too large.', { status: 413 });
             }
@@ -1506,11 +1561,12 @@ export function appsProxy(
         const empty = method === 'HEAD' || status === 204 || status === 304 || status < 200;
         if (empty) {
             response.resume();
+            open.done();
         }
-        return new Response(empty ? null : capped(response, settings.maxResponseBytes), {
-            status: status < 200 ? 502 : status,
-            headers: out,
-        });
+        return new Response(
+            empty ? null : untilRevoked(capped(response, settings.maxResponseBytes), response, open.signal, open.done),
+            { status: status < 200 ? 502 : status, headers: out },
+        );
     };
 }
 
@@ -1525,7 +1581,7 @@ const reject = (socket: Duplex, status: string) => {
  * own (no cross-site sockets). The handshake reaches the app without
  * cookies; its answer comes back without Set-Cookie; then bytes flow both
  * ways until either side closes, `idleMs` passes in silence, or access
- * ends (unregistered, unshared). A service plugin's host gets the same
+ * ends (unregistered, unshared, the person's session over). A service plugin's host gets the same
  * (CB-239, `pluginUpgrade`). Returns false for other hosts.
  */
 export function appsUpgrade(
@@ -1569,6 +1625,7 @@ export function appsUpgrade(
                 typeof request.headers.authorization === 'string' ? request.headers.authorization : undefined,
             );
             let forwarded: Parameters<typeof forwardHeaders>[1];
+            let sessionHash: string | undefined;
             let grantId: string | undefined;
             // The internal listener takes socio sessions only; the public host
             // none, without the development switch.
@@ -1624,6 +1681,7 @@ export function appsUpgrade(
                     upgrade: true,
                     identity: personIdentity(apps, app, session, 'GET', path),
                 };
+                sessionHash = session.sessionHash;
             }
             const target = await apps.target(app);
             if (target.state !== 'running') {
@@ -1638,9 +1696,13 @@ export function appsUpgrade(
                 const untrack = apps.track(app.id, { destroy: close });
                 // A socio's socket also closes with its grant.
                 const untrackGrant = grantId ? apps.actors!.track(grantId, { close }) : () => undefined;
+                // A person's closes with their session.
+                const hash = sessionHash;
+                const unwatch = hash ? whenSessionEnds(() => apps.sessionByHash(app.id, hash), close) : () => undefined;
                 return () => {
                     untrack();
                     untrackGrant();
+                    unwatch();
                 };
             });
         })().catch(() => socket.destroy());

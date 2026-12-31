@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,6 +12,7 @@ import { migrateDatabase } from '@socio/data/migrate';
 import { appsSettingsFromEnv } from '@socio/foundation/apps/settings';
 import { INSTALL_HEADER } from '@socio/shared/device-sign-in';
 
+import { appsUpgrade, SESSION_RECHECK_MS } from '../src/server/apps/proxy.js';
 import type { BetterAuthProvider } from '../src/server/auth/better-auth.js';
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { MockAuthProvider } from '../src/server/auth/mock.js';
@@ -27,7 +28,7 @@ const SECRET = 'test-session-secret-0123456789';
 const ORIGIN = 'http://localhost:4310';
 const PASSWORD = 'correct-horse-battery';
 const APP_ID = 'tracker--dot-ab12cd';
-const APP_ORIGIN = `http://${APP_ID}.apps.localhost:4310`;
+const WEB = `http://${APP_ID}.apps.localhost:4310`;
 const INSTALL_ID = 'A'.repeat(43);
 
 /** One browser's cookies for one site. */
@@ -83,7 +84,26 @@ async function world(kind: 'betterauth' | 'mock' = 'betterauth', origin = ORIGIN
                       mailer: { send: async () => undefined },
                   },
               );
-    const server: Server = createServer((_, response) => response.end('from the app'));
+    /** Requests the app's server has open. */
+    const open = new Set<string>();
+    const server: Server = createServer((request, response) => {
+        open.add(request.url!);
+        response.once('close', () => open.delete(request.url!));
+        if (request.url === '/stream') {
+            response.write('first');
+        } else if (request.url !== '/slow') {
+            response.end('from the app');
+        }
+    });
+    server.on('upgrade', (request, socket) => {
+        open.add(request.url!);
+        socket.on('error', () => undefined);
+        socket.once('close', () => open.delete(request.url!));
+        // Read, or its end goes unseen.
+        socket.resume();
+        socket.once('end', () => socket.end());
+        socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
+    });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     cleanups.push(() => new Promise((resolve) => server.close(resolve)));
     const { app, workspace, platform, dispose } = await makeTestRuntime({
@@ -100,6 +120,8 @@ async function world(kind: 'betterauth' | 'mock' = 'betterauth', origin = ORIGIN
     const { port } = server.address() as AddressInfo;
     platform.apps.useTargets(async () => ({ state: 'running', host: '127.0.0.1', port }));
 
+    // Sign-ins are limited by address.
+    const address = `10.1.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`;
     const call = async (jar: Jar, target: string, body?: unknown, headers: Record<string, string> = {}, method = '') =>
         jar.store(
             await app.request(new URL(target, origin).href, {
@@ -107,7 +129,7 @@ async function world(kind: 'betterauth' | 'mock' = 'betterauth', origin = ORIGIN
                 headers: {
                     origin,
                     // The local sign-in takes no request that came through a proxy.
-                    ...(kind === 'mock' ? {} : { 'x-forwarded-for': '10.1.2.3' }),
+                    ...(kind === 'mock' ? {} : { 'x-forwarded-for': address }),
                     ...(body === undefined ? {} : { 'content-type': 'application/json' }),
                     ...(jar.header ? { cookie: jar.header } : {}),
                     ...headers,
@@ -149,8 +171,8 @@ async function world(kind: 'betterauth' | 'mock' = 'betterauth', origin = ORIGIN
         expect(await ask(jar)).toBe(200);
         return jar;
     };
-    const ask = async (jar: Jar) => (await call(jar, `${APP_ORIGIN}/data`)).status;
-    return { auth, db, call, account, signIn, addApp, openApp, ask };
+    const ask = async (jar: Jar) => (await call(jar, `${WEB}/data`)).status;
+    return { app, platform, open, auth, db, call, account, signIn, addApp, openApp, ask };
 }
 
 /** Ada with the app open in this browser, and in another one that stays signed in. */
@@ -326,4 +348,50 @@ it('holds for the local sign-in too: a sign-out, and another person picked', asy
         await end(browser);
         expect(await w.ask(app)).toBe(401);
     }
+});
+
+it.each(['/stream', '/slow', '/socket'])('ends what is still open when its session ends: %s', async (path) => {
+    // Only the recheck's timer is fake: the test moves it on.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    cleanups.push(() => vi.useRealTimers());
+    const w = await open();
+    const front = createServer();
+    const upgrade = appsUpgrade(w.platform.apps);
+    front.on('upgrade', (request, socket, head) => upgrade(request, socket, head) || socket.destroy());
+    await new Promise<void>((resolve) => front.listen(0, '127.0.0.1', resolve));
+    cleanups.push(() => new Promise((resolve) => front.close(resolve)));
+    /** Resolves with how it ended: a stream or a socket cut off, or a refusal. */
+    const start = (jar: Jar): Promise<unknown> => {
+        if (path !== '/socket') {
+            return w.call(jar, `${WEB}${path}`).then((answer) =>
+                answer.text().then(
+                    () => answer.status,
+                    () => 'cut off',
+                ),
+            );
+        }
+        const socket = connect({ host: '127.0.0.1', port: (front.address() as AddressInfo).port });
+        cleanups.push(() => socket.destroy());
+        socket.write(
+            `GET ${path} HTTP/1.1\r\nHost: ${new URL(WEB).host}\r\nOrigin: ${WEB}\r\nCookie: ${jar.header}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n`,
+        );
+        socket.resume();
+        return new Promise((resolve) => socket.once('close', () => resolve('cut off')));
+    };
+    const here = start(w.app);
+    await vi.waitFor(() => expect(w.open.has(path)).toBe(true));
+    // While the session goes on, and while nobody can tell, it stays open.
+    vi.advanceTimersByTime(SESSION_RECHECK_MS);
+    const read = vi.spyOn(w.auth.provider, 'sessionLive').mockImplementation(() => {
+        throw new Error('database is locked');
+    });
+    vi.advanceTimersByTime(SESSION_RECHECK_MS);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    read.mockRestore();
+    expect(w.open.has(path)).toBe(true);
+    await w.call(w.browser, '/api/auth/logout', {});
+    vi.advanceTimersByTime(SESSION_RECHECK_MS);
+    expect(await here).toBe(path === '/slow' ? 401 : 'cut off');
+    // The app hears of it, too.
+    await vi.waitFor(() => expect(w.open.has(path)).toBe(false));
 });
