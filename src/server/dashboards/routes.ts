@@ -262,7 +262,11 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     app.put(
         '/dashboards/:id/state',
         limit,
-        answer(async (c, userId) => service.saveState(userId, c.req.param('id')!, await body(c, dashboardStateBody))),
+        answer(async (c, userId) => {
+            // `?version=`, not in the body: an older server refuses a key it doesn't know.
+            const version = Number(c.req.query('version')) || undefined;
+            return service.saveState(userId, c.req.param('id')!, await body(c, dashboardStateBody), version);
+        }),
     );
     app.post(
         '/dashboards/:id/run',

@@ -161,6 +161,7 @@ import {
     type DashboardMetrics,
 } from './metric-saves.js';
 import { comparedVersions } from './newer.js';
+import { otherRows } from './open-rows.js';
 import { fingerprint, goingLive, onDashboard, reviewed, withExact } from './review.js';
 import {
     clockOf,
@@ -1490,7 +1491,11 @@ export class Dashboards {
                     updatedVia: writerVia(writer),
                 },
                 body.baseVersion,
-                { draftOnly: agent, unchanged },
+                {
+                    draftOnly: agent,
+                    unchanged,
+                    otherRows: otherRows(d.definition as DashboardDefinition, definition as DashboardDefinition),
+                },
             );
         const saved =
             live && !unchanged ? await this.withMetrics(userId, metrics, before, { write, check }) : await write();
@@ -1740,7 +1745,13 @@ export class Dashboards {
      * each table block's open rows. What the body leaves out stays: a
      * table it doesn't name keeps its rows, and an empty list closes them.
      */
-    async saveState(userId: string, id: string, body: DashboardStateBody): Promise<DashboardState> {
+    async saveState(
+        userId: string,
+        id: string,
+        body: DashboardStateBody,
+        /** The dashboard's version the open rows are of; not told by an older client. */
+        version?: number,
+    ): Promise<DashboardState> {
         const d = await this.visible(userId, id);
         const { def } = await this.readable(userId, d);
         if (!def) {
@@ -1751,7 +1762,8 @@ export class Dashboards {
                 .filter(([, block]) => block.type === 'table' && block.detail)
                 .map(([name]) => name),
         );
-        const changed = Object.entries(body.open ?? {})
+        // Rows of another version may be of a table that is another by now. The page reads the new one by itself.
+        const changed = Object.entries((version ?? d.version) === d.version ? (body.open ?? {}) : {})
             .filter(([name]) => tables.has(name))
             .map(([name, keys]) => [name, [...new Set(keys)].slice(0, OPEN_ROWS)] as const);
         /** The rows open before, per table the dashboard still has, with the body's tables replaced. */

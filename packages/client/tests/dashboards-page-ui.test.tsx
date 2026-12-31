@@ -535,6 +535,18 @@ const openRow = () =>
     act(async () => document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click());
 const gone = () => !document.querySelector('[data-block], .status-pill, [data-slot="dashboard-kept"]');
 
+it('says which version of the dashboard the rows it keeps open are of', async () => {
+    render('/dashboards/db1');
+    await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');
+    await openRow();
+    const saves = () => requests.filter((r) => r.path.endsWith('/state'));
+    await until(() => saves().length === 1, 'the save');
+    expect(saves()[0]).toMatchObject({
+        search: `?version=${salesRun.version}`,
+        body: { open: { by_region: [expect.any(String)] } },
+    });
+});
+
 it.each([401, 403, 404])('clears the page when a row is refused with the dashboard (%i)', async (status) => {
     render('/dashboards/db1');
     await until(() => !!document.querySelector('[data-block="by_region"] button.block-fold'), 'the table');

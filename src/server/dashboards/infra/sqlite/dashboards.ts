@@ -166,7 +166,11 @@ export class SqliteDashboards implements DashboardRepository {
             ...change
         }: Pick<StoredDashboard, 'title' | 'definition' | 'metrics' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
         baseVersion: number,
-        { draftOnly = false, unchanged = false }: { draftOnly?: boolean; unchanged?: boolean } = {},
+        {
+            draftOnly = false,
+            unchanged = false,
+            otherRows = [],
+        }: { draftOnly?: boolean; unchanged?: boolean; otherRows?: readonly string[] } = {},
     ) {
         return this.write('save dashboard', async () => {
             const version = baseVersion + 1;
@@ -184,6 +188,15 @@ export class SqliteDashboards implements DashboardRepository {
                 return true;
             }
             await this.keepMetrics(id, metrics);
+            if (otherRows.length) {
+                // A block's name is letters, digits and `_`.
+                const paths = otherRows.map((name) => sql`${`$."${name}"`}`);
+                await this.db
+                    .update(dashboardState)
+                    .set({ open: sql`json_remove(${dashboardState.open}, ${sql.join(paths, sql`, `)})` })
+                    .where(eq(dashboardState.dashboardId, id))
+                    .run();
+            }
             await this.db
                 .insert(dashboardVersions)
                 .values({

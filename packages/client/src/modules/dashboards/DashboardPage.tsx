@@ -517,8 +517,9 @@ function OpenDashboard({ id }: { id: string }) {
     const saveState = (body: object) => {
         // One save at a time, in order, so the last choice is the one remembered.
         // Remembering is a convenience: a failed save leaves the page as it is.
+        const of = run ? `?version=${run.version}` : '';
         queueSave(person, id, () =>
-            api(`/dashboards/${encodeURIComponent(id)}/state`, 'PUT', body).catch(() => undefined),
+            api(`/dashboards/${encodeURIComponent(id)}/state${of}`, 'PUT', body).catch(() => undefined),
         );
     };
     const change = (name: string, value: ParamValue) => {

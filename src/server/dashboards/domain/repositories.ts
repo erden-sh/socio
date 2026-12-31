@@ -80,13 +80,14 @@ export interface DashboardRepository {
      * when it is no longer at `baseVersion`, or, with `draftOnly`, no longer
      * a draft (published since it was read). `unchanged`: the same definition
      * again, under the same conditions, which makes no version; written only
-     * so that a `$schema` an unreleased build stored goes.
+     * so that a `$schema` an unreleased build stored goes. `otherRows`: the
+     * tables whose open rows, everyone's, are forgotten with it.
      */
     save(
         id: string,
         change: Pick<StoredDashboard, 'title' | 'definition' | 'metrics' | 'updatedBy' | 'updatedAt' | 'updatedVia'>,
         baseVersion: number,
-        options?: { draftOnly?: boolean; unchanged?: boolean },
+        options?: { draftOnly?: boolean; unchanged?: boolean; otherRows?: readonly string[] },
     ): Promise<boolean>;
     /**
      * A draft published by `by` at `at` as version `baseVersion + 1` (a history
