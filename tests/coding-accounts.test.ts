@@ -12,6 +12,7 @@ import { resetRefreshState } from '../src/server/inference/chatgpt/refresh.js';
 
 import { FAKE_ACCOUNT, FAKE_EMAIL, FAKE_NAME, startFakeChatGpt } from './fixtures/fake-chatgpt.js';
 import { REPO, codingWorld, eventually, type CodingWorldOptions } from './support/coding-fixture.js';
+import { tokenIn } from './support/token-leaks.js';
 
 // A person's coding accounts of every provider in one list
 // (`/api/coding/accounts`, memos/CODEX-ACCOUNTS-DESIGN.md rev. 2): Claude
@@ -187,9 +188,11 @@ it('lists Claude and Codex accounts together, and signs a Codex account in with 
     // Claude's usage is its sessions' last reading (none yet).
     expect(await alice('POST', '/default/usage')).toMatchObject({ status: 200, body: { usage: null } });
     // ChatGPT's identity never reaches an answer: no email, name, account id or token.
-    for (const secret of [FAKE_EMAIL, FAKE_NAME, FAKE_ACCOUNT, 'rt_', 'eyJ']) {
+    for (const secret of [FAKE_EMAIL, FAKE_NAME, FAKE_ACCOUNT]) {
         expect(seen.join('\n')).not.toContain(secret);
     }
+    expect(fake.state.issued.length).toBeGreaterThan(0);
+    expect(tokenIn(seen.join('\n'), fake.state.issued)).toBeUndefined();
     // Removing it revokes its refresh token, then deletes it.
     const revoked = fake.state.revoked.length;
     expect(await alice('DELETE', `/${id}`)).toMatchObject({ status: 200, body: { deleted: true } });
