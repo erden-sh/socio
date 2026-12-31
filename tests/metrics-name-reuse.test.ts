@@ -20,7 +20,13 @@ import {
 } from './helpers/metrics-world.js';
 
 const cleanup: Array<() => unknown> = [];
+/** Who doesn't have metrics. */
+const withoutMetrics = new Set<string>();
+/** Who can't change the dashboard. */
+const readers = new Set<string>();
 afterEach(async () => {
+    readers.clear();
+    withoutMetrics.clear();
     for (const fn of cleanup.splice(0).reverse()) {
         await fn();
     }
@@ -32,28 +38,37 @@ const block = {
     query: { metric: 'gross_sales', window: 'this_month' },
     tiles: [{ measure: 'gross_sales' }],
 };
-const board = (version = 1) => ({
+/** Its rows open to more of the same figure. */
+const regions = {
+    type: 'table',
+    title: 'Regions',
+    query: { metric: 'gross_sales', window: 'this_month', groupBy: ['region'] },
+    label: { column: 'region', label: 'Region' },
+    columns: [{ column: 'gross_sales' }],
+    detail: { query: { metric: 'gross_sales', window: 'this_month', bucket: 'day' } },
+};
+const board = (version = 1, blocks: Record<string, unknown> = { sales: block }) => ({
     schema: 1,
     title: 'Acme',
     sources: {},
-    metrics: { gross_sales: { version } },
-    layout: { rows: [{ blocks: ['sales'] }] },
-    blocks: { sales: block },
+    metrics: { gross_sales: { version }, ...('both' in blocks ? { refunds: { version: 1 } } : {}) },
+    layout: { rows: Object.keys(blocks).map((name) => ({ blocks: [name] })) },
+    blocks,
 });
 
 /**
  * Alice's gross sales in three versions, on her published dashboard and in her ratio, both over the first, and
  * she keeps to that on both. Then its data is deleted, it is removed, and Bob makes three versions of his own.
  */
-async function world() {
+async function world(removed = true, blocks?: Record<string, unknown>) {
     const f = await metricsWorld(cleanup);
     const metrics = f.service;
     const dashboards: Dashboards = new Dashboards({
         repo: new SqliteDashboards(sqliteData(f.db)),
-        spaces: { spaces: () => [], readsSpace: () => true, editsSpace: () => true },
+        spaces: { spaces: () => [], readsSpace: () => true, editsSpace: (who: string) => !readers.has(who) },
         specs: f.specs,
         metrics: {
-            on: () => true,
+            on: (who) => !withoutMetrics.has(who),
             used: (...asked) => metrics.used(...asked),
             unrecorded: (...asked) => metrics.unrecorded(...asked),
             newerParts: (...asked) => metrics.newerParts(...asked),
@@ -86,11 +101,24 @@ async function world() {
     await published(f, rate());
     await versions('alice', f.sales);
     // It used her second version before.
-    const { id, version } = (await dashboards.create('alice', { definition: board(2) })).dashboard;
-    await dashboards.update('alice', id, { baseVersion: version, definition: board() });
+    const { id, version } = (await dashboards.create('alice', { definition: board(2, blocks) })).dashboard;
+    await dashboards.update('alice', id, { baseVersion: version, definition: board(1, blocks) });
     f.db.prepare("UPDATE dashboards SET status = 'published', spaceId = 'team' WHERE id = ?").run(id);
     await dashboards.keepVersions('alice', id, { keep: { gross_sales: 3 } });
     await metrics.keepParts('alice', 'refund_rate', { keep: { gross_sales: 3 } });
+    const asShown = async (who: string) => {
+        const { dashboard } = (await dashboards.read(who, id)).answer;
+        return dashboards.shown(who, dashboard, false);
+    };
+    const remove = async () => {
+        f.data.deleteDataset('alice', f.sales);
+        const { revision } = (await metrics.openGone('alice', 'gross_sales'))!.dataGone;
+        await metrics.archive('alice', 'gross_sales', { baseRevision: revision });
+        await metrics.remove('alice', 'gross_sales', { baseRevision: revision + 1 });
+    };
+    if (!removed) {
+        return { ...f, dashboards, id, old: [], asShown, remove };
+    }
     const old = (await f.repo.get('gross_sales'))!.versions.map((version) => version.id!);
     for (const versionId of old) {
         f.db
@@ -101,19 +129,99 @@ async function world() {
             .run(versionId, f.sales);
         f.db.prepare("INSERT INTO metric_lost_access VALUES (?, 'alice', '2026-11-30')").run(versionId);
     }
-    f.data.deleteDataset('alice', f.sales);
-    const { revision } = (await metrics.openGone('alice', 'gross_sales'))!.dataGone;
-    await metrics.archive('alice', 'gross_sales', { baseRevision: revision });
-    await metrics.remove('alice', 'gross_sales', { baseRevision: revision + 1 });
+    await remove();
     await metrics.create('bob', { definition: flow(f.ledger) });
     await metrics.publish('bob', 'gross_sales', { version: 1, baseRevision: 1 });
     await versions('bob', f.ledger);
-    const asShown = async (who: string) => {
-        const { dashboard } = (await dashboards.read(who, id)).answer;
-        return dashboards.shown(who, dashboard, false);
-    };
-    return { ...f, dashboards, id, old, asShown };
+    return { ...f, dashboards, id, old, asShown, remove };
 }
+
+/** What `who` is told of its figures: in a run, in one opened row, and asked how one is worked out. */
+async function toldOf(removed: boolean, who: string) {
+    const f = await world(removed, { sales: block, regions });
+    if (!removed) {
+        // Only Alice reads its data.
+        await f.share(f.sales, false);
+    }
+    const answerOf = (asked: Promise<{ answer: unknown }>) =>
+        asked.then(
+            ({ answer }) => answer,
+            ({ code }: { code: string }) => code,
+        );
+    const { blocks } = await f.dashboards.run(who, f.id, {});
+    return {
+        ...blocks,
+        row: await answerOf(f.dashboards.detail(who, f.id, { block: 'regions', row: '["north"]' })),
+        explained: await answerOf(f.dashboards.explain(who, f.id, { block: 'sales', metric: 'gross_sales' })),
+    };
+}
+
+it.each([
+    ['who has metrics', true],
+    ['who doesn’t have metrics', false],
+])('tells a reader %s the same of a figure whose metric is gone as of one they can’t read', async (_who, has) => {
+    readers.add('bob');
+    if (!has) {
+        withoutMetrics.add('bob');
+    }
+    const gone = await toldOf(true, 'bob');
+    // As `no_access` is of any metric: by the name the dashboard has it under.
+    const refused = { status: 'no_access', source: 'gross_sales' };
+    // How it is worked out isn't told without metrics, of any figure.
+    expect(gone).toEqual({
+        sales: refused,
+        regions: refused,
+        row: refused,
+        explained: has ? refused : 'dashboards.not_found',
+    });
+    expect(await toldOf(false, 'bob')).toEqual(gone);
+});
+
+it('names the same metric of a block over several, whichever of them is gone and which can’t be read', async () => {
+    const both = {
+        type: 'bar',
+        title: 'Both',
+        query: { metrics: ['refunds', 'gross_sales'], window: 'this_month', bucket: 'day' },
+        xLabel: 'Day',
+        series: [{ column: 'refunds' }, { column: 'gross_sales' }],
+    };
+    const turned = { ...both, query: { ...both.query, metrics: ['gross_sales', 'refunds'] } };
+    readers.add('bob');
+    const told = async (removed: boolean, readsRefunds: boolean) => {
+        const f = await world(removed, { both, turned });
+        if (!removed) {
+            await f.share(f.sales, false);
+        }
+        await f.share(f.ledger, readsRefunds);
+        const { blocks } = await f.dashboards.run('bob', f.id, {});
+        return Object.values(blocks).map((answer) => (answer as { source?: string }).source ?? answer.status);
+    };
+    // Neither can be read, or one of them is gone.
+    expect(await told(false, false)).toEqual(['refunds', 'gross_sales']);
+    expect(await told(true, false)).toEqual(['refunds', 'gross_sales']);
+    // Refunds can be.
+    expect(await told(false, true)).toEqual(['gross_sales', 'gross_sales']);
+    expect(await told(true, true)).toEqual(['gross_sales', 'gross_sales']);
+});
+
+it.each(['removed', 'taken back'])('tells a reader the same when it is %s while it is read', async (change) => {
+    const f = await world(false, { sales: block });
+    readers.add('bob');
+    const run = f.specs.run.bind(f.specs);
+    vi.spyOn(f.specs, 'run').mockImplementationOnce(async (...asked) => {
+        const answer = await run(...asked);
+        await (change === 'removed' ? f.remove() : f.share(f.sales, false));
+        return answer;
+    });
+    const { blocks } = await f.dashboards.run('bob', f.id, {});
+    expect(f.specs.run).toHaveBeenCalled();
+    expect(blocks).toEqual({ sales: { status: 'no_access', source: 'gross_sales' } });
+});
+
+it('tells who can change the dashboard that the metric is gone', async () => {
+    const gone = { status: 'error', code: 'dashboards.figure_gone' };
+    expect(await toldOf(true, 'alice')).toMatchObject({ sales: gone, regions: gone, row: gone, explained: gone });
+});
 
 it('leaves a dashboard without its metric, until someone chooses the one that has its name now', async () => {
     const f = await world();
