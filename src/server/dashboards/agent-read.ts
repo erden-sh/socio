@@ -190,9 +190,10 @@ const recordedIn = (figures: RecordedFigures) =>
  * What is to be said of levels' past figures: the day each is from when it isn't
  * the last of its dates, or why there is none, in the totals and by the shown
  * row's position. `otherValuesRows`: the rows of the values that aren't on the
- * field's list, whose empty cell would read as "no value".
+ * field's list, whose empty cell would read as "no value". `recordedInZones`: the
+ * zones the days are of, where the workspace has changed its own since.
  */
-function recordedOf({ rows, totalsRecorded, ungrouped, recordedZone }: SpecResult, shown: number) {
+function recordedOf({ rows, totalsRecorded, ungrouped, recordedZone, recordedIn: zones }: SpecResult, shown: number) {
     const some = rows.slice(0, shown);
     const inRows = some.flatMap(({ recorded }, i) => (recorded ? [[i, recordedIn(recorded)] as const] : []));
     const others = some.flatMap(({ other }, i) => (other ? [i] : []));
@@ -201,6 +202,7 @@ function recordedOf({ rows, totalsRecorded, ungrouped, recordedZone }: SpecResul
         ...(inRows.length ? { recordedInRows: Object.fromEntries(inRows) } : {}),
         ...(ungrouped ? { groupsNotRecorded: recordedIn(ungrouped) } : {}),
         ...(recordedZone ? { recordedByDaysIn: recordedZone } : {}),
+        ...(zones ? { recordedInZones: zones } : {}),
         ...(others.length ? { otherValuesRows: others } : {}),
     };
 }

@@ -29,7 +29,14 @@ import {
     pairedRun,
     type StoredDashboard,
 } from './dashboard-copies';
-import { type DashboardAction, type DashboardSource, DashboardSourceError, unanswered } from './dashboard-source';
+import {
+    createLiveDashboardSource,
+    type DashboardAction,
+    type DashboardSource,
+    DashboardSourceError,
+    type LiveDashboardSourceOptions,
+    unanswered,
+} from './dashboard-source';
 
 // One dashboard while a screen shows it (CB-452), under Node:
 // - `open()` shows the stored copy at once (the definition, and the last run
@@ -1475,4 +1482,14 @@ export async function readDashboardList(
         }
     }
     return show(false);
+}
+
+/**
+ * Asks for the list where no screen shows it, as the shell says dashboards are off: the server's
+ * refusal, not the flag the phone last read, is what takes the copies off the phone.
+ */
+export async function askForDashboards(
+    scope: LiveDashboardSourceOptions & { readonly pages: { readonly dashboards: DashboardCopies } },
+): Promise<void> {
+    await readDashboardList(createLiveDashboardSource(scope), scope.pages.dashboards, () => {});
 }

@@ -29,7 +29,7 @@ const native = vi.hoisted(() => ({
     haptic: vi.fn(),
     focused: true,
 }));
-const live = vi.hoisted(() => ({ scope: null as unknown }));
+const live = vi.hoisted(() => ({ scope: null as unknown, workspace: null as unknown }));
 const readers = vi.hoisted(() => new Map<string, unknown>());
 
 vi.mock('react-native', () => {
@@ -138,6 +138,7 @@ vi.mock('../../src/ui', () => ({
         return null;
     },
 }));
+vi.mock('../../src/ui/empty-state', () => ({ EmptyState: 'EmptyState', useWayBack: () => null }));
 vi.mock('../../src/ui/announce', () => ({ announce: (line: string) => said.lines.push(line) }));
 vi.mock('../../src/live', () => ({
     useCollections: () => ({}),
@@ -148,6 +149,7 @@ vi.mock('../../src/live', () => ({
             { id: 'everyday', name: 'Everyday', createdAt: 1, access: 'editor' },
             { id: 'sales', name: 'Sales', createdAt: 2, access: 'editor' },
             { id: 'read', name: 'Read only', createdAt: 3, access: 'reader' },
+            ...(live.workspace === null ? [] : [{ id: 'workspace', value: live.workspace }]),
         ],
     }),
 }));
@@ -155,6 +157,7 @@ vi.mock('../../src/live', () => ({
 const { useDashboardActions } = await import('../../src/screens/dashboard-actions');
 const { DashboardScreen } = await import('../../src/screens/dashboard');
 const { DashboardsScreen } = await import('../../src/screens/dashboards');
+const { dropKeptOff, LAST_SCREEN_KEY } = await import('../../src/shell/last-screen');
 
 const published: DashboardSummary = {
     id: 'db1',
@@ -176,6 +179,7 @@ let renderer: ReactTestRenderer | undefined;
 beforeEach(() => {
     native.os = 'ios';
     native.focused = true;
+    live.workspace = null;
     for (const mock of [native.alert, native.sheet, native.haptic]) {
         mock.mockReset();
     }
@@ -517,6 +521,72 @@ describe('a dashboard lost while it shows', () => {
         expect(bar).toEqual({ title: 'Dashboards', right: [] });
         expect(last.screen).toBe('Dashboards');
         expect(JSON.stringify(renderer!.toJSON())).not.toContain('Acme sales');
+    });
+});
+
+describe('with Dashboards off in the workspace', () => {
+    const refusal = JSON.stringify({ error: 'x', code: DASHBOARD_ROUTE_CODES.flagsUnavailable });
+    const stored = () => {
+        const copies = createDashboardCopies();
+        copies.hear({ kind: 'stored-list', rows: [published], readAt: 1 }, 0);
+        return copies;
+    };
+
+    it.each([
+        ['the list', () => h(DashboardsScreen)],
+        [
+            'a dashboard',
+            () =>
+                h(DashboardScreen, { route: { params: { id: 'db1' } } } as unknown as Parameters<
+                    typeof DashboardScreen
+                >[0]),
+        ],
+    ])('%s says it isn’t available, and the server’s refusal clears what the phone kept', async (_, element) => {
+        const copies = stored();
+        const fetch = vi.fn(async () => new Response(refusal, { status: 404 }));
+        live.scope = { fetch, pages: { dashboards: copies }, scheduler: { onAnswered: () => () => {} } };
+        live.workspace = { flags: { on: [] } };
+        await act(async () => {
+            renderer = create(element());
+        });
+        expect(byId('dashboards-off')!.findByType('EmptyState' as never).props.headline).toBe(
+            'This page isn’t available',
+        );
+        expect(byId('dashboards-screen')).toBeUndefined();
+        expect(byId('dashboard-screen')).toBeUndefined();
+        expect(JSON.stringify(renderer!.toJSON())).not.toContain('Acme sales');
+        await expect.poll(() => copies.known().list?.rows).toBeNull();
+        expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps what the phone has while the server can’t be reached', async () => {
+        const copies = stored();
+        const fetch = vi.fn(() => Promise.reject(new TypeError('Network request failed')));
+        live.scope = { fetch, pages: { dashboards: copies }, scheduler: { onAnswered: () => () => {} } };
+        live.workspace = { flags: { on: [] } };
+        await act(async () => {
+            renderer = create(h(DashboardsScreen));
+        });
+        await expect.poll(() => fetch.mock.calls.length).toBe(1);
+        expect(byId('dashboards-off')).toBeDefined();
+        expect(copies.known().list?.rows).toHaveLength(1);
+    });
+
+    it('opens Home on the next start, from the list and from a dashboard', () => {
+        const start = (kept: string, on: { dashboards: boolean; erden: boolean }) => {
+            const values = new Map([[LAST_SCREEN_KEY, kept]]);
+            const viewState = {
+                get: (key: string) => values.get(key),
+                set: (key: string, value: string) => void values.set(key, value),
+            };
+            return [dropKeptOff(viewState, on), values.get(LAST_SCREEN_KEY)];
+        };
+        const off = { dashboards: false, erden: true };
+        expect(start('Dashboards', off)).toEqual(['dashboards', 'Home']);
+        expect(start('Dashboard/db1', off)).toEqual(['dashboards', 'Home']);
+        expect(start('Erden', off)).toEqual([null, 'Erden']);
+        expect(start('Media', off)).toEqual([null, 'Media']);
+        expect(start('Dashboard/db1', { dashboards: true, erden: false })).toEqual([null, 'Dashboard/db1']);
     });
 });
 

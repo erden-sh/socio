@@ -1057,7 +1057,7 @@ describe('figures at the reader’s text size', () => {
                 limited: null,
                 truncated: null,
             };
-            const base = { name: 't', title: 'T', description: null, kept: null, dates: null, zone: null };
+            const base = { name: 't', title: 'T', description: null, kept: null, dates: null, zones: [] };
             const renderer = render({
                 ...{ ...base, kind: 'table', state: null, unverified: false, explains },
                 table: { ...table, recorded: [], opens: false, ...more },
