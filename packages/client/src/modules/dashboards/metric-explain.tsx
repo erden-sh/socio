@@ -45,13 +45,14 @@ export function useMetricExplain({
     /** It was saved again since. */
     onStale: () => void;
     onRefused: (failure: unknown) => unknown;
-}): { link: (text: string) => ReactNode; panel: ReactNode } {
+}): { link: (text: string, name?: string) => ReactNode; panel: ReactNode } {
     const [asked, setAsked] = useState<ExplainAsked>();
     const close = useCallback(() => setAsked(undefined), []);
     return {
-        link: (text) => (
+        link: (text, name) => (
             <Button
                 variant="link"
+                aria-label={name}
                 className="h-auto justify-self-start p-0 text-sm max-[700px]:min-h-11"
                 onClick={(event) => setAsked({ block: ALONE_BLOCK, metrics: [metric], from: event.currentTarget })}
             >
