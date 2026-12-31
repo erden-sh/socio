@@ -2,18 +2,22 @@
 import axe from 'axe-core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { getI18n } from 'react-i18next';
+import { getI18n, setI18n } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { toast } from 'sonner';
-import { describe, afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { describe, afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
+import { I18nextProvider } from '@socio/i18n/react';
+import ROUTES from '@socio/i18n/route-namespaces.json';
 import type { MetricSummary } from '@socio/shared/metrics/api';
 import type { WorkspaceState } from '@socio/shared/types';
 
+import { pageInstance } from '../src/i18n/page-instance';
 import MetricRoute, { handle as metricHandle } from '../src/modules/dashboards/Metric.route';
 import { ShellContext, type CrumbContext, type Shell } from '../src/shell/shell-context';
 
 import { net } from './helpers/add-block';
+import { rawKeysIn } from './setup/raw-keys';
 
 // A metric by itself: what it is, and for who may, archiving, restoring and
 // taking it over.
@@ -95,7 +99,7 @@ async function until(check: () => unknown, what: string) {
     }
     throw new Error(`Never came: ${what}\n${text()}`);
 }
-const show = async (at: string, shows: string) => {
+const show = async (at: string, shows: string, i18n = getI18n()) => {
     const router = createMemoryRouter(
         [
             { path: '/dashboards', element: <p>The dashboards</p> },
@@ -112,9 +116,13 @@ const show = async (at: string, shows: string) => {
     };
     act(() =>
         root.render(
-            <ShellContext.Provider value={{ workspace: workspace as unknown as WorkspaceState } as unknown as Shell}>
-                <RouterProvider router={router} />
-            </ShellContext.Provider>,
+            <I18nextProvider i18n={i18n}>
+                <ShellContext.Provider
+                    value={{ workspace: workspace as unknown as WorkspaceState } as unknown as Shell}
+                >
+                    <RouterProvider router={router} />
+                </ShellContext.Provider>
+            </I18nextProvider>,
         ),
     );
     await until(() => text().includes(shows), shows);
@@ -766,6 +774,25 @@ it('says why there is no figure, and asks again when it failed', async () => {
     server['GET /api/metrics/none'] = () => refuse(500, 'x');
     await show('/metrics/none', 'No.');
     expect(button('Try again')).toBeDefined();
+});
+
+it('has its words with it when it is opened by its address, whatever becomes of other dictionaries', async () => {
+    const routes = ROUTES as unknown as Record<string, string[]>;
+    const brought = [...routes.root!, ...routes['dashboards:metric']!];
+    // A page's own instance takes the place of the one the other tests have.
+    const shared = getI18n();
+    onTestFinished(() => setI18n(shared));
+    const read = (ns: string) => shared.getResourceBundle('en-US', ns) as object;
+    const page = pageInstance({
+        locale: 'en-US',
+        dir: 'ltr',
+        manifest: { release: '', locales: {} },
+        resources: { 'en-US': structuredClone(Object.fromEntries(brought.map((ns) => [ns, read(ns)]))) },
+        offered: ['en-US'],
+    });
+    await show('/metrics/net', '$105,829', page);
+    expect(text()).toContain('Collected: what was actually paid, not just ordered or invoiced.');
+    expect(rawKeysIn(host)).toEqual([]);
 });
 
 it('says the same of an address that leads nowhere as without metrics, and the way to the dashboards', async () => {
