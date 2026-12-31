@@ -57,6 +57,8 @@ export interface SpecRunSources {
     datasetVersion(userId: string, datasetId: string): number | string;
     /** The table's field settings; none without it. */
     fieldSettings?(datasetId: string, table: string): FieldSetting[];
+    /** The most rows a `specAnalyticsQuery` keeps. Without it, the statement asks for them all. */
+    analyticsRowCap?(): number;
     /** The workspace's people, to sort and name person fields. */
     specPeople?(): ReadonlyArray<{ id: string; name: string }>;
     /**
@@ -486,6 +488,7 @@ export class SpecRunner {
             return { ok: false, problems: narrowing };
         }
         const people = this.sources.specPeople?.() ?? [];
+        const rowCap = this.sources.analyticsRowCap?.();
         const compiled = compileSpec({
             spec: check.spec,
             fields,
@@ -499,6 +502,7 @@ export class SpecRunner {
             me: userId,
             people,
             ...(engine === 'duckdb' ? { dialect: DUCKDB } : {}),
+            ...(engine === 'duckdb' && rowCap !== undefined ? { kept: { rows: rowCap, of: table.rowCount } } : {}),
         });
         if (compiled.steps) {
             patient?.onStatement?.(ranStatement(engine, compiled.steps, compiled.params));
