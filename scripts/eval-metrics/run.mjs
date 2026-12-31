@@ -54,17 +54,29 @@ export async function runMetricEval({ api, say, socio, today, only, pause = 500 
         return mine && read(mine.metric, now);
     };
 
-    const runCase = async (one) => {
+    /** Each request to the model in these turns, as its provider counted it: Socio's own record of a run. */
+    const callsTo = async (runIds) => {
+        const calls = [];
+        for (const runId of runIds) {
+            const { trace } = await api('GET', `/runs/${runId}/trace`);
+            for (const { inputTokens, cachedTokens, outputTokens, reasoningTokens } of trace?.rounds ?? []) {
+                calls.push({ in: inputTokens, cached: cachedTokens, out: outputTokens, reasoning: reasoningTokens });
+            }
+        }
+        return calls;
+    };
+
+    const runCase = async (one, runIds) => {
         const dataset = datasetId(one.dataset);
         const chat = await api('POST', '/conversations', { dotId: socio, title: `Metrics eval: ${one.name}` });
         const state = { turns: [], approved: [], saved: undefined, metric: undefined, said: '' };
-        const usage = { input: 0, output: 0 };
         let after = 0;
 
         /** What the runs since the last look did and said. */
         const newRuns = async () => {
             const { runs } = await api('GET', `/conversations/${chat.id}/history?after=${after}`);
             after = runs.at(-1)?.seq ?? after;
+            runIds.push(...runs.map((run) => run.runId));
             const messages = runs.flatMap((run) => run.messages);
             const light = Object.assign({}, ...runs.map((run) => run.light));
             const calls = [];
@@ -111,8 +123,6 @@ export async function runMetricEval({ api, say, socio, today, only, pause = 500 
         while (message && state.turns.length < MAX_TURNS) {
             const savedBefore = state.saved;
             const said = await say(chat.id, message);
-            usage.input += said.input;
-            usage.output += said.output;
             const turn = { message, savedBefore, ...(await newRuns()) };
             if (said.error) {
                 throw new Error(said.error);
@@ -132,7 +142,7 @@ export async function runMetricEval({ api, say, socio, today, only, pause = 500 
             state.metric = await read(one.metric, one.now);
         }
         state.said = state.turns.map(({ reply }) => reply).join('\n');
-        return { ...state, usage };
+        return state;
     };
 
     const cases = metricCases(world);
@@ -142,30 +152,53 @@ export async function runMetricEval({ api, say, socio, today, only, pause = 500 
     }
     const results = [];
     for (const one of cases.filter(({ name }) => !only?.length || only.includes(name))) {
+        const runIds = [];
+        const model = () => callsTo(runIds).catch(() => []);
         try {
-            const state = await runCase(one);
+            const state = await runCase(one, runIds);
             const checks = one.checks(state);
-            results.push({ ...one, ok: checks.every(({ ok }) => ok), checks, turns: state.turns, usage: state.usage });
+            results.push({
+                ...one,
+                ok: checks.every(({ ok }) => ok),
+                checks,
+                turns: state.turns,
+                model: await model(),
+            });
         } catch (error) {
-            results.push({ ...one, ok: false, checks: [], turns: [], error: error.message });
+            results.push({ ...one, ok: false, checks: [], turns: [], error: error.message, model: await model() });
         }
     }
     return results;
 }
 
+const KINDS = ['in', 'cached', 'out', 'reasoning'];
+/** Tokens added up; "not reported" for a kind the provider never gave. `cached` is part of `in`, `reasoning` of `out`. */
+export function tokens(calls) {
+    const of = (kind) => {
+        const known = calls.filter((call) => call[kind] !== undefined);
+        return known.length ? known.reduce((sum, call) => sum + call[kind], 0) : 'not reported';
+    };
+    return Object.fromEntries(KINDS.map((kind) => [kind, of(kind)]));
+}
+const tokenText = (calls) =>
+    `${calls.length} calls, ${KINDS.map((kind) => `${kind} ${tokens(calls)[kind]}`).join(', ')}`;
+
 /** The report: each case with its checks and every reply, then the verdict. */
 export function metricReport(results) {
     const passed = results.filter(({ ok }) => ok).length;
-    const total = (key) => results.reduce((sum, { usage }) => sum + (usage?.[key] ?? 0), 0);
     return {
         ok: results.length > 0 && passed === results.length,
         text: [
             'socio metrics eval',
-            ...results.flatMap(({ name, about, ok, checks, turns, error }) => [
+            ...results.flatMap(({ name, about, ok, checks, turns, error, model }) => [
                 '',
                 `${ok ? 'ok    ' : 'FAILED'} ${name}: ${about}`,
                 ...(error ? [`  stopped: ${error}`] : []),
                 ...checks.map((c) => `  ${c.ok ? '+' : '-'} ${c.name}${c.detail ? `: ${c.detail}` : ''}`),
+                `  tokens: ${tokenText(model)}`,
+                ...model.map(
+                    (c, i) => `    call ${i + 1}: ${KINDS.map((kind) => `${kind} ${c[kind] ?? '-'}`).join(', ')}`,
+                ),
                 ...turns.flatMap(({ message, calls, reply }) => [
                     `  person: ${message}`,
                     `  tools:  ${calls.map((c) => (c.ok ? c.name : `${c.name} (refused)`)).join(', ') || 'none'}`,
@@ -174,7 +207,7 @@ export function metricReport(results) {
             ]),
             '',
             `passed: ${passed} of ${results.length}`,
-            `reported by the model, without what follows an approval: ${total('input')} tokens in, ${total('output')} out`,
+            `tokens, as the provider counted them, without the chats’ titles: ${tokenText(results.flatMap(({ model }) => model))}`,
         ].join('\n'),
     };
 }

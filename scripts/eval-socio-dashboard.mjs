@@ -197,13 +197,7 @@ export async function runMetrics({ site, session, socio, cases, today, fetchImpl
     const say = async (chat, message) => {
         const events = await turn(socio, chat, message);
         const { finished, error } = summarize(events);
-        const used = events.find((event) => event.type === 'RUN_FINISHED')?.usage;
-        const count = (key) => (Array.isArray(used) ? used : []).reduce((sum, one) => sum + (Number(one[key]) || 0), 0);
-        return {
-            input: count('inputTokens'),
-            output: count('outputTokens'),
-            error: error ?? (finished ? undefined : 'the turn ended early'),
-        };
+        return { error: error ?? (finished ? undefined : 'the turn ended early') };
     };
     return runMetricEval({ api, say, socio, today, only: cases, pause });
 }
