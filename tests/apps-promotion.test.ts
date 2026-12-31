@@ -29,6 +29,7 @@ import {
 import { appTools } from '../src/server/apps/tools.js';
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { MockAuthProvider } from '../src/server/auth/mock.js';
+import type { PreparedMove } from '../src/server/dataspace/contract.js';
 
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
@@ -706,22 +707,101 @@ describe('promotion on a company socio (CB-354)', () => {
         expect(db.prepare('SELECT count(*) AS n FROM data_table_moves').get()).toEqual({ n: 0 });
     });
 
+    /** A promotion whose move is `changed` between its copy and the transaction that saves it. */
+    async function promoteWith(
+        { f, tracker }: Awaited<ReturnType<typeof companyFixture>>,
+        changed: (move: PreparedMove) => PreparedMove | Promise<PreparedMove>,
+    ) {
+        const { data } = f.platform;
+        const prepare = data.moveSharedToWorkspaceDataset.bind(data);
+        vi.spyOn(data, 'moveSharedToWorkspaceDataset').mockImplementationOnce(async (...asked) =>
+            changed(await prepare(...asked)),
+        );
+        return f.api('alice', `/apps/${tracker.id}/promote`, 'POST', {
+            version: 1,
+            datasets: [{ ref: 'scratch', choice: 'move', name: 'Prices' }],
+        });
+    }
+
+    it.each([
+        ['the process that holds the source ended', 'dataspace.dataset_busy'],
+        ['the data space filled up', 'dataspace.move_socio_space_full'],
+        ['the old dataset was deleted', 'dataspace.dataset_not_found'],
+    ])('changes nothing when, since the copy, %s (analytics-90)', async (what, code) => {
+        const made = await companyFixture();
+        const { f, tracker, shared } = made;
+        const { data } = f.platform;
+        const path = data.datasetPath(shared);
+        const files = () => readdirSync(dirname(path)).filter((name) => name.endsWith('.sqlite'));
+        const before = [contents(path), files()];
+        const refused = await promoteWith(made, async (move) => {
+            if (code === 'dataspace.dataset_busy') {
+                await move.undo();
+            } else if (code === 'dataspace.dataset_not_found') {
+                f.workspace.db.prepare('UPDATE data_datasets SET deletedAt=1 WHERE id=?').run(shared.id);
+            } else {
+                vi.spyOn(data, 'limits', 'get').mockReturnValue({ ...data.limits, userMaxBytes: 1 });
+            }
+            return move;
+        });
+        expect([what, refused.status, (await refused.json()).code]).toEqual([what, 409, code]);
+        expect([contents(path), files()]).toEqual(before);
+        expect(f.platform.apps.get(tracker.id)!.status).toBe('packaged');
+        expect(readdirSync(join(dirname(dirname(path)), '..', '_moves'))).toEqual([]);
+        expect(f.workspace.db.prepare('SELECT count(*) AS n FROM data_table_moves').get()).toEqual({ n: 0 });
+    });
+
+    it('changes nothing when somebody else is writing all the while (analytics-90)', async () => {
+        const made = await companyFixture();
+        const { f, shared } = made;
+        const path = f.platform.data.datasetPath(shared);
+        const before = contents(path);
+        const writer = new DatabaseSync(path);
+        writer.exec('BEGIN IMMEDIATE');
+        const refused = await promoteWith(made, (move) => move);
+        writer.exec('ROLLBACK');
+        writer.close();
+        expect([refused.status, (await refused.json()).code]).toEqual([409, 'dataspace.dataset_busy']);
+        expect(contents(path)).toBe(before);
+        expect(readdirSync(join(dirname(dirname(path)), '..', '_moves'))).toEqual([]);
+    }, 30_000);
+
+    it('finishes a saved move by itself later, when its process ends before the old dataset is done (analytics-90)', async () => {
+        const made = await companyFixture();
+        const { f, shared } = made;
+        const { data } = f.platform;
+        Object.assign(data, { movesAgainMs: 50 });
+        const promoted = await promoteWith(made, (move) => ({
+            ...move,
+            // Saved already, so this ends the process and keeps the new dataset's file.
+            done: async () => {
+                await move.undo();
+                await move.done();
+            },
+        }));
+        expect(promoted.status).toBe(200);
+        await vi.waitFor(() => expect(tablesOf(f, shared.id)).toEqual(['notes']), 10_000);
+        const moved = data.datasetsFor('alice').find((dataset) => dataset.name === 'Prices')!;
+        expect(tablesOf(f, moved.id)).toEqual(['prices']);
+    });
+
+    it('forgets a move whose old dataset was purged (analytics-90)', async () => {
+        const made = await companyFixture();
+        const { f, shared } = made;
+        await promoteWith(made, (move) => ({ ...move, done: () => move.undo() }));
+        f.workspace.db.prepare('DELETE FROM data_datasets WHERE id=?').run(shared.id);
+        expect(await f.platform.data.finishMoves()).toEqual({ finished: 0, kept: 0 });
+        expect(f.workspace.db.prepare('SELECT count(*) AS n FROM data_table_moves').get()).toEqual({ n: 0 });
+    });
+
     it.each(['unchanged', 'written'])(
         'finishes a move after a stop between its two commits; the old dataset %s since (analytics-90)',
         async (how) => {
-            const { f, tracker, shared } = await companyFixture();
+            const made = await companyFixture();
+            const { f, shared } = made;
             const { data } = f.platform;
             // The source's process ends with the server, before it hears that the promotion is saved.
-            const prepare = data.moveSharedToWorkspaceDataset.bind(data);
-            vi.spyOn(data, 'moveSharedToWorkspaceDataset').mockImplementationOnce(async (...asked) => {
-                const move = await prepare(...asked);
-                // What undoes the source's half, and nothing else.
-                return { ...move, done: () => move.undo().catch(() => undefined) };
-            });
-            const promoted = await f.api('alice', `/apps/${tracker.id}/promote`, 'POST', {
-                version: 1,
-                datasets: [{ ref: 'scratch', choice: 'move', name: 'Prices' }],
-            });
+            const promoted = await promoteWith(made, (move) => ({ ...move, done: () => move.undo() }));
             expect(promoted.status).toBe(200);
             const moved = data.datasetsFor('alice').find((dataset) => dataset.name === 'Prices')!;
             // In both: nothing is lost.
@@ -734,6 +814,10 @@ describe('promotion on a company socio (CB-354)', () => {
             expect(await data.finishMoves()).toEqual(done);
             expect(tablesOf(f, shared.id)).toEqual(how === 'written' ? ['notes', 'prices'] : ['notes']);
             expect(tablesOf(f, moved.id)).toEqual(['prices']);
+            const told = f.workspace.db
+                .prepare("SELECT detail FROM data_audit WHERE action='move_tables' AND outcome='error'")
+                .all();
+            expect(told).toEqual(how === 'written' ? [{ detail: expect.stringContaining('are here and in') }] : []);
             expect(await data.finishMoves()).toEqual({ finished: 0, kept: 0 });
             // What a stop left of a copy goes too, once no move can still be making it.
             const left = join(dirname(dirname(data.datasetPath(shared))), '..', '_moves', 'old');

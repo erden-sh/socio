@@ -3404,9 +3404,11 @@ export class DataSpace implements DataSpaceShape {
         return [dirname(path), dirname(dirname(path)), this.options.dir, ...(database ? [`${database}-wal`] : [])];
     }
     private movesLater?: ReturnType<typeof setTimeout>;
+    /** A test's own is shorter. */
+    private movesAgainMs = MOVES_AGAIN_MS;
     private finishMovesLater() {
         clearTimeout(this.movesLater);
-        this.movesLater = setTimeout(() => void this.finishMoves().catch(() => undefined), MOVES_AGAIN_MS);
+        this.movesLater = setTimeout(() => void this.finishMoves().catch(() => undefined), this.movesAgainMs);
         this.movesLater.unref();
     }
     /**
@@ -3421,6 +3423,11 @@ export class DataSpace implements DataSpaceShape {
         for (const move of this.repos.datasets.openMoves()) {
             const source = this.withDeletedDataset(move.sourceId);
             const target = this.withDeletedDataset(move.datasetId);
+            if (!source) {
+                // Purged since, and its tables with it.
+                await transaction(this.db, 'table move over', () => this.repos.datasets.forgetMoveNow(move.datasetId));
+                continue;
+            }
             const [from, into] = [source, target].map((row) => row && this.datasetPath(row));
             if (!from || !into || !existsSync(from) || !existsSync(into)) {
                 continue;
