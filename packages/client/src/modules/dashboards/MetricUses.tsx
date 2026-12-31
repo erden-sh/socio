@@ -54,7 +54,16 @@ export function useMetricUses(metric: string, answer: object | undefined): Metri
 }
 
 /** "Dashboards that use it", by title: each with where it is, and which version it shows where that isn't `version`. */
-export function MetricUsesList({ uses, version }: { uses: MetricUses; version: number }) {
+export function MetricUsesList({
+    uses,
+    version,
+    own = false,
+}: {
+    uses: MetricUses;
+    version: number;
+    /** Nobody else can use the metric: it was never published. */
+    own?: boolean;
+}) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards']);
     const { spaces } = useShell().workspace;
     const [all, setAll] = useState(false);
@@ -101,8 +110,8 @@ export function MetricUsesList({ uses, version }: { uses: MetricUses; version: n
                     {t('dashboards.metrics:uses.all', { count: dashboards.length })}
                 </Button>
             )}
-            {/* Always, so it doesn't tell whether there are any. */}
-            <p className="text-sm text-muted-foreground">{t('dashboards.metrics:uses.hidden')}</p>
+            {/* Whether or not there are any, so it doesn't tell. */}
+            {!own && <p className="text-sm text-muted-foreground">{t('dashboards.metrics:uses.hidden')}</p>}
         </section>
     );
 }
