@@ -166,10 +166,14 @@ function Name({ row, answer }: { row: ExplainedRow; answer: ExplainedRows }) {
         .filter(has)
         .map((field) => text(row.values[field.field], field as FieldDisplay))
         .join(', ');
+    const { also } = answer;
+    const beside = also && has(also) ? text(row.values[also.field], also as FieldDisplay) : '';
     const day = rowDay(row, answer);
     return (
         <th scope="row">
+            {titled && title?.kind === 'number' && `${title.label} `}
             {titled || <span className="explain-key">{key || t('dashboards:explain.rows.unnamed')}</span>}
+            {beside && <span className="explain-day">{beside}</span>}
             {day && <span className="explain-day">{day}</span>}
         </th>
     );

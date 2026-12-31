@@ -1165,6 +1165,22 @@ it('shows the arithmetic of a figure that is 0 beside another metric, and no cou
     );
 });
 
+it('names a row by the number that tells it apart, with the title several have beside it', async () => {
+    const field = (name: string, label: string, kind: string) => ({
+        ...{ field: name, label, kind, fallback: kind, settings: {} },
+    });
+    const rows = [1042, 1043].map((no) => ({
+        ...{ values: { order_no: no, status: 'placed' }, brings: { net: '5' }, counted: true },
+    }));
+    const named = { title: field('order_no', 'Order', 'number'), also: field('status', 'Status', 'text') };
+    server.rows = () => rowsOf({ ...noRows, ...named, rows, total: { rows: 2, counted: 2 } }, explainedAt);
+    await page();
+    await openRow(0);
+    await until(() => !!panel()?.querySelector('tbody th'), 'its rows');
+    const names = [...panel()!.querySelectorAll('tbody th')].map((one) => one.textContent);
+    expect(names).toEqual(['Order 1042placed', 'Order 1043placed']);
+});
+
 it('works the figure out again, once, when its rows can’t be read any more', async () => {
     server.rows = () => rowsOf({ status: 'no_access', source: 'payments' });
     await page();
