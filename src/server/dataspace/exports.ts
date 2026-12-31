@@ -69,8 +69,8 @@ const failed = () => new DataError('The export failed. Try again.', 503, 'datasp
 
 export class DatasetExports {
     private active = false;
-    /** The folder of the one being made. */
-    private folder: string | undefined;
+    /** The folders of the one being made, and of files nobody took yet. */
+    private readonly folders = new Set<string>();
     private readonly waiting: Array<() => void> = [];
     private readonly closing = new AbortController();
     private readonly sweeping: ReturnType<typeof setInterval>;
@@ -81,8 +81,8 @@ export class DatasetExports {
         this.sweeping.unref();
     }
 
-    /** Makes an export when its turn comes. A `signal` that aborts ends it, waiting or being made. */
-    async run(ask: ExportAsk, signal?: AbortSignal): Promise<ExportFile> {
+    /** Makes an export when its turn comes, and says so to `started`. A `signal` that aborts ends it, waiting or being made. */
+    async run(ask: ExportAsk, signal?: AbortSignal, started?: () => void): Promise<ExportFile> {
         if (this.active && this.waiting.length >= (this.options.maxWaiting ?? 5)) {
             throw new DataError(
                 'Too many exports are waiting already. Try again in a few minutes.',
@@ -91,17 +91,24 @@ export class DatasetExports {
             );
         }
         const ended = signal ? AbortSignal.any([signal, this.closing.signal]) : this.closing.signal;
-        await this.turn(ended);
+        // Without a line it starts at once: who asks hears so in the first answer.
+        if (this.active || ended.aborted) {
+            await this.turn(ended);
+        }
+        this.active = true;
         const folder = join(this.options.dir, randomUUID());
-        const discard = () => rm(folder, { recursive: true, force: true });
+        const discard = async () => {
+            await rm(folder, { recursive: true, force: true });
+            this.folders.delete(folder);
+        };
         try {
-            this.folder = folder;
+            this.folders.add(folder);
+            started?.();
             await this.make(ask, folder, ended);
         } catch (error) {
             await discard();
             throw error instanceof DataError ? error : failed();
         } finally {
-            this.folder = undefined;
             this.active = false;
             this.waiting.shift()?.();
         }
@@ -121,8 +128,8 @@ export class DatasetExports {
         clearInterval(this.sweeping);
         this.closing.abort();
         // The server may be gone before the export's process has said it is.
-        if (this.folder) {
-            rmSync(this.folder, { recursive: true, force: true });
+        for (const folder of this.folders) {
+            rmSync(folder, { recursive: true, force: true });
         }
     }
 
@@ -130,23 +137,20 @@ export class DatasetExports {
         if (ended.aborted) {
             throw failed();
         }
-        if (this.active) {
-            await new Promise<void>((resolve, reject) => {
-                const go = () => {
-                    // Its turn from this moment on: nobody gets in between.
-                    this.active = true;
-                    ended.removeEventListener('abort', leave);
-                    resolve();
-                };
-                const leave = () => {
-                    this.waiting.splice(this.waiting.indexOf(go), 1);
-                    reject(failed());
-                };
-                ended.addEventListener('abort', leave, { once: true });
-                this.waiting.push(go);
-            });
-        }
-        this.active = true;
+        await new Promise<void>((resolve, reject) => {
+            const go = () => {
+                // Its turn from this moment on: nobody gets in between.
+                this.active = true;
+                ended.removeEventListener('abort', leave);
+                resolve();
+            };
+            const leave = () => {
+                this.waiting.splice(this.waiting.indexOf(go), 1);
+                reject(failed());
+            };
+            ended.addEventListener('abort', leave, { once: true });
+            this.waiting.push(go);
+        });
     }
 
     private async make(ask: ExportAsk, folder: string, ended: AbortSignal) {

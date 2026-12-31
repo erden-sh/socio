@@ -152,6 +152,16 @@ export interface DatasetDetail {
     tables: TableInfo[];
 }
 
+/** How an export goes (`GET /data/exports/:id`); a failed one answers with why. */
+export interface DatasetExportState {
+    id: string;
+    /**
+     * `waiting`: others are made first. `ready`: its file can be fetched, once
+     * (`/file`). `taken`: it was, and is on its way.
+     */
+    state: 'waiting' | 'making' | 'ready' | 'taken';
+}
+
 export type CellValue = string | number | boolean | null | { $blob: string };
 export interface QueryResult {
     columns: string[];

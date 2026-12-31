@@ -1252,7 +1252,7 @@ export class Dashboards {
             only,
             checkedSpecs = new Map(),
         }: {
-            /** An unsaved run: a source the reader can't read isn't a problem; its blocks answer `no_access`. */
+            /** A plugin's page: data that can't be read, by the reader or just now, isn't a problem; its blocks answer that. */
             tolerateUnreadable?: boolean;
             /** What its metric queries run as: those are checked, not the ones `def` shows in their place. */
             plans?: ExpandedDashboard['plans'];
@@ -1398,14 +1398,14 @@ export class Dashboards {
                         ]);
                     }
                 } catch (error) {
-                    // Data that can't be read now stops only the queries over metrics: their run says so.
-                    if (only === 'metrics') {
+                    // Theirs to see or not, or its file missing or in use: each block's run says so.
+                    if (tolerateUnreadable) {
                         continue;
                     }
                     if (!(error instanceof DataError && error.status === 404)) {
                         throw error;
                     }
-                    if (!tolerateUnreadable && !unreadable.has(`${at}`)) {
+                    if (!unreadable.has(`${at}`)) {
                         unreadable.add(`${at}`);
                         problems.push({
                             path: own(`${at}.source`) ?? at,
@@ -1423,7 +1423,7 @@ export class Dashboards {
             for (const pair of detailPairs(def, plans).filter(
                 ({ metric }) => !only || (only === 'metrics') === metric,
             )) {
-                problems.push(...this.detailProblems(def, check, pair));
+                problems.push(...this.detailProblems(def, check, pair, tolerateUnreadable));
                 if (ends(pair.at)) {
                     break;
                 }
@@ -1445,7 +1445,8 @@ export class Dashboards {
     private detailProblems(
         def: DashboardDefinition,
         check: (spec: QuerySpec) => SpecValidation | undefined,
-        { at, metric, parentQuery, detailQuery }: ReturnType<typeof detailPairs>[number],
+        { at, parentQuery, detailQuery }: ReturnType<typeof detailPairs>[number],
+        tolerateUnreadable: boolean,
     ): SpecProblem[] {
         const problems: SpecProblem[] = [];
         // Resolved as a run resolves them: the workspace's zone is the one a query without its own reads in.
@@ -1495,8 +1496,8 @@ export class Dashboards {
                     }
                 }
             } catch (error) {
-                // A source they can't read is reported with its query; so is a metric's data that can't be read now.
-                if (!metric && !(error instanceof DataError && error.status === 404)) {
+                // Data that can't be read is told with its query, or on a page by its run.
+                if (!tolerateUnreadable && !(error instanceof DataError && error.status === 404)) {
                     throw error;
                 }
             }

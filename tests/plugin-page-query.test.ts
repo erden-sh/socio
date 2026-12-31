@@ -7,7 +7,8 @@
  * dataset that doesn't exist; a revoked grant, a disabled or uninstalled
  * plugin and anyone outside its audience reach nothing.
  */
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 
 import { Hono } from 'hono';
 import { afterEach, expect, it } from 'vitest';
@@ -362,6 +363,50 @@ it('runs the blocks of other sources when one source’s grant is revoked, and a
     const detail = await query(w.alice, { kind: 'detail', definition, block: 'by_kind', row: '["card"]' });
     expect(detail.status).toBe(200);
     expect(detail.body.answer).toMatchObject({ status: 'ok' });
+});
+
+it.each(['missing', 'damaged', 'in use'])('stops only the blocks over a dataset whose file is %s', async (how) => {
+    const w = await chartsWorld();
+    await w.data.grantPlugin('alice', 'charts', w.own);
+    const base = dashboard(w.bound);
+    const over = (block: object, source: string) => JSON.parse(JSON.stringify(block).replaceAll('"events"', source));
+    const definition = {
+        ...base,
+        sources: { ...base.sources, ledger: { dataset: w.own, table: 'events' } },
+        layout: { rows: [{ blocks: ['kpis', 'by_kind'] }, { blocks: ['ledger', 'checks'] }] },
+        blocks: {
+            ...base.blocks,
+            ledger: over(base.blocks.by_kind, '"ledger"'),
+            checks: { type: 'status', title: 'Checks', checks: ['events', 'ledger'] },
+        },
+        checks: ['events', 'ledger'].map((source) => ({
+            ...{ name: source, label: source },
+            count: { source, where: { field: 'kind', op: 'is_empty' }, expect: 'zero' },
+        })),
+    };
+    const file = w.data.datasetPath({ id: w.own, ownerUserId: 'alice' });
+    const db = new DatabaseSync(file);
+    if (how === 'in use') {
+        db.exec('BEGIN EXCLUSIVE');
+    } else if (how === 'missing') {
+        rmSync(file);
+    } else {
+        writeFileSync(file, 'x'.repeat(8192));
+    }
+    const { status, body } = await query(w.alice, { kind: 'dashboard', definition });
+    expect(status).toBe(200);
+    const { kpis, by_kind, ledger } = body.blocks as Record<string, { status: string }>;
+    expect([kpis?.status, by_kind?.status]).toEqual(['ok', 'ok']);
+    expect(ledger?.status).not.toBe('ok');
+    expect(body.checks).toMatchObject([
+        { name: 'events', status: 'pass' },
+        { name: 'ledger', status: 'unknown' },
+    ]);
+    const opened = async (block: string) =>
+        (await query(w.alice, { kind: 'detail', definition, block, row: '["card"]' })).body.answer;
+    expect(await opened('by_kind')).toMatchObject({ status: 'ok' });
+    expect(await opened('ledger')).toEqual(ledger);
+    db.close();
 });
 
 it('counts a metric only over data the plugin reaches too, and fills it in for the page, with the flag or without', async () => {
