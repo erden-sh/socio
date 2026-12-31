@@ -16,6 +16,7 @@ import { appsUpgrade, SESSION_RECHECK_MS } from '../src/server/apps/proxy.js';
 import type { BetterAuthProvider } from '../src/server/auth/better-auth.js';
 import { DEFAULT_MOCK_USERS } from '../src/server/auth/config.js';
 import { MockAuthProvider } from '../src/server/auth/mock.js';
+import { createSessionValue, SESSION_MAX_AGE_SECONDS } from '../src/server/auth/session.js';
 import { authFromEnv } from '../src/server/composition/auth.js';
 import { schemas } from '../src/server/modules/index.js';
 
@@ -348,6 +349,23 @@ it('holds for the local sign-in too: a sign-out, and another person picked', asy
         await end(browser);
         expect(await w.ask(app)).toBe(401);
     }
+});
+
+it('tells the local sign-in’s sessions apart, and ends them with their time and the process', async () => {
+    const provider = new MockAuthProvider(DEFAULT_MOCK_USERS, SECRET);
+    const request = (value: string) => new Request(ORIGIN, { headers: { cookie: `cb_session=${value}` } });
+    const idOf = async (value: string) => (await provider.sessionOf(request(value)))!.sessionId;
+    // Two browsers, the same person, the same second.
+    const [here, elsewhere] = [createSessionValue(SECRET, 'alice'), createSessionValue(SECRET, 'alice')];
+    const [hereId, elsewhereId] = [await idOf(here), await idOf(elsewhere)];
+    await provider.logout(request(here));
+    expect([provider.sessionLive(hereId), provider.sessionLive(elsewhereId)]).toEqual([false, true]);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + (SESSION_MAX_AGE_SECONDS + 60) * 1000);
+    expect(provider.sessionLive(elsewhereId)).toBe(false);
+    // Started again, it can't know who signed out before.
+    clock.mockReturnValue(now + 60_000);
+    expect(new MockAuthProvider(DEFAULT_MOCK_USERS, SECRET).sessionLive(hereId)).toBe(false);
 });
 
 it.each(['/stream', '/slow', '/socket'])('ends what is still open when its session ends: %s', async (path) => {

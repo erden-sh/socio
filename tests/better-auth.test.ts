@@ -936,7 +936,7 @@ async function oauth(b: Brain, { callback = (url: URL) => url, jar = new Jar(), 
     });
     expect(landed.status).toBe(200);
     expect(landed.headers.getSetCookie()).toEqual([]);
-    const next = /http-equiv="refresh" content="0;url=([^"]+)"/.exec(await landed.text())![1]!.replaceAll('&amp;', '&');
+    const next = /http-equiv="refresh" content="0;url=([^"]+)"/.exec(await landed.text())![1]!.replaceAll('&#38;', '&');
     const response = jar.store(
         await b.app.request(`${b.origin}${next}`, {
             headers: { ...(withoutCookies ? {} : { cookie: jar.header }), 'sec-fetch-site': 'same-origin' },
@@ -959,7 +959,9 @@ it('ends the session that a provider’s sign-in takes the place of', async () =
     const { jar } = await oauth(b);
     fake.claims = { sub: 'bob', name: 'Bob', email: 'bob@example.com', email_verified: true };
     expect((await oauth(b, { jar })).signedIn).toBe(true);
-    const left = b.db.prepare('SELECT u.email FROM auth_session s JOIN auth_user u ON u.id = s.userId').all();
+    const db = new DatabaseSync(b.path, { readOnly: true });
+    const left = db.prepare('SELECT u.email FROM auth_session s JOIN auth_user u ON u.id = s.userId').all();
+    db.close();
     expect(left.map((row) => row.email)).toEqual(['bob@example.com']);
 });
 
