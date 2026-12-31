@@ -12,7 +12,7 @@
 // With --metrics it asks for metrics instead: eight cases over made-up data, each
 // scored by what the saved definition computes and by whether the socio asked when
 // it had to (scripts/eval-metrics). It saves drafts and approves cards, so only a
-// throwaway server on this machine: scripts/eval-metrics/local.sh starts one.
+// throwaway server on this machine: scripts/eval-metrics/local.mjs starts one.
 //
 //   node scripts/eval-socio-dashboard.mjs <loopback-url> --socio <socio-id> --metrics [--case <name>]...
 //
