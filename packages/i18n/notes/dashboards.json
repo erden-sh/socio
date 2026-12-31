@@ -231,6 +231,7 @@
     "problems.no_block": "Problem line. {{name}} is a block name written in code.",
     "problems.block_placed_twice": "Problem line about the layout: a block is placed in two rows. {{name}} is a block name written in code.",
     "problems.block_not_in_layout": "Problem line. {{name}} is a block name written in code.",
+    "problems.check_dates": "Problem line when a dashboard is saved. {{check}} is a check’s name and {{block}} a block’s, written in code; “time” and “window” are written in code too. A block is marked by a check: its figures show as unverified while the check doesn’t pass.",
     "problems.no_check": "Problem line. {{name}} is a check name written in code.",
     "problems.not_query_block": "Problem line. {{name}} is a block name written in code.",
     "problems.shared_chain": "Problem line. {{name}} is a block name written in code.",

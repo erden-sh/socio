@@ -42,7 +42,6 @@ import {
     metricDashboardJsonSchema,
     previewBlockBody,
     updateMetricDashboardBody,
-    validateMetricDashboardBody,
 } from '@socio/shared/dashboards/metric-refs';
 import { compareVersionsBody } from '@socio/shared/dashboards/newer-version';
 
@@ -142,10 +141,7 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         '/dashboards/validate',
         limit,
         answer(async (c, userId) => {
-            if (!service.hasMetrics(userId)) {
-                return service.validate(userId, (await body(c, validateDashboardBody)).definition);
-            }
-            const { definition, dashboard } = await body(c, validateMetricDashboardBody);
+            const { definition, dashboard } = await body(c, validateDashboardBody);
             return service.validate(userId, definition, dashboard);
         }),
     );

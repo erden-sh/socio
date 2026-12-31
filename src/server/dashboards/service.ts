@@ -109,9 +109,11 @@ import {
     type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
+import { undatedGuards } from '@socio/shared/dashboards/undated-guards';
 import { todayIn } from '@socio/shared/dataset-query/dates';
 import {
     NAMED_WINDOWS,
+    coded,
     specPath,
     type QuerySpec,
     type SpecProblem,
@@ -348,6 +350,20 @@ function passed(checked: (Savable & { ok: true }) | { ok: false; problems: SpecP
 interface Savable {
     definition: DashboardDefinition | MetricDashboard;
     metrics?: SavedMetric[];
+    /** With its metrics written out, where it names some. */
+    expanded?: ExpandedDashboard;
+}
+/** What a save replaces. */
+type SavedOver = SaveOver & { before?: unknown };
+
+/** The checks that need dates of their own, now that the blocks they mark follow the dashboard's range. */
+function datesToAsk({ definition, expanded }: Savable, before: unknown): SpecProblem[] {
+    const whole = expanded?.definition ?? (definition as DashboardDefinition);
+    return undatedGuards(whole, before as DashboardDefinition | undefined).map(({ at, check, block }) => {
+        const [kind] = ['compare', 'share', 'count'].filter((one) => Object.hasOwn(check, one));
+        const message = `"${check.name}" checks every date, and "${block}", which it marks, follows the date range. Give the check "time" and "window": { "$param": "range" }, or a window of its own.`;
+        return coded(specPath(['checks', at, kind!]), 'check_dates', message, { check: check.name, block });
+    });
 }
 
 /** JSON text the store answered, parsed; undefined for anything else. */
@@ -905,21 +921,28 @@ export class Dashboards {
             );
         }
         // As a save over that one is checked: what it names already may be archived.
-        const saved = dashboard === undefined ? [] : savedMetrics(await this.editable(who, dashboard));
-        const checked = await this.checked(who, input, { saved });
+        const over = dashboard === undefined ? undefined : await this.editable(who, dashboard);
+        const checked = await this.checked(who, input, {
+            saved: over ? savedMetrics(over) : [],
+            before: over?.definition,
+        });
         const problems = checked.ok ? [] : checked.problems;
         return { ok: !problems.length, problems };
     }
 
-    /** What a save checks, `over` the metrics saved before. */
+    /** What a save checks, `over` the metrics saved before and the definition they were saved in (`before`). */
     private async checked(
         who: string | DataReader,
         written: unknown,
-        over?: SaveOver,
+        over?: SavedOver,
     ): Promise<(Savable & { ok: true }) | { ok: false; problems: SpecProblem[] }> {
         const checked = await this.checkedParts(who, written, over);
-        const later = checked.ok ? notSavedYet(checked.definition as DashboardDefinition) : [];
-        return later.length ? { ok: false, problems: later } : checked;
+        if (!checked.ok) {
+            return checked;
+        }
+        const later = notSavedYet(checked.definition as DashboardDefinition);
+        const problems = later.length ? later : datesToAsk(checked, over?.before);
+        return problems.length ? { ok: false, problems } : checked;
     }
 
     /** Its shape, its rules and its live fields: with the `metrics` flag a definition may name some. */
@@ -951,13 +974,13 @@ export class Dashboards {
     }
 
     /** A definition that saves for this reader now, or `400 dashboards.invalid`. */
-    private async valid(who: string | DataReader, input: unknown, over?: SaveOver): Promise<Savable> {
+    private async valid(who: string | DataReader, input: unknown, over?: SavedOver): Promise<Savable> {
         return passed(await this.checked(who, input, over));
     }
 
     /** A stored definition as more people may see it now, for the person who decides so. */
     private goesLive(userId: string, d: StoredDashboard, live: GoesLive) {
-        return this.checked(userId, d.definition, { saved: savedMetrics(d), live });
+        return this.checked(userId, d.definition, { saved: savedMetrics(d), live, before: d.definition });
     }
 
     /** What each of these metrics is now to someone who may change the dashboard that names them. */
@@ -1462,6 +1485,7 @@ export class Dashboards {
         const check = () =>
             this.valid(reader, body.definition, {
                 saved: before,
+                before: d.definition,
                 repick: body.repick,
                 ...(live ? { live: { shown: before } } : {}),
             });

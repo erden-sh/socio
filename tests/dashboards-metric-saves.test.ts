@@ -683,6 +683,48 @@ describe('where others see it', () => {
         }
     });
 
+    it('asks for dates on a new check of every date once what it marks follows the range, and lets an old one be', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        const range = { name: 'range', label: 'Dates', kind: 'window', default: 'this_month', remember: 'url' };
+        const share = { source: 'pay', where: { field: 'region', op: 'is_empty' }, of: { op: 'count' }, max: 0.5 };
+        const check = { name: 'named', label: 'Payments have a region', share };
+        const follows = { time: { field: 'paid_on' }, window: { $param: 'range' } };
+        const count = { source: 'pay', measures: [{ name: 'n', op: 'count' }] };
+        const marked = (block: Json, more: Json = {}) => ({
+            ...dashboard({ one: { ...block, unverifiedWhen: ['named'] } }, more),
+            sources: { pay: { dataset: f.sales, table: 'payments' } },
+            parameters: [range],
+            checks: [check],
+        });
+        const metrics = { metrics: { gross_sales: { version: 1 } } };
+        for (const old of [
+            marked(tiles({ ...count, ...follows }, 'n', { label: 'Payments' })),
+            marked(tiles({ metric: 'gross_sales', window: { $param: 'range' } }, 'gross_sales'), metrics),
+        ]) {
+            const asked = ['check_dates'];
+            expect(await codes(create(f, old))).toEqual(asked);
+            expect(await f.dashboards.validate('alice', old)).toMatchObject({ ok: false });
+            // It can be looked at: only a save asks.
+            expect((await f.dashboards.preview('alice', old)).blocks.one).toMatchObject({ status: 'ok' });
+            const dated = { ...old, checks: [{ ...check, share: { ...share, ...follows } }] };
+            const made = await create(f, dated);
+
+            // One saved before saves asked.
+            const { id } = made.dashboard;
+            const text = JSON.stringify(old);
+            f.db.prepare('UPDATE dashboards SET definition = ? WHERE id = ?').run(text, id);
+            expect(await f.dashboards.validate('alice', old, id)).toEqual({ ok: true, problems: [] });
+            const saved = await update(f, made, { ...old, title: 'Renamed' });
+            const stricter = { ...old, checks: [{ ...check, share: { ...share, max: 0.1 } }] };
+            expect(await codes(update(f, saved, stricter))).toEqual(asked);
+            const { review, problems } = await f.dashboards.review('alice', id);
+            expect(problems).toBeUndefined();
+            const live = await f.dashboards.publish('alice', id, { review });
+            await f.dashboards.share('alice', id, { baseVersion: live.dashboard.version, spaceId: 'team' });
+        }
+    });
+
     it('takes no draft live, and says which metric and what to do', async () => {
         const { f, made } = await live();
         await make(f, refunds(f.sales));

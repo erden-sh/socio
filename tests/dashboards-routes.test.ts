@@ -2733,7 +2733,7 @@ it('says nothing of metrics without their flag, and gives who has it the fields 
     const schema = (await withMetrics.json()) as { properties: Record<string, unknown>; required: string[] };
     expect(schema.properties.metrics).toMatchObject({ description: expect.stringContaining('version') });
     expect(schema.required).not.toContain('metrics');
-    // `repick` is a field of a save only there, and `dashboard` of a check.
+    // `repick` is a field of a save only there; everyone may say which dashboard a check is of.
     for (const [f, code] of [
         [off, 'dashboards.bad_request'],
         [on, 'dashboards.invalid'],
@@ -2743,9 +2743,7 @@ it('says nothing of metrics without their flag, and gives who has it the fields 
         const body = { baseVersion: 1, definition, repick: ['net_sales'] };
         expect(await codeOf(f.alice(`/dashboards/${id}`, 'PUT', body), 400)).toBe(code);
         const check = await f.alice('/dashboards/validate', 'POST', { definition, dashboard: id });
-        expect([check.status, await check.json()]).toMatchObject(
-            f === on ? [200, { ok: true }] : [400, { code: 'dashboards.bad_request' }],
-        );
+        expect([check.status, await check.json()]).toEqual([200, { ok: true, problems: [] }]);
         if (f === on) {
             // The limit counts these checks like any other, and is answered as one.
             for (let i = 1; i < DASHBOARD_LIMITS.validationsPerMinute; i++) {

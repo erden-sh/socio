@@ -440,7 +440,10 @@ export interface DashboardConflict {
     current: DashboardResponse['dashboard'];
 }
 
-export const validateDashboardBody = z.object({ definition: z.unknown() }).strict();
+/** `dashboard`: the one it would be saved over, whose metrics may be archived since, and whose checks aren't asked for dates while they stay as they are. */
+export const validateDashboardBody = z
+    .object({ definition: z.unknown(), dashboard: z.string().min(1).max(64).optional() })
+    .strict();
 
 /** `POST /dashboards/validate`; a refused save answers `dashboards.invalid` with the same `problems`. */
 export interface DashboardValidation {
