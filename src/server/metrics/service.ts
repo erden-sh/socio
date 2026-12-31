@@ -212,8 +212,8 @@ export interface MetricsPorts {
     >;
     /** The version ids published dashboards use, which stay recorded. */
     pinnedVersions: () => Promise<string[]>;
-    /** Whether a person has metrics: only what they own is recorded then. Without it nothing is said of a level's first night. */
-    enabled?: (userId: string) => boolean;
+    /** Whether levels are recorded: while anyone has metrics. Without it nothing is said of a level's first night. */
+    records?: () => boolean;
     /** Whether an active person is a workspace admin. */
     isAdmin: (userId: string) => boolean;
     /** The workspace's audit: a metric taken over, or removed for good. */
@@ -2268,7 +2268,7 @@ export class Metrics implements MetricUsesShape {
     }: Pick<LevelAsk['use'], 'metric' | 'versionId'>): Promise<UntriedLevel | undefined> {
         const metric = await this.ports.repo.get(name);
         const version = metric?.versions.find(({ id }) => id === versionId);
-        if (!metric || !version || !this.ports.enabled) {
+        if (!metric || !version || !this.ports.records) {
             return undefined;
         }
         if (!isPublished(version)) {
@@ -2279,7 +2279,7 @@ export class Metrics implements MetricUsesShape {
             return metric.archivedAt === null ? 'old_version' : undefined;
         }
         const { ownerUserId: userId } = metric;
-        if (!this.ports.enabled(userId) || !this.ports.specs.activePeople().includes(userId)) {
+        if (!this.ports.records() || !this.ports.specs.activePeople().includes(userId)) {
             return undefined;
         }
         const [owned] = await this.used({ kind: 'user', userId }, [{ metric: name, version: version.version }], 'data');
