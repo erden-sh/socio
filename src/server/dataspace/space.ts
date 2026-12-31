@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { hkdfSync, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
-import { access } from 'node:fs/promises';
+import { access, readdir, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
@@ -11,7 +11,7 @@ import { readApart } from '@socio/data/read-apart';
 import { LIVE, SYSTEM, byDot, deletedWith } from '@socio/data/soft-delete';
 import { objectKey, userDirName } from '@socio/data/storage/keys';
 import { DataError } from '@socio/foundation/dataspace/data-error';
-import { isDatasetBusy } from '@socio/foundation/dataspace/dataset-busy';
+import { datasetBusy, isDatasetBusy } from '@socio/foundation/dataspace/dataset-busy';
 import { normalizePath } from '@socio/foundation/dataspace/paths';
 import type { DataTokenScope } from '@socio/foundation/http/app-env';
 import { errorParamsOf } from '@socio/foundation/http/error-body';
@@ -161,6 +161,7 @@ import type {
     WriteResult,
     DataFile,
     Dataset,
+    PreparedMove,
 } from './contract.js';
 import { ANALYTICS_KILL_MS, DEFAULT_DATA_LIMITS, type DataLimits } from './contract.js';
 import type { ExportFormat } from './dataset-copy.js';
@@ -173,6 +174,7 @@ import type {
     FieldSettingRow,
     PluginBinding,
     PluginGrant,
+    TableMove,
 } from './domain/repositories.js';
 import type { DatasetSizeDays } from './domain/size-days.js';
 import { DatasetEngine, MAX_COLUMNS, batchRuns, type DatasetSizes } from './engine.js';
@@ -181,6 +183,7 @@ import { sqliteDataSpaceRepositories } from './infra/sqlite/index.js';
 import { ownedDataItems } from './infra/sqlite/ownership.js';
 import { SqliteDatasetSizeDays } from './infra/sqlite/size-days.js';
 import { IntakeTokens, type IntakeCardFiler, type IntakeTokenAuditLine } from './intake-tokens.js';
+import { finishHeldMove, holdMove } from './moves.js';
 import { directoryPage, lookupPeople, type ViewPerson } from './people-directory.js';
 import { QueryRunner } from './query-runner.js';
 import { isJsonArray } from './query-spec/duckdb.js';
@@ -431,6 +434,12 @@ export const WORKSPACE_DATASETS_CONTRACT_VERSION = 1;
 const APPEND_TIMEOUT_MS = 5 * 60_000;
 /** Staged files and unlisted parts older than this are swept. */
 const SWEEP_AFTER_MS = 60 * 60_000;
+/** Where a move's new file is made, beside the owners' folders. */
+const MOVES_DIR = '_moves';
+/** When a move that couldn't be finished, its source being in use, is tried again. */
+const MOVES_AGAIN_MS = 60_000;
+/** Longer than any move takes: an older folder in `MOVES_DIR` is what a stop left. */
+const MOVE_LEFTOVER_MS = 30 * 60_000;
 /** The audit's action for what Socio reads on a schedule. */
 const SCHEDULED_READS = 'scheduled_reads';
 interface AuditFields {
@@ -966,6 +975,7 @@ export class DataSpace implements DataSpaceShape {
     }
     close() {
         this.closed = true;
+        clearTimeout(this.movesLater);
         try {
             this.apiTokens.flush();
             this.intakeTokens.flush();
@@ -3109,7 +3119,17 @@ export class DataSpace implements DataSpaceShape {
         },
         actor: DataActor = { kind: 'user', userId },
     ): DatasetView {
-        const name = input.name.trim();
+        this.checkNewDataset(userId, input.name);
+        const id = randomUUID();
+        this.insertDataset(id, userId, input, actor);
+        const row = this.row(id)!;
+        this.engine.create(this.datasetPath(row));
+        this.touch(row);
+        return this.view(this.row(id)!, userId);
+    }
+    /** Refuses a dataset without a name, or one too many. */
+    private checkNewDataset(userId: string, given: string) {
+        const name = given.trim();
         if (!NAME.test(name)) {
             throw new DataError('Name the dataset (1 to 80 characters).', 400, 'dataspace.dataset_name_length');
         }
@@ -3122,8 +3142,16 @@ export class DataSpace implements DataSpaceShape {
                 { max: this.limits.maxDatasets },
             );
         }
+    }
+    /** A new dataset's row and its record; its file is the caller's. */
+    private insertDataset(
+        id: string,
+        userId: string,
+        input: { name: string; description?: string; createdByDotId?: string | null },
+        actor: DataActor,
+    ) {
+        const name = input.name.trim();
         const now = Date.now();
-        const id = randomUUID();
         this.repos.datasets.insertNow({
             id,
             ownerUserId: userId,
@@ -3134,24 +3162,21 @@ export class DataSpace implements DataSpaceShape {
             createdAt: now,
             updatedAt: now,
         });
-        const row = this.row(id)!;
-        this.engine.create(this.datasetPath(row));
-        this.touch(row);
         this.audit(actor, 'create_dataset', 'ok', {
             datasetId: id,
             target: name,
             // A workspace dataset in a socio's area (CB-354), or a plugin's: in its record.
             ...(nonPersonOwnerId(userId) ? { area: userId } : {}),
         });
-        return this.view(this.row(id)!, userId);
     }
     /**
      * Moves tables of one of the user's datasets into a new dataset of theirs
-     * (a mini app's promotion): a consistent copy, then the moved tables
-     * are dropped from the source. All of them unless `tables` names some.
-     * The user's own action (or their approval), audited as theirs.
+     * (a mini app's promotion), in two halves (`PreparedMove`): a consistent
+     * copy, and the source gives the moved tables up once the new dataset is
+     * saved. All of them unless `tables` names some. The user's own action (or
+     * their approval), audited as theirs.
      */
-    moveToNewDataset(
+    async moveToNewDataset(
         userId: string,
         sourceId: string,
         input: {
@@ -3160,8 +3185,8 @@ export class DataSpace implements DataSpaceShape {
             createdByDotId?: string | null;
             tables?: readonly string[];
         },
-    ): DatasetView {
-        return this.moveTables(userId, this.ownedRow(userId, sourceId), input);
+    ): Promise<PreparedMove> {
+        return this.prepareMove(userId, this.ownedRow(userId, sourceId), input);
     }
     /**
      * A company socio's shared dataset (CB-224, CB-337), for a person who may
@@ -3185,7 +3210,7 @@ export class DataSpace implements DataSpaceShape {
      * may see the area; the socio reaches it only through a grant, which a
      * person approves (`requestWorkspaceAccess`).
      */
-    moveSharedToWorkspaceDataset(
+    async moveSharedToWorkspaceDataset(
         userId: string,
         dotId: string,
         input: {
@@ -3194,15 +3219,21 @@ export class DataSpace implements DataSpaceShape {
             tables?: readonly string[];
             sharedSpaceId?: string | null;
         },
-    ): DatasetView {
-        const owner = this.requireShared(userId, dotId);
-        // Only into a Space the person may edit (CB-451), before anything moves.
-        if (input.sharedSpaceId) {
-            this.requirePlacing(userId, input.sharedSpaceId);
-        }
-        return this.moveTables(userId, this.sharedDataset(dotId), { ...input, createdByDotId: dotId }, owner);
+    ): Promise<PreparedMove> {
+        const allowed = () => {
+            const owner = this.requireShared(userId, dotId);
+            // Only into a Space the person may edit (CB-451), before anything moves.
+            if (input.sharedSpaceId) {
+                this.requirePlacing(userId, input.sharedSpaceId);
+            }
+            return owner;
+        };
+        const owner = allowed();
+        const source = this.sharedDataset(dotId);
+        return this.prepareMove(userId, source, { ...input, createdByDotId: dotId }, owner, allowed);
     }
-    private moveTables(
+    /** The first half of a move: everything that waits or can fail, before anything is saved. */
+    private async prepareMove(
         userId: string,
         source: DatasetRow,
         input: {
@@ -3213,8 +3244,10 @@ export class DataSpace implements DataSpaceShape {
             sharedSpaceId?: string | null;
         },
         targetOwner = userId,
-    ): DatasetView {
-        const all = this.engine.tables(this.datasetPath(source)).map((table) => table.name);
+        allowed: () => unknown = () => undefined,
+    ): Promise<PreparedMove> {
+        const sourcePath = this.datasetPath(source);
+        const all = this.engine.tables(sourcePath, { counts: false }).map((table) => table.name);
         const missing = (input.tables ?? []).filter((name) => !all.includes(name));
         if (missing.length) {
             throw new DataError(
@@ -3226,70 +3259,117 @@ export class DataSpace implements DataSpaceShape {
         }
         const moving = input.tables?.length ? [...input.tables] : all;
         const workspace = reservedUserId(targetOwner);
-        if (this.usage(targetOwner).totalBytes + source.sizeBytes > this.limits.userMaxBytes) {
-            throw workspace
-                ? new DataError(
-                      'The socio’s data space is too full to move this data; delete its datasets or files first.',
-                      413,
-                      'dataspace.move_socio_space_full',
-                  )
-                : new DataError(
-                      'Your data space is too full to move this data; delete datasets or files first.',
-                      413,
-                      'dataspace.move_space_full',
-                  );
-        }
-        const created = this.createDataset(
-            targetOwner,
-            {
-                name: input.name,
-                description: input.description,
-                createdByDotId: input.createdByDotId,
-            },
-            { kind: 'user', userId },
-        );
-        const target = this.row(created.id)!;
-        try {
-            // The whole file: the moved tables' indexes come with it (CB-355).
-            this.engine.copy(this.datasetPath(source), this.datasetPath(target));
-            this.engine.dropTables(
-                this.datasetPath(target),
-                all.filter((name) => !moving.includes(name)),
-            );
-        } catch (error) {
-            this.discardDataset(target);
-            throw error;
-        }
-        // Only once the copy is whole: the source loses what moved. A busy
-        // source surely kept it all, so the copy goes and the move can be
-        // asked for again; after any other failure the copy stays.
-        try {
-            this.engine.dropTables(this.datasetPath(source), moving);
-        } catch (error) {
-            if (isDatasetBusy(error)) {
-                this.discardDataset(target);
+        const checkRoom = () => {
+            this.checkNewDataset(targetOwner, input.name);
+            if (this.usage(targetOwner).totalBytes + source.sizeBytes > this.limits.userMaxBytes) {
+                throw workspace
+                    ? new DataError(
+                          'The socio’s data space is too full to move this data; delete its datasets or files first.',
+                          413,
+                          'dataspace.move_socio_space_full',
+                      )
+                    : new DataError(
+                          'Your data space is too full to move this data; delete datasets or files first.',
+                          413,
+                          'dataspace.move_space_full',
+                      );
             }
+        };
+        checkRoom();
+        const id = randomUUID();
+        const path = this.datasetPath({ id, ownerUserId: targetOwner });
+        // Made apart: a stop leaves nothing among the datasets, and no backup takes it.
+        const staging = join(this.options.dir, MOVES_DIR, id);
+        mkdirSync(staging, { recursive: true, mode: 0o700 });
+        mkdirSync(dirname(path), { recursive: true });
+        const target = join(staging, 'dataset.sqlite');
+        const clear = () => rm(staging, { recursive: true, force: true });
+        // The whole file: the moved tables' indexes come with it (CB-355).
+        const { mark, holds, commit, undo } = await holdMove(
+            { datasetId: source.id, source: sourcePath, target, moving, durable: this.moveNeeds(path) },
+            this.engine.held,
+        ).catch(async (error: unknown) => {
+            await clear();
             throw error;
-        }
-        if (input.sharedSpaceId) {
+        });
+        return {
+            save: () => {
+                // Time has passed since it was looked at.
+                const now = this.row(source.id);
+                if (!now || this.datasetPath(now) !== sourcePath) {
+                    throw new DataError('Dataset not found.', 404, 'dataspace.dataset_not_found');
+                }
+                if (!holds()) {
+                    throw datasetBusy();
+                }
+                allowed();
+                checkRoom();
+                renameSync(target, path);
+                this.insertDataset(id, targetOwner, input, { kind: 'user', userId });
+                this.repos.datasets.recordMoveNow({
+                    datasetId: id,
+                    sourceId: source.id,
+                    tables: moving,
+                    mark,
+                    createdAt: Date.now(),
+                });
+                return this.movedInto(id, userId, source, moving, input.sharedSpaceId ?? null);
+            },
+            done: async () => {
+                try {
+                    const left = await commit();
+                    await clear();
+                    if (left !== 'busy') {
+                        await this.endMove({ datasetId: id, sourceId: source.id, tables: moving }, left);
+                    } else {
+                        this.finishMovesLater();
+                    }
+                } catch (error) {
+                    // It is saved, and what is left of it is on record.
+                    this.finishMovesLater();
+                    console.error(`Data space: a move out of dataset ${source.id} is finished later: ${String(error)}`);
+                }
+            },
+            undo: async () => {
+                await undo();
+                // Saved after all, whatever failed since: then it is finished, not undone.
+                if (this.withDeletedDataset(id)) {
+                    this.finishMovesLater();
+                } else {
+                    this.engine.remove(path);
+                }
+                await clear();
+            },
+        };
+    }
+    /** What a move's new dataset gets beside its file, in the unit of work that saves it. */
+    private movedInto(
+        id: string,
+        userId: string,
+        source: DatasetRow,
+        moving: readonly string[],
+        sharedSpaceId: string | null,
+    ): DatasetView {
+        const target = this.row(id)!;
+        const workspace = reservedUserId(target.ownerUserId);
+        if (sharedSpaceId) {
             this.repos.datasets.updateNow(target.id, {
                 name: target.name,
                 description: target.description,
                 retentionDays: target.retentionDays,
-                sharedSpaceId: input.sharedSpaceId,
+                sharedSpaceId,
                 spaceParentId: null,
                 spacePosition: null,
                 spaceAddedAt: Date.now(),
             });
         }
         this.touch(target);
-        this.touch(source);
         const tables = moving.length ? `: ${moving.join(', ')}` : '';
         this.audit({ kind: 'user', userId }, 'move_tables', 'ok', {
             datasetId: target.id,
             target: target.name,
             detail: `${moving.length} table(s) from ${source.name}${tables}`,
-            ...(workspace ? { area: targetOwner } : {}),
+            ...(workspace ? { area: target.ownerUserId } : {}),
         });
         if (reservedUserId(source.ownerUserId)) {
             // The shared area's own record of what left it, and for whom.
@@ -3301,6 +3381,89 @@ export class DataSpace implements DataSpaceShape {
             });
         }
         return this.view(this.row(target.id)!, userId);
+    }
+    /** The source gave its tables up, or keeps them because it was written since: nothing is left to finish. */
+    private async endMove(
+        { datasetId, sourceId, tables }: Pick<TableMove, 'datasetId' | 'sourceId' | 'tables'>,
+        left: 'done' | 'changed',
+    ) {
+        await transaction(this.db, 'table move over', () => this.repos.datasets.forgetMoveNow(datasetId));
+        const source = this.withDeletedDataset(sourceId)!;
+        if (left === 'changed') {
+            console.warn(
+                `Data space: ${tables.length} table(s) moved out of dataset ${sourceId} are still in it too, because it was written since they were copied into ${datasetId}.`,
+            );
+            this.audit({ kind: 'system', userId: source.ownerUserId }, 'move_tables', 'error', {
+                datasetId: source.id,
+                target: source.name,
+                detail: `${tables.length} table(s) are here and in “${this.withDeletedDataset(datasetId)?.name}”, because this dataset was written since they were copied: ${tables.join(', ')}`,
+            });
+        } else if (this.row(sourceId)) {
+            this.touch(source);
+        }
+    }
+    /** What a new dataset depends on: its folders' names, and the app's last commits, which don't wait for the disk. */
+    private moveNeeds(path: string) {
+        const database = this.db.location();
+        return [dirname(path), dirname(dirname(path)), this.options.dir, ...(database ? [`${database}-wal`] : [])];
+    }
+    private movesLater?: ReturnType<typeof setTimeout>;
+    /** A test's own is shorter. */
+    private movesAgainMs = MOVES_AGAIN_MS;
+    private finishMovesLater() {
+        clearTimeout(this.movesLater);
+        this.movesLater = setTimeout(() => void this.finishMoves().catch(() => undefined), this.movesAgainMs);
+        this.movesLater.unref();
+    }
+    /**
+     * Finishes the moves that a stop left after the new dataset was saved and
+     * before the source gave its tables up: until then they are in both. A
+     * source written since the copy keeps them, and that is logged. A move that
+     * another server is making just now holds its source, so it is left to it;
+     * whichever ends it, the other finds it done.
+     */
+    async finishMoves(now = Date.now()): Promise<{ finished: number; kept: number }> {
+        const told = { finished: 0, kept: 0 };
+        for (const move of this.repos.datasets.openMoves()) {
+            const source = this.withDeletedDataset(move.sourceId);
+            const target = this.withDeletedDataset(move.datasetId);
+            if (!source) {
+                // Purged since, and its tables with it.
+                await transaction(this.db, 'table move over', () => this.repos.datasets.forgetMoveNow(move.datasetId));
+                continue;
+            }
+            const [from, into] = [source, target].map((row) => row && this.datasetPath(row));
+            if (!from || !into || !existsSync(from) || !existsSync(into)) {
+                continue;
+            }
+            const left = await finishHeldMove(
+                {
+                    datasetId: move.sourceId,
+                    source: from,
+                    moving: move.tables,
+                    mark: move.mark,
+                    durable: this.moveNeeds(into),
+                },
+                this.engine.held,
+            ).catch(() => 'busy' as const);
+            if (left === 'busy') {
+                this.finishMovesLater();
+            } else {
+                await this.endMove(move, left);
+                told[left === 'done' ? 'finished' : 'kept']++;
+            }
+        }
+        if (told.finished) {
+            console.log(`Data space: finished ${told.finished} interrupted move(s) of tables.`);
+        }
+        const folder = join(this.options.dir, MOVES_DIR);
+        for (const name of await readdir(folder).catch(() => [])) {
+            const made = await stat(join(folder, name)).catch(() => undefined);
+            if (made && now - made.mtimeMs > MOVE_LEFTOVER_MS) {
+                await rm(join(folder, name), { recursive: true, force: true });
+            }
+        }
+        return told;
     }
     private ownedRow(userId: string, id: string) {
         const row = this.row(id);
@@ -3317,6 +3480,7 @@ export class DataSpace implements DataSpaceShape {
             description?: string;
             retentionDays?: number | null;
             sharedSpaceId?: string | null;
+            fromSpaceId?: string;
             historyDays?: number | null;
             spaceParentId?: string | null;
             spacePosition?: string | null;
@@ -3360,7 +3524,13 @@ export class DataSpace implements DataSpaceShape {
             historyDays: patch.historyDays === undefined ? (row.historyDays ?? null) : patch.historyDays,
             ...placement,
         };
-        this.repos.datasets.updateNow(id, next);
+        if (!this.repos.datasets.updateNow(id, next, patch.fromSpaceId)) {
+            throw new DataError(
+                'The dataset was moved in the meantime. Nothing was changed.',
+                409,
+                'dataspace.dataset_moved',
+            );
+        }
         const changes = [
             next.name !== row.name && `name → ${next.name}`,
             next.retentionDays !== row.retentionDays &&
@@ -3429,20 +3599,6 @@ export class DataSpace implements DataSpaceShape {
         for (const binding of this.repos.bindings.liveForDataset(id)) {
             this.endBinding(binding, by, 'the dataset was deleted');
         }
-    }
-    /**
-     * Removes a dataset a failed move half made (`moveToNewDataset`): it
-     * never held anything that isn't still in its source, so it goes.
-     */
-    private discardDataset(row: DatasetRow) {
-        this.engine.remove(this.datasetPath(row));
-        this.repos.grants.removeForDatasetNow(row.id);
-        this.repos.datasets.removeNow(row.id);
-        this.audit({ kind: 'user', userId: row.ownerUserId }, 'delete', 'ok', {
-            datasetId: row.id,
-            target: row.name,
-            detail: 'the move into it failed',
-        });
     }
     /** Whether `userId` may edit `spaceId`, and so place datasets in it (CB-451). */
     private editsSpace(userId: string, spaceId: string) {
@@ -4914,6 +5070,10 @@ export class DataSpace implements DataSpaceShape {
         } catch {
             return false;
         }
+    }
+    /** `DataSpecsShape.requireManaged`. */
+    requireManaged(userId: string, datasetId: string) {
+        this.managedRow(userId, datasetId);
     }
     /** Whether a dataset was deleted, or purged since (`DataSpecsShape.datasetGone`). */
     datasetGone(datasetId: string) {

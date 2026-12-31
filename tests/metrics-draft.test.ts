@@ -365,8 +365,11 @@ it('compares no version whose data was deleted, and says which one it is only to
     await expect(f.service.compareVersions('alice', 'gross_sales', { from: 1, to: 3 })).rejects.toMatchObject(
         NOT_FOUND,
     );
+    // Whatever is hidden of the one, the other has to be there, and be his to know of.
+    await expect(said(1, 999)).rejects.toMatchObject(NOT_FOUND);
     // The newest one's data too: nothing is told of what it counted either.
     f.data.deleteDataset('alice', f.ledger);
+    await expect(said(1, 3)).rejects.toMatchObject(NOT_FOUND);
     await expect(said(2, 3)).rejects.toMatchObject(NOT_FOUND);
 });
 

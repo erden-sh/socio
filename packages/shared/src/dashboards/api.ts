@@ -267,6 +267,17 @@ export interface DashboardListResponse {
     dashboards: DashboardListItem[];
 }
 
+/**
+ * `GET /dashboards/over/:dataset`, for who can delete or move the dataset: what they
+ * see that takes figures from it, by title and by label. Never that there is more they can't see.
+ */
+export interface DatasetUsesResponse {
+    schema: typeof DASHBOARDS_SCHEMA;
+    dashboards: Array<Pick<DashboardListItem, 'id' | 'title' | 'status' | 'spaceId'>>;
+    /** Absent without the `metrics` flag. */
+    metrics?: Array<{ metric: string; label: string }>;
+}
+
 /** The person's remembered state: parameter values (`remember: "person"`) and each table's open rows. */
 export interface DashboardState {
     params: ParamValues;
@@ -309,6 +320,12 @@ export interface DashboardMetricsInfo {
     unrecorded?: UnrecordedMetric[];
 }
 
+/** What a figure is, in its owner's sentence, and the owner's name where the workspace still knows them. */
+export interface FigureMeaning {
+    meaning: string;
+    owner?: string;
+}
+
 /**
  * What is to be said beside the figures of a dashboard with metrics, to everyone who sees them,
  * whether or not they have metrics. What a run can say of its own figures is in its answers.
@@ -316,6 +333,11 @@ export interface DashboardMetricsInfo {
 export interface DashboardNotes {
     /** The blocks that show metrics and have no dates to say: levels, as they are now. */
     dateless?: string[];
+    /**
+     * What the figures mean, by their block and the column it shows them in. Only of blocks whose figures the
+     * person may read, and nothing else of them: neither their rows nor how they are worked out.
+     */
+    meanings?: Record<string, Record<string, FigureMeaning>>;
     /** `DashboardMetricsInfo.unrecorded`, to the same people, with the blocks whose own figures use each. */
     unrecorded?: Array<Omit<UnrecordedMetric, 'metric'> & { blocks: string[] }>;
 }

@@ -49,6 +49,7 @@ import {
     type DashboardStateBody,
     type DashboardSummary,
     type DashboardValidation,
+    type DatasetUsesResponse,
     type DashboardVersionsResponse,
     type KeepVersionsBody,
     type ShareDashboardBody,
@@ -266,15 +267,31 @@ const newerOf = ({ canEdit }: Pick<DashboardSummary, 'canEdit'>, reading: Metric
 
 /** What everyone is told beside the figures (`DashboardNotes`); `unrecorded` is this person's to know. */
 function notesOf(
-    { info: { names, blocks, details }, expanded }: MetricReading,
+    { info: { names, blocks, details }, expanded, used }: MetricReading,
     unrecorded: readonly UnrecordedMetric[],
+    personName: (userId: string) => string | undefined,
 ): DashboardNotes {
     const def = readDashboardDefinition(expanded.definition);
     const uses = (name: string, metric: string) => {
         const info = names[name];
         return name === metric || (!!info && 'parts' in info && !!info.parts?.some((part) => part.metric === metric));
     };
+    const meaningOf = ({ metric, standing }: UsedMetric) => {
+        const owner = personName(standing.ownerUserId);
+        return { meaning: metric.definition.meaning, ...(owner ? { owner } : {}) };
+    };
+    const meanings = Object.entries(blocks).flatMap(([block, shown]) => {
+        const own = shown.flatMap((name) => {
+            const metric = details?.[block]?.includes(name) ? undefined : used.get(name);
+            return metric ? [[name, metric] as const] : [];
+        });
+        // Over one they can't read it shows no figure at all.
+        return own.length && own.every(([, { reads }]) => reads)
+            ? [[block, Object.fromEntries(own.map(([name, metric]) => [name, meaningOf(metric)]))] as const]
+            : [];
+    });
     return {
+        ...(meanings.length ? { meanings: Object.fromEntries(meanings) } : {}),
         dateless: def ? Object.keys(blocks).filter((name) => !blockHasWindow(def, name)) : [],
         ...(unrecorded.length
             ? {
@@ -389,6 +406,8 @@ export interface DashboardsPorts {
     has?: (userId: string) => boolean;
     /** The metrics a definition may name, for the people who have them. Without it, nobody does. */
     metrics?: DashboardMetrics;
+    /** What the workspace calls a person, also one who left it. Without it, nobody is named. */
+    personName?: (userId: string) => string | undefined;
     /** The workspace's zone, for a definition in `workspace` time. */
     workspaceTimeZone: () => string;
     now?: () => number;
@@ -746,18 +765,44 @@ export class Dashboards {
         // The columns a rows answer has, as the compiler plans them: the first one labels rows without a label.
         const { dataset, table } = at;
         const first = this.ports.specs.validate(reader, { spec: { source: { dataset, table } } }).columns?.[0];
+        return (await this.maybeOver(reader, dataset)).flatMap(({ title, definition, its }) =>
+            usesColumn(definition, its, { ...at, first }) ? [title] : [],
+        );
+    }
+
+    /** What a person who can delete or move a dataset sees that takes figures from it (`DatasetUsesResponse`). */
+    async over(userId: string, dataset: string): Promise<DatasetUsesResponse> {
+        this.ports.specs.requireManaged(userId, dataset);
+        const reader = readerOf(userId);
+        const from = (source: unknown) => (source as { dataset?: unknown } | undefined)?.dataset === dataset;
+        const dashboards = (await this.maybeOver(reader, dataset, 'told')).filter(
+            ({ definition, its }) =>
+                Object.values((definition as { sources?: object }).sources ?? {}).some(from) ||
+                its.some((metric) => readsOf(metric).some(({ source }) => from(source))),
+        );
+        return {
+            schema: DASHBOARDS_SCHEMA,
+            dashboards: dashboards.map(({ id, title, status, spaceId }) => ({ id, title, status, spaceId })),
+            ...(this.hasMetrics(userId) ? { metrics: await this.ports.metrics!.over!(reader, dataset) } : {}),
+        };
+    }
+
+    /** The dashboards a reader sees that name a dataset or any metric, by title, each with what its metrics mean now. */
+    private async maybeOver(reader: DataReader, dataset: string, unread?: 'told') {
         const listed = (await this.listedFor(reader)).filter(
-            ({ outline }) => outline.usesMetrics || listedOutline(outline).datasets?.includes(at.dataset),
+            ({ outline }) => outline.usesMetrics || listedOutline(outline).datasets?.includes(dataset),
         );
         const read = new Map((await this.ports.repo.all(listed.map((d) => d.id))).map((d) => [d.id, d]));
         // Each metric once, however many dashboards name it.
         const named = new Map([...read.values()].flatMap(savedMetrics).map((use) => [use.versionId, use]));
-        const found = (await this.ports.metrics?.used(reader, [...named.values()], 'dashboard')) ?? [];
+        const found = (await this.ports.metrics?.used(reader, [...named.values()], 'dashboard', unread)) ?? [];
         const metrics = new Map([...named.keys()].map((id, i) => [id, found[i]?.metric]));
-        return listed.flatMap(({ id, title }) => {
+        return listed.flatMap(({ id }) => {
             const d = read.get(id);
-            const its = d ? savedMetrics(d).flatMap(({ versionId }) => metrics.get(versionId) ?? []) : [];
-            return d && usesColumn(d.definition, its, { ...at, first }) ? [title] : [];
+            // Checked again, as it is read after the list.
+            return d && this.sees(reader, d)
+                ? [{ ...d, its: savedMetrics(d).flatMap(({ versionId }) => metrics.get(versionId) ?? []) }]
+                : [];
         });
     }
 
@@ -836,7 +881,7 @@ export class Dashboards {
                   ...dashboard,
                   definition: shown,
                   ...(locked.length ? { locked } : {}),
-                  ...(reading ? { notes: notesOf(reading, unrecorded) } : {}),
+                  ...(reading ? { notes: notesOf(reading, unrecorded, (id) => this.ports.personName?.(id)) } : {}),
                   ...(reading && this.hasMetrics(userId)
                       ? {
                             metrics: {

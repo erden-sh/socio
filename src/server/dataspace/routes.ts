@@ -175,6 +175,8 @@ const datasetPatch = z
         description: z.string().max(500).optional(),
         retentionDays: z.number().int().min(1).max(3650).nullable().optional(),
         sharedSpaceId: z.string().min(1).max(64).nullable().optional(),
+        // The Space the person was asked about: refused when it is in another one, or in none, by now.
+        fromSpaceId: z.string().min(1).max(64).optional(),
         // Days kept rows are kept (CB-369); null keeps all of them.
         historyDays: z.number().int().min(1).max(3650).nullable().optional(),
         // Its place in its Space (CB-451): under a page or at the root, at a key.

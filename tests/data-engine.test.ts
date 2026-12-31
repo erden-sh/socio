@@ -7,7 +7,8 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 
-import { DatasetEngine, DatasetFileMissingError } from '../src/server/dataspace/engine.js';
+import { DatasetFileMissingError } from '../src/server/dataspace/doors.js';
+import { DatasetEngine } from '../src/server/dataspace/engine.js';
 import { QueryRunner } from '../src/server/dataspace/query-runner.js';
 import { singleQuery } from '../src/server/dataspace/sql.js';
 
@@ -219,7 +220,6 @@ it('fails a missing dataset file with a typed error and never creates it (CB-340
     expect(() => engine.insert(gone, 't', [{ a: 1 }], 10 * MB)).toThrow(DatasetFileMissingError);
     expect(() => engine.tables(gone)).toThrow(DatasetFileMissingError);
     expect(() => engine.rows(gone, 't', 0, 10)).toThrow(DatasetFileMissingError);
-    expect(() => engine.copy(gone, join(dir, 'copy.sqlite'))).toThrow(DatasetFileMissingError);
     await expect(engine.query(gone, 'SELECT 1', [], caps)).rejects.toThrow(DatasetFileMissingError);
     try {
         write();

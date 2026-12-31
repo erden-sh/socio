@@ -806,6 +806,20 @@ export class Metrics implements MetricUsesShape {
         return { schema: METRICS_SCHEMA, ...(byLabel ? pickPage(metrics, most, query.after) : { metrics }) };
     }
 
+    /** `MetricUsesShape.over`. */
+    async over(reader: DataReader, dataset: string) {
+        const found: Array<Pick<MetricListItem, 'metric' | 'label'>> = [];
+        for (const archived of ['false', 'true'] as const) {
+            let after: string | undefined;
+            do {
+                const page = await this.list(reader, { dataset, archived, ...(after ? { after } : {}) });
+                found.push(...page.metrics.map(({ metric, label }) => ({ metric, label })));
+                after = page.next;
+            } while (after);
+        }
+        return found.sort((a, b) => a.label.localeCompare(b.label) || a.metric.localeCompare(b.metric));
+    }
+
     /** The datasets a version the reader sees reads, a ratio's through its parts. */
     private async datasets(access: Access, version: StoredMetricVersion): Promise<string[]> {
         const data = dataOf(version);
@@ -2466,13 +2480,17 @@ export class Metrics implements MetricUsesShape {
     ): Promise<MetricVersionsCompared> {
         const access = this.access(userId);
         const metric = await this.readable(access, name);
-        const sides = [];
-        for (const asked of [from, to]) {
+        // Both have to be theirs to know of, before anything is said of either.
+        const both = [from, to].map((asked) => {
             const version = metric.versions.find((one) => one.version === asked);
             const definition = definitionOf(version);
             if (!version || !definition) {
                 throw notFound();
             }
+            return { asked, version, definition };
+        });
+        const sides = [];
+        for (const { asked, version, definition } of both) {
             // Its owner knows of a version whose data they can't read any more, but not what it counts.
             if (!(await this.sees(access, metric, version))) {
                 return { schema: METRICS_SCHEMA, from, to, hidden: asked };
