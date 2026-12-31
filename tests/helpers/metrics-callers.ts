@@ -57,6 +57,7 @@ export async function expectMetricCaller(
         'keepParts',
         'compareParts',
         'compareDraft',
+        'compareVersions',
         'publishParts',
         'kept',
     ] as const;

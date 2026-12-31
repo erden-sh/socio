@@ -13,6 +13,7 @@ import { requireFlag, type FlagGate } from '@socio/foundation/flags/guard';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 import {
     archiveMetricBody,
+    compareMetricVersionsBody,
     createMetricBody,
     discardMetricBody,
     keepPartsBody,
@@ -172,6 +173,13 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
             const asked = parsed(takeOverMetricBody, await c.req.json().catch(() => ({})));
             return service.takeOver(userId, c.req.param('name')!, asked);
         }),
+    );
+    app.post(
+        '/metrics/:name/versions/compare',
+        limit,
+        answer(async (c, userId) =>
+            service.compareVersions(userId, c.req.param('name')!, await body(c, compareMetricVersionsBody)),
+        ),
     );
     app.post(
         '/metrics/:name/discard',

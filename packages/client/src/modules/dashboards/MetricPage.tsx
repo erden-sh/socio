@@ -32,6 +32,7 @@ import { METRIC_RANGE } from './metric-range';
 import { goneLabel, MetricDataGone } from './MetricDataGone';
 import { MetricDraft, type DraftChange, type OnRefused } from './MetricDraft';
 import { MetricUsesList, MetricUsesNamed, useMetricUses, type MetricUses } from './MetricUses';
+import { MetricVersions } from './MetricVersions';
 
 import { ConfirmDelete } from '@/components/confirm-delete';
 import { Badge } from '@/components/ui/badge';
@@ -271,6 +272,7 @@ function Whole({
                 />
             )}
             <MetricUsesList uses={uses} version={metric.version} noHidden={unpublished} />
+            <MetricVersions metric={metric.metric} versions={versions} answer={metric} />
             {/* One never published is discarded instead. */}
             {metric.canArchive && !unpublished && (
                 <div className="border-t pt-4">
