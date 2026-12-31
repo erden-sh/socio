@@ -86,13 +86,14 @@ export const needsLive = ({ range, today }: Pick<LevelAsked, 'range' | 'today'>)
 export function levelResult(asked: LevelAsked, { whole, split, never, live }: LevelKnown): ReadResult {
     const { range, bucket, splits, today, recordedZone, shown, label, at } = asked;
     if (live && !bucket && needsLive(asked)) {
-        return live;
+        return { ...live, zones: [recordedZone] };
     }
     const names = splits.map(({ name }) => name);
     /** When asked about an answer from before today, the last night that isn't after it. */
     const lastNight = asked.drawn ? todayIn(recordedZone, at) : undefined;
     /** Whether any figure is a sample's. */
     let some = false;
+    const zones = new Set<string>();
     /**
      * The sample a period stands on. Its day is said unless it is the last of the
      * whole step (`end`): "November" of a range that ends on the 15th is of the 15th.
@@ -102,6 +103,9 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         const until = lastNight !== undefined && period.to > lastNight ? { ...period, to: lastNight } : period;
         const { sample, note } = sampleAtEnd(samples, until, first);
         some ||= !!sample;
+        if (sample?.timeZone !== undefined) {
+            zones.add(sample.timeZone);
+        }
         return { sample, ...('sampledOn' in note && note.sampledOn === end ? {} : { note }) };
     };
     /** Of a period that had its day in it when drawn: what was shown was the level then, not a record. */
@@ -231,6 +235,9 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         return [...values.values()].map((group) => ({ ...groups.absent, ...group }));
     };
     const usesLive = !!live && needsLive(asked);
+    if (usesLive) {
+        zones.add(recordedZone);
+    }
     return {
         engine: live?.engine ?? 'sqlite',
         columns: [...splits, ...(bucket ? [{ name: STEP, kind: 'date', role: 'time' } satisfies SpecColumn] : [])],
@@ -252,6 +259,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
         ...shown,
         ...(recordedZone === shown.timeZone ? {} : { recordedZone }),
         ...(some ? { sampled: true as const } : {}),
+        zones: [...zones],
         ...(label === undefined ? {} : { window: { label, ...range, partial: needsLive(asked) } }),
         sourceRange: range,
         ...(usesLive && live.users ? { users: live.users } : {}),
@@ -390,7 +398,7 @@ export function firstOfLevel(
  * values that aren't choices have `otherLabel`, or they would read as empty.
  */
 export function withoutRecorded(result: SpecResult, otherLabel: string): SpecResult {
-    const { totalsRecorded, ungrouped: _, recordedZone: _zone, sampled: _sampled, ...rest } = result;
+    const { totalsRecorded, ungrouped: _, recordedZone: _zone, recordedIn: _in, sampled: _sampled, ...rest } = result;
     const splits = result.columns.flatMap(({ name, role }) => (role === 'group' ? [name] : []));
     const emptied = (values: SpecResult['rows'][number]['values'], recorded: RecordedFigures = {}) => {
         const days = Object.keys(recorded).filter((name) => 'sampledOn' in recorded[name]! && values[name] !== null);

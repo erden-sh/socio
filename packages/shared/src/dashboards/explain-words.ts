@@ -13,7 +13,7 @@ import type { MetricUnit } from '../metrics/units.js';
 import { exactFigure, figure, formatFigure, isRounded } from './blocks.js';
 import { figureLines, measureLabel, unitColumn } from './explain-lines.js';
 import type { ExplainedFigure, ExplainedRead, ExplainedRecorded } from './explain.js';
-import { daysBetween, notSampledText, recordedDay, zoneName, type RecordedText } from './recorded-notes.js';
+import { daysBetween, notSampledText, recordedDay, zoneNotes, type RecordedText } from './recorded-notes.js';
 
 export interface ExplainText {
     /** `namespace:key`. */
@@ -162,12 +162,16 @@ export function changedText(figure: ExplainedFigure, value: string, shownToo: bo
     return is === null ? say('now-empty') : say(shownToo ? 'now-shown' : 'now', { value });
 }
 
-/** Whose days a figure's levels are recorded by, where they aren't the dashboard's. */
-export function recordedZoneText(figure: ExplainedFigure): ExplainText | undefined {
-    const { timeZone, recordedZone } = figure;
-    return recordedZone === undefined || recordedZone === timeZone
-        ? undefined
-        : blockText({ key: 'zone', values: { zone: zoneName(recordedZone, todayOf(figure)) } });
+/** Whose days a figure's levels are recorded by, as under its block (`zoneNotes`). */
+export function recordedZoneTexts(figure: ExplainedFigure): ExplainText[] {
+    const { timeZone, recordedZone, reads } = figure;
+    if (recordedZone === undefined) {
+        return [];
+    }
+    const recordedIn = reads.flatMap(({ kind, recorded }) =>
+        recorded ? ('day' in recorded ? [recorded.timeZone] : []) : kind === 'balance' ? [recordedZone] : [],
+    );
+    return zoneNotes({ timeZone, today: todayOf(figure), recordedZone, recordedIn }).map(blockText);
 }
 
 /** A ratio's part that is a recorded level, in place of its arithmetic; undefined for any other part. */

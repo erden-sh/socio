@@ -27,7 +27,7 @@ import { moduleEntry, moduleTitleLine } from '../shell/modules';
 import { createDashboardReader, type DashboardReader, type DashboardReadState } from '../sync/dashboard-reader';
 import { createLiveDashboardSource } from '../sync/dashboard-source';
 import { AppSymbol, Banner, Button, Screen, Text, usePullToRefresh } from '../ui';
-import { usePillRadius } from '../ui/pill';
+import { usePillIcon, usePillRadius } from '../ui/pill';
 import { useAnnouncement } from '../ui/use-announcement';
 
 import { useDashboardActions } from './dashboard-actions';
@@ -39,6 +39,7 @@ import { useOpenLink } from './open-link';
 import { useRouteSheet } from './route-sheet';
 import { StatusBanners, useRememberScreen } from './shell-parts';
 import { useCatchUp } from './use-catch-up';
+import { WithDashboards } from './with-dashboards';
 
 // One dashboard (CB-452): the `Dashboard` route at the web's
 // `/dashboards/:id`, pushed from the Dashboards list. Its blocks stacked in
@@ -59,7 +60,11 @@ type Params = { id: string };
 export function DashboardScreen({ route }: StaticScreenProps<Params>) {
     const { id } = route.params;
     // A link to another dashboard reuses this screen: keyed, so no sheet, question or answer of one is left over the next.
-    return useHasWorkspaceScope() ? <Dashboard key={id} id={id} /> : null;
+    return useHasWorkspaceScope() ? (
+        <WithDashboards route="Dashboard">
+            <Dashboard key={id} id={id} />
+        </WithDashboards>
+    ) : null;
 }
 
 const NOTHING: DashboardReadState = {
@@ -112,6 +117,7 @@ function Dashboard({ id }: { id: string }) {
     // The app can start on it (`restoreDashboardAction`): then its first frame is the one timed, not Home's.
     useFirstFrameWithData('Dashboard', state.dashboard !== null);
     const chipRadius = usePillRadius('footnote', 4);
+    const chipIcon = usePillIcon(14);
     const [settings, setSettings] = useState(false);
     const [choosing, setChoosing] = useState(false);
     const definition = state.definition;
@@ -312,7 +318,7 @@ function Dashboard({ id }: { id: string }) {
                         onPress={() => setSettings(true)}
                         className="flex-row flex-wrap items-center gap-2 active:opacity-70"
                     >
-                        <AppSymbol name="sliders-horizontal" size={14} color="muted-foreground" />
+                        <AppSymbol name="sliders-horizontal" size={chipIcon} color="muted-foreground" />
                         {rows.map((row) => (
                             <View key={row.name} className="rounded-full bg-muted px-2.5 py-1" style={chipRadius}>
                                 <Text variant="footnote">{`${row.label}: ${say(row.value)}`}</Text>

@@ -1,10 +1,23 @@
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, lt, or, sql } from 'drizzle-orm';
 
 import type { SqliteData } from '@socio/data/open';
+import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 
-import type { ErdenProjectChange, ErdenProjectRepository, StoredErdenProject } from '../../domain/repositories.js';
+import type {
+    ErdenCheckToKeep,
+    ErdenProjectChange,
+    ErdenProjectRepository,
+    StoredErdenProject,
+} from '../../domain/repositories.js';
 
-import { erdenProjectFiles as f, erdenProjects as p, erdenProjectSaves as s } from './schema.js';
+import {
+    erdenProjectChecks as c,
+    erdenProjectFiles as f,
+    erdenProjects as p,
+    erdenProjectSaves as s,
+} from './schema.js';
+
+const ofSave = and(eq(s.project, c.project), eq(s.revision, c.revision));
 
 /** Projects on the connection's data layer: each write a unit of its own, or joining the open one. */
 export class SqliteErdenProjects implements ErdenProjectRepository {
@@ -50,6 +63,74 @@ export class SqliteErdenProjects implements ErdenProjectRepository {
             .orderBy(desc(s.revision))
             .limit(limit)
             .all();
+    }
+
+    async lastChecks(id?: string) {
+        const rows = await this.db
+            .select({
+                project: c.project,
+                revision: c.revision,
+                savedAt: s.savedAt,
+                checkedAt: c.checkedAt,
+                status: c.status,
+                problems: sql<number>`json_array_length(${c.problems})`,
+            })
+            .from(c)
+            .innerJoin(s, ofSave)
+            .where(id === undefined ? undefined : eq(c.project, id))
+            .all();
+        return new Map(rows.map(({ project, ...check }) => [project, check]));
+    }
+
+    async checkOf(id: string, revision: number) {
+        const row = await this.db
+            .select({
+                revision: c.revision,
+                savedAt: s.savedAt,
+                checkedAt: c.checkedAt,
+                status: c.status,
+                problems: c.problems,
+                notes: c.notes,
+            })
+            .from(c)
+            .innerJoin(s, ofSave)
+            .where(and(eq(c.project, id), eq(c.revision, revision)))
+            .get();
+        return (
+            row && {
+                ...row,
+                problems: JSON.parse(row.problems) as SpecProblem[],
+                notes: JSON.parse(row.notes) as SpecProblem[],
+            }
+        );
+    }
+
+    async keepCheck(project: string, { revision, status, checkedAt, problems, notes }: ErdenCheckToKeep) {
+        const kept = {
+            revision,
+            status,
+            checkedAt,
+            problems: JSON.stringify(problems),
+            notes: JSON.stringify(notes),
+        };
+        // A unit of its own: without one it would join whichever is open, and go when that fails.
+        await this.data.uow.run(
+            async () =>
+                this.db
+                    .insert(c)
+                    .values({ project, ...kept })
+                    .onConflictDoUpdate({
+                        target: c.project,
+                        set: kept,
+                        // In the one statement: two checks may end at the same time.
+                        setWhere: or(
+                            lt(c.revision, revision),
+                            and(eq(c.revision, revision), status === 'unfinished' ? eq(c.status, status) : undefined),
+                        ),
+                    })
+                    .run(),
+            { label: 'keep Erden check' },
+        );
     }
 
     insert(

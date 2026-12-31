@@ -588,7 +588,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['dot_request_notices', 0],
         ['dot_request_requesters', 0],
         ['dot_requests', 0],
-        // Erden projects, their files and every save (erden 1).
+        // Erden projects, their files and every save (erden 1), and the last check of each (erden 2).
+        ['erden_project_checks', 0],
         ['erden_project_files', 0],
         ['erden_project_saves', 0],
         ['erden_projects', 0],

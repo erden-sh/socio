@@ -144,6 +144,29 @@ const choose = async (menu: string, item: string) => {
     await act(async () => found!.click());
 };
 
+it('says of which save the last check was, and what it found only of the newest', async () => {
+    const at = Date.UTC(2026, 10, 6, 12);
+    const lastCheck = { revision: 3, savedAt: at, checkedAt: at, status: 'passed', problems: 0 } as const;
+    projects = [
+        project('p1', 'A', { lastCheck }),
+        project('p2', 'B', { lastCheck: { ...lastCheck, status: 'failed', problems: 2 } }),
+        project('p3', 'C', { lastCheck: { ...lastCheck, status: 'unfinished' } }),
+        project('p4', 'D', { lastCheck: { ...lastCheck, revision: 2 } }),
+        project('p5', 'E'),
+        project('p6', 'F', { lastCheck, archivedAt: at }),
+    ];
+    await show('member');
+    const lines = [...host.querySelectorAll('[data-slot="erden-last-check"]')].map((line) =>
+        line.textContent.replaceAll(/Nov 6, 2026, \d+:00\s[AP]M/g, 'THEN'),
+    );
+    expect(lines).toEqual([
+        'Newest save checked THEN: nothing wrong',
+        'Newest save checked THEN: 2 problems',
+        'Newest save checked THEN, but the check couldn’t finish',
+        'Newest save not checked yet. Last check THEN, of an earlier save',
+    ]);
+});
+
 it('lists the projects by name, the archived ones apart, and says when each changed', async () => {
     await show('member');
     expect(names('erden-projects')).toEqual(['Acme customers', 'Sales words']);
