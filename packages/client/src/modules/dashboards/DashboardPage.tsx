@@ -12,7 +12,6 @@ import {
     type DashboardResponse,
     type DashboardRunResponse,
     type FiguresShown,
-    showsUnread,
     unlockedSince,
 } from '@socio/shared/dashboards/api';
 import { tileCell } from '@socio/shared/dashboards/blocks';
@@ -40,7 +39,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
 
 import { useErrorText } from '../../i18n/error-text';
 import { api, ApiError } from '../../lib/api';
-import { postWrite, useLiveTopic } from '../../lib/change-channel';
+import { postWrite } from '../../lib/change-channel';
 import { LocalTime } from '../../lib/local-time';
 import { forgetOnSignOut } from '../../shell/auth-channel';
 import { useCrumbTitle } from '../../shell/crumb-title';
@@ -65,6 +64,7 @@ import { ParamBar } from './ParamBar';
 import { PublishDialog } from './PublishDialog';
 import { RangeFailedLine, type RangeFailed } from './RangeFailedLine';
 import { send } from './send';
+import { lostAccess, useAccessOrder, useStillShared } from './still-shared';
 import { UnrecordedMetrics } from './UnrecordedMetrics';
 import './dashboards.css';
 
@@ -110,9 +110,6 @@ function queueSave(person: string, id: string, save: () => Promise<unknown>) {
     });
 }
 
-/** Whether the person can't read the dashboard any more: signed out, no access, or it (or Dashboards) is gone. */
-const lostAccess = (error: unknown) => error instanceof ApiError && [401, 403, 404].includes(error.status);
-
 /** Quick changes of the date range ask only for the last. */
 const RANGE_WAIT_MS = 300;
 
@@ -135,9 +132,6 @@ interface Shown {
     failing?: { action: 'publish' | 'share'; checks: DashboardCheckResult[] } | undefined;
 }
 
-/** How often a page in view asks whether the person may still see it: figures taken back are gone within half a minute. */
-export const STILL_SHARED_MS = 25_000;
-
 /**
  * A dashboard: its settings, then its blocks, run as the viewer. A
  * setting kept for the person (`remember: "person"`, the default) is
@@ -154,10 +148,8 @@ function OpenDashboard({ id }: { id: string }) {
     const { t } = useTranslation(['dashboards']);
     const errorText = useErrorText(['dashboards']);
     const [search, setSearch] = useSearchParams();
-    const { workspace, refresh } = useShell();
+    const { workspace } = useShell();
     const person = workspace.user.id;
-    const refreshShell = useRef(refresh);
-    refreshShell.current = refresh;
     // Another person in the shell: saves still waiting for the one before are dropped.
     useEffect(() => signedInAs(person), [person]);
     const [loaded, setLoaded] = useState<DashboardResponse>();
@@ -166,21 +158,25 @@ function OpenDashboard({ id }: { id: string }) {
     const [figures, setShown] = useState<Shown>({});
     const { run: lastRun, rangeFailed, asked, failing } = figures;
     const showing = useRef(figures);
-    showing.current = figures;
+    /**
+     * The one way anything with figures comes on the page or leaves it. `showing` has it at once: an answer about
+     * access may come before the page is drawn, and is held against what will show then too.
+     */
+    const put = useCallback((change: (now: Shown) => Shown) => {
+        showing.current = change(showing.current);
+        setShown(showing.current);
+    }, []);
     const setRun = useCallback(
         (next: Shown['run'] | ((last: Shown['run']) => Shown['run'])) =>
-            setShown((current) => ({ ...current, run: typeof next === 'function' ? next(current.run) : next })),
-        [],
+            put((now) => ({ ...now, run: typeof next === 'function' ? next(now.run) : next })),
+        [put],
     );
     const setRangeFailed = useCallback(
-        (next: Shown['rangeFailed']) => setShown((current) => ({ ...current, rangeFailed: next })),
-        [],
+        (next: Shown['rangeFailed']) => put((now) => ({ ...now, rangeFailed: next })),
+        [put],
     );
-    const setAsked = useCallback((next: Shown['asked']) => setShown((current) => ({ ...current, asked: next })), []);
-    const setFailing = useCallback(
-        (next: Shown['failing']) => setShown((current) => ({ ...current, failing: next })),
-        [],
-    );
+    const setAsked = useCallback((next: Shown['asked']) => put((now) => ({ ...now, asked: next })), [put]);
+    const setFailing = useCallback((next: Shown['failing']) => put((now) => ({ ...now, failing: next })), [put]);
     const [runError, setRunError] = useState<unknown>();
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
@@ -191,20 +187,8 @@ function OpenDashboard({ id }: { id: string }) {
     const addButton = useRef<HTMLButtonElement>(null);
     /** The block just added, until the page shows it. */
     const [addedBlock, setAddedBlock] = useState<string>();
-    /**
-     * Every request that can change or clear the page takes the next number of one counter: a load, a run, a
-     * block's run, a question about access. `from` is the number the page was last loaded or cleared at: an
-     * answer to anything asked before it changes nothing, whatever it says and however late it comes.
-     * `allowed` is the newest that was answered as only who may see the dashboard is. A refusal of anything
-     * asked before it may be from before the dashboard was shared again, or not: that is asked once more.
-     */
-    const asks = useRef({ last: 0, from: 0, allowed: 0 });
-    const nextAsk = useCallback(() => ++asks.current.last, []);
-    const stands = useCallback((n: number) => n > asks.current.from, []);
-    const allowed = useCallback((n: number) => {
-        asks.current.allowed = Math.max(asks.current.allowed, n);
-    }, []);
-    const doubtful = useCallback((n: number) => n < asks.current.allowed, []);
+    /** The order of everything the page asks for, and what the newest answer about access allows. */
+    const access = useAccessOrder();
     /** The latest run of the whole page: an older one is dropped, on the same page too. */
     const latest = useRef(0);
     /** The run each block's and check's answer is from: an older one never replaces it. */
@@ -213,8 +197,6 @@ function OpenDashboard({ id }: { id: string }) {
     const shownVersion = useRef<number | undefined>(undefined);
     /** What of the definition on the page the person couldn't read the data of when it loaded. */
     const shownLocked = useRef<Pick<DashboardResponse['dashboard'], 'locked'>>({});
-    /** The newest answer about what the person can't read the data of, by the number it was asked at. */
-    const access = useRef<{ n: number } & Pick<DashboardResponse['dashboard'], 'locked' | 'unread'>>({ n: 0 });
     /** The tables a row of was opened in since the figures were last cleared. */
     const openedIn = useRef(new Set<string>());
     /** Counts the times the figures were cleared: the blocks start over, their opened rows too. */
@@ -243,14 +225,14 @@ function OpenDashboard({ id }: { id: string }) {
 
     /** Takes every figure off the page. Whatever is still out was asked for before, and brings none back. */
     const clear = useCallback(() => {
-        asks.current.from = asks.current.last;
+        access.clear();
         asking.current?.abort();
         answeredBy.current.clear();
         openedIn.current.clear();
-        setShown({});
+        put(() => ({}));
         setRunError(undefined);
         setCleared((latestCleared.current += 1));
-    }, []);
+    }, [access, put]);
 
     /** Figures never outlive the person's access: the page is as if opened without it. */
     const lose = useCallback(
@@ -266,43 +248,27 @@ function OpenDashboard({ id }: { id: string }) {
         [clear],
     );
 
-    /** What the person can't read the data of, as asked at `n`: with a figure of that on the page, all of them go. Tells whether they did. */
-    const heard = useCallback(
-        (n: number, now: DashboardResponse['dashboard']) => {
-            if (n < access.current.n) {
-                return false;
-            }
-            access.current = { n, locked: now.locked ?? [], ...(now.unread ? { unread: now.unread } : {}) };
-            const { run, failing, asked: explained } = showing.current;
-            const checks = [...(run?.answer.checks ?? []), ...(failing?.checks ?? [])];
-            const shows = showsUnread(now, { blocks: run?.answer.blocks, checks, rows: openedIn.current, explained });
-            if (shows) {
-                clear();
-            }
-            return shows;
-        },
-        [clear],
-    );
-    /** Whether figures asked for at `n` are of data the person was since said not to read. */
-    const outdated = useCallback(
-        (n: number, of: FiguresShown) => n < access.current.n && showsUnread(access.current, of),
-        [],
-    );
+    const shows = useCallback((): FiguresShown => {
+        const { run, failing, asked: explained } = showing.current;
+        const checks = [...(run?.answer.checks ?? []), ...(failing?.checks ?? [])];
+        return { blocks: run?.answer.blocks, checks, rows: openedIn.current, explained };
+    }, []);
 
     const load = useCallback(
         function loadIt() {
             // The person and sign-in the dashboard was opened in: its "Recently viewed" entry is theirs.
             const askedBy = personRef.current;
             const askedIn = listPrefsSession();
-            const n = nextAsk();
+            const n = access.next();
             api<DashboardResponse>(`/dashboards/${encodeURIComponent(id)}`).then(
                 (answer) => {
-                    if (!stands(n)) {
+                    if (access.isCleared(n)) {
                         return;
                     }
-                    asks.current.from = n;
-                    allowed(n);
-                    heard(n, answer.dashboard);
+                    access.loaded(n);
+                    if (access.heard(n, answer.dashboard, shows())) {
+                        clear();
+                    }
                     // First in the list's "Recently viewed", only while the page is open for the person
                     // who opened it, in the same sign-in: never after a sign-out or under the next person.
                     if (mounted.current && personRef.current === askedBy && listPrefsSession() === askedIn) {
@@ -315,11 +281,11 @@ function OpenDashboard({ id }: { id: string }) {
                     setOpen(answer.state?.open ?? {});
                 },
                 (error: unknown) => {
-                    if (!stands(n)) {
+                    if (access.isCleared(n)) {
                         return;
                     }
                     if (lostAccess(error)) {
-                        if (doubtful(n)) {
+                        if (access.isDoubtful(n)) {
                             loadIt();
                         } else {
                             lose(error);
@@ -335,65 +301,19 @@ function OpenDashboard({ id }: { id: string }) {
                 },
             );
         },
-        [allowed, heard, id, lose, nextAsk, doubtful, stands],
+        [access, clear, id, lose, shows],
     );
     useEffect(load, [load]);
-    /** Drops the page when the person may not see the dashboard any more, which only reading it tells. No other failure changes it. */
-    const checkShared = useCallback(
-        async function check(): Promise<void> {
-            const n = nextAsk();
-            await api<DashboardResponse>(
-                `/dashboards/${encodeURIComponent(id)}`,
-                'GET',
-                undefined,
-                here.current?.signal,
-            ).then(
-                ({ dashboard }) => {
-                    allowed(n);
-                    // Of its data, some may have been taken back alone: the page has what is left worked out anew.
-                    if (stands(n) && !doubtful(n) && heard(n, dashboard)) {
-                        load();
-                    }
-                },
-                (refused: unknown) => {
-                    if (!stands(n) || !lostAccess(refused)) {
-                        return undefined;
-                    }
-                    if (doubtful(n)) {
-                        return check();
-                    }
-                    lose(refused);
-                    // A session that ended isn't a dashboard taken back: the shell's own read goes to the sign-in page.
-                    if (refused instanceof ApiError && refused.status === 401) {
-                        void refreshShell.current?.();
-                    }
-                    return undefined;
-                },
-            );
-        },
-        [allowed, heard, id, load, lose, nextAsk, doubtful, stands],
-    );
+    const { ask: checkShared, refusal } = useStillShared(`/dashboards/${encodeURIComponent(id)}`, access, {
+        state: loaded ? 'open' : loadError ? 'failed' : 'loading',
+        ...{ shows, load, clear, lose },
+    });
     /** A row or a metric was refused: that one may be gone, or the whole dashboard. */
     const checkAccess = (error: unknown) => {
         if (lostAccess(error)) {
             void checkShared();
         }
     };
-    // Nothing tells an open page that its dashboard was unshared or deleted: it asks, while it is in view.
-    const isOpen = !!loaded;
-    useEffect(() => {
-        if (!isOpen) {
-            return;
-        }
-        const timer = setInterval(() => {
-            if (document.visibilityState !== 'hidden') {
-                void checkShared();
-            }
-        }, STILL_SHARED_MS);
-        return () => clearInterval(timer);
-    }, [isOpen, checkShared]);
-    // And at once when its tab comes back. One that couldn't be loaded may be there by then.
-    useLiveTopic('dashboards', () => (isOpen ? checkShared() : loadError ? load() : undefined));
 
     const def = useMemo(() => (loaded ? readDashboardDefinition(loaded.dashboard.definition) : undefined), [loaded]);
     // The header's last crumb: the title on the page, nothing while it loads.
@@ -470,8 +390,6 @@ function OpenDashboard({ id }: { id: string }) {
         }
     }, [addedBlock, def, run, runError]);
 
-    const lastShown = useRef(lastRun);
-    lastShown.current = lastRun;
     /** Until the page is left: what its rows' details are read for. */
     const here = useRef<AbortController>(undefined);
     useEffect(() => {
@@ -500,7 +418,7 @@ function OpenDashboard({ id }: { id: string }) {
         );
     /** The last run, when `key` asks for the same figures over another date range. */
     const beforeRange = (key: string) => {
-        const shown = lastShown.current;
+        const shown = showing.current.run;
         return range &&
             shown &&
             shown.answer.version === shownVersion.current &&
@@ -519,7 +437,7 @@ function OpenDashboard({ id }: { id: string }) {
 
     const runNow = useCallback(
         function run(fresh: boolean) {
-            const n = (latest.current = nextAsk());
+            const n = (latest.current = access.next());
             asking.current?.abort();
             const { signal } = (asking.current = new AbortController());
             setRunning(true);
@@ -533,11 +451,11 @@ function OpenDashboard({ id }: { id: string }) {
                 signal,
             ).then(
                 (answer) => {
-                    allowed(n);
-                    if (n !== latest.current || !stands(n)) {
+                    access.allow(n);
+                    if (n !== latest.current || access.isCleared(n)) {
                         return;
                     }
-                    if (outdated(n, answer)) {
+                    if (access.isOutdated(n, answer)) {
                         run(fresh);
                         return;
                     }
@@ -591,10 +509,10 @@ function OpenDashboard({ id }: { id: string }) {
                     setRunning(false);
                 },
                 (error: unknown) => {
-                    if (n !== latest.current || !stands(n) || signal.aborted) {
+                    if (n !== latest.current || access.isCleared(n) || signal.aborted) {
                         return;
                     }
-                    if (lostAccess(error) && doubtful(n)) {
+                    if (lostAccess(error) && access.isDoubtful(n)) {
                         run(fresh);
                         return;
                     }
@@ -603,7 +521,7 @@ function OpenDashboard({ id }: { id: string }) {
                         lose(error);
                         return;
                     }
-                    const shown = lastShown.current;
+                    const shown = showing.current.run;
                     const before = latestRange.current.beforeRange(paramsKey);
                     if (before) {
                         latestRange.current.goBack(before.asked, {
@@ -628,7 +546,7 @@ function OpenDashboard({ id }: { id: string }) {
                 },
             );
         },
-        [allowed, id, paramsKey, load, lose, nextAsk, doubtful, outdated, setRangeFailed, setRun, stands, t],
+        [access, id, paramsKey, load, lose, setRangeFailed, setRun, t],
     );
     useEffect(() => {
         if (!def) {
@@ -640,7 +558,7 @@ function OpenDashboard({ id }: { id: string }) {
             return;
         }
         answeredKey.current = undefined;
-        const shown = lastShown.current;
+        const shown = showing.current.run;
         const back =
             awaitingRange.current && shown?.asked === paramsKey && shown.answer.version === shownVersion.current;
         if (!back && !latestRange.current.beforeRange(paramsKey)) {
@@ -649,7 +567,7 @@ function OpenDashboard({ id }: { id: string }) {
             return;
         }
         // The run before is no longer wanted, whatever it answers.
-        latest.current = nextAsk();
+        latest.current = access.next();
         asking.current?.abort();
         awaitingRange.current = !back;
         setRunning(!back);
@@ -660,7 +578,7 @@ function OpenDashboard({ id }: { id: string }) {
         }
         const wait = setTimeout(() => runNow(false), RANGE_WAIT_MS);
         return () => clearTimeout(wait);
-    }, [def, runNow, paramsKey, nextAsk, setRangeFailed]);
+    }, [access, def, runNow, paramsKey, setRangeFailed]);
 
     const saveState = (body: object) => {
         // One save at a time, in order, so the last choice is the one remembered.
@@ -693,7 +611,7 @@ function OpenDashboard({ id }: { id: string }) {
             throw new Error(t('dashboards:page.run-error'));
         }
         const shownSince = latest.current;
-        const n = nextAsk();
+        const n = access.next();
         const answer = await api<DashboardDetailResponse>(
             `/dashboards/${encodeURIComponent(id)}/detail?${DASHBOARD_DATED_LEVELS}`,
             'POST',
@@ -729,7 +647,7 @@ function OpenDashboard({ id }: { id: string }) {
         if (answer.answer.status !== 'ok') {
             throw new ApiError('', 200, answer.answer.status === 'error' ? answer.answer.code : undefined);
         }
-        if (outdated(n, { rows: new Set([block]) })) {
+        if (access.isOutdated(n, { rows: new Set([block]) })) {
             throw new ApiError('', 200);
         }
         openedIn.current.add(block);
@@ -744,7 +662,7 @@ function OpenDashboard({ id }: { id: string }) {
         const sourceOf = (name: string) => blockSource(def as DashboardDefinition, name)?.block;
         const n = latest.current;
         const ranFor = lastRun?.asked;
-        const rerun = nextAsk();
+        const rerun = access.next();
         /** Whether this is the newest answer of `key` so far. One that says "not now" leaves room for an older one. */
         const newest = (key: string, answered: boolean) => {
             const of = answeredBy.current;
@@ -765,12 +683,12 @@ function OpenDashboard({ id }: { id: string }) {
             here.current?.signal,
         ).then(
             (answer) => {
-                allowed(rerun);
+                access.allow(rerun);
                 // A run of the whole page since then has these figures too.
                 if (
                     n !== latest.current ||
-                    !stands(rerun) ||
-                    outdated(rerun, answer) ||
+                    access.isCleared(rerun) ||
+                    access.isOutdated(rerun, answer) ||
                     answer.version !== shownVersion.current
                 ) {
                     return;
@@ -797,20 +715,15 @@ function OpenDashboard({ id }: { id: string }) {
             },
             // The page keeps what it shows, while the person may read it; its Refresh asks again.
             (error: unknown) => {
-                if (n !== latest.current || !stands(rerun) || !lostAccess(error)) {
-                    return;
-                }
-                if (doubtful(rerun)) {
-                    void checkShared();
-                } else {
-                    lose(error);
+                if (n === latest.current) {
+                    void refusal(rerun, error);
                 }
             },
         );
     };
     /** The checks that stopped a publish or share asked for when the figures had been cleared `since` times. */
     const stopped = (action: 'publish' | 'share', checks: DashboardCheckResult[], since: number) => {
-        if (since !== latestCleared.current || showsUnread(access.current, { checks })) {
+        if (since !== latestCleared.current || access.isUnread({ checks })) {
             // Their figures are of data that was taken back since: only that it was stopped.
             toast.error(
                 t(action === 'publish' ? 'dashboards:failing.publish-unread' : 'dashboards:failing.share-unread'),
