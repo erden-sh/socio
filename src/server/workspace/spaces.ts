@@ -43,6 +43,7 @@ export interface SpaceRule {
     require(spaceId: string, userId: string, needs?: SpaceAccessLevel): SpaceAccessLevel;
     membersOnly(spaceId: string): boolean;
     canRead(spaceId: string, userId: string): boolean;
+    readsAsAdmin(spaceId: string, userId: string): boolean;
     canEdit(spaceId: string, userId: string): boolean;
 }
 
@@ -332,6 +333,10 @@ export class SqliteSpaces implements SpacesShape {
      */
     readsSpace(userId: string, spaceId: string) {
         return this.deps.spaceAccess.canRead(spaceId, userId);
+    }
+    /** Whether a person reads a Space only as a workspace admin (`SpaceAccess.readsAsAdmin`). */
+    readsSpaceAsAdmin(userId: string, spaceId: string) {
+        return this.deps.spaceAccess.readsAsAdmin(spaceId, userId);
     }
     /** Whether a person may edit a Space now (`SpaceAccess.canEdit`). */
     editsSpace(userId: string, spaceId: string) {

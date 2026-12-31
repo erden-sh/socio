@@ -107,6 +107,12 @@ export class SpaceAccess implements SpaceAccessShape {
         return this.reads(spaceId, { userId });
     }
 
+    /** Whether they read it only as a workspace admin: it is for its people, and they aren't one of them. */
+    readsAsAdmin(spaceId: string, userId: string) {
+        const { repository } = this.options;
+        return this.canRead(spaceId, userId) && repository.membersOnly(spaceId) && !repository.member(spaceId, userId);
+    }
+
     canEdit(spaceId: string, userId: string) {
         return this.level(spaceId, userId) === 'editor';
     }

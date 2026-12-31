@@ -443,6 +443,9 @@
         "description": "It goes live as it is now. You can return it to draft later.",
         "nobody": "Nobody else in {{space}} can see it yet. People who join {{space}} later may.",
         "error": "Couldn’t load who will see it.",
+        "admins_one": "{{count, number}} of them is an admin who isn’t in the Space. Admins see every Space.",
+        "admins_other": "{{count, number}} of them are admins who aren’t in the Space. Admins see every Space.",
+        "one-admin": "They’re an admin who isn’t in the Space. Admins see every Space.",
         "one-without-data": "They can’t read all of its data, so they see no figures in those parts."
     },
     "reach": {
@@ -622,6 +625,14 @@
             "collected": "{{currency}}, collected"
         },
         "changed-how": "How it’s worked out changed.",
-        "ready": "Nothing stops it any more. You can publish."
+        "ready": "Nothing stops it any more. You can publish.",
+        "figure": {
+            "now": "Now",
+            "dates": "{{dates}} ({{days}})",
+            "error": "Couldn’t load the figure.",
+            "again": "Load the figure of {{label}} again"
+        },
+        "nightly": "Its value is recorded every night from the day you publish.",
+        "share": "People in the Space you choose see it only once you publish it."
     }
 }

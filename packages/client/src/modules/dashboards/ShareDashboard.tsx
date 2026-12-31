@@ -15,7 +15,7 @@ import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { postWrite } from '../../lib/change-channel';
 
-import { WithoutData } from './PublishAudience';
+import { Admins, WithoutData } from './PublishAudience';
 import { send } from './send';
 
 import { ConfirmDelete } from '@/components/confirm-delete';
@@ -37,7 +37,8 @@ export function ShareDashboard({
     /** The Spaces the person edits. */
     spaces: readonly Pick<Space, 'id' | 'name'>[];
     onClose: () => void;
-    onChanged: () => void;
+    /** `shared`: the dashboard as this shared it; left out when it had changed instead. */
+    onChanged: (shared?: DashboardSummary) => void;
     onFailing: (checks: DashboardCheckResult[]) => void;
 }) {
     const { t } = useTranslation(['dashboards']);
@@ -72,7 +73,7 @@ export function ShareDashboard({
         if (answer.ok) {
             postWrite(path);
             toast.success(t('dashboards:share.shared', { space }));
-            onChanged();
+            onChanged(answer.data.dashboard);
         } else if (answer.checks) {
             onFailing(answer.checks);
         } else if ('code' in answer.error && answer.error.code === DASHBOARD_ROUTE_CODES.conflict) {
@@ -129,6 +130,7 @@ export function ShareDashboard({
                                     values={{ space }}
                                     components={{ b: <strong /> }}
                                 />
+                                <Admins audience={audience} className="mt-2 text-muted-foreground" />
                                 <WithoutData audience={audience} className="mt-2 text-muted-foreground" />
                             </>
                         )}

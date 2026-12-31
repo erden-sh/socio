@@ -8,6 +8,7 @@ import {
     DASHBOARD_ROUTE_CODES,
     type DashboardResponse,
     type DashboardReview,
+    type DashboardSummary,
     type ReviewedMetric,
     type ReviewedPart,
 } from '@socio/shared/dashboards/api';
@@ -28,16 +29,21 @@ import { ExplainPanel } from './ExplainPanel';
 import { CompareLink } from './NewerVersions';
 import { useProblemLine } from './problem-line';
 import { PublishAudience } from './PublishAudience';
+import { ReviewFigure } from './ReviewFigure';
 import { send } from './send';
+import { ShareDashboard } from './ShareDashboard';
 import { useUnitWords } from './unit-words';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { DialogReturnFocus } from '@/components/ui/return-focus';
 import { Skeleton } from '@/components/ui/skeleton';
 
 type Loaded = { review: DashboardReview; dashboard: DashboardResponse['dashboard'] };
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const none = () => undefined;
+/** The metrics as they are said: archiving or restoring one is a save too. */
+const withoutSaves = (metrics: readonly ReviewedMetric[] = []) => metrics.map(({ saved: _, ...said }) => said);
 
 /** The review and the dashboard it is of: read again when someone saved it in between. */
 async function readBoth(path: string): Promise<Loaded> {
@@ -86,6 +92,10 @@ function Review({ id }: { id: string }) {
     const latest = useRef(0);
     const shown = useRef<DashboardReview>(undefined);
     const buttons = useRef<HTMLDivElement>(null);
+    /** The dashboard as they shared it from here, until that is read. */
+    const shared = useRef<DashboardSummary>(undefined);
+    /** The review that was read again as a figure wasn't of it: once. */
+    const staleFor = useRef<string>(undefined);
     const load = useCallback(async () => {
         const n = ++latest.current;
         try {
@@ -94,8 +104,13 @@ function Review({ id }: { id: string }) {
                 return;
             }
             setError(undefined);
-            // Whatever made it load again: what isn't as they saw it is marked.
-            if (shown.current && shown.current.review !== review.review) {
+            // Whatever made it load again: what isn't as they saw it is marked, but for the Space they just chose.
+            const chose =
+                shared.current?.version === review.version &&
+                shared.current.spaceId === review.spaceId &&
+                same(withoutSaves(shown.current?.metrics), withoutSaves(review.metrics));
+            shared.current = undefined;
+            if (shown.current && shown.current.review !== review.review && !chose) {
                 setBefore(shown.current);
                 setFound([]);
                 setRefused((why) => why ?? 'newer');
@@ -145,6 +160,12 @@ function Review({ id }: { id: string }) {
     }, [loaded]);
     useCrumbTitle(id, title);
     const closeExplain = useCallback(() => setAsked(undefined), []);
+    const onStale = useCallback(() => {
+        if (shown.current && staleFor.current !== shown.current.review) {
+            staleFor.current = shown.current.review;
+            void load();
+        }
+    }, [load]);
 
     if (!loaded) {
         return (
@@ -258,7 +279,14 @@ function Review({ id }: { id: string }) {
     const list = (ones: readonly ReviewedMetric[]) => (
         <ul className="grid gap-4">
             {ones.map((one) => (
-                <Metric key={one.metric} dashboardId={id} metric={one} was={was(one)} how={how(one.metric)} />
+                <Metric
+                    key={one.metric}
+                    dashboardId={id}
+                    metric={one}
+                    was={was(one)}
+                    how={how(one.metric)}
+                    onStale={onStale}
+                />
             ))}
         </ul>
     );
@@ -326,6 +354,15 @@ function Review({ id }: { id: string }) {
                     changed={!!before && before.spaceId !== review.spaceId}
                 >
                     <PublishAudience spaceId={review.spaceId} audience={review.audience} />
+                    {review.spaceId === null && (
+                        <ChooseSpace
+                            dashboard={dashboard}
+                            onShared={(now) => {
+                                shared.current = now;
+                                void load();
+                            }}
+                        />
+                    )}
                     {review.spaceId !== null && (metrics.length > 0 || menus) && (
                         <p className="text-muted-foreground">
                             {!menus
@@ -383,6 +420,42 @@ function Review({ id }: { id: string }) {
     );
 }
 
+/** The menu's sharing dialog, for a dashboard in no Space: a draft is seen by nobody else there until it is published. */
+function ChooseSpace({
+    dashboard,
+    onShared,
+}: {
+    dashboard: DashboardSummary;
+    onShared: (shared?: DashboardSummary) => void;
+}) {
+    const { t } = useTranslation(['dashboards']);
+    const spaces = useShell().workspace.spaces.filter(({ access }) => access === 'editor');
+    const [asking, setAsking] = useState(false);
+    const trigger = useRef<HTMLButtonElement>(null);
+    if (!dashboard.canShare || !spaces.length) {
+        return null;
+    }
+    return (
+        <div className="flex flex-wrap items-center gap-3">
+            <Button ref={trigger} variant="outline" className="max-[700px]:min-h-11" onClick={() => setAsking(true)}>
+                {t('dashboards:menu.share')}
+            </Button>
+            <p className="min-w-0 flex-1 basis-64 text-muted-foreground">{t('dashboards:review.share')}</p>
+            {asking && (
+                <DialogReturnFocus value={trigger.current}>
+                    <ShareDashboard
+                        dashboard={dashboard}
+                        spaces={spaces}
+                        onClose={() => setAsking(false)}
+                        onChanged={onShared}
+                        onFailing={() => onShared()}
+                    />
+                </DialogReturnFocus>
+            )}
+        </div>
+    );
+}
+
 function Section({
     slot,
     title,
@@ -416,16 +489,18 @@ function Metric({
     metric,
     was,
     how,
+    onStale,
 }: {
     dashboardId: string;
     metric: ReviewedMetric;
     /** What they had looked at in its place, once that isn't what is there: nothing, for one that wasn't. */
     was: { metric: ReviewedMetric | undefined } | undefined;
     how: ((from: HTMLElement) => void) | undefined;
+    onStale: () => void;
 }) {
     const { t } = useTranslation(['dashboards']);
     // Marked where it is: on the part that changed, not on the ratio too.
-    const own = ({ parts: _, ...rest }: ReviewedMetric) => rest;
+    const own = ({ parts: _, saved: _saved, ...rest }: ReviewedMetric) => rest;
     const changed = was && changeOf(was.metric && own(was.metric), own(metric));
     return (
         <li data-metric={metric.metric} className="grid gap-2 border-t pt-4 first:border-t-0 first:pt-0">
@@ -442,6 +517,9 @@ function Metric({
                     </Button>
                 )}
             </div>
+            {/* Its unit is told to who reads its data. */}
+            {metric.unit && <ReviewFigure metric={metric} onStale={onStale} />}
+            {metric.draft && metric.level && <p>{t('dashboards:review.nightly')}</p>}
             {metric.newer !== undefined && (
                 <p className="text-muted-foreground">
                     {t('dashboards:review.newer', { newer: metric.newer, version: metric.version })}{' '}
@@ -465,6 +543,7 @@ function Metric({
                                     )
                                 }
                             />
+                            {part.draft && part.level && <p>{t('dashboards:review.nightly')}</p>}
                         </li>
                     ))}
                 </ul>
@@ -504,8 +583,9 @@ function Words({
             </p>
             {changed === 'how' && <p>{t('dashboards:review.changed-how')}</p>}
             {of.meaning && <p className="text-muted-foreground">{of.meaning}</p>}
-            <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                {of.unit && (
+            <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground empty:hidden">
+                {/* That it is a count, its figure says. */}
+                {of.unit && of.unit.unit !== 'count' && (
                     <div className="flex gap-1">
                         <dt>{t('dashboards:review.unit.label')}</dt>
                         <dd className="text-foreground">{unit(of.unit)}</dd>

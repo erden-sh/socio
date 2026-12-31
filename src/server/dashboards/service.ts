@@ -373,6 +373,8 @@ export interface DashboardsPorts {
     spaces: {
         spaces(): ReadonlyArray<{ id: string }>;
         readsSpace(userId: string, spaceId: string): boolean;
+        /** Whether they read it only as a workspace admin. Without it, nobody is said to. */
+        readsSpaceAsAdmin?(userId: string, spaceId: string): boolean;
         editsSpace(userId: string, spaceId: string): boolean;
         /**
          * Whether the socio of a chat may read a Space now (`socioReads`: one it
@@ -1901,15 +1903,22 @@ export class Dashboards {
                 .filter((dataset) => typeof dataset === 'string'),
         );
         const others = people.filter((person) => person !== userId);
+        const { spaceId } = d;
+        const asAdmin = others.filter((one) => spaceId && this.ports.spaces.readsSpaceAsAdmin?.(one, spaceId)).length;
+        const seen = {
+            schema: DASHBOARDS_SCHEMA,
+            people: people.length,
+            ...(asAdmin ? { admins: asAdmin } : {}),
+        } as const;
         const known = new Set([...datasets].map((dataset) => this.ports.specs.readersKnown(userId, dataset)));
         const unknown = known.has('no_access') ? 'no_access' : known.has('shared_area') ? 'shared_area' : undefined;
         if (others.length > 0 && unknown) {
-            return { schema: DASHBOARDS_SCHEMA, people: people.length, unknown };
+            return { ...seen, unknown };
         }
         const withoutData = others.filter((person) =>
             [...datasets].some((dataset) => !this.ports.specs.readsDataset(person, dataset)),
         );
-        return { schema: DASHBOARDS_SCHEMA, people: people.length, withoutData: withoutData.length };
+        return { ...seen, withoutData: withoutData.length };
     }
 
     /** `DELETE /dashboards/:id`: soft, by someone who may change it, or could if they had metrics. */

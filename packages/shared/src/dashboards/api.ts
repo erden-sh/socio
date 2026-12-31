@@ -392,6 +392,8 @@ export interface DashboardAudience {
     schema: typeof DASHBOARDS_SCHEMA;
     /** The active people whose access lets them see it (now, or as asked), the person asking included. */
     people: number;
+    /** Those of them other than the person asking who see it only as workspace admins, who see every Space. Left out when none does. */
+    admins?: number;
     /**
      * Those of them other than the person asking who can't read at least one dataset the
      * definition lists as a source, whether or not a block still uses it: at most `people - 1`.
@@ -415,6 +417,10 @@ export interface ReviewedPart {
     unit?: MetricUnit;
     /** It goes live with the dashboard; everyone who can read its data may use it from then on. */
     draft?: true;
+    /** Counted as it is now, over no dates. Told to who reads its data. */
+    level?: true;
+    /** The save looked at, for its owner alone: a figure of a later one isn't of this. */
+    saved?: number;
 }
 
 export interface ReviewedMetric extends ReviewedPart {

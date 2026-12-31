@@ -32,7 +32,7 @@ const hashed = (value: unknown) => createHash('sha256').update(canonicalJson(val
 
 /** The metrics in the order the dashboard names them, for who may change it. */
 export function reviewed(used: readonly UsedMetric[]): ReviewedMetric[] {
-    return used.map(({ standing, metric, parts, reads, readsParts, newer }) => {
+    return used.map(({ standing, metric, parts, reads, readsParts, newer, revision }) => {
         const said = (
             { definition, unit }: Pick<UsedMetric['metric'], 'definition' | 'unit'>,
             of: MetricStanding,
@@ -42,7 +42,7 @@ export function reviewed(used: readonly UsedMetric[]): ReviewedMetric[] {
             return {
                 ...{ metric: of.metric, version: of.version, label, meaning, ownerUserId: of.ownerUserId },
                 revision: hashed([of.versionId, definition, unit]).slice(0, 16),
-                ...(read ? { unit } : {}),
+                ...(read ? { unit, ...(definition.kind === 'balance' ? { level: true as const } : {}) } : {}),
                 ...(isDraft(of) ? { draft: true as const } : {}),
             };
         };
@@ -54,6 +54,7 @@ export function reviewed(used: readonly UsedMetric[]): ReviewedMetric[] {
             ...said(metric, standing, reads),
             ...(divided.length ? { parts: divided } : {}),
             ...(newer ? { newer } : {}),
+            ...(revision === undefined ? {} : { saved: revision }),
         };
     });
 }
