@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.81.3 (2026-12-31)
 
 Promoting a mini app never loses its tables, and a dashboard that was taken back disappears from pages that are open. Pages that couldn't finish loading try again by themselves, and dashboards say more clearly which days a figure covers.
 
