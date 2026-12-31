@@ -586,7 +586,8 @@ export class Metrics implements MetricUsesShape {
         const access = this.access(who, all);
         const words = (query.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
         const { pick } = query;
-        const after = pick ? undefined : query.after?.toLowerCase();
+        const byLabel = !!pick || query.sort === 'label';
+        const after = byLabel ? undefined : query.after?.toLowerCase();
         const most = query.limit ?? METRIC_API_LIMITS.listed;
         const metrics: MetricListItem[] = [];
         // A list's definitions are without their measures, which say what a unit is.
@@ -633,12 +634,12 @@ export class Metrics implements MetricUsesShape {
                 metrics.push({ ...item, ...(cannotAdd ? { cannotAdd } : {}) });
                 continue;
             }
-            if (metrics.length === most) {
+            if (!byLabel && metrics.length === most) {
                 return { schema: METRICS_SCHEMA, metrics, next: metrics.at(-1)!.metric };
             }
             metrics.push(item);
         }
-        return { schema: METRICS_SCHEMA, ...(pick ? pickPage(metrics, most, query.after) : { metrics }) };
+        return { schema: METRICS_SCHEMA, ...(byLabel ? pickPage(metrics, most, query.after) : { metrics }) };
     }
 
     /** The datasets a version the reader sees reads, a ratio's through its parts. */

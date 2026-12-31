@@ -196,11 +196,11 @@ it('lists metrics to pick from by what people call them, and last the ones a das
     expect((await declareFees({ schema: 1, kind: 'number', settings: {} }, 1)).ok).toBe(true);
 
     /** Every page of so many, one after the other. */
-    const all = async (pick: string, limit: number) => {
+    const all = async (order: Record<string, string>, limit: number) => {
         const found: Array<[string, string?]> = [];
         let next: string | undefined;
         do {
-            const query = new URLSearchParams({ pick, limit: String(limit), ...(next ? { after: next } : {}) });
+            const query = new URLSearchParams({ ...order, limit: String(limit), ...(next ? { after: next } : {}) });
             const page = await json<MetricListResponse>(w.alice(`/metrics?${query.toString()}`));
             expect(page.metrics.length).toBeLessThanOrEqual(limit);
             found.push(
@@ -212,11 +212,23 @@ it('lists metrics to pick from by what people call them, and last the ones a das
     };
     const usable = [['z_sales'], ['b_sales'], ['c_sales']];
     for (const limit of [1, 2, 20]) {
-        expect(await all('published', limit)).toEqual([...usable, ['d_sales', 'draft'], ['a_fees', 'unit_changed']]);
+        expect(await all({ pick: 'published' }, limit)).toEqual([
+            ...usable,
+            ['d_sales', 'draft'],
+            ['a_fees', 'unit_changed'],
+        ]);
         // A draft goes on a draft.
-        expect(await all('draft', limit)).toEqual([
+        expect(await all({ pick: 'draft' }, limit)).toEqual([
             ...[['z_sales'], ['d_sales'], ['b_sales'], ['c_sales']],
             ['a_fees', 'unit_changed'],
+        ]);
+        // As a list to read: by label alone, with nothing said of dashboards.
+        expect(await all({ sort: 'label' }, limit)).toEqual([
+            ['z_sales'],
+            ['d_sales'],
+            ['a_fees'],
+            ['b_sales'],
+            ['c_sales'],
         ]);
     }
     // A page starts after a place, whether or not the metric that was there still is.

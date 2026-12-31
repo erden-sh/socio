@@ -1,0 +1,150 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { getI18n } from 'react-i18next';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { MetricListItem, MetricSummary } from '@socio/shared/metrics/api';
+import type { WorkspaceState } from '@socio/shared/types';
+
+import MetricsRoute, { handle } from '../src/modules/dashboards/Metrics.route';
+import { ShellContext, type CrumbContext, type Shell } from '../src/shell/shell-context';
+
+import { net } from './helpers/add-block';
+
+// The metrics as a list beside the dashboards: in use or archived, each with
+// its figure once it is on the screen.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+const booked = { unit: 'money', basis: 'booked', currency: 'USD', minorUnits: true } as const;
+const mine: MetricSummary = { ...net, ownerUserId: 'u-ada', canEdit: true, canArchive: true, revision: 5 };
+const open: MetricSummary = { ...mine, metric: 'open', label: 'Open orders', kind: 'balance', unit: booked };
+
+let host: HTMLDivElement;
+let root: Root;
+let sent: Array<{ at: string; query: URLSearchParams; body: unknown }>;
+/** What each path answers, by its method. */
+let server: Record<string, (query: URLSearchParams) => unknown>;
+let flags: string[];
+let onScreen: Array<(shown: boolean) => void>;
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    [sent, onScreen, flags] = [[], [], ['dashboards', 'metrics']];
+    server = {
+        'POST /api/people/lookup': () => ({
+            schema: 1,
+            users: { 'u-bob': { name: 'Bob', avatar: null, active: true } },
+        }),
+    };
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+        const [path = '', query = ''] = url.split('?');
+        const at = `${init.method ?? 'GET'} ${path}`;
+        const asked = new URLSearchParams(query);
+        sent.push({ at, query: asked, body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined });
+        const answer = await server[at]?.(asked);
+        return answer instanceof Response ? answer : Response.json(answer ?? {});
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+});
+
+const text = () => document.body.textContent ?? '';
+async function until(check: () => unknown, what: string) {
+    for (let i = 0; i < 300; i++) {
+        if (check()) {
+            return;
+        }
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+    }
+    throw new Error(`Never came: ${what}\n${text()}`);
+}
+const show = async (at: string, shows: string) => {
+    const router = createMemoryRouter(
+        [
+            { path: '/dashboards', element: <p>The dashboards</p> },
+            { path: '/dashboards/metrics', element: <MetricsRoute /> },
+        ],
+        { initialEntries: [at] },
+    );
+    const workspace = { user: { id: 'u-ada' }, spaces: [], dots: [], flags: { on: flags } };
+    act(() =>
+        root.render(
+            <ShellContext.Provider value={{ workspace: workspace as unknown as WorkspaceState } as unknown as Shell}>
+                <RouterProvider router={router} />
+            </ShellContext.Provider>,
+        ),
+    );
+    await until(() => text().includes(shows), shows);
+    return router;
+};
+const button = (name: string) => [...document.querySelectorAll('button')].find((one) => one.textContent === name);
+const click = (name: string) => act(async () => button(name)!.click());
+
+it('lists the metrics without waiting for a figure, and asks only for those on the screen', async () => {
+    vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+            constructor(told: (entries: Array<{ isIntersecting: boolean }>) => void) {
+                onScreen.push((isIntersecting) => told([{ isIntersecting }]));
+            }
+            observe() {}
+            disconnect() {}
+        },
+    );
+    const many = Array.from({ length: 20 }, (_, i): MetricListItem => ({
+        ...net,
+        metric: `m${i}`,
+        label: `Metric ${i}`,
+    }));
+    many[1] = { ...open, metric: 'm1', label: 'Metric 1' };
+    many[2] = { ...net, metric: 'm2', label: 'Metric 2', canTakeOver: true };
+    server['GET /api/metrics'] = () => ({ schema: 1, metrics: many, next: 'x' });
+    many.forEach((metric, i) => {
+        server[`POST /api/metrics/m${i}/query`] = () => ({ metric, value: 100_00 + i * 100, range: null, at: 1 });
+    });
+    await show('/dashboards/metrics', 'Metric 19');
+    expect(sent.filter(({ at }) => at.endsWith('/query'))).toEqual([]);
+    expect(text()).toContain('Its owner has left or can’t read its data.');
+    act(() => onScreen.slice(0, 2).forEach((tell) => tell(true)));
+    await until(() => text().includes('$101'), 'the figures on the screen');
+    expect(sent.filter(({ at }) => at.endsWith('/query')).map(({ at }) => at)).toEqual([
+        'POST /api/metrics/m0/query',
+        'POST /api/metrics/m1/query',
+    ]);
+    const values = [...host.querySelectorAll('.add-block-value')].map((one) => one.textContent);
+    expect(values).toEqual(['$100', '$101now']);
+    expect(host.querySelector('a[href="/metrics/m0"]')).not.toBeNull();
+    expect(button('Show more')).toBeDefined();
+});
+
+it('shows the archived ones apart, at an address of their own', async () => {
+    server['GET /api/metrics'] = (query) => ({ schema: 1, metrics: query.has('archived') ? [] : [mine] });
+    const router = await show('/dashboards/metrics', 'Net sales');
+    await click('Archived');
+    await until(() => text().includes('No archived metrics.'), 'that there are none');
+    expect(router.state.location.search).toBe('?archived=');
+    expect(Object.fromEntries(sent.at(-1)!.query)).toEqual({ limit: '20', sort: 'label', archived: 'true' });
+    expect(button('Archived')!.ariaPressed ?? button('Archived')!.getAttribute('aria-pressed')).toBe('true');
+});
+
+it('isn’t there without metrics, and says where it is', async () => {
+    flags = ['dashboards'];
+    await show('/dashboards/metrics', 'The dashboards');
+    expect(sent).toEqual([]);
+    expect(handle.crumb!({ t: getI18n().t } as unknown as CrumbContext)).toEqual([
+        { label: 'Dashboards', to: '/dashboards' },
+        { label: 'Metrics' },
+    ]);
+});

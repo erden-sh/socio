@@ -94,6 +94,7 @@
     "dashboards:new": ["dashboards"],
     "dashboards:edit": ["dashboards"],
     "dashboards:review": ["dashboards", "blocks"],
+    "dashboards:metrics": ["dashboards", "dashboards.metrics", "dashboards.add"],
     "dashboards:metric": ["dashboards", "dashboards.metrics", "dashboards.add"],
     "dashboards:compare": ["dashboards", "blocks", "dashboards.newer"],
     "erden": ["erden"],

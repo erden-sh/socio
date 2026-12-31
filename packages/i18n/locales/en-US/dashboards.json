@@ -1,5 +1,9 @@
 {
     "title": "Dashboards",
+    "nav": {
+        "label": "Dashboards and metrics",
+        "metrics": "Metrics"
+    },
     "list": {
         "subtitle": "Tiles, charts, tables and checks over your datasets.",
         "new": "New dashboard",
