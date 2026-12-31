@@ -69,6 +69,7 @@ it('puts a draft beside what is published, for its owner alone', async () => {
         range: { from: expect.any(String), to: expect.any(String) },
         problems: [],
         losesDashboards: [],
+        at: expect.any(Number),
     });
     // Rows that come since leave the choice as it is.
     // A socio's write to shared data waits for approval.
@@ -344,6 +345,29 @@ it('says nothing of a version whose data the person can’t read: that there is 
     // On a dashboard he opens, it is among its versions, as his: then why nothing is told is.
     f.onBobsDashboard.push({ metric: 'gross_sales', version: 2 });
     expect(await f.service.compareVersions('bob', 'gross_sales', asked)).toEqual({ schema: 1, ...asked, hidden: 2 });
+});
+
+it('compares no version whose data was deleted, and says which one it is only to its owner, from a dashboard', async () => {
+    const f = await metricsWorld(cleanup);
+    await published(f, flow(f.sales));
+    for (const exclude of [flow(f.ledger).exclude, []]) {
+        await save(f, flow(f.ledger, 'gross_sales', { exclude }));
+        const { revision, versions } = (await f.repo.get('gross_sales'))!;
+        await f.service.publish('alice', 'gross_sales', { version: versions[0]!.version, baseRevision: revision });
+    }
+    f.db.prepare(`UPDATE metrics SET ownerUserId = 'bob' WHERE name = 'gross_sales'`).run();
+    await f.share(f.ledger);
+    f.data.deleteDataset('alice', f.sales);
+    const said = (from: number, to: number) => f.service.compareVersions('bob', 'gross_sales', { from, to });
+    expect((await said(2, 3)).changes).toEqual([expect.objectContaining({ what: 'leaves_out' })]);
+    f.onBobsDashboard.push({ metric: 'gross_sales', version: 1 });
+    expect(await said(1, 3)).toEqual({ schema: 1, from: 1, to: 3, hidden: 1 });
+    await expect(f.service.compareVersions('alice', 'gross_sales', { from: 1, to: 3 })).rejects.toMatchObject(
+        NOT_FOUND,
+    );
+    // The newest one's data too: nothing is told of what it counted either.
+    f.data.deleteDataset('alice', f.ledger);
+    await expect(said(2, 3)).rejects.toMatchObject(NOT_FOUND);
 });
 
 it('names a ratio’s parts at the versions each version divides', async () => {

@@ -127,6 +127,7 @@ export const ENTRY_FILES = new Set([
     'operations/analytics/analytics-main.ts',
     'dataspace/analytics/worker.ts',
     'dataspace/export-worker.ts',
+    'dataspace/move-worker.ts',
     'plugins/planner/main.ts',
 ]);
 

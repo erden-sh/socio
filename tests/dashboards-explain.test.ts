@@ -1040,3 +1040,166 @@ it('explains an archived one, a ratio never published and a level by themselves 
     // Its past dates aren't asked for: the whole table, as it is now.
     expect((answer as ExplainedFigure).value).toBe(150_000 + 100_000 + 50_050 + 900);
 });
+
+/** Alice's `net_sales` published, with a draft of version 2 that leaves nothing out. */
+async function drafting() {
+    const f = await alone();
+    await published(f, f.net);
+    const save = async (exclude: unknown[]) => {
+        const { versions, revision: baseRevision } = (await f.repo.get('net_sales'))!;
+        const definition = { ...f.net, exclude };
+        await f.service.save('alice', 'net_sales', { version: versions[0]!.version, baseRevision, definition });
+    };
+    await save([]);
+    return { ...f, save };
+}
+
+it('explains one save of a draft, whichever it is, when another comes while it is read', async () => {
+    const f = await alone();
+    const { time: _, ...level } = { ...f.net, kind: 'balance', exclude: [] } as Json;
+    await make(f, level);
+    const before = await f.revisionOf('net_sales');
+    const used = f.service.used.bind(f.service);
+    let saved = false;
+    const spy = vi.spyOn(f.service, 'used').mockImplementation(async (...asked) => {
+        const found = await used(...asked);
+        if (!saved) {
+            saved = true;
+            // A level counts the whole table; a flow the last 90 days of it.
+            await f.service.save('alice', 'net_sales', { version: 1, baseRevision: before, definition: f.net });
+        }
+        return found;
+    });
+    const first = await f.how('net_sales', 1);
+    const now = await f.how('net_sales', 1);
+    spy.mockRestore();
+    // Looked at once more after its reads, it was another: so it is read again, all of it of that one.
+    expect(first).toMatchObject({ version: await f.revisionOf('net_sales'), answer: { value: 125_000 } });
+    expect(first.version).toBeGreaterThan(before);
+    expect(now).toMatchObject({ version: first.version, answer: { value: 125_000 } });
+});
+
+it('explains a draft in the unit it would be published in, as its comparison shows it', async () => {
+    const f = await drafting();
+    await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'USD', minorUnits: false } }, 1);
+    const { comparison } = await f.service.compareDraft('alice', 'net_sales');
+    expect(comparison!.problems).toEqual([]);
+    const { answer, metric } = await f.how('net_sales', 2);
+    expect(answer).toMatchObject({ status: 'ok', value: 125_300 });
+    expect(metric!.unit).toEqual(comparison!.draft.unit);
+    expect(metric!.unit).toMatchObject({ currency: 'USD', minorUnits: false });
+    // What is published was confirmed in the other one.
+    expect((await f.how('net_sales', 1)).answer).toMatchObject({ status: 'error', code: 'dashboards.figure_changed' });
+});
+
+it('explains a draft ratio in its parts’ units: a draft part’s now, a published one’s only as confirmed', async () => {
+    const f = await alone();
+    await make(f, flowMetric(f.sales));
+    await make(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'USD', minorUnits: false } }, 1);
+    const { comparison } = await f.service.compareDraft('alice', 'refund_rate');
+    const { answer } = await f.how('refund_rate', 1);
+    expect(answer).toMatchObject({ status: 'ok', value: (comparison!.draft.figure as { value: number }).value });
+    expect((answer as ExplainedFigure).reads.map(({ unit }) => unit)).toEqual([
+        expect.objectContaining({ minorUnits: false }),
+        expect.objectContaining({ minorUnits: false }),
+    ]);
+});
+
+it('says that there is no such metric to who loses its data while it is read', async () => {
+    const f = await alone();
+    await f.share(f.sales);
+    await published(f, f.net);
+    const query = f.dashboards['runs'].query.bind(f.dashboards['runs']);
+    vi.spyOn(f.dashboards['runs'], 'query').mockImplementation(async (...asked) => {
+        const answer = await query(...asked);
+        await f.share(f.sales, false);
+        return answer;
+    });
+    await expect(f.how('net_sales', 1, 'bob')).rejects.toMatchObject(ABSENT);
+});
+
+it('gives no rows or query of a draft whose parts are in other units by then', async () => {
+    const f = await alone();
+    await make(f, flowMetric(f.sales));
+    await make(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    const { units } = await f.how('refund_rate', 1);
+    let version = 1;
+    const to = (currency: string) =>
+        f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency, minorUnits: true } }, version++);
+    const query = f.dashboards['runs'].query.bind(f.dashboards['runs']);
+    const spy = vi.spyOn(f.dashboards['runs'], 'query').mockImplementation(async (...asked) => {
+        const answer = await query(...asked);
+        if (version === 1) {
+            await to('EUR');
+        }
+        return answer;
+    });
+    const CHANGED = { status: 'error', code: 'dashboards.figure_changed' };
+    // Still a percentage: only its parts say that it isn't what was read. So it is read once more.
+    const during = await f.how('refund_rate', 1);
+    expect(during.metric!.unit).toEqual({ unit: 'percent' });
+    expect((during.answer as ExplainedFigure).reads[0]!.unit).toMatchObject({ currency: 'EUR' });
+    spy.mockRestore();
+    const pin = { metric: 'refund_rate', version: 1 };
+    const body = { block: 'figure', metric: 'refund_rate', units };
+    expect((await f.dashboards.explainRows('alice', pin, body)).answer).toEqual(CHANGED);
+    expect((await f.dashboards.explainQuery('alice', pin, body)).answer).toEqual(CHANGED);
+    // Asked about as it is by now, there are both.
+    const now = await f.how('refund_rate', 1);
+    expect((now.answer as ExplainedFigure).reads[0]!.unit).toMatchObject({ currency: 'EUR' });
+    const again = { ...body, units: now.units };
+    expect((await f.dashboards.explainRows('alice', pin, again)).answer.status).toBe('ok');
+    expect((await f.dashboards.explainQuery('alice', pin, again)).answer.status).toBe('ok');
+});
+
+it('shows a figure only if the definition didn’t change while it was read: a metric’s own, and a dashboard’s', async () => {
+    const f = await drafting();
+    const { dashboard } = await f.dashboards.create('alice', {
+        definition: {
+            ...{ schema: 1, title: 'Acme', sources: {}, metrics: { net_sales: { version: 2 } } },
+            layout: { rows: [{ blocks: ['b'] }] },
+            blocks: {
+                b: {
+                    ...{ type: 'tiles', title: 'B', tiles: [{ measure: 'net_sales' }] },
+                    query: { metric: 'net_sales', window: { last_n: { count: 90, unit: 'day' } } },
+                },
+            },
+        },
+    } as never);
+    const south = (label: string) => [{ label, when: { field: 'region', op: 'is', value: 'south' } }];
+    /** How many of the next reads the draft is saved again in. */
+    let saves = 0;
+    let n = 0;
+    for (const name of ['query', 'rowsBehind'] as const) {
+        const runs = f.dashboards['runs'];
+        const read = runs[name].bind(runs) as (...asked: unknown[]) => Promise<unknown>;
+        vi.spyOn(runs, name).mockImplementation((async (...asked: unknown[]) => {
+            const answer = await read(...asked);
+            if (saves > 0) {
+                saves -= 1;
+                await f.save(south(`South ${++n}`));
+            }
+            return answer;
+        }) as never);
+    }
+    const FAILED = { status: 'error', code: 'dashboards.query_failed' };
+    const pin = { metric: 'net_sales', version: 2 };
+    for (const [on, block] of [[pin, 'figure'] as const, [dashboard.id, 'b'] as const]) {
+        const body = { block, metric: 'net_sales' };
+        await f.save([]);
+        // Once: it is read again by itself, and the figure is of what it says.
+        saves = 1;
+        const once = await f.dashboards.explain('alice', on, body);
+        expect(once.answer).toMatchObject({ status: 'ok', value: 75_300 });
+        expect((once.answer as ExplainedFigure).reads[0]!.definition.exclude).toEqual(south(`South ${n}`));
+        // Each time: no figure, no rows and no query.
+        saves = Infinity;
+        expect((await f.dashboards.explain('alice', on, body)).answer).toEqual(FAILED);
+        expect((await f.dashboards.explainRows('alice', on, body)).answer).toEqual(FAILED);
+        expect((await f.dashboards.explainQuery('alice', on, body)).answer).toEqual(FAILED);
+        saves = 0;
+    }
+});

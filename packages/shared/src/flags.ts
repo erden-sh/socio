@@ -210,8 +210,8 @@ export const FLAGS = [
         // `dashboards`; in the web's dashboards, picking a metric, publishing it
         // with a dashboard, and how a figure is worked out. Off: the
         // routes answer 404 and no agent hears of the tools, as if they
-        // weren't there, and a dashboard that names a metric is refused as
-        // one with an unknown field.
+        // weren't there. A dashboard or a plugin's page that uses a metric
+        // still shows its figures, to who may read its data.
         key: 'metrics',
         title: 'Metrics',
         description:

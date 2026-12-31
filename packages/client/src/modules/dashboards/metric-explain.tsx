@@ -18,6 +18,7 @@ const none = () => undefined;
 export function useMetricExplain({
     metric: { metric, version, revision, label, meaning, unit, ownerUserId },
     draft = false,
+    ready,
     shown,
     at,
     onStale,
@@ -35,6 +36,8 @@ export function useMetricExplain({
     };
     /** That version is a draft. */
     draft?: boolean;
+    /** The page has its figure, or knows that there is none: while it is read again, the panel waits to ask about that one. */
+    ready: boolean;
     /** The figure on the page. */
     shown: number | null | undefined;
     /** When it was read. */
@@ -67,7 +70,7 @@ export function useMetricExplain({
                 }}
                 version={aloneVersion({ version, revision })}
                 params={{}}
-                waiting={false}
+                waiting={!ready}
                 shown={() => shown}
                 readAt={() => at}
                 onChanged={none}

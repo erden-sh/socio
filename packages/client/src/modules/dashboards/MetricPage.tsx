@@ -275,7 +275,7 @@ function Whole({
                 />
             )}
             <MetricUsesList uses={uses} version={metric.version} noHidden={unpublished} />
-            <MetricVersions metric={metric.metric} versions={versions} answer={metric} />
+            <MetricVersions metric={metric.metric} versions={versions} answer={metric} onRefused={onRefused} />
             {/* One never published is discarded instead. */}
             {metric.canArchive && !unpublished && (
                 <div className="border-t pt-4">
@@ -361,7 +361,14 @@ function Figure({
     }, [newer, onStale]);
     const failure = figure && 'failure' in figure ? figure.failure : undefined;
     const answer = figure && 'value' in figure ? figure : undefined;
-    const how = useMetricExplain({ metric, shown: answer?.value, at: answer?.at, onStale, onRefused });
+    const how = useMetricExplain({
+        metric,
+        ready: !!figure && !newer,
+        shown: answer?.value,
+        at: answer?.at,
+        onStale,
+        onRefused,
+    });
     if (known || (failure instanceof ApiError && failure.code === METRIC_ROUTE_CODES.unitChanged)) {
         return <p>{t(mine ? 'dashboards.add:row.unit-changed-own' : 'dashboards.add:row.unit-changed')}</p>;
     }

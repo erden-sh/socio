@@ -25,6 +25,7 @@ import {
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
 import type { FilterNode } from '@socio/shared/dataset-query/spec';
+import { canonicalJson } from '@socio/shared/metrics/definition';
 import type { MetricUnit } from '@socio/shared/metrics/units';
 import { jsonTokens } from '@socio/shared/text/json-tokens';
 
@@ -185,7 +186,14 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 // As the page reads its own, so that the two compare.
                 const figure = response.answer.status === 'ok' ? response.answer.value : undefined;
                 const unit = response.metric?.unit ?? { unit: 'number' as const };
-                const newer = version !== undefined && response.version !== version;
+                // Of a draft the page may have the unit its columns said before.
+                const is = page.current.info.names[metric];
+                const moved =
+                    'version' in page.current.on &&
+                    !!is &&
+                    'unit' in is &&
+                    canonicalJson(is.unit) !== canonicalJson(response.metric?.unit ?? is.unit);
+                const newer = moved || (version !== undefined && response.version !== version);
                 const changed =
                     !newer && before !== undefined && figure !== undefined && !sameFigure(before, figure, unit);
                 setAnswer({ response, changed, at });
@@ -294,7 +302,11 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 ) : 'failure' in answer && asked.row && isRowGone(answer.failure) ? (
                     <p className="explain-empty">{t('dashboards:explain.row-gone', { row: asked.row.title })}</p>
                 ) : tooOld ? (
-                    <p className="explain-empty">{t('dashboards:explain.too-long-ago')}</p>
+                    <p className="explain-empty">
+                        {'version' in on
+                            ? t('dashboards:explain.too-long-ago-page')
+                            : t('dashboards:explain.too-long-ago')}
+                    </p>
                 ) : 'failure' in answer ? (
                     <BlockState
                         compact
@@ -374,7 +386,11 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     asked={{
                         path,
                         open,
-                        body: { ...about, ...(at === undefined ? {} : { at }) },
+                        body: {
+                            ...about,
+                            ...(at === undefined ? {} : { at }),
+                            ...(response?.units === undefined ? {} : { units: response.units }),
+                        },
                         version: response!.version,
                         onStale,
                         onTooLongAgo: (failure) => setAnswer({ failure, at }),
