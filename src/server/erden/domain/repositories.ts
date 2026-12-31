@@ -1,4 +1,4 @@
-import type { ErdenKeptCheck, ErdenLastCheck } from '@socio/shared/erden/api';
+import type { ErdenKeptCheck, ErdenLastCheck, ErdenProjectSave, ErdenSavedFile } from '@socio/shared/erden/api';
 
 export interface StoredErdenProject {
     id: string;
@@ -17,6 +17,10 @@ export interface StoredErdenSave {
     revision: number;
     savedBy: string;
     savedAt: number;
+    /** All it changed, added or removed, by name. */
+    files: ErdenSavedFile[];
+    /** What a save without files did. Null: it had files, or an older version made it. */
+    did: ErdenProjectSave['did'] | null;
 }
 
 /** A check as it is kept: when its save was made is the save's to say. */

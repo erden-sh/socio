@@ -53,6 +53,9 @@ let archivedAt: number | null;
 let now: Record<string, string>;
 let latest: number;
 let unlisted: boolean;
+let did: string | undefined;
+/** Answers as a server did before saves said what they changed. */
+let older: boolean;
 let host: HTMLDivElement;
 let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
@@ -73,6 +76,8 @@ beforeEach(() => {
     now = NOW;
     latest = 3;
     unlisted = false;
+    did = undefined;
+    older = false;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/words')) {
@@ -82,10 +87,37 @@ beforeEach(() => {
             if (unlisted) {
                 return Response.json({ error: 'Down.' }, { status: 503 });
             }
+            if (older) {
+                return Response.json({ saves: [{ revision: 3, savedByName: 'Ada', savedAt: 1 }] });
+            }
             return Response.json({
                 saves: [
-                    { revision: 3, savedByName: 'Ada', savedAt: Date.UTC(2026, 10, 9, 12) },
-                    { revision: 1, savedByName: null, savedAt: Date.UTC(2026, 10, 5, 12) },
+                    {
+                        revision: 3,
+                        savedByName: 'Ada',
+                        savedAt: Date.UTC(2026, 10, 9, 12),
+                        files: [
+                            { name: 'c.ttl', change: 'removed' },
+                            { name: 'a.ttl', change: 'changed' },
+                            { name: 'b.ttl', change: 'changed' },
+                        ],
+                        moreFiles: 2,
+                    },
+                    {
+                        revision: 2,
+                        savedByName: 'Ada',
+                        savedAt: Date.UTC(2026, 10, 7, 12),
+                        files: [],
+                        moreFiles: 0,
+                        did,
+                    },
+                    {
+                        revision: 1,
+                        savedByName: null,
+                        savedAt: Date.UTC(2026, 10, 5, 12),
+                        files: [{ name: 'words.ttl', change: 'added' }],
+                        moreFiles: 0,
+                    },
                 ],
             });
         }
@@ -308,6 +340,22 @@ it('shows what an earlier save held, says so, and leads back', async () => {
     expect(router.state.location.search).toBe('?file=words.shapes.ttl');
     expect(host.querySelector('[data-slot="erden-earlier"]')).toBeNull();
     expect(lines()).toEqual([':Rule a :Shape .\n']);
+});
+
+it('says under each save which files it changed', async () => {
+    await show();
+    const said = [...host.querySelectorAll('[data-slot="erden-saves"] li')].map((li) => li.textContent);
+    expect(said[0]).toMatch(/AdaRemoved c\.ttlChanged a\.ttl, b\.ttlAnd 2 more files$/);
+    expect(said[1]).toMatch(/AdaNo file changed$/);
+    expect(said[2]).toMatch(/Someone no longer hereStarted with words\.ttl$/);
+    did = 'renamed';
+    await act(async () => refreshShown());
+    expect(host.querySelector('[data-slot="erden-saves"] li:nth-child(2)')!.textContent).toMatch(
+        /AdaOnly the name changed$/,
+    );
+    older = true;
+    await act(async () => refreshShown());
+    expect(host.querySelector('[data-slot="erden-saves"]')!.textContent).toMatch(/Ada$/);
 });
 
 it('copies and downloads the file as it is', async () => {
