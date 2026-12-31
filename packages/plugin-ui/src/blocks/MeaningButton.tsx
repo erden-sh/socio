@@ -3,6 +3,7 @@ import { useId } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { FigureMeaning } from '@socio/shared/dashboards/api';
+import { formatDayOf } from '@socio/shared/dashboards/blocks';
 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
@@ -41,6 +42,18 @@ export function MeaningButton({ label, meanings }: { label: string; meanings: re
                         >
                             <p className="font-medium">{said.label}</p>
                             <p>{said.meaning}</p>
+                            {said.recounted && (
+                                <p>
+                                    {said.recounted.by
+                                        ? t('blocks:meaning.recounted', {
+                                              day: formatDayOf(said.recounted.at),
+                                              name: said.recounted.by,
+                                          })
+                                        : t('blocks:meaning.recounted-unnamed', {
+                                              day: formatDayOf(said.recounted.at),
+                                          })}
+                                </p>
+                            )}
                             {said.owner && (
                                 <p className="text-xs text-muted-foreground">
                                     {t('blocks:meaning.owner', { name: said.owner })}

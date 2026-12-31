@@ -65,6 +65,7 @@
         "error": "Couldn’t load this dashboard.",
         "retry": "Try again",
         "to-list": "Back to Dashboards",
+        "unavailable": "This page isn’t available. The address may be wrong, or it isn’t open to you.",
         "run-error": "Couldn’t run this dashboard.",
         "busy": "This took too long because too much is being asked for at once.",
         "unreadable": "This dashboard was saved by a newer version of Socio and can’t open here.",
@@ -228,6 +229,7 @@
         "several_one": "{{count, number}} metric has a newer definition.",
         "several_other": "{{count, number}} metrics have newer definitions.",
         "since": "Version {{version, number}} has been published since.",
+        "stays": "This dashboard shows version {{version, number}}. It stays that way until one of its editors switches to version {{newer, number}}, which came out on {{day}} and counts differently.",
         "parts_one": "{{ratio}} uses {{names, list}}, which has a newer definition.",
         "parts_other": "{{ratio}} uses {{names, list}}, which have newer definitions.",
         "compare": "Compare"
