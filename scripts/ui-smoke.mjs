@@ -2958,6 +2958,10 @@ try {
                 step('the list shows the metric with its figure for the dashboard’s dates');
                 await row.getByRole('button').press('Enter');
                 await sheet.getByLabel('One figure', { exact: true }).press('ArrowDown');
+                const compared = sheet.getByLabel('One figure, compared with the period before', { exact: true });
+                await sheet.locator('input:checked').and(compared).waitFor();
+                step('the next choice compares it with the period before');
+                await compared.press('ArrowDown');
                 await sheet.locator('svg[data-chart="bar"]').waitFor();
                 step('“Over time” previews a bar chart');
                 if (args.shots) {
