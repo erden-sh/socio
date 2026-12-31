@@ -1,3 +1,5 @@
+import type { ErdenKeptCheck, ErdenLastCheck } from '@socio/shared/erden/api';
+
 export interface StoredErdenProject {
     id: string;
     name: string;
@@ -17,6 +19,9 @@ export interface StoredErdenSave {
     savedAt: number;
 }
 
+/** A check as it is kept: when its save was made is the save's to say. */
+export type ErdenCheckToKeep = Omit<ErdenKeptCheck, 'savedAt' | 'status'> & Pick<ErdenLastCheck, 'status'>;
+
 /** A change of a project: only what it names. */
 export interface ErdenProjectChange {
     name?: string;
@@ -35,6 +40,15 @@ export interface ErdenProjectRepository {
     files(id: string, revision: number): Promise<Record<string, string>>;
     /** Its saves, newest first. */
     saves(id: string, limit: number): Promise<StoredErdenSave[]>;
+    /** The last check of every project that had one, by project; with `id`, of that one. */
+    lastChecks(id?: string): Promise<Map<string, ErdenLastCheck>>;
+    /** All the last check found, when it was of `revision`. */
+    checkOf(id: string, revision: number): Promise<ErdenKeptCheck | undefined>;
+    /**
+     * Keeps a check in place of the last one, unless that says more: it was of
+     * a later save, or of this one and it finished, which this one didn't.
+     */
+    keepCheck(id: string, check: ErdenCheckToKeep): Promise<void>;
     insert(
         project: Pick<StoredErdenProject, 'id' | 'name' | 'namespace'> & { files: Record<string, string> },
         by: string,

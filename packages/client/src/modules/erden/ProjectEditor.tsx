@@ -161,11 +161,11 @@ export function ProjectEditor({
         if (now) {
             // What was refused is undone by now.
             setRefused(undefined);
-            await check.run(now.revision);
+            await check.run(now);
         }
     };
 
-    const ofBase = check.of(base.revision);
+    const ofBase = check.of(base);
     // Found in the save: while someone types, only what was wrong there still helps.
     const checked = refused || (dirty && ofBase?.answer?.status !== 'failed') ? undefined : ofBase;
     const problems = refused ? refused.problems : checked?.answer?.problems;

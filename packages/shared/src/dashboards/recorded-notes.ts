@@ -109,6 +109,34 @@ export function zoneName(timeZone: string, today: string): string {
     return short ?? timeZone;
 }
 
+/**
+ * Whose days a block's levels are recorded by, where that is to be said: the workspace's, where they aren't the
+ * block's own, and those of a zone the workspace had before. The workspace's isn't named where no figure is of it.
+ */
+export function zoneNotes({
+    timeZone,
+    today,
+    recordedZone,
+    recordedIn = [],
+}: Pick<SpecResult, 'timeZone' | 'today' | 'recordedZone' | 'recordedIn'>): RecordedText[] {
+    const now = recordedZone ?? timeZone;
+    const name = zoneName(now, today);
+    // Two zones can have one name, such as New York's and Detroit's: that says nothing of a change.
+    const names = [...new Set(recordedIn.map((zone) => zoneName(zone, today)))];
+    const before = names.filter((one) => one !== name);
+    const some = names.length > before.length;
+    return [
+        ...(now !== timeZone && (some || !before.length) ? [text('zone', { zone: name })] : []),
+        ...(before.length
+            ? [
+                  some
+                      ? text('zone-before-some', { zones: before, count: before.length })
+                      : text('zone-before', { zones: before }),
+              ]
+            : []),
+    ];
+}
+
 /** A whole month, quarter or year by its name, a month with its year unless that is `today`'s; none for any other dates. */
 function periodName({ from, to }: ClosedRange, today?: string): string | undefined {
     const is = (bucket: 'month' | 'quarter' | 'year') =>

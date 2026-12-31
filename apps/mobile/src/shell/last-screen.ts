@@ -164,12 +164,26 @@ export async function preloadKeptSpace(scope: KeptSpaceScope, onError: (error: u
     }
 }
 
-/** A cold start with the `erden-projects` flag off (`on`) opens Home, not the Erden screen left open. */
-export function dropKeptErden(viewState: KeptDashboardScope['viewState'], on: boolean) {
+/**
+ * A cold start with the feature of the screen left open off (`on`) opens Home, not that screen.
+ * Which feature's it was, or null when it stays.
+ */
+export function dropKeptOff(
+    viewState: KeptDashboardScope['viewState'],
+    on: { readonly dashboards: boolean; readonly erden: boolean },
+): 'dashboards' | 'erden' | null {
     const kept = viewState.get(LAST_SCREEN_KEY);
-    if (!on && (kept === 'Erden' || keptErdenProject(kept) !== null)) {
-        viewState.set(LAST_SCREEN_KEY, 'Home');
+    const feature =
+        kept === 'Dashboards' || keptDashboard(kept) !== null
+            ? 'dashboards'
+            : kept === 'Erden' || keptErdenProject(kept) !== null
+              ? 'erden'
+              : null;
+    if (feature === null || on[feature]) {
+        return null;
     }
+    viewState.set(LAST_SCREEN_KEY, 'Home');
+    return feature;
 }
 
 const DASHBOARD_SCREEN = 'Dashboard/';

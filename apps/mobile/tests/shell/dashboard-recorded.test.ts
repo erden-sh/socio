@@ -186,6 +186,15 @@ it('lists the days of a chart’s points and the months without one, and says wh
         'Not recorded in September 2026: reading it took too long.',
         'Days are in the workspace’s time zone, Eastern Time.',
     ]);
+    const twice = ['America/Chicago', 'America/Los_Angeles', 'America/New_York'];
+    const moved = { timeZone: 'America/New_York', recordedIn: twice };
+    expect(read('line', answer([MONTH, OPEN], rows.slice(1, 2), { window, ...moved }))).toEqual([
+        'Some figures were recorded in Central Time and Pacific Time, the workspace’s time zones at the time.',
+    ]);
+    const zones = { timeZone: 'America/New_York', recordedIn: ['America/Los_Angeles', 'America/New_York'] };
+    expect(read('line', answer([MONTH, OPEN], rows.slice(1, 2), { window, ...zones }))).toEqual([
+        'Some figures were recorded in Pacific Time, the workspace’s time zone at the time.',
+    ]);
     // The first few days are listed, as on the web: a tap says any point's.
     const year = Array.from({ length: 11 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`);
     const all = year.map((one) => month(`${one}-01`, 9, { open: on(`${one}-${10 + Number(one.slice(5))}`) }));

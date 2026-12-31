@@ -1,18 +1,16 @@
 import { type ReactNode, useEffect, useState } from 'react';
-import { View } from 'react-native';
 
 import { useSay } from '../i18n/use-t';
-import { erden, erdenPhone } from '../i18n/words';
+import { erden } from '../i18n/words';
 import { useBoundedState, useCollections, useLiveQuery, useWorkspaceScope } from '../live';
-import { useNativeBar } from '../navigation/native-bar';
 import { erdenOn, readLine } from '../shell/erden';
 import { shellQuery, shellRows } from '../shell/queries';
 import type { BoundedItem, BoundedItemState } from '../sync/bounded-kind';
 import type { ErdenProjectCopies } from '../sync/erden-projects';
-import { Banner, Screen, Text } from '../ui';
-import { EmptyState, useWayBack } from '../ui/empty-state';
+import { Banner, Text } from '../ui';
 import { useAnnouncement } from '../ui/use-announcement';
 
+import { NotHere } from './not-here';
 import { useCatchUp } from './use-catch-up';
 
 // What the Erden screens share: a copy of the store held while a screen shows it, and the line over
@@ -112,20 +110,7 @@ export function WithErden({ route, children }: { route: 'Erden' | 'ErdenProject'
     if (workspace === null) {
         return null;
     }
-    return erdenOn(workspace) ? children : <NotHere route={route} />;
-}
-
-function NotHere({ route }: { route: 'Erden' | 'ErdenProject' }) {
-    const say = useSay();
-    const back = useWayBack(route);
-    useNativeBar({ title: '' });
-    return (
-        <View testID="erden-off" className="flex-1 bg-screen" collapsable={false}>
-            <Screen edges={['right', 'bottom', 'left']}>
-                <EmptyState headline={say(erdenPhone('off'))} action={back} />
-            </Screen>
-        </View>
-    );
+    return erdenOn(workspace) ? children : <NotHere route={route} testID="erden-off" />;
 }
 
 /** When a copy was read, or why there is none. `failed` is the line for a read that got no answer. */
