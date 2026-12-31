@@ -11,7 +11,7 @@
         "loading": "Loading…",
         "offline": "Open the page online to load this view",
         "empty": "The query returned no rows.",
-        "no-access": "You don’t have access to this dataset — ask its owner to share it with this Space.",
+        "no-access": "This data is no longer available, or you don’t have access to it.",
         "binary": "Binary data",
         "rows-shown_one": "Showing {{shown, number}} of {{count, number}} row.",
         "rows-shown_other": "Showing {{shown, number}} of {{count, number}} rows.",

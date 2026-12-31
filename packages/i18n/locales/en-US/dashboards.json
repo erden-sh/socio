@@ -453,6 +453,8 @@
     },
     "explain": {
         "how": "How it’s worked out",
+        "of-version": "Version {{version, number}}",
+        "of-draft": "Version {{version, number}}, draft",
         "title-of": "{{label}}, {{row}}",
         "row-gone": "{{row}} isn’t shown here any more.",
         "metric": "Figure",
@@ -468,6 +470,7 @@
         "as-of": "As of {{day}}",
         "so-far": "{{days}}, so far",
         "too-long-ago": "Reload the dashboard to see how it’s worked out.",
+        "too-long-ago-page": "Reload the page to see how it’s worked out.",
         "now": "This is now {{value}}.",
         "now-shown": "This is now {{value}}. The dashboard shows it too.",
         "now-empty": "This has changed: there is no figure now.",

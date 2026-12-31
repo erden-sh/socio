@@ -300,5 +300,15 @@ export const dataSchema: SchemaSet = {
             up: `ALTER TABLE data_views ADD COLUMN createdVia TEXT;
       ALTER TABLE data_view_drafts ADD COLUMN via TEXT;`,
         },
+        {
+            // analytics-90: tables on their way out of a dataset, saved with
+            // the new one and removed once the old one gave them up, so that a
+            // start after a crash in between can finish it. `mark` is the old
+            // one's last write when it was copied. Expand only: a new table no
+            // older build reads.
+            version: 25,
+            name: 'table moves',
+            up: `CREATE TABLE data_table_moves(datasetId TEXT PRIMARY KEY, sourceId TEXT NOT NULL, tables TEXT NOT NULL, mark TEXT, createdAt INTEGER NOT NULL);`,
+        },
     ],
 };

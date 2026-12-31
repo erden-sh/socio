@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import type { BlockAnswer, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
+import type { BlockAnswer, DashboardMetricsInfo, DashboardNotes, FigureMeaning } from '@socio/shared/dashboards/api';
 import {
     chartX,
     formatMoment,
@@ -33,6 +33,7 @@ import { BarChart, LineChart } from './ChartBlock';
 import { ChecksCard, StatusPill } from './Checks';
 import { DataTable } from './DataTable';
 import { ExplainButton, type ExplainRow } from './ExplainButton';
+import { MeaningButton, type SaidMeaning } from './MeaningButton';
 import { useRangeWords } from './range-words';
 import { RecordedLines, RecordedZone } from './Recorded';
 import { Callout, Notes, TextBlock } from './Text';
@@ -74,6 +75,8 @@ export interface DashboardBlocksProps {
     dates?: boolean;
     /** The blocks that show how much there is now, whatever the dates (`datelessBlocks`): each says so. */
     dateless?: readonly string[];
+    /** What the figures mean (`DashboardNotes.meanings`): without `explain`, each block that shows some has a small button that says it. */
+    meanings?: DashboardNotes['meanings'];
     /** How a figure is worked out: with it, each block over metrics has a small button that asks for it. */
     explain?: { metrics: DashboardMetricsInfo; open: (asked: ExplainAsked) => void };
 }
@@ -98,6 +101,19 @@ export interface ExplainAsked {
 interface Named {
     column: string;
     label?: string | undefined;
+}
+
+/** What `figures` mean, each once: a comparison's is its own figure's. */
+function meaningsOf(figures: readonly Named[], known: Record<string, FigureMeaning> | undefined): SaidMeaning[] {
+    const said = new Map<string, SaidMeaning>();
+    for (const { column, label } of figures) {
+        const figure = column.split(':')[0]!;
+        const meaning = known && Object.hasOwn(known, figure) ? known[figure] : undefined;
+        if (meaning && !said.has(figure)) {
+            said.set(figure, { ...meaning, label: label ?? figure });
+        }
+    }
+    return [...said.values()];
 }
 
 const englishOf: BlockErrorText = (_code, message) => message || undefined;
@@ -305,8 +321,12 @@ function OneBlock({
         });
     };
     /** The button for them; none without any. */
-    const corner = (label: string, columns: readonly string[]) => {
-        const metrics = explained(columns);
+    const corner = (label: string, figures: readonly Named[]) => {
+        const metrics = explained(figures.map(({ column }) => column));
+        const meanings = explain ? [] : meaningsOf(figures, props.meanings?.[name]);
+        if (meanings.length) {
+            return { corner: <MeaningButton label={label} meanings={meanings} /> };
+        }
         return explain && metrics.length
             ? {
                   corner: (
@@ -366,7 +386,7 @@ function OneBlock({
                     ...(unverified ? { unverified: true } : {}),
                     ...(asOf ? { asOf } : {}),
                     ...(state ? { state } : {}),
-                    ...corner(tile.label, [tile.measure]),
+                    ...corner(tile.label, [{ column: tile.measure, label: tile.label }]),
                 };
             });
             return (
@@ -404,10 +424,7 @@ function OneBlock({
                         {...(bucket ? { bucket } : {})}
                         series={block.series}
                         {...(block.comparison ? { comparison: block.comparison } : {})}
-                        {...corner(
-                            block.title,
-                            block.series.map(({ column }) => column),
-                        )}
+                        {...corner(block.title, block.series)}
                         {...rows({ column: x, label: block.xLabel }, block.series)}
                         {...(block.type === 'bar' && block.stacked !== undefined ? { stacked: block.stacked } : {})}
                         {...(state ? { state } : {})}
@@ -437,10 +454,7 @@ function OneBlock({
                         }
                         label={bucket ? { ...block.label, bucket } : block.label}
                         columns={block.columns}
-                        {...corner(
-                            block.title,
-                            block.columns.map(({ column }) => column),
-                        )}
+                        {...corner(block.title, block.columns)}
                         {...rows(block.label, block.columns)}
                         {...(detail
                             ? {

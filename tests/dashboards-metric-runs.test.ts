@@ -565,6 +565,9 @@ it('gives who can’t read one of the metrics the blocks without it, and says wh
     });
     await f.goLive(id);
     const { blocks } = await run(f.bob, id);
+    // Nor do they learn what those would mean, but do of the one they read.
+    const { notes } = (await f.bob<DashboardResponse>(`/dashboards/${id}`)).dashboard;
+    expect(notes!.meanings).toEqual({ sales: { sales: { meaning: expect.any(String) as string, owner: 'Alice' } } });
     const refused = (source: string) => ({ status: 'no_access', source });
     expect(blocks).toMatchObject({
         regions: refused('refunds'),

@@ -13,13 +13,18 @@
         "retry": "Try again",
         "kept": "From {{time}}",
         "kept-line": "Small line from {{time}}",
-        "no-access": "You don’t have access to {{source}}",
+        "no-access": "{{source}} is no longer available, or you don’t have access to it.",
         "no-access-data": "This data is no longer available, or you don’t have access to it.",
         "empty": "Nothing to show for this period",
         "limited": "{{shown, number}} of {{of, number}} shown",
         "limited-total": "{{shown, number}} of {{of, number}} shown. The total counts all {{of, number}}.",
         "truncated_one": "Showing the first {{count, number}} row. Totals count every row.",
         "truncated_other": "Showing the first {{count, number}} rows. Totals count every row."
+    },
+    "meaning": {
+        "title": "What it means",
+        "name": "What it means: {{label}}",
+        "owner": "Defined by {{name}}"
     },
     "explain": {
         "title": "How it’s worked out",

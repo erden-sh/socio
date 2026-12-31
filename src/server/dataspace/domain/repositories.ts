@@ -42,6 +42,16 @@ export type DatasetSettings = Pick<Dataset, 'name' | 'description' | 'retentionD
 export type DatasetPlacement = Pick<Dataset, 'spaceParentId' | 'spacePosition' | 'spaceAddedAt'>;
 
 /** Dataset metadata. Its writes are the data space's synchronous ones. */
+/** Tables on their way from `sourceId` into the new dataset `datasetId`. */
+export interface TableMove {
+    datasetId: string;
+    sourceId: string;
+    tables: string[];
+    /** The source's last write when it was copied; null when it can't say. */
+    mark: string | null;
+    createdAt: number;
+}
+
 export interface DatasetRepository {
     insertNow(dataset: NewDataset): void;
     /**
@@ -62,8 +72,12 @@ export interface DatasetRepository {
     recordSizes(id: string, sizes: DatasetSizes, at: number): void;
     /** Hides a live one (CB-64); a deleted one keeps its stamp. */
     markDeletedNow(id: string, stamp: DeletedStamp): void;
-    /** Removes the row: only a dataset a failed move half made. */
-    removeNow(id: string): void;
+    /** Notes that tables are on their way into a new dataset, in the unit of work that makes it. */
+    recordMoveNow(move: TableMove): void;
+    /** The moves whose source hasn't given its tables up yet, as far as this knows. */
+    openMoves(): TableMove[];
+    /** The move into `datasetId` is over. */
+    forgetMoveNow(datasetId: string): void;
     /** Gives a dataset of `from` to `to` (CB-451's move of plugin datasets to the workspace); whether it moved. */
     moveOwnerNow(id: string, from: string, to: string): boolean;
     /**

@@ -178,7 +178,7 @@ export const bookingsChecks: CheckResult[] = [
         name: 'ledger',
         label: 'Invoices match the ledger',
         status: 'unknown',
-        reason: 'You don’t have access to Ledger, so this check can’t run for you.',
+        reason: 'Ledger is no longer available, or you don’t have access to it, so this check can’t run for you.',
         at: checkedAt + 8 * minute,
     },
 ];
