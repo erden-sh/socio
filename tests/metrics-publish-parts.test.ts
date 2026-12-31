@@ -42,8 +42,10 @@ async function world() {
     await next(f, { ...refunds(f.sales), ...leaving('north') });
     return f;
 }
-const publish = (f: MetricsWorld, take: PublishPartsBody['take'], version = 1) =>
-    f.service.publishParts('alice', 'refund_rate', { version, take });
+/** Published by the comparison `of`, or by the one there is now. */
+const publish = async (f: MetricsWorld, take: PublishPartsBody['take'], of?: string) =>
+    f.service.publishParts('alice', 'refund_rate', { of: of ?? (await compared(f)), take });
+const compared = async (f: MetricsWorld) => (await f.service.compareParts('alice', 'refund_rate')).comparison!.of;
 const ratio = async (f: MetricsWorld) => (await f.repo.get('refund_rate'))!;
 const CONFLICT = { status: 409, code: 'metrics.conflict' };
 
@@ -69,23 +71,21 @@ it('publishes the next version over the parts taken, and leaves the other as it 
     const idOf = async (name: string, version: number) =>
         (await f.repo.get(name))!.versions.find((one) => one.version === version)!.id;
     expect(now!.parts).toEqual({ numerator: await idOf('refunds', 1), denominator: await idOf('gross_sales', 2) });
-    expect((await publish(f, { refunds: 2 }, 2)).metric).not.toHaveProperty('newerParts');
+    expect((await publish(f, { refunds: 2 })).metric).not.toHaveProperty('newerParts');
 });
 
 it('publishes nothing that wasn’t compared', async () => {
     const f = await world();
     const before = await ratio(f);
-    // Not that version of the part, not a part, and not the ratio's version now.
-    for (const [take, version] of [
-        [{ gross_sales: 1 }, 1],
-        [{ gross_sales: 3 }, 1],
-        [{ gross_sales: 2, tax: 1 }, 1],
-        [{ gross_sales: 2 }, 2],
-    ] as const) {
-        await expect(publish(f, take, version)).rejects.toMatchObject(CONFLICT);
+    // Not that version of the part, nor a part.
+    const others: PublishPartsBody['take'][] = [{ gross_sales: 1 }, { gross_sales: 3 }, { gross_sales: 2, tax: 1 }];
+    for (const take of others) {
+        await expect(publish(f, take)).rejects.toMatchObject(CONFLICT);
     }
-    await next(f, flow(f.sales, 'gross_sales', leaving('south')));
-    await expect(publish(f, { gross_sales: 2, refunds: 2 })).rejects.toMatchObject(CONFLICT);
+    // By a comparison that isn't so any more, though the part taken is as it was (tests/metrics-compare-parts.test.ts has each case).
+    const of = await compared(f);
+    await next(f, { ...refunds(f.sales), ...leaving('south') });
+    await expect(publish(f, { gross_sales: 2 }, of)).rejects.toMatchObject(CONFLICT);
     expect(await ratio(f)).toEqual(before);
 });
 

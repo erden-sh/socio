@@ -16,13 +16,14 @@ import type {
 } from '@socio/shared/metrics/compare-parts';
 import { MODULE_IDS } from '@socio/shared/modules';
 
+import { watchReturns } from '../../hooks/use-tab-refresh';
 import { useErrorText } from '../../i18n/error-text';
 import { api } from '../../lib/api';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { useDifference } from './difference';
-import { Problems, usePublishParts } from './publish-parts';
+import { isOver, Problems, usePublishParts } from './publish-parts';
 import { VersionChanges } from './VersionChanges';
 import './compare.css';
 
@@ -31,14 +32,17 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Skeleton } from '@/components/ui/skeleton';
 
 const CARD = 'grid gap-4 rounded-2xl border bg-card p-5 [overflow-wrap:anywhere]';
-/** What is compared: a version of the ratio, whose two parts are fixed, and the newer version of each part that has one. */
-const comparedOf = (version: number | undefined, parts: readonly NewerPart[]) =>
-    [version, ...parts.map(({ metric, newer }) => `${metric} ${newer}`)].join();
+/** What was looked at isn't so any more: that alone, or that their press did nothing too. */
+type Changed = 'shown' | 'not-saved' | 'not-published';
+
+const compare = (path: string, signal: AbortSignal) =>
+    api<ComparePartsResponse>(`${path}/compare`, 'POST', undefined, signal).catch((failure: unknown) => ({ failure }));
 
 /**
  * A ratio whose parts have newer versions, for its owner: its figures as it is
  * and over each of them, and what they count differently. An answer changes only
- * what it was asked about, and only while the page shows what it was asked for (`showing`).
+ * what it was asked about, and only while the page shows what it was asked for (`showing`). What they decide goes
+ * back with the comparison they decide by (`of`): where that isn't so any more, nothing is saved and they look again.
  */
 export function NewerParts({ name }: { name: string }) {
     const { t } = useTranslation(['dashboards.newer', 'dashboards']);
@@ -50,30 +54,82 @@ export function NewerParts({ name }: { name: string }) {
     const showing = useRef<AbortController>(undefined);
     /** The parts whose Keep or Undo isn't answered yet: until then theirs can't be pressed again, so no two cross. */
     const [waiting, setWaiting] = useState<ReadonlySet<string>>(new Set());
-    const load = useCallback(async () => {
-        showing.current?.abort();
-        const { signal } = (showing.current = new AbortController());
-        setFound(undefined);
-        setTicked(new Set());
-        const answer = await api<ComparePartsResponse>(`${path}/compare`, 'POST', undefined, signal).catch(
-            (failure: unknown) => ({ failure }),
-        );
-        if (!signal.aborted) {
-            setFound(answer);
-        }
-    }, [path]);
+    /** What they are told of a page that isn't what they opened. */
+    const [changed, setChanged] = useState<Changed>();
+    const shown = useRef(found);
+    useEffect(() => {
+        shown.current = found;
+    }, [found]);
+    /** The look on coming back to the tab. */
+    const looking = useRef<AbortController>(undefined);
+    const load = useCallback(
+        async (why?: Changed) => {
+            looking.current?.abort();
+            showing.current?.abort();
+            const { signal } = (showing.current = new AbortController());
+            setFound(undefined);
+            setTicked(new Set());
+            setChanged(why);
+            const answer = await compare(path, signal);
+            if (!signal.aborted) {
+                setFound(answer);
+            }
+        },
+        [path],
+    );
     useEffect(() => {
         void load();
-        return () => showing.current?.abort();
+        return () => {
+            looking.current?.abort();
+            showing.current?.abort();
+        };
     }, [load]);
     const comparison = found && 'comparison' in found ? found.comparison : undefined;
-    const publish = usePublishParts(path, comparison, ticked, showing, load);
+    /** Once they press, what was being looked for is of before. */
+    const begin = useCallback(() => {
+        looking.current?.abort();
+        setChanged(undefined);
+    }, []);
+    const over = useCallback(() => load('not-published'), [load]);
+    const publish = usePublishParts(path, comparison, ticked, { showing, begin, over, reload: load });
+    /** Back at the tab, the figures are read again under what is shown, and what isn't so any more goes. */
+    const pending = waiting.size > 0 || publish.busy;
+    useEffect(() => {
+        if (pending) {
+            return;
+        }
+        return watchReturns(() => {
+            const before = shown.current;
+            if (!before || 'failure' in before) {
+                return;
+            }
+            looking.current?.abort();
+            const { signal } = (looking.current = new AbortController());
+            void compare(path, signal).then((now) => {
+                if (signal.aborted || ('failure' in now && !isOver(now.failure))) {
+                    return;
+                }
+                if ('failure' in now || now.comparison?.of !== before.comparison?.of) {
+                    setChanged('shown');
+                    setTicked(new Set());
+                }
+                setFound(now);
+            });
+        });
+    }, [pending, path]);
     useCrumbTitle(name, comparison?.label ?? '');
 
     const page = { slot: 'newer-parts', module: MODULE_IDS.dashboards, title: t('dashboards.newer:title') };
+    const since = changed && (
+        <p role="alert" className="text-sm">
+            {changed !== 'shown' && `${t(`dashboards.newer:parts.${changed}`)} `}
+            {t('dashboards.newer:parts.changed')}
+        </p>
+    );
     if (!comparison) {
         return (
             <WorkspacePage {...page}>
+                {found && since && <div className="mb-3">{since}</div>}
                 {!found ? (
                     <div aria-busy="true">
                         <span className="sr-only">{t('dashboards.newer:parts.loading')}</span>
@@ -81,7 +137,6 @@ export function NewerParts({ name }: { name: string }) {
                     </div>
                 ) : 'failure' in found ? (
                     <div role="alert" className="grid justify-items-start gap-3 text-sm">
-                        {publish.refreshed}
                         <p className="text-destructive">{errorText(found.failure, t('dashboards.newer:error'))}</p>
                         <Button variant="outline" className="max-[700px]:min-h-11" onClick={() => void load()}>
                             {t('dashboards:page.retry')}
@@ -89,7 +144,6 @@ export function NewerParts({ name }: { name: string }) {
                     </div>
                 ) : (
                     <div className="grid gap-3 text-sm">
-                        {publish.refreshed}
                         <p>{t('dashboards.newer:parts.nothing')}</p>
                     </div>
                 )}
@@ -107,21 +161,22 @@ export function NewerParts({ name }: { name: string }) {
     };
     const keep = async ({ metric, newer }: NewerPart, kept: boolean) => {
         const { signal } = showing.current!;
+        begin();
         setWaiting((now) => new Set([...now, metric]));
-        const answer = await api<MetricNewerParts>(path, 'PUT', { keep: { [metric]: kept ? newer : null } }).catch(
-            (failure: unknown) => ({ failure }),
-        );
+        const answer = await api<MetricNewerParts>(path, 'PUT', {
+            keep: { [metric]: kept ? newer : null },
+            of: comparison.of,
+        }).catch((failure: unknown) => ({ failure }));
         setWaiting((now) => new Set([...now].filter((one) => one !== metric)));
         if (signal.aborted) {
             return;
         }
-        if ('failure' in answer) {
-            toast.error(errorText(answer.failure, t('dashboards.newer:keep-error')));
+        if ('failure' in answer && isOver(answer.failure)) {
+            await load('not-saved');
             return;
         }
-        if (comparedOf(answer.version, answer.newerParts) !== comparedOf(comparison.version, parts)) {
-            // Something newer still came out, or a part went: they look at that instead.
-            await load();
+        if ('failure' in answer) {
+            toast.error(errorText(answer.failure, t('dashboards.newer:keep-error')));
             return;
         }
         if (kept) {
@@ -146,7 +201,7 @@ export function NewerParts({ name }: { name: string }) {
     return (
         <WorkspacePage {...page} description={t('dashboards.newer:parts.description', { label, count: parts.length })}>
             <div className="grid max-w-3xl gap-4 text-sm">
-                {publish.refreshed}
+                {since}
                 {publish.draft}
                 {unsteady && (
                     <div className="grid justify-items-start gap-2">

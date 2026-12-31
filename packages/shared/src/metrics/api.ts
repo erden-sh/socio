@@ -296,24 +296,26 @@ export type DiscardMetricBody = z.infer<typeof discardMetricBody>;
 
 /**
  * By a ratio's part, the newer version its owner was told of and doesn't take now.
- * They are told again of one after it. `null` takes that back.
+ * They are told again of one after it. `null` takes that back. `of`: the comparison
+ * they decide by (`PartsComparison.of`); once it isn't what is so now, nothing is kept.
  */
 export const keepPartsBody = z
     .object({
         keep: z
             .record(metricPin.shape.metric, version.nullable())
             .refine((o) => Object.keys(o).length <= 2, 'A ratio has two parts.'),
+        of: z.string().max(64).optional(),
     })
     .strict();
 export type KeepPartsBody = z.infer<typeof keepPartsBody>;
 
 /**
- * The ratio's published version that was compared, and by part the newer version
- * it takes. Where any of these isn't what is there now, nothing is published.
+ * The comparison the owner decides by (`PartsComparison.of`), and by part the newer
+ * version the ratio takes. Where that comparison isn't what is so now, nothing is published.
  */
 export const publishPartsBody = z
     .object({
-        version,
+        of: z.string().min(1).max(64),
         take: z
             .record(metricPin.shape.metric, version)
             .refine((o) => [1, 2].includes(Object.keys(o).length), 'Take one or both of its parts.'),
@@ -323,8 +325,6 @@ export type PublishPartsBody = z.infer<typeof publishPartsBody>;
 
 export interface MetricNewerParts {
     schema: typeof METRICS_SCHEMA;
-    /** The ratio's version published now, whose parts are fixed: what was compared with another one is out of date. */
-    version?: number;
     newerParts: NewerPart[];
 }
 

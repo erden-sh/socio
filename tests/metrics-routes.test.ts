@@ -9,6 +9,7 @@ import { DataError } from '@socio/foundation/dataspace/data-error';
 import { readApiErrorBody } from '@socio/shared/api-error';
 import { DASHBOARD_LIMITS } from '@socio/shared/dashboards/definition';
 import { METRIC_API_LIMITS, type MetricListResponse, type MetricResponse } from '@socio/shared/metrics/api';
+import type { ComparePartsResponse } from '@socio/shared/metrics/compare-parts';
 import { SERVICE_SCOPES } from '@socio/shared/service-accounts';
 
 import { Dashboards } from '../src/server/dashboards/service.js';
@@ -77,7 +78,7 @@ const everyRoute = (id: string) => {
         [`${at}/restore`, 'POST', { baseRevision: 3 }],
         [`${at}/newer-parts`, 'PUT', { keep: {} }],
         [`${at}/newer-parts/compare`, 'POST'],
-        [`${at}/newer-parts/publish`, 'POST', { version: 1, take: { refunds: 2 } }],
+        [`${at}/newer-parts/publish`, 'POST', { of: 'x', take: { refunds: 2 } }],
         [`${at}/take-over`, 'POST'],
     ] as const;
 };
@@ -289,9 +290,10 @@ it('answers a dashboard anew when a part of its ratio is published, and when the
         expect(await code(w.alice(parts, 'PUT', { keep }), 400)).toBe('metrics.bad_request');
     }
     for (const take of [{}, { gross_sales: 0 }, { a: 1, b: 1, c: 1 }]) {
-        expect(await code(w.alice(`${parts}/publish`, 'POST', { version: 1, take }), 400)).toBe('metrics.bad_request');
+        expect(await code(w.alice(`${parts}/publish`, 'POST', { of: 'x', take }), 400)).toBe('metrics.bad_request');
     }
-    await json(w.alice(`${parts}/publish`, 'POST', { version: 1, take: { gross_sales: 2 } }));
+    const { comparison } = await json<ComparePartsResponse>(w.alice(`${parts}/compare`, 'POST'));
+    await json(w.alice(`${parts}/publish`, 'POST', { of: comparison!.of, take: { gross_sales: 2 } }));
 });
 
 it('lists what the person sees by words, dataset, kind and basis, a page at a time', async () => {

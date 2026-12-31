@@ -3,6 +3,7 @@ import { Navigate, useParams, type LoaderFunctionArgs } from 'react-router';
 import { routeI18n } from '../../i18n/page-i18n';
 import { revalidateOn } from '../../lib/page-loader';
 import { useFlag } from '../../shell/flags';
+import { useShell } from '../../shell/shell-context';
 
 import { NewerParts } from './NewerParts';
 
@@ -17,5 +18,7 @@ export const shouldRevalidate = revalidateOn({ search: false });
 
 export default function NewerPartsRoute() {
     const { id = '' } = useParams();
-    return useFlag('metrics') ? <NewerParts key={id} name={id} /> : <Navigate to="/dashboards" replace />;
+    const me = useShell().workspace.user.id;
+    // Another person's page once somebody else signs in, in another tab too.
+    return useFlag('metrics') ? <NewerParts key={`${me} ${id}`} name={id} /> : <Navigate to="/dashboards" replace />;
 }

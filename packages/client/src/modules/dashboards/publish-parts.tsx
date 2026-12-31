@@ -9,6 +9,7 @@ import { METRIC_ROUTE_CODES, type MetricResponse } from '@socio/shared/metrics/a
 import type { PartsComparison, PartsWay } from '@socio/shared/metrics/compare-parts';
 
 import { useErrorText } from '../../i18n/error-text';
+import { ApiError } from '../../lib/api';
 
 import { useProblemLine } from './problem-line';
 import { send } from './send';
@@ -39,27 +40,44 @@ export function Problems({
     );
 }
 
+/** Refused for what is so now, and not for a slow line or a busy server: what the page shows isn't so any more. */
+export const isOver = (failure: unknown) =>
+    failure instanceof ApiError &&
+    [403, 404, 409].includes(failure.status) &&
+    failure.code !== METRIC_ROUTE_CODES.checkAgain;
+
 /** A choice of parts as one text, so that what is said of it is said of no other. */
 const keyOf = (parts: Iterable<string>) => JSON.stringify([...parts].sort());
 
 /**
  * One step that publishes a ratio over the newer parts a person ticks, as they compared them. A part no way with it
- * can be published can't be ticked. When something isn't what they looked at any more, nothing is
- * published, and `reload` shows it as it is.
+ * can be published can't be ticked. It goes with the comparison they decide by (`of`): where that isn't so
+ * any more, nothing is published.
  */
 export function usePublishParts(
     path: string,
     comparison: PartsComparison | null | undefined,
     ticked: ReadonlySet<string>,
-    /** Its signal ends when the page shows something else, or is left. */
-    showing: RefObject<AbortController | undefined>,
-    reload: () => Promise<void>,
+    {
+        showing,
+        begin,
+        over,
+        reload,
+    }: {
+        /** Its signal ends when the page shows something else, or is left. */
+        showing: RefObject<AbortController | undefined>;
+        /** They pressed the button. */
+        begin: () => void;
+        /** What they compared isn't so any more. */
+        over: () => Promise<void>;
+        reload: () => Promise<void>;
+    },
 ) {
     const { t } = useTranslation(['dashboards.newer']);
     const errorText = useErrorText(['metrics', 'dataspace']);
     const [busy, setBusy] = useState(false);
     /** Why the choice `of` these parts wasn't published. */
-    const [refusal, setRefusal] = useState<{ of: string; problems?: SpecProblem[]; refreshed?: true }>();
+    const [refusal, setRefusal] = useState<{ of: string; problems: SpecProblem[] }>();
     const alert = useRef<HTMLDivElement>(null);
     const chosen = keyOf(ticked);
     const refused = refusal?.of === chosen ? refusal : undefined;
@@ -75,13 +93,8 @@ export function usePublishParts(
             alert.current?.focus();
         }
     }, [refused]);
-    const refreshed = refused?.refreshed && (
-        <div ref={alert} tabIndex={-1} role="alert" className="outline-none">
-            <p>{t('dashboards.newer:parts.refreshed')}</p>
-        </div>
-    );
     if (!comparison) {
-        return { ...{ busy, refreshed }, canTake: () => false, draft: null, bar: null };
+        return { busy, canTake: () => false, draft: null, bar: null };
     }
     const { label, version, draftVersion, parts, periods, ways, unsteady } = comparison;
     const way = ticked.size ? ways.find(({ take }) => keyOf(take) === chosen) : undefined;
@@ -110,12 +123,15 @@ export function usePublishParts(
     };
     const publish = async () => {
         const { signal } = showing.current!;
+        begin();
         setBusy(true);
         setRefusal(undefined);
         const take = Object.fromEntries(
             parts.flatMap(({ metric, newer }) => (ticked.has(metric) ? [[metric, newer] as const] : [])),
         );
-        const answer = await send<MetricResponse>(`${path}/publish`, 'POST', { version, take });
+        const answer = await send<MetricResponse>(`${path}/publish`, 'POST', {
+            ...{ of: comparison.of, take },
+        });
         setBusy(false);
         if (answer.ok) {
             toast.success(t('dashboards.newer:parts.published', { label, version: answer.data.metric.version }));
@@ -131,10 +147,8 @@ export function usePublishParts(
             return;
         }
         const { problems, error } = answer;
-        const code = 'code' in error ? error.code : undefined;
-        if (code === METRIC_ROUTE_CODES.conflict || code === METRIC_ROUTE_CODES.draftExists) {
-            setRefusal({ of: keyOf([]), refreshed: true });
-            await reload();
+        if (isOver(error)) {
+            await over();
         } else if (latest.current === chosen && problems) {
             setRefusal({ of: chosen, problems });
         } else {
@@ -145,7 +159,7 @@ export function usePublishParts(
     const can = (metric: string) => ways.some(({ take, problems }) => take.includes(metric) && !problems.length);
     const any = draftVersion === undefined && parts.some(({ metric }) => can(metric));
     return {
-        ...{ busy, refreshed },
+        busy,
         /** Whether the ratio can be published with this part, alone or with the other. */
         canTake: (metric: string) => draftVersion === undefined && can(metric),
         /** Why nothing can be published, above all else. */
@@ -157,10 +171,10 @@ export function usePublishParts(
         /** The button, with what it does and why it can't or didn't. */
         bar: any && (
             <div className="grid justify-items-start gap-3">
-                {refused?.problems && (
+                {refused && (
                     <div ref={alert} tabIndex={-1} role="alert" className="outline-none">
                         <Problems
-                            heading={t('dashboards.newer:parts.not-published')}
+                            heading={t('dashboards.newer:parts.refused')}
                             problems={refused.problems}
                             label={label}
                         />
