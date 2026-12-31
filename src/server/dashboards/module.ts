@@ -44,6 +44,7 @@ export function dashboardsService({ db, services }: Pick<ModuleContext, 'db' | '
             spaces: {
                 spaces: () => spaces.spaces(),
                 readsSpace: (userId, spaceId) => spaces.readsSpace(userId, spaceId),
+                readsSpaceAsAdmin: (userId, spaceId) => spaces.readsSpaceAsAdmin(userId, spaceId),
                 editsSpace: (userId, spaceId) => spaces.editsSpace(userId, spaceId),
                 socioReads: (threadId, spaceId, dotId) => conversations.socioReads(threadId, spaceId, dotId),
             },
@@ -53,6 +54,7 @@ export function dashboardsService({ db, services }: Pick<ModuleContext, 'db' | '
             metrics: {
                 on: (userId) => services.get(Flags).enabled('metrics', userId),
                 used: (...asked) => services.get(MetricUses).used(...asked),
+                over: (...asked) => services.get(MetricUses).over(...asked),
                 unrecorded: (...asked) => services.get(MetricUses).unrecorded(...asked),
                 newerParts: (...asked) => services.get(MetricUses).newerParts(...asked),
                 kept: (...asked) => services.get(MetricUses).kept(...asked),

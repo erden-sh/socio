@@ -2372,6 +2372,28 @@ it('returns a published dashboard to its owner’s draft, keeping its history, s
     ]);
 });
 
+it('answers who may not see one that was unshared, returned to draft, deleted or never there with the same words', async () => {
+    const f = await fixture();
+    const answers: unknown[] = [];
+    const asked = async (id: string) => {
+        const answer = await f.bob(`/dashboards/${id}`);
+        answers.push([answer.status, answer.headers.get('ETag'), await answer.json()]);
+    };
+    for (const [path, method] of [
+        ['/unshare', 'POST'],
+        ['/draft', 'POST'],
+        ['', 'DELETE'],
+    ] as const) {
+        const id = await shared(f);
+        expect((await json<DashboardResponse>(f.bob(`/dashboards/${id}`))).dashboard.version).toBe(2);
+        expect((await f.alice(`/dashboards/${id}${path}`, method, { baseVersion: 2 })).status).toBe(200);
+        await asked(id);
+    }
+    await asked('db_never');
+    const error = 'This dashboard isn’t available. It may have been deleted, or it isn’t shared with you.';
+    expect(answers).toEqual(Array(4).fill([404, null, { error, code: 'dashboards.not_found' }]));
+});
+
 it('unshares a dashboard into its owner’s own list, a draft or published as it was', async () => {
     const f = await fixture();
     const id = await shared(f);
@@ -2845,6 +2867,30 @@ it('says to who edits a dashboard that a check may be of it, and finds nothing t
     expect((await check({ definition: old })).problems).toMatchObject(asked);
     const refused = await json<{ problems: unknown[] }>(f.alice('/dashboards', 'POST', { definition: old }), 400);
     expect(refused.problems).toMatchObject(asked);
+});
+
+it('answers what loses its figures without a dataset, to who can delete it', async () => {
+    const f = await fixture({ dashboards: true, metrics: true });
+    const orders = {
+        schema: 1,
+        metric: 'orders',
+        label: 'Orders',
+        meaning: 'Orders paid.',
+        kind: 'flow',
+        source: { dataset: f.dataset.id, table: 'payments' },
+        time: { field: 'paid_on' },
+        measures: [{ name: 'n', op: 'count' }],
+        value: 'n',
+    };
+    await json(f.alice('/metrics', 'POST', { definition: orders }), 201);
+    const id = await makeDraft(f, definitionOf(f.dataset.id));
+    expect(await json(f.alice(`/dashboards/over/${f.dataset.id}`))).toEqual({
+        schema: 1,
+        dashboards: [{ id, title: 'Payments', status: 'draft', spaceId: null }],
+        metrics: [{ metric: 'orders', label: 'Orders' }],
+    });
+    const refused = async (dataset: string) => json(f.bob(`/dashboards/over/${dataset}`), 404);
+    expect(await refused(f.dataset.id)).toEqual(await refused('none'));
 });
 
 it('answers a dashboard anew when a metric it names changes, though the dashboard didn’t', async () => {

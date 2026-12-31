@@ -62,6 +62,7 @@
         "kept-later": "Figures from {{since}} or later. Too much was asked for at once.",
         "error": "Couldn’t load this dashboard.",
         "retry": "Try again",
+        "to-list": "Back to Dashboards",
         "run-error": "Couldn’t run this dashboard.",
         "busy": "This took too long because too much is being asked for at once.",
         "unreadable": "This dashboard was saved by a newer version of Socio and can’t open here.",
@@ -445,6 +446,9 @@
         "description": "It goes live as it is now. You can return it to draft later.",
         "nobody": "Nobody else in {{space}} can see it yet. People who join {{space}} later may.",
         "error": "Couldn’t load who will see it.",
+        "admins_one": "{{count, number}} of them is an admin who isn’t in the Space. Admins see every Space.",
+        "admins_other": "{{count, number}} of them are admins who aren’t in the Space. Admins see every Space.",
+        "one-admin": "They’re an admin who isn’t in the Space. Admins see every Space.",
         "one-without-data": "They can’t read all of its data, so they see no figures in those parts."
     },
     "reach": {
@@ -605,7 +609,7 @@
             "number": "number"
         },
         "audience": "Who will see it",
-        "all-read": "Everyone who sees it can read what its metrics mean.",
+        "all-read": "Whoever can read a figure can also read what it means.",
         "all-choices": "People who see it may also see the choices in its menus, even if they can’t read all of its data.",
         "cant": "Can’t publish yet",
         "cant-failing_one": "Can’t publish: {{count, number}} check is failing",
@@ -614,7 +618,7 @@
         "cant-passing_other": "Can’t publish: {{count, number}} checks have to pass first",
         "again": "Check again",
         "back": "Back to the dashboard",
-        "all-both": "Everyone who sees it can read what its metrics mean. They may also see the choices in its menus, even if they can’t read all of its data.",
+        "all-both": "Whoever can read a figure can also read what it means. People who see it may also see the choices in its menus, even if they can’t read all of its data.",
         "has-to-pass": "This has to pass before you can publish.",
         "money": {
             "run_rate": "{{currency}}, run rate",
@@ -624,6 +628,14 @@
             "collected": "{{currency}}, collected"
         },
         "changed-how": "How it’s worked out changed.",
-        "ready": "Nothing stops it any more. You can publish."
+        "ready": "Nothing stops it any more. You can publish.",
+        "figure": {
+            "now": "Now",
+            "dates": "For {{dates}}, {{days}}",
+            "error": "Couldn’t load the figure.",
+            "again": "Load the figure of {{label}} again"
+        },
+        "nightly": "Its value is recorded every night from the day you publish.",
+        "share": "People in the Space you choose see it only once you publish it."
     }
 }

@@ -22,6 +22,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { CodeEditor } from './code-editor';
 import { FailingChecks } from './FailingChecks';
+import { LoadFailed } from './LoadFailed';
 import { useProblemLine } from './problem-line';
 import { send } from './send';
 
@@ -181,9 +182,7 @@ export function DashboardEditor({ id }: { id?: string }) {
         return (
             <WorkspacePage slot="dashboard-editor" module={MODULE_IDS.dashboards} title={t('dashboards:title')}>
                 {loadError ? (
-                    <p role="alert" className="text-sm text-destructive">
-                        {errorText(loadError, t('dashboards:page.error'))}
-                    </p>
+                    <LoadFailed error={loadError} fallback={t('dashboards:page.error')} />
                 ) : (
                     <Skeleton className="h-96" />
                 )}

@@ -3480,6 +3480,7 @@ export class DataSpace implements DataSpaceShape {
             description?: string;
             retentionDays?: number | null;
             sharedSpaceId?: string | null;
+            fromSpaceId?: string;
             historyDays?: number | null;
             spaceParentId?: string | null;
             spacePosition?: string | null;
@@ -3523,7 +3524,13 @@ export class DataSpace implements DataSpaceShape {
             historyDays: patch.historyDays === undefined ? (row.historyDays ?? null) : patch.historyDays,
             ...placement,
         };
-        this.repos.datasets.updateNow(id, next);
+        if (!this.repos.datasets.updateNow(id, next, patch.fromSpaceId)) {
+            throw new DataError(
+                'The dataset was moved in the meantime. Nothing was changed.',
+                409,
+                'dataspace.dataset_moved',
+            );
+        }
         const changes = [
             next.name !== row.name && `name → ${next.name}`,
             next.retentionDays !== row.retentionDays &&
@@ -5064,6 +5071,10 @@ export class DataSpace implements DataSpaceShape {
             return false;
         }
     }
+    /** `DataSpecsShape.requireManaged`. */
+    requireManaged(userId: string, datasetId: string) {
+        this.managedRow(userId, datasetId);
+    }
     /** Whether a dataset was deleted, or purged since (`DataSpecsShape.datasetGone`). */
     datasetGone(datasetId: string) {
         return this.row(datasetId) === undefined;
@@ -5992,6 +6003,10 @@ export class DataSpace implements DataSpaceShape {
     longestReadMs() {
         const { queryTimeoutMs, analyticsQueryTimeoutMs } = this.limits;
         return Math.max(queryTimeoutMs, analyticsQueryTimeoutMs + ANALYTICS_KILL_MS);
+    }
+    /** The most rows one spec's query on an analytical table keeps. */
+    analyticsRowCap() {
+        return this.limits.analyticsQueryMaxRows;
     }
     /** The time limit of one spec's query, on whichever engine it is longer (ms). */
     readLimitMs() {

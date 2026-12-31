@@ -71,6 +71,18 @@
         "metrics": "These drafts of yours used it and need another one now: {{names, list}}.",
         "action": "Discard draft"
     },
+    "versions": {
+        "title": "Versions",
+        "version": "Version {{version, number}}",
+        "on": "published {{day}}",
+        "by": "published {{day}} by {{name}}",
+        "by-you": "published {{day}} by you",
+        "what": "What changed",
+        "what-in": "What changed in version {{version, number}}",
+        "compared-with": "Compared with",
+        "since": "Since version {{version, number}}",
+        "error": "Couldn’t compare these versions."
+    },
     "archived": {
         "title": "Archived",
         "line": "Nobody can add it to a dashboard or a ratio. Dashboards that use it still show it.",

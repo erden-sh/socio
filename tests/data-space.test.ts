@@ -9,7 +9,7 @@ import { VIEW_NO_ACCESS } from '@socio/shared/dataset-view';
 
 import { sqliteApprovals } from '../src/server/approvals/services.js';
 import { type DataActor } from '../src/server/dataspace/contract.js';
-import { DatasetFileMissingError } from '../src/server/dataspace/engine.js';
+import { DatasetFileMissingError } from '../src/server/dataspace/doors.js';
 import { makeDataModule } from '../src/server/dataspace/module.js';
 import { DataSpace, sharedOwner } from '../src/server/dataspace/space.js';
 import { DataTokens } from '../src/server/dataspace/tokens.js';

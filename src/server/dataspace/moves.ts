@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { datasetBusy } from '@socio/foundation/dataspace/dataset-busy';
 
+import type { DatasetDoors } from './doors.js';
 import { HELD_MS, type MoveReply, type MoveTask, type MoveWord } from './table-move.js';
 
 /** Longer than a copy of the largest dataset takes. */
@@ -14,30 +15,6 @@ const LIMIT_MS = 10 * 60_000;
 function workerEntry() {
     const built = fileURLToPath(new URL('./move-worker.js', import.meta.url));
     return existsSync(built) ? built : fileURLToPath(new URL('./move-worker.ts', import.meta.url));
-}
-
-/** The files that moves hold, each as often as it is held: nothing on the server's thread writes to one. */
-export class HeldFiles {
-    private readonly holds = new Map<string, number>();
-    has(path: string) {
-        return this.holds.has(path);
-    }
-    /** Holds a file; what it returns lets go of it, once. */
-    hold(path: string): () => void {
-        this.holds.set(path, (this.holds.get(path) ?? 0) + 1);
-        let mine = true;
-        return () => {
-            const left = this.holds.get(path)! - 1;
-            if (mine) {
-                mine = false;
-                if (left) {
-                    this.holds.set(path, left);
-                } else {
-                    this.holds.delete(path);
-                }
-            }
-        };
-    }
 }
 
 /** The process's file, and a shorter time to hold a source (tests). */
@@ -115,33 +92,42 @@ function refused(reply: MoveReply | undefined, datasetId: string): DataError {
 
 /**
  * Copies `source` to `target` with only `moving` in it, and holds the source.
- * The source is among the `held` files meanwhile: a write by this process
- * would wait on the server's thread for a transaction that waits for the thread.
+ * Its door (`DatasetDoors`) refuses writes meanwhile: one on the server's thread
+ * would wait there for a transaction that waits for the thread.
  * `durable`: what has to be on the disk before the source gives its tables up.
  */
 export async function holdMove(
     task: { datasetId: string; source: string; target: string; moving: string[]; durable: string[] },
-    held: HeldFiles,
+    doors: Pick<DatasetDoors, 'hold'>,
     { entry = workerEntry(), heldMs = HELD_MS }: MoveTestOptions = {},
 ): Promise<HeldMove> {
     const { datasetId, ...files } = task;
     const worker = start({ kind: 'hold', ...files }, entry);
     let release = () => {};
     /** Holds the source, and stops the process if it takes too long, whatever it is doing. */
-    const hold = () => {
-        const letGo = held.hold(task.source);
+    const hold = async () => {
         const late = setTimeout(worker.stop, heldMs);
+        let over = false;
+        let letGo = () => {};
         release = () => {
             clearTimeout(late);
+            over = true;
             letGo();
         };
+        const held = await doors.hold(task.source);
+        if (over) {
+            // The process ended while the door was shut.
+            held();
+        } else {
+            letGo = held;
+        }
     };
     void worker.over.then(() => release());
     let reply = await worker.next();
     // Once for each copy it makes; between two of them others write.
     while (reply?.step === 'ready' || reply?.step === 'again') {
         if (reply.step === 'ready') {
-            hold();
+            await hold();
             worker.tell('hold');
         } else {
             release();
@@ -177,11 +163,11 @@ export async function holdMove(
 /** Finishes a move that a stop left between its two commits; `changed`: the source was written since, and keeps its tables. */
 export async function finishHeldMove(
     task: { datasetId: string; source: string; moving: string[]; mark: string | null; durable: string[] },
-    held: HeldFiles,
+    doors: Pick<DatasetDoors, 'hold'>,
     { entry = workerEntry(), heldMs = HELD_MS }: MoveTestOptions = {},
 ): Promise<'done' | 'changed' | 'busy'> {
     const { datasetId, ...rest } = task;
-    const release = held.hold(task.source);
+    const release = await doors.hold(task.source);
     const worker = start({ kind: 'finish', ...rest }, entry);
     const late = setTimeout(worker.stop, heldMs);
     const reply = await worker.next();

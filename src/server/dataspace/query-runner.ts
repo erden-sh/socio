@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { datasetBusy } from '@socio/foundation/dataspace/dataset-busy';
@@ -6,6 +7,7 @@ import { errorParamsOf } from '@socio/foundation/http/error-body';
 import type { ErrorParams } from '@socio/shared/api-error';
 import type { CellValue, QueryResult } from '@socio/shared/data-types';
 
+import { DatasetDoors, DatasetFileMissingError, type Visit } from './doors.js';
 import {
     DELETED_PREFIX,
     DENIED_FUNCTIONS,
@@ -108,6 +110,13 @@ export interface ReadBatchJob {
  */
 const CHILD = `
 import { DatabaseSync, constants as C } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
+// Opens a dataset to write, and never makes a file: it may have been deleted meanwhile.
+const writable = (path) => {
+  const url = pathToFileURL(path);
+  url.searchParams.set('mode', 'rw');
+  return new DatabaseSync(url, { allowExtension: false });
+};
 const DENIED = new Set(${JSON.stringify(DENIED_FUNCTIONS)});
 const SYSTEM = new Set(${JSON.stringify([...READABLE_SYSTEM, ...READABLE_FUNCTIONS])});
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
@@ -170,7 +179,7 @@ const batch = (job) => {
   let mode = 'internal';
   let index = -1;
   try {
-    db = new DatabaseSync(job.path, { allowExtension: false });
+    db = writable(job.path);
     db.enableDefensive(true);
     let tables = new Set();
     let lowerTables = new Set();
@@ -289,7 +298,7 @@ const busy = (error) => ((error && error.errcode) & 0xff) === 5;
 const vacuum = (job) => {
   let db;
   try {
-    db = new DatabaseSync(job.path, { allowExtension: false });
+    db = writable(job.path);
     db.enableDefensive(true);
     db.exec('PRAGMA busy_timeout=5000; PRAGMA trusted_schema=OFF;');
     db.exec('VACUUM');
@@ -358,6 +367,14 @@ process.on('message', (job) => {
 });
 `;
 
+/** A slot and a place in the dataset, together; `leave` gives the place back. */
+interface Ticket {
+    leave: () => void;
+}
+
+/** A job's failure, or that its dataset was deleted or moved just as it started. */
+const unlessGone = (path: string, error: DataError) => (existsSync(path) ? error : new DatasetFileMissingError(path));
+
 const canceled = () =>
     new DataError('The request was canceled, so its query was stopped.', 409, 'dataspace.query_canceled');
 
@@ -373,7 +390,9 @@ export class QueryRunner {
     private idle: ChildProcess[] = [];
     private busy = new Set<ChildProcess>();
     /** Jobs waiting for a slot, in order; a slot is handed to the first the moment one frees. */
-    private waiting: Array<{ grant: () => void; fail: (error: DataError) => void }> = [];
+    private waiting: Array<{ visit: Visit; grant: (ticket: Ticket) => void; fail: (error: DataError) => void }> = [];
+    /** Each dataset's door, asked in the same step that takes a slot. */
+    readonly doors = new DatasetDoors(() => this.startWaiting());
     /** The slots taken: a job holds one from its admission until its process is parked or killed. */
     private used = 0;
     private closed = false;
@@ -389,36 +408,62 @@ export class QueryRunner {
         return new DataError('The data space is shutting down.', 409, 'dataspace.shutting_down');
     }
     /**
-     * Takes a free slot at once, or says there is none. One synchronous step
-     * (shutdown, abandonment and capacity are all checked and the slot taken
-     * in the same tick), so nothing can come between the check and the slot.
+     * Takes a free slot and lets the job into its dataset (`DatasetDoors`), at
+     * once, or says that it has to wait for one of them. One synchronous step
+     * (shutdown, abandonment, capacity and the door are all checked and the
+     * slot taken in the same tick), so nothing can come between them.
      */
-    private tryReserve(signal?: AbortSignal) {
+    private take(visit: Visit, signal?: AbortSignal): Ticket | undefined {
         if (this.closed) {
             throw this.shuttingDown();
         }
         if (signal?.aborted) {
             throw canceled();
         }
-        if (this.used < this.capacity && this.waiting.length === 0) {
-            this.used++;
-            return true;
+        if (!this.doors.admits(visit) || this.used >= this.capacity) {
+            return undefined;
         }
-        return false;
+        this.used++;
+        return { leave: this.doors.enter(visit) };
     }
-    /** Gives a slot back, and hands free ones to the jobs waiting: never more than `maxConcurrent` are taken. */
-    private release() {
-        if (this.closed) {
-            return;
+    /** Gives a slot back, and starts the jobs that waited for it: never more than `maxConcurrent` are taken. */
+    private release(ticket: Ticket) {
+        // Out of the dataset in any case: others may still need it when this runner has closed.
+        ticket.leave();
+        if (!this.closed) {
+            this.used--;
+            this.startWaiting();
         }
-        this.used--;
-        while (this.used < this.capacity) {
-            const next = this.waiting.shift();
-            if (!next) {
-                break;
+    }
+    /** Starts waiting jobs, in order, passing over those whose dataset is shut. */
+    private startWaiting() {
+        for (const entry of [...this.waiting]) {
+            if (this.closed || this.used >= this.capacity) {
+                return;
             }
-            this.used++;
-            next.grant();
+            // One that left meanwhile, or whose dataset is shut.
+            if (!this.waiting.includes(entry) || this.doors.shut(entry.visit.path)) {
+                continue;
+            }
+            let ticket: Ticket | undefined;
+            try {
+                ticket = this.take(entry.visit);
+            } catch (error) {
+                this.waiting.splice(this.waiting.indexOf(entry), 1);
+                entry.fail(error as DataError);
+                continue;
+            }
+            if (ticket) {
+                this.waiting.splice(this.waiting.indexOf(entry), 1);
+                entry.grant(ticket);
+            }
+        }
+    }
+    /** Turns away what waits for a dataset whose file is gone: deleted, or moved. */
+    turnAway(path: string) {
+        for (const entry of this.waiting.filter(({ visit }) => visit.path === path)) {
+            this.waiting.splice(this.waiting.indexOf(entry), 1);
+            entry.fail(new DatasetFileMissingError(path));
         }
     }
     /**
@@ -428,12 +473,13 @@ export class QueryRunner {
      * while the job waited, and gives the slot back if so. `fresh`: a new
      * process, never an idle one (a compaction's).
      */
-    private dispatch(signal?: AbortSignal, fresh = false): ChildProcess {
+    private dispatch(ticket: Ticket, signal?: AbortSignal, fresh = false): ChildProcess {
         if (this.closed) {
+            this.release(ticket);
             throw this.shuttingDown();
         }
         if (signal?.aborted) {
-            this.release();
+            this.release(ticket);
             throw canceled();
         }
         let reused = fresh ? undefined : this.idle.pop();
@@ -449,14 +495,15 @@ export class QueryRunner {
         return child;
     }
     /**
-     * Admits a job: a slot is its own when this returns. A job waits until
-     * `deadline` (a `performance.now()` time, so waiting counts in its time
-     * limit); at most `maxQueued` (64) wait, and the next is refused at once.
+     * Admits a job: a slot is its own when this returns, and it is in its
+     * dataset. A job waits for both until `visit.until` (so waiting counts in
+     * its time limit); at most `maxQueued` (64) wait, and the next is refused at once.
      * A job whose `signal` aborts leaves the queue.
      */
-    private async admit(deadline: number, signal: AbortSignal | undefined, timedOut: () => DataError) {
-        if (this.tryReserve(signal)) {
-            return;
+    private async admit(visit: Visit, signal: AbortSignal | undefined, timedOut: () => DataError): Promise<Ticket> {
+        const ticket = this.take(visit, signal);
+        if (ticket) {
+            return ticket;
         }
         if (this.waiting.length >= (this.options.maxQueued ?? 64)) {
             throw new DataError(
@@ -465,15 +512,17 @@ export class QueryRunner {
                 'dataspace.query_busy',
             );
         }
-        await new Promise<void>((resolve, reject) => {
+        // Admitted: the slot is this job's. `dispatch` rechecks shutdown and abandonment.
+        return await new Promise<Ticket>((resolve, reject) => {
             const cleanup = () => {
                 clearTimeout(timer);
                 signal?.removeEventListener('abort', onAbort);
             };
             const entry = {
-                grant: () => {
+                visit,
+                grant: (ticket: Ticket) => {
                     cleanup();
-                    resolve();
+                    resolve(ticket);
                 },
                 fail: (error: DataError) => {
                     cleanup();
@@ -488,11 +537,10 @@ export class QueryRunner {
                 entry.fail(error);
             };
             const onAbort = () => leave(canceled());
-            const timer = setTimeout(() => leave(timedOut()), Math.max(0, deadline - performance.now()));
+            const timer = setTimeout(() => leave(timedOut()), Math.max(0, visit.until - performance.now()));
             signal?.addEventListener('abort', onAbort, { once: true });
             this.waiting.push(entry);
         });
-        // Admitted: the slot is this job's. `dispatch` rechecks shutdown and abandonment.
     }
     private spawn() {
         const child = spawn(process.execPath, ['--no-warnings', '--input-type=module', '-e', CHILD], {
@@ -504,7 +552,7 @@ export class QueryRunner {
         child.on('error', () => undefined);
         return child;
     }
-    private park(child: ChildProcess) {
+    private park(child: ChildProcess, ticket: Ticket) {
         this.busy.delete(child);
         if (this.closed || child.exitCode !== null || this.idle.length >= (this.options.maxIdle ?? 2)) {
             child.kill('SIGKILL');
@@ -513,7 +561,7 @@ export class QueryRunner {
             (child.channel as { unref?: () => void } | undefined)?.unref?.();
             this.idle.push(child);
         }
-        this.release();
+        this.release(ticket);
     }
     async run(job: QueryJob, totalMs: number, signal?: AbortSignal): Promise<QueryResult> {
         // The time limit counts the wait for a free process too.
@@ -527,10 +575,9 @@ export class QueryRunner {
                 { seconds },
             );
         };
-        if (!this.tryReserve(signal)) {
-            await this.admit(deadline, signal, queryTimeout);
-        }
-        const child = this.dispatch(signal);
+        const visit = { path: job.path, writes: false, until: deadline };
+        const ticket = this.take(visit, signal) ?? (await this.admit(visit, signal, queryTimeout));
+        const child = this.dispatch(ticket, signal);
         const timeoutMs = Math.max(1, deadline - performance.now());
         return new Promise<QueryResult>((resolve, reject) => {
             let settled = false;
@@ -541,11 +588,11 @@ export class QueryRunner {
                 child.off('message', onMessage);
                 child.off('exit', onExit);
                 if (park) {
-                    this.park(child);
+                    this.park(child, ticket);
                 } else {
                     this.busy.delete(child);
                     child.kill('SIGKILL');
-                    this.release();
+                    this.release(ticket);
                 }
             };
             const timer = setTimeout(() => {
@@ -576,7 +623,7 @@ export class QueryRunner {
                         ms: reply.ms,
                     });
                 } else {
-                    reject(reply.busy ? datasetBusy() : queryError(reply.error));
+                    reject(reply.busy ? datasetBusy() : unlessGone(job.path, queryError(reply.error)));
                 }
             };
             const onExit = () => {
@@ -606,8 +653,10 @@ export class QueryRunner {
      */
     async batch(job: BatchJob, timeoutMs: number, recover: () => boolean): Promise<BatchOutcome> {
         const batchDeadline = performance.now() + timeoutMs;
-        if (!this.tryReserve()) {
-            await this.admit(batchDeadline, undefined, () => {
+        const visit = { path: job.path, writes: true, until: batchDeadline };
+        const ticket =
+            this.take(visit) ??
+            (await this.admit(visit, undefined, () => {
                 const seconds = Math.round(timeoutMs / 100) / 10;
                 return new DataError(
                     `The batch ran longer than ${seconds} s and was stopped; nothing it did was kept. Split it, or narrow its statements.`,
@@ -615,9 +664,8 @@ export class QueryRunner {
                     'dataspace.batch_timeout',
                     { seconds },
                 );
-            });
-        }
-        const child = this.dispatch();
+            }));
+        const child = this.dispatch(ticket);
         return new Promise<BatchOutcome>((resolve, reject) => {
             let settled = false;
             const done = () => {
@@ -636,7 +684,7 @@ export class QueryRunner {
                     } catch {
                         // The next write or read of the file rolls it back; whether it committed is unknown.
                     }
-                    this.release();
+                    this.release(ticket);
                     reject(
                         committed === false
                             ? error
@@ -680,11 +728,11 @@ export class QueryRunner {
                     return;
                 }
                 done();
-                this.park(child);
+                this.park(child, ticket);
                 if (reply.ok) {
                     resolve({ changes: reply.changes, results: reply.results, sizes: reply.sizes });
                 } else {
-                    reject(batchError(reply, job));
+                    reject(unlessGone(job.path, batchError(reply, job)));
                 }
             };
             const onExit = () => {
@@ -717,8 +765,10 @@ export class QueryRunner {
         signal?: AbortSignal,
     ): Promise<QueryResult[]> {
         const deadline = performance.now() + totalTimeoutMs;
-        if (!this.tryReserve(signal)) {
-            await this.admit(deadline, signal, () => {
+        const visit = { path: job.path, writes: false, until: deadline };
+        const ticket =
+            this.take(visit, signal) ??
+            (await this.admit(visit, signal, () => {
                 const seconds = Math.round(totalTimeoutMs / 100) / 10;
                 return new DataError(
                     `The read batch ran longer than ${seconds} s and was stopped. Send fewer statements, or narrow them.`,
@@ -726,9 +776,8 @@ export class QueryRunner {
                     'dataspace.read_batch_timeout',
                     { seconds },
                 );
-            });
-        }
-        const child = this.dispatch(signal);
+            }));
+        const child = this.dispatch(ticket, signal);
         return new Promise<QueryResult[]>((resolve, reject) => {
             const results: QueryResult[] = [];
             let settled = false;
@@ -741,11 +790,11 @@ export class QueryRunner {
                 child.off('message', onMessage);
                 child.off('exit', onExit);
                 if (park) {
-                    this.park(child);
+                    this.park(child, ticket);
                 } else {
                     this.busy.delete(child);
                     child.kill('SIGKILL');
-                    this.release();
+                    this.release(ticket);
                 }
             };
             // An abandoned request stops its batch: the process is killed, which ends its transaction.
@@ -808,7 +857,7 @@ export class QueryRunner {
                     // The file's lock, not a statement's own fault.
                     reject(datasetBusy());
                 } else {
-                    const error = queryError(reply.error);
+                    const error = unlessGone(job.path, queryError(reply.error));
                     reject(
                         reply.index >= 0
                             ? // The statement's own reason, by its code, with which statement it was.
@@ -855,8 +904,10 @@ export class QueryRunner {
     ): Promise<{ sizeBytes: number; historyBytes: number }> {
         // A compaction takes a slot as any job does, so it never adds to the processes working at once.
         const vacuumDeadline = performance.now() + timeoutMs;
-        if (!this.tryReserve()) {
-            await this.admit(vacuumDeadline, undefined, () => {
+        const visit = { path: job.path, writes: true, until: vacuumDeadline };
+        const ticket =
+            this.take(visit) ??
+            (await this.admit(visit, undefined, () => {
                 const seconds = Math.round(timeoutMs / 1000);
                 return new DataError(
                     `Compacting ran longer than ${seconds} s and was stopped; the file is as it was.`,
@@ -864,9 +915,8 @@ export class QueryRunner {
                     'dataspace.compact_timeout',
                     { seconds },
                 );
-            });
-        }
-        const child = this.dispatch(undefined, true);
+            }));
+        const child = this.dispatch(ticket, undefined, true);
         return new Promise((resolve, reject) => {
             let settled = false;
             const end = (error?: DataError, sizes?: { sizeBytes: number; historyBytes: number }) => {
@@ -876,7 +926,7 @@ export class QueryRunner {
                 settled = true;
                 clearTimeout(timer);
                 this.busy.delete(child);
-                this.release();
+                this.release(ticket);
                 const after = () => {
                     if (error) {
                         try {
@@ -918,10 +968,13 @@ export class QueryRunner {
                     reply.ok
                         ? end(undefined, reply.sizes)
                         : end(
-                              new DataError(
-                                  `Compacting failed: ${reply.error.replace(/^SQLITE_[A-Z_]+:?\s*/, '').slice(0, 200)}`,
-                                  400,
-                                  'dataspace.compact_failed',
+                              unlessGone(
+                                  job.path,
+                                  new DataError(
+                                      `Compacting failed: ${reply.error.replace(/^SQLITE_[A-Z_]+:?\s*/, '').slice(0, 200)}`,
+                                      400,
+                                      'dataspace.compact_failed',
+                                  ),
                               ),
                           ),
             );

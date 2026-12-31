@@ -40,6 +40,7 @@ import {
     type DashboardOutlineRow,
     type DashboardResponse,
     type DashboardReview,
+    type ReviewedFigure,
     type DashboardAgentCode,
     type DashboardRouteCode,
     type DashboardRunBody,
@@ -49,6 +50,7 @@ import {
     type DashboardStateBody,
     type DashboardSummary,
     type DashboardValidation,
+    type DatasetUsesResponse,
     type DashboardVersionsResponse,
     type KeepVersionsBody,
     type ShareDashboardBody,
@@ -56,6 +58,7 @@ import {
     type PublishDashboardBody,
     type DashboardNotes,
 } from '@socio/shared/dashboards/api';
+import { tileFigure } from '@socio/shared/dashboards/blocks';
 import {
     blockingChecks,
     checkDashboardDefinition,
@@ -79,7 +82,7 @@ import {
     type DashboardExplainRowsResponse,
 } from '@socio/shared/dashboards/explain';
 import { withoutRecorded } from '@socio/shared/dashboards/level-results';
-import { metricAlone } from '@socio/shared/dashboards/metric-block';
+import { ALONE_BLOCK, metricAlone } from '@socio/shared/dashboards/metric-block';
 import {
     planColumns,
     type ExpandedDashboard,
@@ -240,7 +243,12 @@ function seenAlone<T extends { answer: { status: string } }>(of: Explainable, re
 /** How far a client's clock, or another server's, may be ahead. */
 const CLOCKS_MS = 60_000;
 
-const notFound = () => new DashboardError('There is no such dashboard.', 404, DASHBOARD_ROUTE_CODES.notFound);
+const notFound = () =>
+    new DashboardError(
+        'This dashboard isn’t available. It may have been deleted, or it isn’t shared with you.',
+        404,
+        DASHBOARD_ROUTE_CODES.notFound,
+    );
 const noSuchMetric = () => new DashboardError('There is no such metric.', 404, METRIC_ROUTE_CODES.notFound);
 const forbidden = (message: string) => new DashboardError(message, 403, DASHBOARD_ROUTE_CODES.forbidden);
 const invalid = (problems: SpecProblem[]) =>
@@ -394,6 +402,8 @@ export interface DashboardsPorts {
     spaces: {
         spaces(): ReadonlyArray<{ id: string }>;
         readsSpace(userId: string, spaceId: string): boolean;
+        /** Whether they read it only as a workspace admin. Without it, nobody is said to. */
+        readsSpaceAsAdmin?(userId: string, spaceId: string): boolean;
         editsSpace(userId: string, spaceId: string): boolean;
         /**
          * Whether the socio of a chat may read a Space now (`socioReads`: one it
@@ -515,8 +525,11 @@ export function listedOutline(
     };
 }
 
-/** What a figure is explained on: a dashboard, or a metric's own page, whose one block is `ALONE_BLOCK`. */
-type Explainable = string | MetricPin;
+/**
+ * What a figure is explained on: a dashboard, or a metric by itself, whose one block is `ALONE_BLOCK`: as it is now, or
+ * as it was `found` by who goes on with that.
+ */
+type Explainable = string | MetricPin | { found: UsedMetric };
 
 /** The person a dashboard is for while it is a draft. */
 const forWhom = (d: StoredDashboardSummary) => d.createdFor ?? d.ownerUserId;
@@ -769,18 +782,44 @@ export class Dashboards {
         // The columns a rows answer has, as the compiler plans them: the first one labels rows without a label.
         const { dataset, table } = at;
         const first = this.ports.specs.validate(reader, { spec: { source: { dataset, table } } }).columns?.[0];
+        return (await this.maybeOver(reader, dataset)).flatMap(({ title, definition, its }) =>
+            usesColumn(definition, its, { ...at, first }) ? [title] : [],
+        );
+    }
+
+    /** What a person who can delete or move a dataset sees that takes figures from it (`DatasetUsesResponse`). */
+    async over(userId: string, dataset: string): Promise<DatasetUsesResponse> {
+        this.ports.specs.requireManaged(userId, dataset);
+        const reader = readerOf(userId);
+        const from = (source: unknown) => (source as { dataset?: unknown } | undefined)?.dataset === dataset;
+        const dashboards = (await this.maybeOver(reader, dataset, 'told')).filter(
+            ({ definition, its }) =>
+                Object.values((definition as { sources?: object }).sources ?? {}).some(from) ||
+                its.some((metric) => readsOf(metric).some(({ source }) => from(source))),
+        );
+        return {
+            schema: DASHBOARDS_SCHEMA,
+            dashboards: dashboards.map(({ id, title, status, spaceId }) => ({ id, title, status, spaceId })),
+            ...(this.hasMetrics(userId) ? { metrics: await this.ports.metrics!.over!(reader, dataset) } : {}),
+        };
+    }
+
+    /** The dashboards a reader sees that name a dataset or any metric, by title, each with what its metrics mean now. */
+    private async maybeOver(reader: DataReader, dataset: string, unread?: 'told') {
         const listed = (await this.listedFor(reader)).filter(
-            ({ outline }) => outline.usesMetrics || listedOutline(outline).datasets?.includes(at.dataset),
+            ({ outline }) => outline.usesMetrics || listedOutline(outline).datasets?.includes(dataset),
         );
         const read = new Map((await this.ports.repo.all(listed.map((d) => d.id))).map((d) => [d.id, d]));
         // Each metric once, however many dashboards name it.
         const named = new Map([...read.values()].flatMap(savedMetrics).map((use) => [use.versionId, use]));
-        const found = (await this.ports.metrics?.used(reader, [...named.values()], 'dashboard')) ?? [];
+        const found = (await this.ports.metrics?.used(reader, [...named.values()], 'dashboard', unread)) ?? [];
         const metrics = new Map([...named.keys()].map((id, i) => [id, found[i]?.metric]));
-        return listed.flatMap(({ id, title }) => {
+        return listed.flatMap(({ id }) => {
             const d = read.get(id);
-            const its = d ? savedMetrics(d).flatMap(({ versionId }) => metrics.get(versionId) ?? []) : [];
-            return d && usesColumn(d.definition, its, { ...at, first }) ? [title] : [];
+            // Checked again, as it is read after the list.
+            return d && this.sees(reader, d)
+                ? [{ ...d, its: savedMetrics(d).flatMap(({ versionId }) => metrics.get(versionId) ?? []) }]
+                : [];
         });
     }
 
@@ -1158,9 +1197,14 @@ export class Dashboards {
      * `GET /dashboards/:id/review`: what the person who may publish it looks at
      * first. Its checks run now, as they do again when it is published.
      */
-    async review(userId: string, id: string): Promise<DashboardReview> {
+    async review(userId: string, id: string, again = false): Promise<DashboardReview> {
         const d = await this.editable(userId, id);
         const used = await this.usedNow(userId, savedMetrics(d));
+        const figures = await this.figuresOf(userId, used);
+        // Saved again while its figure was read: all of it once more, so that the two are of one save.
+        if (!again && figures.includes('moved')) {
+            return this.review(userId, id, true);
+        }
         const checked = await this.goesLive(userId, d, { shown: [], drafts: true });
         const problems = checked.ok
             ? await this.publishProblems(userId, used)
@@ -1174,12 +1218,48 @@ export class Dashboards {
             version: d.version,
             spaceId: d.spaceId,
             review: fingerprint(d, used),
-            ...(used.length ? { metrics: reviewed(used) } : {}),
+            ...(used.length ? { metrics: reviewed(used, figures) } : {}),
             checks: await this.checksNow(userId, def, def.checks ?? []),
             mustPass: blockingChecks(def).map(({ name }) => name),
             audience: await this.audience(userId, id, { published: d.status === 'draft' }),
             ...(problems.length ? { problems } : {}),
         };
+    }
+
+    /**
+     * The figure of each of `used`, as it was found, for who reads its data: what its own page shows, worked out as
+     * "How it's worked out" says. None of one in another unit since, which is among the review's problems.
+     */
+    private async figuresOf(userId: string, used: readonly UsedMetric[]) {
+        const at = this.now();
+        const figure = async (found: UsedMetric, how: RunHow): Promise<ReviewedFigure | 'moved' | undefined> => {
+            if (!found.reads || found.unitChanged) {
+                return undefined;
+            }
+            const body = { block: ALONE_BLOCK, metric: found.standing.metric, at };
+            const read = await this.explained(userId, { found }, body, how, true).catch((error: unknown) => {
+                // It isn't there any more, or not theirs to read.
+                if (error instanceof DashboardError && error.status === 404) {
+                    return undefined;
+                }
+                throw error;
+            });
+            if (!read || read.answer === MOVED) {
+                return 'moved';
+            }
+            if (read.answer.status !== 'ok') {
+                return { failed: true };
+            }
+            const { value, empty, missing, amountsUnchecked, range } = read.answer;
+            return {
+                value: tileFigure({ totals: { value }, rows: [] }, 'value'),
+                ...{ range, at },
+                ...(empty ? { empty } : {}),
+                ...(missing?.length ? { missing } : {}),
+                ...(amountsUnchecked ? { amountsUnchecked } : {}),
+            };
+        };
+        return this.runs.within({ fresh: true, at }, (how) => Promise.all(used.map((one) => figure(one, how))));
     }
 
     /** What keeps `used` from being published with their dashboard. */
@@ -1932,15 +2012,22 @@ export class Dashboards {
                 .filter((dataset) => typeof dataset === 'string'),
         );
         const others = people.filter((person) => person !== userId);
+        const { spaceId } = d;
+        const asAdmin = others.filter((one) => spaceId && this.ports.spaces.readsSpaceAsAdmin?.(one, spaceId)).length;
+        const seen = {
+            schema: DASHBOARDS_SCHEMA,
+            people: people.length,
+            ...(asAdmin ? { admins: asAdmin } : {}),
+        } as const;
         const known = new Set([...datasets].map((dataset) => this.ports.specs.readersKnown(userId, dataset)));
         const unknown = known.has('no_access') ? 'no_access' : known.has('shared_area') ? 'shared_area' : undefined;
         if (others.length > 0 && unknown) {
-            return { schema: DASHBOARDS_SCHEMA, people: people.length, unknown };
+            return { ...seen, unknown };
         }
         const withoutData = others.filter((person) =>
             [...datasets].some((dataset) => !this.ports.specs.readsDataset(person, dataset)),
         );
-        return { schema: DASHBOARDS_SCHEMA, people: people.length, withoutData: withoutData.length };
+        return { ...seen, withoutData: withoutData.length };
     }
 
     /** `DELETE /dashboards/:id`: soft, by someone who may change it, or could if they had metrics. */
@@ -2065,8 +2152,12 @@ export class Dashboards {
      * one look at the metric: the dashboard around it, what is read, and the save it says that is of. A draft is
      * as it would be published now, for its owner to decide by.
      */
-    private async runnableAlone(who: string | DataReader, pin: MetricPin, body: { at?: number | undefined }) {
-        const read = async (use: MetricUse) => {
+    private async runnableAlone(
+        who: string | DataReader,
+        of: Exclude<Explainable, string>,
+        body: { at?: number | undefined },
+    ) {
+        const find = async (use: MetricUse) => {
             const { metrics } = this.ports;
             const [is] =
                 metrics && this.hasMetrics(readerOf(who).userId)
@@ -2075,6 +2166,9 @@ export class Dashboards {
             if (!is) {
                 throw noSuchMetric();
             }
+            return is;
+        };
+        const read = async (is: UsedMetric) => {
             const { metric, version, versionId } = is.standing;
             const d = {
                 version: aloneVersion({ version, revision: is.revision }),
@@ -2088,12 +2182,12 @@ export class Dashboards {
             }
             return { d, def, metrics: reading.runs, used: reading.used };
         };
-        const { d, def, metrics, used } = await read(pin);
+        const { d, def, metrics, used } = await read('found' in of ? of.found : await find(of));
         const moment = this.momentOf(body);
         const ctx = { workspaceTimeZone: this.ports.workspaceTimeZone(), at: moment.at };
         const values = defaultParams(def);
         // The very version found: another of its name isn't the one asked about.
-        const again = () => read(d.metrics[0]!);
+        const again = async () => read(await find(d.metrics[0]!));
         return { d, def, metrics: steppedPlans(def, metrics, values, ctx), used, values, ctx, moment, again };
     }
 

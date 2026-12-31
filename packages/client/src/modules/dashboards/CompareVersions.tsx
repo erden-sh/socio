@@ -20,6 +20,7 @@ import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { type Compared, ComparedMetric } from './ComparedMetric';
+import { LoadFailed } from './LoadFailed';
 import { type Dashboard, newerIn, useMoveVersions, writtenOf } from './move-versions';
 import { send } from './send';
 import './compare.css';
@@ -171,14 +172,11 @@ export function CompareVersions({ id }: { id: string }) {
         return (
             <WorkspacePage {...page}>
                 {failure ? (
-                    <>
-                        <p role="alert" className="text-sm text-destructive">
-                            {errorText(failure, t('dashboards.newer:load-error'))}
-                        </p>
-                        <Button variant="outline" className="mt-3" onClick={() => void load()}>
-                            {t('dashboards:page.retry')}
-                        </Button>
-                    </>
+                    <LoadFailed
+                        error={failure}
+                        fallback={t('dashboards.newer:load-error')}
+                        onRetry={() => void load()}
+                    />
                 ) : (
                     <Skeleton className="h-96 max-w-3xl" />
                 )}

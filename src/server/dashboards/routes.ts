@@ -141,6 +141,10 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         '/dashboards/socio-datasets/:dotId',
         answer((c, userId) => service.socioDatasets(userId, c.req.param('dotId')!)),
     );
+    app.get(
+        '/dashboards/over/:dataset',
+        answer((c, userId) => service.over(userId, c.req.param('dataset')!)),
+    );
     app.post(
         '/dashboards/validate',
         limit,
