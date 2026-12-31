@@ -3,7 +3,7 @@
 // code, never a body.
 const TIMEOUT_MS = 20_000;
 /** A turn with several tool calls takes a while. */
-const TURN_TIMEOUT_MS = 300_000;
+const TURN_TIMEOUT_MS = 400_000;
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 

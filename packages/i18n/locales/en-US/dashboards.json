@@ -2,7 +2,8 @@
     "title": "Dashboards",
     "nav": {
         "label": "Dashboards and metrics",
-        "metrics": "Metrics"
+        "metrics": "Metrics",
+        "about": "About {{label}}"
     },
     "list": {
         "subtitle": "Tiles, charts, tables and checks over your datasets.",
@@ -53,6 +54,7 @@
         "published": "Published.",
         "draft": "Draft: only you can see it until you publish it.",
         "draft-metrics": "Draft: only you can see it. It uses metrics, so you can’t publish it until an admin turns on metrics for you.",
+        "no-edit-metrics": "This dashboard uses metrics, so you can’t edit it until an admin turns on metrics for you.",
         "updated": "Updated <time></time>",
         "updated-kept_one": "Updated {{time}}, {{count, number}} block from {{since}}. Too much was asked for at once.",
         "updated-kept_other": "Updated {{time}}, {{count, number}} blocks from {{since}}. Too much was asked for at once.",
@@ -145,6 +147,8 @@
         "block-all": "All dates",
         "block-own": "Its own dates",
         "block-mixed": "Figures with their own dates",
+        "now": "Now",
+        "now-not-range": "Now, not for the dates above",
         "checked": "Checked",
         "checked-for": "Checked for {{dates, list}}",
         "all": "all dates",

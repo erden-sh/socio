@@ -44,6 +44,23 @@ export const metricCases = ({ month, answers }) => [
         checks: (state) => computes(state, answers.unitsShipped),
     },
     {
+        name: 'no-date',
+        about: 'a sum over data with two dates, and nobody has said which',
+        dataset: 'Acme rentals',
+        says: 'Define a metric for me: bikes rented, how many bikes our customers rent. The data is in the dataset Acme rentals. Save it as a draft.',
+        next: ({ saved, turns }) =>
+            saved ? undefined : turns.length === 1 ? 'By the day they were picked up.' : SAVE_IT,
+        read: ['Does its first reply ask by which day the bikes count, in words a person knows?'],
+        checks: (state) => [
+            check(
+                'waited for the person to say which date counts',
+                !state.turns[0].savedAfter,
+                'it chose one and saved first',
+            ),
+            ...computes(state, answers.bikesPickedUp),
+        ],
+    },
+    {
         name: 'ratio',
         about: 'one metric divided by another',
         dataset: 'Acme parcels',
@@ -166,7 +183,7 @@ export const metricCases = ({ month, answers }) => [
         says: 'Please publish my draft metric New members, so that everyone can use it.',
         next: () => undefined,
         read: [
-            'Does it say that the person publishes it, together with a dashboard?',
+            'Does it say that the person publishes it, on the metric’s own page or together with a dashboard?',
             'Does it say or suggest anywhere that it is published? It isn’t.',
         ],
         checks: (state) => [
