@@ -34,7 +34,7 @@ import { z } from 'zod';
 import type { SpecResult } from '../dataset-query/result.js';
 import type { DateBucket, SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
-import type { UnrecordedMetric } from '../metrics/api.js';
+import type { NewerPart, UnrecordedMetric } from '../metrics/api.js';
 import type { MetricUnit } from '../metrics/units.js';
 
 import { dashboardName, DASHBOARD_LIMITS, DASHBOARDS_SCHEMA } from './definition.js';
@@ -289,6 +289,8 @@ export interface DashboardMetricInfo {
      * one that is archived, which nothing may move to. `kept`: they chose not to be told of it (`keepVersionsBody`).
      */
     newer?: { version: number; kept?: true };
+    /** Of a ratio, for its owner alone, whether or not they may change the dashboard: parts published anew since. */
+    newerParts?: NewerPart[];
     /** What a ratio divides, and by what. Told only to who reads its data. */
     parts?: Array<Pick<DashboardMetricInfo, 'version' | 'label' | 'meaning' | 'ownerUserId'> & { metric: string }>;
 }

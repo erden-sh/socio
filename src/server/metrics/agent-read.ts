@@ -340,6 +340,8 @@ export function metricReads(service: Pick<Metrics, 'list' | 'open' | 'query' | '
                 }
                 const { metric, versions } = found;
                 const draft = versions.find((v) => v.status === 'draft');
+                // One they were told of and don't take now isn't news.
+                const newerParts = (metric.newerParts ?? []).filter(({ kept }) => !kept);
                 const shown =
                     block === undefined && splitBy === undefined
                         ? {}
@@ -369,6 +371,13 @@ export function metricReads(service: Pick<Metrics, 'list' | 'open' | 'query' | '
                     ...(metric.recording ? { recording: metric.recording } : {}),
                     // Its owner's alone: what a change of it starts from.
                     ...(metric.revision !== undefined ? { revision: metric.revision } : {}),
+                    ...(newerParts.length
+                        ? {
+                              newerParts: newerParts.map((part) => ({ ...part, label: cut(part.label, LISTED_LABEL) })),
+                              newerPartsNote:
+                                  'The person owns this ratio, and these parts have a newer definition than the version its newest published version uses. Tell them. Don’t draft a new version of the ratio unless they ask: its figures would change, and only they can publish it.',
+                          }
+                        : {}),
                     definition: metric.definition,
                     // Every one the reader sees, newest first.
                     published: versions.filter((v) => v !== draft).map((v) => v.version),

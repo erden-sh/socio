@@ -684,6 +684,8 @@ it('gives a fresh database and a release-1 database the same schema, keeping its
         ['message_reactions', 0],
         // Metrics, their versions and every save (metrics 1 and 2).
         ['metric_freed_names', 0],
+        // The newer parts a ratio's owner doesn't take (metrics 6).
+        ['metric_kept_parts', 0],
         // Who was told of a metric they can't read any more (metrics 5).
         ['metric_lost_access', 0],
         ['metric_revisions', 0],

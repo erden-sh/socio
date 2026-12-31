@@ -6,7 +6,7 @@ import type { LevelSamples } from '@socio/shared/dashboards/level-results';
 import type { DashboardMetric } from '@socio/shared/dashboards/metric-refs';
 import type { ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn } from '@socio/shared/dataset-query/result';
-import type { MetricDashboard, MetricPin, MetricProblem, UnrecordedMetric } from '@socio/shared/metrics/api';
+import type { MetricDashboard, MetricPin, MetricProblem, NewerPart, UnrecordedMetric } from '@socio/shared/metrics/api';
 import type { UnsampledSplit } from '@socio/shared/metrics/samples';
 
 import type { DataReader } from '../dataspace/contract.js';
@@ -98,6 +98,12 @@ export interface MetricUsesShape {
      * recorded, such as a version that was replaced, isn't told.
      */
     unrecorded(userId: string, versions: readonly MetricStanding[]): Promise<UnrecordedMetric[]>;
+    /**
+     * By name, of these metrics: the parts of the person's own ratios that were
+     * published anew since (`NewerPart`). Whichever version is meant, it is
+     * the ratio's newest published one that is asked about. One without any isn't named.
+     */
+    newerParts(userId: string, names: readonly string[]): Promise<Record<string, NewerPart[]>>;
     /**
      * A level's nightly samples, for who reads its data now and in its unit: that is
      * checked before and after they are read. Undefined for anyone else. The caller

@@ -15,6 +15,7 @@
  *   `POST /metrics/:name/publish` (`publishMetricBody`), and
  *   `POST /metrics/:name/archive` and `/restore` (`archiveMetricBody`).
  * - `POST /metrics/:name/discard` (`discardMetricBody`): a draft thrown away (`MetricDiscarded`).
+ * - `PUT /metrics/:name/newer-parts` (`keepPartsBody`): a ratio's owner stays with its parts as they are (`MetricNewerParts`).
  * - `POST /metrics/:name/take-over`: an admin's, for a metric whose owner has left.
  *
  * Who: a definition is read by whoever reads its data (a ratio's, by whoever
@@ -151,8 +152,23 @@ export interface MetricSummary {
     canEdit: boolean;
     /** Its owner has left or can't read its data now, and the person asking is an admin who can: they may take it over. */
     canTakeOver?: true;
+    /** For its owner alone: parts of its newest published version that were published anew since. */
+    newerParts?: NewerPart[];
     /** Of a level's newest published version, for its owner and admins: whether its nightly value is still recorded. */
     recording?: MetricRecording;
+}
+
+/**
+ * A part of a ratio with a newer published version than the one it uses, told
+ * its owner when they read that one's data. An archived part isn't told: no new version may use it.
+ */
+export interface NewerPart extends MetricPin {
+    /** What the newer version is called. */
+    label: string;
+    /** The newest version whose data they read. */
+    newer: number;
+    /** They chose not to be told of it (`keepPartsBody`): of one after it they are. */
+    kept?: true;
 }
 
 /** Since when a level is recorded; nothing when it never was. It says nothing of the data itself. */
@@ -275,6 +291,24 @@ export type PublishMetricBody = z.infer<typeof publishMetricBody>;
 
 export const discardMetricBody = publishMetricBody;
 export type DiscardMetricBody = z.infer<typeof discardMetricBody>;
+
+/**
+ * By a ratio's part, the newer version its owner was told of and doesn't take now.
+ * They are told again of one after it. `null` takes that back.
+ */
+export const keepPartsBody = z
+    .object({
+        keep: z
+            .record(metricPin.shape.metric, version.nullable())
+            .refine((o) => Object.keys(o).length <= 2, 'A ratio has two parts.'),
+    })
+    .strict();
+export type KeepPartsBody = z.infer<typeof keepPartsBody>;
+
+export interface MetricNewerParts {
+    schema: typeof METRICS_SCHEMA;
+    newerParts: NewerPart[];
+}
 
 /** A dashboard that uses a metric. */
 export interface MetricDashboard {
