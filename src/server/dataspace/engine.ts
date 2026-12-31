@@ -104,11 +104,11 @@ import {
     type ChangesPage,
 } from './stamps.js';
 import {
+    enterWal,
     type JournalMode,
     journalModeOf,
     LOCK_MS,
     type SwitchResult,
-    enterWal,
     walBytes,
     WalKeeper,
     type WalLimits,
