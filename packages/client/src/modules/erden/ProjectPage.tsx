@@ -475,7 +475,15 @@ function EarlierSave({
             className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-muted px-4 py-3 text-sm"
         >
             <span>
-                {t('erden:earlier.line')} {save && <LocalTime value={save.savedAt} format={moment} />}
+                {save ? (
+                    <Trans
+                        t={t}
+                        i18nKey="erden:earlier.line-of"
+                        components={{ time: <LocalTime value={save.savedAt} format={moment} /> }}
+                    />
+                ) : (
+                    t('erden:earlier.line')
+                )}
             </span>
             <span className="flex flex-wrap gap-2">
                 {project.canEdit && project.archivedAt === null && (

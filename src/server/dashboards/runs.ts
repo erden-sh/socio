@@ -28,7 +28,7 @@ import { firstOfLevel, withOthersTogether } from '@socio/shared/dashboards/level
 import { comparedDates, comparedRange, comparedSteps, overlap } from '@socio/shared/dashboards/metric-compare';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import {
-    addsUp,
+    togetherOf,
     compareFigures,
     cutBeforeSort,
     mergeMetricResults,
@@ -67,11 +67,11 @@ import {
     type ExactGroup,
     type EveryGroup,
     type FirstGroups,
+    type FirstRows,
     type FilterNode,
     type QuerySpec,
     type QueryWindow,
     type FigureMeasures,
-    type QueryMeasure,
 } from '@socio/shared/dataset-query/spec';
 import { canonicalJson } from '@socio/shared/metrics/definition';
 import { readFigure } from '@socio/shared/metrics/figure';
@@ -447,10 +447,10 @@ function mergedAnswer(
             return [];
         }
         // Beside a level kept by its choices alone, the others have the same groups.
-        const { kind, query } = plan.reads[i % plan.reads.length]!;
+        const read = plan.reads[i % plan.reads.length]!;
         return [
-            choices && kind !== 'balance'
-                ? withOthersTogether(answer.result, query.measures as QueryMeasure[], plan.splits[0]!, choices)
+            choices && read.kind !== 'balance'
+                ? withOthersTogether(answer.result, read, plan.splits[0]!, choices)
                 : answer.result,
         ];
     });
@@ -774,6 +774,9 @@ export interface OpenedTable {
     label: string;
 }
 
+/** The most rows a table's row opens to where its detail lists rows, on either engine; the answer says how many there are. */
+const DETAIL_ROWS = 500;
+
 /**
  * The table's query as one of its detail's queries reads its rows: a row of
  * days is those days by the date the detail's own metric counts on.
@@ -1080,7 +1083,7 @@ export class DashboardRuns {
             /** What the server says of a metric's measures. */
             figure?: FigureMeasures;
             /** Only a metric's first groups, or every one to choose from; a table's query has its own. */
-            first?: FirstGroups | EveryGroup;
+            first?: FirstGroups | EveryGroup | FirstRows;
             /** Given the statement it runs. */
             onStatement?: (statement: RanStatement) => void;
         } = {},
@@ -1308,7 +1311,10 @@ export class DashboardRuns {
                     const live = onlyPast ? undefined : () => now(free);
                     const answer = await readLevel(levels!, who, asked, one, past, range, live);
                     return few && answer.status === 'ok' && plan.splits.length === 1
-                        ? { ...answer, result: firstOfLevel(answer.result, plan.splits[0]!, few, addsUp(read)) }
+                        ? {
+                              ...answer,
+                              result: firstOfLevel(answer.result, plan.splits[0]!, few, togetherOf(read)),
+                          }
                         : answer;
                 };
             });
@@ -1840,7 +1846,10 @@ export class DashboardRuns {
             if (!place) {
                 return 'no_detail';
             }
-            const answer = await this.query(who, def, query, values, ctx, how, { exact: place });
+            const answer = await this.query(who, def, query, values, ctx, how, {
+                exact: place,
+                first: { listed: DETAIL_ROWS },
+            });
             const resolved = resolveBlockQuery(def as DashboardDefinition, query, values, ctx);
             const spec: RowSpec = resolved.ok ? resolved.spec : {};
             const days = daysOf(place, timeFieldsOf(spec));

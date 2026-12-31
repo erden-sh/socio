@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { statedAs } from '../src/server/erden/names.js';
 import { placesIn } from '../src/server/erden/places.js';
 import { filesNames, filesPlaces, filesProblems, filesWords } from '../src/server/erden/reader.js';
 
@@ -46,6 +47,64 @@ r:Ink a :Thing .
 <../z> a <//example.com/w> .`;
     const names = ['words#Pen', 'words#Cup', 'a/b/c?d#Ink', 'a/b/x', 'a/b/c?d', 'y', 'a/b/c?q', 'a/z', 'w'];
     expect(find(said, ...names)).toEqual([3, 4, 7, 8, 8, 8, 8, 9, 9]);
+});
+
+it('finds the line of a value however the file writes it, and only when there is one such line', () => {
+    const XSD = 'http://www.w3.org/2001/XMLSchema#';
+    const at = (path: string, term: string, files: Record<string, string>, about = 'Pen') => {
+        const one = { about: `https://example.com/words#${about}`, path: `https://example.com/words#${path}`, term };
+        const place = placesIn(files, new Set(), undefined, [one]).get(statedAs(one));
+        return place && `${place.file} ${place.line}`;
+    };
+    const head = '@prefix : <https://example.com/words#> . @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n';
+    const file = `${head}:Pen a :Thing ;
+    :price 0120 ,
+        1.50 ;
+    :said """Two
+lines, "so"."""@en-GB ,
+        "caf\\u00e9" ;
+    :on "2026-01-01"^^xsd:date
+        ;
+    :true true ; :next
+        :Ink ;
+    :twice 5 .
+:Pen :twice 5 .
+# :Pen :price 7 .
+:Ink :price 8 .`;
+    const files = { 'a.ttl': file, 'a.shapes.ttl': `${head}:Pen :price 9 .` };
+    for (const [path, term, line] of [
+        ['price', `"0120"^^<${XSD}integer>`, 3],
+        ['price', `"1.50"^^<${XSD}decimal>`, 4],
+        ['said', '"Two\\nlines, \\"so\\"."@en-gb', 5],
+        ['said', '"café"', 7],
+        ['on', `"2026-01-01"^^<${XSD}date>`, 8],
+        ['true', `"true"^^<${XSD}boolean>`, 10],
+        ['next', '<https://example.com/words#Ink>', 11],
+    ] as const) {
+        expect([term, at(path, term, files)]).toEqual([term, `a.ttl ${line}`]);
+    }
+    for (const [path, term, about] of [
+        // The same number written otherwise, or of another kind or language, isn't what the file says.
+        ['price', `"120"^^<${XSD}integer>`],
+        ['price', '"0120"'],
+        ['said', '"café"@fr'],
+        // Twice: either could be meant.
+        ['twice', `"5"^^<${XSD}integer>`],
+        // Only a comment, another thing or the rules say it.
+        ['price', `"7"^^<${XSD}integer>`],
+        ['price', `"8"^^<${XSD}integer>`],
+        ['price', `"9"^^<${XSD}integer>`],
+        ['next', '<https://example.com/words#Pen>', 'Ink'],
+        // Not a term at all, or more than one.
+        ['price', '120'],
+        ['price', '<'],
+        ['price', `"0120"^^<${XSD}integer> . <a:b> <a:b> <a:b>`],
+    ] as const) {
+        expect([term, at(path, term, files, about)]).toEqual([term, undefined]);
+    }
+    const both = { 'a.ttl': `${head}:Pen :price 3 .`, 'b.ttl': `${head}\n:Pen :price 3, 4 .` };
+    expect(at('price', `"3"^^<${XSD}integer>`, both)).toBeUndefined();
+    expect(at('price', `"4"^^<${XSD}integer>`, both)).toBe('b.ttl 3');
 });
 
 it('tells two addresses apart that a browser takes for one', () => {

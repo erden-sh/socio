@@ -18,7 +18,7 @@ import { expect } from 'vitest';
 import { WORKSPACE_OWNER_ID, type ColumnType } from '@socio/shared/data-types';
 import type { FieldSetting } from '@socio/shared/dataset-query/kinds';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
-import type { EveryGroup, FigureMeasures, FirstGroups } from '@socio/shared/dataset-query/spec';
+import type { EveryGroup, FigureMeasures, FirstGroups, FirstRows } from '@socio/shared/dataset-query/spec';
 
 import { sqliteApprovals } from '../../src/server/approvals/services.js';
 import type { StageAnswer } from '../../src/server/dataspace/analytics/ipc.js';
@@ -209,7 +209,7 @@ function finish(
             zeroFilled?: readonly string[];
             figure?: FigureMeasures;
             /** Only the first groups (`CompileInput.first`). */
-            first?: FirstGroups | EveryGroup;
+            first?: FirstGroups | EveryGroup | FirstRows;
         } = {},
     ) => {
         const answer = await runner.run(

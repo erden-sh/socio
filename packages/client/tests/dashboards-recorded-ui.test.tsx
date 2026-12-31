@@ -154,6 +154,78 @@ const byRegion = (rows: SpecRow[], more: Partial<SpecResult> = {}) =>
         />,
     );
 
+it('says once that the other values have no figure since theirs don’t add up, and nothing where they have one', () => {
+    const others = (open: number | null, more: Partial<SpecRow> = {}) => ({
+        ...{ values: { region: null, open }, other: true as const },
+        ...(open === null ? { cannotAdd: ['open'] } : {}),
+        ...more,
+    });
+    const north = { values: { region: 'North', open: 50_000 } };
+    const line = 'There’s no figure for Other values, because these figures can’t be added up.';
+    const said = (row: SpecRow, more: Partial<SpecResult> = {}) => {
+        byRegion([north, row], { sampled: true, ...more });
+        return notes();
+    };
+    expect(said(others(null))).toEqual([line]);
+    expect(cells()[1]).toEqual(['Other values', '—']);
+    // A figure that adds up, or is today's; a row without a value; one with a reason of its own.
+    expect(said(others(2000))).toEqual([]);
+    expect(said({ values: { region: null, open: null } })).toEqual([]);
+    expect(said(others(null, { empty: { open: 'no_level' } }))).toEqual([
+        'No figure for Other values: no row says how much there is.',
+    ]);
+    expect(said(others(null, { empty: { open: 'not_sampled' }, recorded: none({ why: 'timed_out' }) }))).toEqual([
+        'Not recorded for Other values: reading it took too long.',
+    ]);
+    // Empty for a reason the server doesn't tell, such as a sum too large, it isn't known; nor where one row of them is.
+    expect(said(others(null, { cannotAdd: undefined }))).toEqual([]);
+    expect(said(others(null, { cannotAdd: ['late'] }))).toEqual([]);
+    // By month too: none before the figure of today, and nothing where it isn't the last one there is.
+    const month = (time: string, open: number | null) => others(open, { values: { month: time, region: null, open } });
+    const monthly = (...rows: SpecRow[]) => {
+        byRegion(rows, { sampled: true, columns: [MONTH, REGION, OPEN] });
+        return notes();
+    };
+    expect(monthly(month('2026-10-01', null), month('2026-11-01', null), month('2026-12-01', 3000))).toEqual([
+        'There are no earlier figures for Other values, because these figures can’t be added up.',
+    ]);
+    expect(monthly(month('2026-10-01', null), month('2026-11-01', null))).toEqual([line]);
+    expect(monthly(month('2026-10-01', 3000), month('2026-11-01', null))).toEqual([]);
+    const untold = { ...month('2026-12-01', null), cannotAdd: undefined };
+    expect(monthly(month('2026-11-01', null), untold)).toEqual([]);
+    // Each figure from its own first month: the one with an earlier start is no reason to say nothing.
+    const two = (...figures: Array<[open: number | null, late: number | null]>) => {
+        const rows = figures.map(([open, late], i) => ({
+            ...{ values: { month: `2026-1${i}-01`, region: null, open, late }, other: true as const },
+            cannotAdd: [...(open === null ? ['open'] : []), ...(late === null ? ['late'] : [])],
+        }));
+        render(
+            <DataTable
+                title="By region"
+                label={{ column: 'region', label: 'Region' }}
+                columns={[
+                    { column: 'open', label: 'Open orders' },
+                    { column: 'late', label: 'Late orders' },
+                ]}
+                result={answer([MONTH, REGION, OPEN, { ...OPEN, name: 'late' }], rows, { sampled: true })}
+            />,
+        );
+        return notes();
+    };
+    const earlier = 'There are no earlier figures for Other values, because these figures can’t be added up.';
+    expect(two([null, null], [200, null], [120, 120])).toEqual([earlier]);
+    const under = (text: string, label: string) => text.replace('Other values', `Other values under ${label}`);
+    expect(two([null, null], [null, null], [120, null])).toEqual([
+        under(earlier, 'Open orders'),
+        under(line, 'Late orders'),
+    ]);
+    expect(two([null, 200], [null, null], [120, 120])).toEqual([under(earlier, 'Open orders')]);
+    // A chart says it under itself.
+    const props = { title: 'By region', x: 'region', xLabel: 'Region', series: chart.series };
+    render(<BarChart {...props} result={answer([REGION, OPEN], [north, others(null)], { sampled: true })} />);
+    expect(notes()).toEqual([line]);
+});
+
 it('tells the values that aren’t choices from the empty ones, and says the day in a table', () => {
     const recorded = on('2026-11-28');
     byRegion(

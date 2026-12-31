@@ -335,7 +335,9 @@ it('shows what an earlier save held, says so, and leads back', async () => {
     expect(host.querySelector('[data-slot="erden-saves"]')!.textContent).toContain('Ada');
     await press(/Someone no longer here/);
     expect(lines()).toEqual([':Pencil a :Thing .\n']);
-    expect(host.querySelector('[data-slot="erden-earlier"]')!.textContent).toContain('Nov 5, 2026');
+    expect(host.querySelector('[data-slot="erden-earlier"]')!.textContent).toMatch(
+        /^You’re reading the save of Nov 5, 2026, [^.]+\./,
+    );
     await press('Read the newest');
     expect(router.state.location.search).toBe('?file=words.shapes.ttl');
     expect(host.querySelector('[data-slot="erden-earlier"]')).toBeNull();

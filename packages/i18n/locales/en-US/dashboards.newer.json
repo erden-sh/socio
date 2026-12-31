@@ -119,7 +119,7 @@
         "dashboards": "Dashboards keep the version they use until someone updates them.",
         "publish": "Publish version {{version, number}} of {{label}}",
         "published": "Version {{version, number}} of {{label}} is published",
-        "publish-error": "Couldn’t publish it.",
+        "publish-error": "Couldn’t publish version {{version, number}} of {{label}}.",
         "not-published": "Nothing was published:",
         "refreshed": "Nothing was published. Something changed since you opened this page. This is how it is now."
     }

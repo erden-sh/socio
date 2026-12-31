@@ -31,7 +31,9 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Skeleton } from '@/components/ui/skeleton';
 
 const CARD = 'grid gap-4 rounded-2xl border bg-card p-5 [overflow-wrap:anywhere]';
-const versionsOf = (parts: readonly NewerPart[]) => parts.map(({ metric, newer }) => `${metric} ${newer}`).join();
+/** Which versions are compared: of each part, the one in use and the newer one. */
+const versionsOf = (parts: readonly NewerPart[]) =>
+    parts.map(({ metric, version, newer }) => `${metric} ${version} ${newer}`).join();
 
 /**
  * A ratio whose parts have newer versions, for its owner: its figures as it is
@@ -46,8 +48,8 @@ export function NewerParts({ name }: { name: string }) {
     /** The parts they chose to take at the newer version. */
     const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
     const showing = useRef<AbortController>(undefined);
-    /** The last time each part's Keep or Undo was pressed: an answer to one before it says what was. */
-    const pressed = useRef(new Map<string, symbol>());
+    /** The parts whose Keep or Undo isn't answered yet: until then theirs can't be pressed again, so no two cross. */
+    const [waiting, setWaiting] = useState<ReadonlySet<string>>(new Set());
     const load = useCallback(async () => {
         showing.current?.abort();
         const { signal } = (showing.current = new AbortController());
@@ -105,16 +107,16 @@ export function NewerParts({ name }: { name: string }) {
     };
     const keep = async ({ metric, newer }: NewerPart, kept: boolean) => {
         const { signal } = showing.current!;
-        const press = Symbol(metric);
-        pressed.current.set(metric, press);
+        setWaiting((now) => new Set([...now, metric]));
         const answer = await api<MetricNewerParts>(path, 'PUT', { keep: { [metric]: kept ? newer : null } }).catch(
             (failure: unknown) => ({ failure }),
         );
-        if ('failure' in answer) {
-            toast.error(errorText(answer.failure, t('dashboards.newer:keep-error')));
+        setWaiting((now) => new Set([...now].filter((one) => one !== metric)));
+        if (signal.aborted) {
             return;
         }
-        if (signal.aborted || pressed.current.get(metric) !== press) {
+        if ('failure' in answer) {
+            toast.error(errorText(answer.failure, t('dashboards.newer:keep-error')));
             return;
         }
         if (versionsOf(answer.newerParts) !== versionsOf(parts)) {
@@ -167,10 +169,10 @@ export function NewerParts({ name }: { name: string }) {
                         key={part.metric}
                         {...{ part, comparison }}
                         way={ways[i + 1]!}
+                        waiting={publish.busy || waiting.has(part.metric)}
                         onKeep={(kept) => void keep(part, kept)}
                         ticked={ticked.has(part.metric)}
                         disabled={publish.busy || !publish.canTake(part.metric)}
-                        busy={publish.busy}
                         onTick={(is) => tick(part.metric, is)}
                     />
                 ))}
@@ -199,7 +201,7 @@ function Part({
     way,
     ticked,
     disabled,
-    busy,
+    waiting,
     onTick,
     onKeep,
 }: {
@@ -209,7 +211,8 @@ function Part({
     ticked: boolean;
     /** The ratio can't be published with it. */
     disabled: boolean;
-    busy: boolean;
+    /** For an answer: of its own Keep or Undo, or of publishing. */
+    waiting: boolean;
     onTick: (ticked: boolean) => void;
     onKeep: (keep: boolean) => void;
 }) {
@@ -251,7 +254,6 @@ function Part({
                     {t('dashboards.newer:parts.use', { version: newer })}
                 </label>
                 <Button
-                    disabled={busy}
                     variant="outline"
                     size="sm"
                     className="max-[700px]:min-h-11"
@@ -260,6 +262,7 @@ function Part({
                             ? t('dashboards.newer:undo-of', { label })
                             : t('dashboards.newer:keep-of', { version, label })
                     }
+                    disabled={waiting}
                     onClick={() => onKeep(!kept)}
                 >
                     {kept ? t('dashboards.newer:undo') : t('dashboards.newer:keep', { version })}

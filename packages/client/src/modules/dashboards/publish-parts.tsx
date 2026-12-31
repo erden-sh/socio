@@ -124,16 +124,22 @@ export function usePublishParts(
             }
             return;
         }
+        const failed = t('dashboards.newer:parts.publish-error', { label, version: version + 1 });
+        if (signal.aborted) {
+            // They may be on another page by now, which says nothing of what this was.
+            toast.error(failed);
+            return;
+        }
         const { problems, error } = answer;
         const code = 'code' in error ? error.code : undefined;
-        if (!signal.aborted && (code === METRIC_ROUTE_CODES.conflict || code === METRIC_ROUTE_CODES.draftExists)) {
+        if (code === METRIC_ROUTE_CODES.conflict || code === METRIC_ROUTE_CODES.draftExists) {
             setRefusal({ of: keyOf([]), refreshed: true });
             await reload();
-        } else if (!signal.aborted && latest.current === chosen && problems) {
+        } else if (latest.current === chosen && problems) {
             setRefusal({ of: chosen, problems });
         } else {
             // Its reasons, if any, are of what they had chosen then.
-            toast.error(errorText(error, t('dashboards.newer:parts.publish-error')));
+            toast.error(errorText(error, failed));
         }
     };
     const can = (metric: string) => ways.some(({ take, problems }) => take.includes(metric) && !problems.length);

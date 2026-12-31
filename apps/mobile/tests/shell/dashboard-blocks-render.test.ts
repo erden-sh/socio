@@ -283,6 +283,30 @@ describe('unverified figures, rendered', () => {
         expect(detailMarks[0]).toMatch(/-unverified$/);
     });
 
+    it('says how many rows there are under a row’s list of them that is cut short, from a server that tells', () => {
+        const base = dashboardBlocks({ definition, run, failed: null, open: {}, details: {}, now: Date.now() });
+        const table = base.find((view) => view.name === 'by_region');
+        const key = table?.kind === 'table' ? table.table!.rows[1]!.key : '';
+        const said = (more: object) => {
+            const views = dashboardBlocks({
+                ...{ definition, run, failed: null, open: { by_region: [key] }, now: Date.now() },
+                details: {
+                    [detailKey('by_region', key)]: {
+                        status: 'ready',
+                        answer: { status: 'ok', result: { ...regions, ...more } },
+                    },
+                },
+            });
+            const opened = views.find((view) => view.name === 'by_region')!;
+            const detail = opened.kind === 'table' ? opened.table!.rows[1]!.detail : null;
+            return detail?.kind === 'rows' && detail.truncated ? en(detail.truncated) : null;
+        };
+        const shown = regions.rows.length;
+        expect(said({ truncated: true, listedOf: 2431 })).toBe(`${shown} of 2,431 shown`);
+        expect(said({ truncated: true })).toBe(`Showing the first ${shown} rows. Totals count every row.`);
+        expect(said({ truncated: false })).toBeNull();
+    });
+
     it('says of a row that its detail waits, once that takes long, and that the server can’t be reached', () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {

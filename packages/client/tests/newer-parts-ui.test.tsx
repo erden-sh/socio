@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { NewerPart } from '@socio/shared/metrics/api';
@@ -189,34 +190,48 @@ it('says why the ratio as it is has no figures', async () => {
     expect(host.textContent!.match(/which is archived/g)).toHaveLength(1);
 });
 
-it('keeps each part’s answer apart, whichever comes first, and the last press of one', async () => {
-    const ways = [
-        way([], [1, 1, 1]),
-        way(['refunds'], [1, 1, 1]),
-        way(['orders'], [1, 1, 1]),
-        way(['refunds', 'orders'], [1, 1, 1]),
-    ];
+it('keeps each part’s answer apart, whichever comes first, and one press of a part at a time', async () => {
+    const ways = [[], ['refunds'], ['orders'], ['refunds', 'orders']].map((take) => way(take, [1, 1, 1]));
     answers = { POST: () => ({ comparison: comparisonOf({ parts: [refunds, orders], ways }) }) };
     await open();
-    const [first, second, undo] = [held(), held(), held()];
+    const [first, second] = [held(), held()];
     answers.PUT = first.answer;
     await press('Keep version 1 of Refunds');
     answers.PUT = second.answer;
     await press('Keep version 3 of Orders');
     expect(sent.slice(1).map(({ body }) => body)).toEqual([{ keep: { refunds: 2 } }, { keep: { orders: 4 } }]);
+    // Until each is answered it can't be pressed again, so an Undo never overtakes a Keep.
+    const [mine, other] = [button('Keep version 1 of Refunds'), button('Keep version 3 of Orders')];
+    expect([mine.disabled, other.disabled]).toEqual([true, true]);
     const kept = (part: NewerPart) => ({ ...part, kept: true });
     await second.give({ newerParts: [kept(refunds), kept(orders)] });
-    // An answer to Refunds is still to come.
+    expect([mine.disabled, other.disabled]).toEqual([true, false]);
     expect(button('Keep version 1 of Refunds')).toBeTruthy();
-    // Undone before it was answered: the later press counts.
-    answers.PUT = undo.answer;
+    answers.PUT = () => ({ newerParts: [kept(refunds), orders] });
     await press('Tell me about Orders again');
-    await first.give({ newerParts: [kept(refunds), orders] });
-    expect(button('Tell me about Refunds again')).toBeTruthy();
-    expect(button('Tell me about Orders again')).toBeTruthy();
-    await undo.give({ newerParts: [kept(refunds), orders] });
     expect(button('Keep version 3 of Orders')).toBeTruthy();
     expect(sent.at(-1)!.body).toEqual({ keep: { orders: null } });
+    // It says of Orders what was when it was asked: only what it says of Refunds counts.
+    await first.give({ newerParts: [kept(refunds), kept(orders)] });
+    expect(button('Tell me about Refunds again').disabled).toBe(false);
+    expect(button('Keep version 3 of Orders')).toBeTruthy();
+});
+
+it('says that it couldn’t keep a version only while the page is there', async () => {
+    const error = vi.spyOn(toast, 'error').mockReturnValue(1);
+    answers = { POST: () => ({ comparison: comparisonOf() }) };
+    await open();
+    await press('Keep version 3 of Orders');
+    expect(error).toHaveBeenCalledOnce();
+    expect(button('Keep version 3 of Orders').disabled).toBe(false);
+    const late = held();
+    answers.PUT = late.answer;
+    await press('Keep version 3 of Orders');
+    act(() => root.unmount());
+    root = createRoot(host);
+    await late.give(Response.json({ error: 'No.' }, { status: 500 }));
+    expect(error).toHaveBeenCalledOnce();
+    error.mockRestore();
 });
 
 it('compares again when something newer still came out, or the data moved', async () => {
@@ -227,9 +242,14 @@ it('compares again when something newer still came out, or the data moved', asyn
     answers = { POST: () => ({ comparison: comparisonOf({ parts: [later] }) }), PUT: () => ({ newerParts: [later] }) };
     await press('Keep version 3 of Orders');
     expect(host.textContent).toContain('The newest is version 5.');
+    // The ratio itself was published over another version of the part, whose newest is the same.
+    const since = { ...later, version: 4 };
+    answers = { POST: () => ({ comparison: comparisonOf({ parts: [since] }) }), PUT: () => ({ newerParts: [since] }) };
+    await press('Keep version 3 of Orders');
+    expect(host.textContent).toContain('Refund rate uses version 4. The newest is version 5.');
     answers.POST = () => ({ comparison: null });
     answers.PUT = () => ({ newerParts: [] });
-    await press('Keep version 3 of Orders');
+    await press('Keep version 4 of Orders');
     expect(host.textContent).toContain('This ratio already uses the newest versions');
 });
 
@@ -358,6 +378,21 @@ it('says why it wasn’t published of that choice alone', async () => {
     expect(host.querySelector('[role=alert]')).toBeNull();
     await tick('Use version 2 of Refunds');
     expect(host.querySelector('[role=alert]')).toBeNull();
+});
+
+it('says which version wasn’t published when the page was left meanwhile', async () => {
+    const error = vi.spyOn(toast, 'error').mockReturnValue(1);
+    answers = { POST: () => ({ comparison: both() }) };
+    await open();
+    await tick('Use version 4 of Orders');
+    const late = held();
+    answers.publish = late.answer;
+    await press(PUBLISH);
+    act(() => root.unmount());
+    root = createRoot(host);
+    await late.give(refusal('metrics.conflict')());
+    expect(error.mock.calls).toEqual([['Couldn’t publish version 3 of Refund rate.']]);
+    error.mockRestore();
 });
 
 it('waits for the answer, and unticks a part whose version they keep', async () => {
