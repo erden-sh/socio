@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.81.2 (2026-12-31)
 
 Exporting a large dataset and changing one that's in use no longer hold up everyone else, and both say what is happening. Signing in through a provider brings you back to the page you opened, and dashboards explain in plain words why a block can't be shown.
 
