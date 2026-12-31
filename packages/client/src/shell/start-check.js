@@ -7,23 +7,40 @@
     var notice;
     var warning;
     var leftAt = -Infinity;
+    var waiting = [];
     // How long the page still counts as being left, in ms.
     function leaving() {
         return Math.max(0, leftAt + 10000 - performance.now());
     }
     // While the page is being left, the browser cancels the files under way, so a lost one says
     // nothing, and a reload would cancel the leaving. `work` waits until the page is still here
-    // 10 seconds later (it was a download, or the person stayed). A page that is gone never does it.
+    // 10 seconds later (it was a download, or the person stayed), or shown again from the browser's
+    // memory. A page that is gone never does it.
     function whenStaying(work) {
-        if (leaving()) {
-            setTimeout(whenStaying, leaving(), work);
-        } else {
+        if (!leaving()) {
             work();
+        } else if (waiting.push(work) === 1) {
+            setTimeout(stay, leaving());
+        }
+    }
+    function stay() {
+        if (leaving()) {
+            setTimeout(stay, leaving());
+        } else {
+            waiting.splice(0).forEach(function (work) {
+                work();
+            });
         }
     }
     window.__socioWhenStaying = whenStaying;
     addEventListener('beforeunload', function () {
         leftAt = performance.now();
+    });
+    addEventListener('pageshow', function (event) {
+        if (event.persisted) {
+            leftAt = -Infinity;
+            stay();
+        }
     });
     // For a reload that doesn't ask: React Router's own, when a route's file is lost.
     if (window.navigation) {

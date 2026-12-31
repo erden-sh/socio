@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Fixed
+
+- **Leaving a page while it's still loading no longer brings you back to it.** In Safari and Firefox, someone who opened a page and went to another address right away often landed on the old page again.
+
 ## v0.81.3 (2026-12-31)
 
 Promoting a mini app never loses its tables, and a dashboard that was taken back disappears from pages that are open. Pages that couldn't finish loading try again by themselves, and dashboards say more clearly which days a figure covers.

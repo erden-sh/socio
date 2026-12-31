@@ -494,6 +494,47 @@ it('stops a reload by code on the way out, and does it once the page stays', asy
     expect([page.reload.mock.calls.length, page.navigate('reload')]).toEqual([1, false]);
 });
 
+it('counts a lost file at once on a page that comes back from the browser’s memory', async () => {
+    // Lost on the way out: it counts when the page is shown again.
+    const page = load();
+    page.leave();
+    page.lose();
+    await vi.advanceTimersByTimeAsync(2_000);
+    page.hear('pageshow', { persisted: false });
+    await page.settle();
+    expect(page.fetched).not.toHaveBeenCalled();
+    page.hear('pageshow', { persisted: true });
+    await page.settle();
+    expect(page.reload).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(page.reload).toHaveBeenCalledTimes(1);
+    // Lost only after it came back.
+    const later = load();
+    later.leave();
+    later.hear('pageshow', { persisted: true });
+    later.lose();
+    await later.settle();
+    expect([later.reload.mock.calls.length, later.navigate('reload')]).toEqual([1, false]);
+});
+
+// Never a dead page: a file really lost right after an attempt to leave ends in a reload or the sentence.
+it.each([
+    ['the server is fine', HEALTHY, 1],
+    ['the server is away', () => Promise.reject(new TypeError('Failed to fetch')), 0],
+    ['the server hangs', HANGS, 0],
+])('deals with a file lost after someone pressed Stop or got a download: %s', async (_, health, reloads) => {
+    for (const after of [0, 5_000, 9_999, 10_000]) {
+        const page = load({ health });
+        page.leave();
+        await vi.advanceTimersByTimeAsync(after);
+        page.lose();
+        // 10 seconds from leaving, 5 for the checks and 4 for the last one's limits.
+        await vi.advanceTimersByTimeAsync(19_000);
+        expect([after, page.reload.mock.calls.length, !!notice()]).toEqual([after, reloads, !reloads]);
+        page.start();
+    }
+});
+
 it('works without the Navigation API, and counts from the last time the page was being left', async () => {
     const page = load({ api: false });
     page.leave();
