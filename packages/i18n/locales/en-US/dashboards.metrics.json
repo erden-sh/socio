@@ -13,7 +13,7 @@
     "list": {
         "subtitle": "The numbers your team defined once, such as net sales.",
         "which": "Which metrics",
-        "in-use": "In use",
+        "in-use": "Active",
         "archived": "Archived",
         "none-archived": "No archived metrics.",
         "no-owner": "Its owner has left or can’t read its data."

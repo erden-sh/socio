@@ -299,9 +299,13 @@ export async function explainedQuery(
     return ran ? { status: 'ok', ...ran } : { status: 'error', code: DASHBOARD_RUN_CODES.queryFailed };
 }
 
+/** The fields a metric's rows are dated by, in the order they are tried; none for a level. */
+const datesOf = ({ time }: MetricDefinition): string[] =>
+    time ? (typeof time.field === 'string' ? [time.field] : time.field.coalesce) : [];
+
 export async function explainFigure(
     runs: Pick<DashboardRuns, 'query'>,
-    specs: Pick<DataSpecsShape, 'sources'>,
+    specs: Pick<DataSpecsShape, 'sources' | 'declaredFields'>,
     who: DataReader,
     { def, values, ctx, plan, past, place: row, query, metric, used }: Explaining,
     how: RunHow,
@@ -407,11 +411,20 @@ export async function explainFigure(
     };
 
     const names = new Map(specs.sources(who).map(({ id, name }) => [id, name]));
+    /** The labels of a metric's date fields, as whoever reads the figure finds them on the data. */
+    const dateLabels = mine.map(({ part: { definition } }) => {
+        const { dataset, table } = definition.source as { dataset: string; table: string };
+        const by = datesOf(definition);
+        const labeled = (by.length && names.has(dataset) ? specs.declaredFields(who, dataset, table) : []).flatMap(
+            ({ column, label }) => (label && by.includes(column) ? [[column, label] as const] : []),
+        );
+        return labeled.length ? { dateLabels: Object.fromEntries(labeled) } : {};
+    });
     const reads: ExplainedRead[] = [];
-    for (const { place, part, standing } of mine) {
+    for (const [i, { place, part, standing }] of mine.entries()) {
         const { read, counted } = wholes[place]!;
         const result: ReadResult = results[place]!;
-        const { source, time, measures = [] } = part.definition;
+        const { source, measures = [] } = part.definition;
         // A plugin's source has no metrics yet (`metricQuery`).
         const { dataset, table } = source as { dataset: string; table: string };
         const of = {
@@ -419,7 +432,8 @@ export async function explainFigure(
             kind: read.kind,
             arithmetic: read.value,
             data: { dataset, name: names.get(dataset) ?? dataset, table },
-            datedBy: time ? (typeof time.field === 'string' ? [time.field] : time.field.coalesce) : [],
+            datedBy: datesOf(part.definition),
+            ...dateLabels[i],
             definition: part.definition,
         };
         if (past.has(place)) {
