@@ -7,6 +7,8 @@
  * dataset that doesn't exist; a revoked grant, a disabled or uninstalled
  * plugin and anyone outside its audience reach nothing.
  */
+import { rmSync } from 'node:fs';
+
 import { Hono } from 'hono';
 import { afterEach, expect, it } from 'vitest';
 
@@ -415,6 +417,15 @@ it('counts a metric only over data the plugin reaches too, and fills it in for t
     await f.platform.flags.setRule('tenant', 'metrics', { enabled: false, roles: [], people: ['bob'] }, 'admin');
     expect((await alice('/metrics')).status).toBe(404);
     await asked();
+    // The plugin may read it now. Then its file is gone, and the others go on.
+    await f.platform.data.grantPlugin('alice', 'charts', own);
+    const statuses = async () => {
+        const { blocks } = (await query(alice, { kind: 'dashboard', definition, fresh: true })).body;
+        return Object.values(blocks as Record<string, { status: string }>).map(({ status }) => status);
+    };
+    expect(await statuses()).toEqual(['ok', 'ok', 'ok', 'ok', 'no_access']);
+    rmSync(f.platform.data.datasetPath({ id: own, ownerUserId: 'alice' }));
+    expect(await statuses()).toEqual(['ok', 'ok', 'ok', 'no_access', 'no_access']);
 });
 
 it('answers a page without metrics as it always has, for plugins built before those', async () => {

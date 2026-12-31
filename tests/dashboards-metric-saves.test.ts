@@ -5,6 +5,7 @@
  * And reading it back: as the plain dashboard every client draws, with what
  * its metrics are beside it.
  */
+import { rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -341,6 +342,11 @@ describe('an unsaved dashboard, tried', () => {
             const alices = await f.dashboards.preview('alice', definition, undefined, onPage);
             expect(alices.blocks.refunds).toMatchObject({ result: { totals: { refunds: 200 } } });
             expect(alices.draftMetrics).toEqual(['refunds']);
+            // Which are drafts is for who has metrics, though this one is her own.
+            f.flag.without = ['alice'];
+            const without = await f.dashboards.preview('alice', definition, undefined, onPage);
+            expect(without.blocks.refunds).toMatchObject({ result: { totals: { refunds: 200 } } });
+            expect(without).not.toHaveProperty('draftMetrics');
         });
 
         it('opens a row, unless its table or its detail has one they can’t use', async () => {
@@ -459,6 +465,9 @@ describe('an unsaved dashboard, tried', () => {
                 );
                 expect(alices!.length, JSON.stringify(definition)).toBeGreaterThan(0);
                 expect(bobs).toEqual(alices);
+                f.flag.without = ['alice'];
+                expect(await refused(f.dashboards.preview('alice', definition, undefined, onPage))).toEqual(alices);
+                f.flag.without = [];
             }
             // Ten tables of its own are allowed, whatever the metric he can't use reads.
             const ten = Array.from({ length: 10 }, (_, i) => [`s${i}`, { dataset: f.sales, table: `t${i}` }]);
@@ -623,8 +632,13 @@ describe('an unsaved dashboard, tried', () => {
             ...extra,
         });
 
-        it('stops only the blocks over metrics that take more checks than there may be', async () => {
+        const withAndWithout = [
+            ['with the flag', []],
+            ['without it', ['bob']],
+        ] as Array<[string, string[]]>;
+        it.each(withAndWithout)('stops only the blocks over metrics that take too many checks, %s', async (_, off) => {
             const f = await fixture(paid);
+            f.flag.without = off;
             await published(f, flow(f.sales));
             const filter = { field: 'region', op: 'is', value: { $param: 'region' } };
             const regions = Array.from({ length: 8 }, (_, i) => ({ value: `r${i}`, label: `Region ${i}` }));
@@ -654,104 +668,248 @@ describe('an unsaved dashboard, tried', () => {
             });
         });
 
-        it('takes a page of the most bytes, whatever its metrics’ words add to it', async () => {
-            const f = await fixture(paid);
-            await published(f, flow(f.sales, 'gross_sales', { label: 'S'.repeat(80) }));
-            const definition = beside(f, { metric: tiles({ metric: 'gross_sales', window }, 'gross_sales') }, [
-                'gross_sales',
-            ]);
-            const { bytes, markdown } = DASHBOARD_LIMITS;
-            const size = () => JSON.stringify(definition).length;
-            for (let i = 0; size() < bytes; i++) {
-                const text = { type: 'text', title: 'Text', markdown: '' };
-                Object.assign(definition.blocks, { [`t${i}`]: text });
-                definition.layout.rows.push({ blocks: [`t${i}`] });
-                text.markdown = 'x'.repeat(Math.min(markdown, bytes - size()));
-            }
-            expect(size()).toBe(bytes);
-            const run = await f.dashboards.preview('bob', definition, undefined, onPage);
-            expect(JSON.stringify(run.definition).length).toBeGreaterThan(bytes);
-            expect(run.blocks).toMatchObject({ pay: counted, metric: { status: 'ok' } });
-        });
+        it.each(withAndWithout)(
+            'takes a page of the most bytes, whatever its metrics’ words add, %s',
+            async (_, off) => {
+                const f = await fixture(paid);
+                f.flag.without = off;
+                await published(f, flow(f.sales, 'gross_sales', { label: 'S'.repeat(80) }));
+                const definition = beside(f, { metric: tiles({ metric: 'gross_sales', window }, 'gross_sales') }, [
+                    'gross_sales',
+                ]);
+                const { bytes, markdown } = DASHBOARD_LIMITS;
+                const size = () => JSON.stringify(definition).length;
+                for (let i = 0; size() < bytes; i++) {
+                    const text = { type: 'text', title: 'Text', markdown: '' };
+                    Object.assign(definition.blocks, { [`t${i}`]: text });
+                    definition.layout.rows.push({ blocks: [`t${i}`] });
+                    text.markdown = 'x'.repeat(Math.min(markdown, bytes - size()));
+                }
+                expect(size()).toBe(bytes);
+                const run = await f.dashboards.preview('bob', definition, undefined, onPage);
+                expect(JSON.stringify(run.definition).length).toBeGreaterThan(bytes);
+                expect(run.blocks).toMatchObject({ pay: counted, metric: { status: 'ok' } });
+            },
+        );
 
-        it('tells who has no metrics as it answers nothing of what went wrong with one', async () => {
+        it('tells who loses metrics during a run nothing of why a block was stopped before it', async () => {
             const f = await fixture(paid);
             await published(f, flow(f.sales));
-            const file = f.data.datasetPath({ id: f.sales, ownerUserId: 'alice' });
-            const real = f.specs.run;
-            /** What happens before a run's first read, and what is then answered to Bob. */
-            const during = async (happens: () => void, ask: () => Promise<unknown>) => {
-                f.flag.without = [];
-                let reads = 0;
-                f.specs.run = (...asked) => {
-                    if (!reads++) {
-                        happens();
-                    }
-                    return real(...asked);
-                };
-                const answer = await ask();
-                f.specs.run = real;
-                expect(reads).toBeGreaterThan(0);
-                return answer;
-            };
-            const lost = () => (f.flag.without = ['bob']);
-            const query = { metric: 'gross_sales', window };
-            const own = {
-                ...table('gross_sales'),
-                query: { ...query, groupBy: ['raw'] },
-                label: { column: 'raw', label: 'Raw' },
-            };
-            const stopped = beside(f, { own }, ['gross_sales']);
-            const { id } = (await create(f, page({ a: table('gross_sales') }, ['gross_sales']))).dashboard;
-            goLive(f, { dashboard: { id } } as DashboardResponse);
+            const query = { metric: 'gross_sales', window, groupBy: ['raw'] };
+            const own = { ...table('gross_sales'), query, label: { column: 'raw', label: 'Raw' } };
+            const run = () => f.dashboards.preview('bob', beside(f, { own }, ['gross_sales']), undefined, onPage);
             const failed = { status: 'error', code: 'dataspace.spec_problems' };
-            // Stopped before it ran, by someone who had metrics then.
-            const run = () => f.dashboards.preview('bob', stopped, undefined, onPage);
             expect((await run()).blocks.own).toMatchObject({ ...failed, message: expect.stringContaining('"raw"') });
-            expect(await during(lost, run)).toMatchObject({ blocks: { pay: counted } });
-            expect(((await during(lost, run)) as DashboardRunResponse).blocks.own).toEqual(failed);
-            // Gone wrong as it ran, on a page and on a saved dashboard.
-            const rename = (from: string, to: string) => {
-                const db = new DatabaseSync(file);
-                db.exec(`ALTER TABLE payments RENAME COLUMN ${from} TO ${to}`);
-                db.close();
+            const real = f.specs.run;
+            f.specs.run = (...asked) => {
+                f.flag.without = ['bob'];
+                return real(...asked);
             };
-            const row = { block: 'a', row: '["West"]' };
-            const opens = beside(f, { a: table('gross_sales') }, ['gross_sales']);
-            for (const ask of [
-                async () => (await f.dashboards.preview('bob', opens, undefined, onPage)).blocks.a,
-                async () => (await f.dashboards.previewDetail('bob', opens, row, 'blocks')).answer,
-                async () => (await f.dashboards.run('bob', id, { fresh: true })).blocks.a,
-                async () => (await f.dashboards.detail('bob', id, { ...row, fresh: true })).answer,
-            ]) {
-                const breaks = () => rename('is_test', 'tested');
-                expect(await during(breaks, ask)).toMatchObject({ ...failed, message: expect.any(String) });
-                rename('tested', 'is_test');
-                expect(await during(() => (breaks(), lost()), ask)).toEqual(failed);
-                rename('tested', 'is_test');
+            const { blocks } = await run();
+            expect(blocks).toMatchObject({ pay: counted });
+            expect(blocks.own).toEqual(failed);
+        });
+    });
+
+    /** The table in the pull request that made this so (#838): every kind of block, with a metric and without. */
+    describe.each(['a plugin’s page', 'a saved dashboard'])('what %s gives', (where) => {
+        const saved = where === 'a saved dashboard';
+        /** What a metric is made of: its fields, its measure, and what a ratio divides. */
+        const WORKINGS = /charges|refunded|amount_cents|is_test|paid_on|"gross_sales"|Test orders/;
+        const real = { field: 'is_test', op: 'is', value: false };
+        const west = { field: 'region', op: 'is', value: { $param: 'region' } };
+        const choices = ['West', 'East'].map((value) => ({ value, label: value }));
+        const plainly = (more: Json = {}) => ({
+            ...{ source: 'pay', filter: { all: [real, west] }, measures: [{ name: 'n', op: 'count' }], ...more },
+        });
+        const grid = (query: Json, column: string, detail: Json) => ({
+            ...{ type: 'table', title: 'Regions', query, label: { column: 'region', label: 'Region' } },
+            ...{ columns: [{ column, label: 'Figure' }], detail: { query: detail } },
+        });
+        const bars = (block: string, column: string) => ({
+            ...{ type: 'bar', title: 'Chart', query: { block }, x: 'region', xLabel: 'Region' },
+            series: [{ column, label: 'Figure' }],
+        });
+        const share = { metric: 'refund_rate', window, filter: west };
+        const definition = (f: World) => ({
+            ...dashboard(
+                {
+                    tile: tiles(plainly(), 'n', { label: 'N' }),
+                    table: grid(plainly({ groupBy: [{ field: 'region' }] }), 'n', plainly()),
+                    chart: bars('table', 'n'),
+                    metric_tile: tiles(share, 'refund_rate'),
+                    metric_table: grid({ ...share, groupBy: ['region'] }, 'refund_rate', { ...share, bucket: 'month' }),
+                    metric_chart: bars('metric_table', 'refund_rate'),
+                },
+                { metrics: { refund_rate: { version: 1 } } },
+            ),
+            sources: { pay: { dataset: f.sales, table: 'payments' } },
+            parameters: [{ name: 'region', label: 'Region', kind: 'choice', choices, default: 'West' }],
+            checks: [
+                {
+                    name: 'real',
+                    label: 'Real',
+                    count: { source: 'pay', where: { ...real, value: true }, expect: 'zero' },
+                },
+            ],
+        });
+        /** Everything Bob is answered: its blocks, its check, and a row of either table opened. */
+        const asked = async () => {
+            const f = await fixture([...paid, { ...paid[0], id: 'p3', amount_cents: null }]);
+            for (const metric of [flow(f.sales), refunds(f.sales), rate()]) {
+                await published(f, metric);
             }
-            // What went wrong with a table that has none says nothing of the metric beside it.
-            const plainQuery = (more: Json) => ({ source: 'pay', measures: [{ name: 'n', op: 'count' }], ...more });
-            const plainTable = {
-                type: 'table',
-                title: 'Kinds',
-                query: plainQuery({ groupBy: [{ field: 'kind' }] }),
-                label: { column: 'kind', label: 'Kind' },
-                columns: [{ column: 'n', label: 'Payments' }],
-                detail: { query: plainQuery({ groupBy: [{ field: 'is_test' }] }) },
+            const { id } = (await create(f, definition(f))).dashboard;
+            goLive(f, { dashboard: { id } } as DashboardResponse);
+            return { f, id };
+        };
+        const answers = async (
+            { f, id }: Awaited<ReturnType<typeof asked>>,
+            before: () => unknown = () => {},
+            after: () => unknown = () => {},
+        ) => {
+            const once = async <T>(ask: () => Promise<T>) => {
+                const run = f.specs.run;
+                let first = true;
+                f.specs.run = async (...args) => {
+                    if (first) {
+                        first = false;
+                        await before();
+                    }
+                    return run(...args);
+                };
+                try {
+                    return await ask();
+                } finally {
+                    f.specs.run = run;
+                    after();
+                }
             };
-            const mixed = beside(f, { a: table('gross_sales'), plain: plainTable }, ['gross_sales']);
-            const made = (await create(f, mixed)).dashboard;
-            goLive(f, { dashboard: made } as DashboardResponse);
-            const kind = { block: 'plain', row: '["charge"]' };
-            for (const ask of [
-                async () => (await f.dashboards.previewDetail('bob', mixed, kind, 'blocks')).answer,
-                async () => (await f.dashboards.detail('bob', made.id, { ...kind, fresh: true })).answer,
-            ]) {
-                const breaks = () => (rename('is_test', 'tested'), lost());
-                expect(await during(breaks, ask)).toMatchObject({ ...failed, message: expect.any(String) });
-                rename('tested', 'is_test');
+            const row = (block: string) => ({ block, row: '["West"]' });
+            const def = definition(f);
+            const open = (block: string) =>
+                once(() =>
+                    saved
+                        ? f.dashboards.detail('bob', id, { ...row(block), fresh: true })
+                        : f.dashboards.previewDetail('bob', def, { ...row(block), fresh: true }, 'blocks'),
+                );
+            const run = await once<Pick<DashboardRunResponse, 'blocks' | 'checks' | 'params'>>(async () =>
+                saved
+                    ? f.dashboards.run('bob', id, { fresh: true })
+                    : f.dashboards.preview('bob', def, undefined, { unreadable: 'blocks', fresh: true }),
+            );
+            return { run, row: (await open('table')).answer, metric_row: (await open('metric_table')).answer };
+        };
+        const flags = [
+            ['with the flag', false, false],
+            ['without it', true, true],
+            ['when they lose it meanwhile', false, true],
+        ] as const;
+        const setFlag = (f: World, off: boolean) => (f.flag.without = off ? ['bob'] : []);
+        const PLAIN = ['tile', 'table', 'chart'];
+        const METRIC = ['metric_tile', 'metric_table', 'metric_chart'];
+        const of = ({ run, row, metric_row }: Awaited<ReturnType<typeof answers>>) => ({
+            plain: [...PLAIN.map((name) => run.blocks[name]), row],
+            metric: [...METRIC.map((name) => run.blocks[name]), metric_row],
+            check: run.checks[0],
+            filters: run.params,
+        });
+
+        it.each(flags)(
+            'is every figure, and how one is worked out only for who has metrics: %s',
+            async (_, off, end) => {
+                const world = await asked();
+                setFlag(world.f, off);
+                const got = of(
+                    await answers(
+                        world,
+                        () => setFlag(world.f, end),
+                        () => setFlag(world.f, off),
+                    ),
+                );
+                for (const answer of got.plain) {
+                    expect(answer).toMatchObject({ status: 'ok', result: { rows: [{ values: { n: 3 } }] } });
+                }
+                for (const answer of got.metric) {
+                    // The row without an amount is told to everyone, and which amount it is isn't.
+                    const lacks = { refund_rate: [{ rows: 1 }] };
+                    expect(answer).toMatchObject({ result: { totals: { refund_rate: 0.2 }, totalsMissing: lacks } });
+                    (end ? expect(JSON.stringify(answer)).not : expect(JSON.stringify(answer))).toMatch(WORKINGS);
+                }
+                expect(got.check).toMatchObject({ status: 'pass' });
+                expect(got.filters).toEqual({ region: 'West' });
+            },
+        );
+
+        it.each(flags)('is what went wrong, and a metric’s only for who has metrics: %s', async (_, off, end) => {
+            const world = await asked();
+            const { f } = world;
+            setFlag(f, off);
+            const db = new DatabaseSync(f.data.datasetPath({ id: f.sales, ownerUserId: 'alice' }));
+            const name = (from: string, to: string) => db.exec(`ALTER TABLE payments RENAME COLUMN ${from} TO ${to}`);
+            const got = of(
+                await answers(
+                    world,
+                    () => (name('is_test', 'tested'), setFlag(f, end)),
+                    () => (name('tested', 'is_test'), setFlag(f, off)),
+                ),
+            );
+            db.close();
+            const failed = { status: 'error', code: 'dataspace.spec_problems' };
+            const told = { ...failed, message: expect.stringContaining('is_test') };
+            got.plain.forEach((answer) => expect(answer).toEqual(told));
+            got.metric.forEach((answer) => expect(answer).toEqual(end ? failed : told));
+            expect(got.check).toMatchObject({ status: 'unknown', reasonCode: 'query_failed' });
+        });
+
+        it.each(flags)('is that there is nothing for them where they can’t read the data: %s', async (_, off, end) => {
+            const world = await asked();
+            const { f } = world;
+            setFlag(f, off);
+            const got = of(
+                await answers(
+                    world,
+                    async () => {
+                        await f.share(f.sales, false);
+                        setFlag(f, end);
+                    },
+                    () => setFlag(f, off),
+                ),
+            );
+            for (const answer of [...got.plain, ...got.metric]) {
+                expect(answer).toEqual({ status: 'no_access', source: expect.any(String) });
             }
+            expect(got.check).toMatchObject({ status: 'unknown', reasonCode: 'no_access' });
+            // A saved dashboard's say something of the data, but to who may change it; a page wrote its own.
+            expect(got.filters).toEqual(saved && end ? {} : { region: 'West' });
+            expect(JSON.stringify(got)).not.toMatch(WORKINGS);
+        });
+
+        it.each(['is missing', 'is in use'])('goes on beside a metric whose dataset’s file %s', async (how) => {
+            const f = await fixture(paid);
+            await published(f, flow(f.ledger));
+            await f.share(f.ledger);
+            const blocks = { metric: tiles(month, 'gross_sales'), notes: plain(f.sales).blocks.sales };
+            const both = { ...plain(f.sales), ...dashboard(blocks, { metrics: { gross_sales: { version: 1 } } }) };
+            both.sources = plain(f.sales).sources;
+            const made = await create(f, both);
+            goLive(f, made);
+            const file = f.data.datasetPath({ id: f.ledger, ownerUserId: 'alice' });
+            const db = new DatabaseSync(file);
+            if (how === 'is missing') {
+                rmSync(file);
+            } else {
+                db.exec('BEGIN EXCLUSIVE');
+            }
+            const got = saved
+                ? await f.dashboards.run('bob', made.dashboard.id, {})
+                : await f.dashboards.preview('bob', both, undefined, { unreadable: 'blocks' });
+            expect(got.blocks).toMatchObject({ metric: { status: 'error' }, notes: { status: 'ok' } });
+            if (saved) {
+                const { answer } = await f.dashboards.read('bob', made.dashboard.id);
+                expect(await f.dashboards.shown('bob', answer.dashboard, false)).toMatchObject({ title: 'Acme' });
+            }
+            db.close();
         });
     });
 

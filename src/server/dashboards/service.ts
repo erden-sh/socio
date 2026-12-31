@@ -177,6 +177,7 @@ import {
     type RunHow,
     steppedPlans,
 } from './runs.js';
+import { withoutWorkings } from './told.js';
 
 /** The other values' name for clients from before they had one of their own. */
 const OTHER_VALUES = 'Other values';
@@ -1387,6 +1388,10 @@ export class Dashboards {
                         ]);
                     }
                 } catch (error) {
+                    // Data that can't be read now stops only the queries over metrics: their run says so.
+                    if (only === 'metrics') {
+                        continue;
+                    }
                     if (!(error instanceof DataError && error.status === 404)) {
                         throw error;
                     }
@@ -1430,7 +1435,7 @@ export class Dashboards {
     private detailProblems(
         def: DashboardDefinition,
         check: (spec: QuerySpec) => SpecValidation | undefined,
-        { at, parentQuery, detailQuery }: ReturnType<typeof detailPairs>[number],
+        { at, metric, parentQuery, detailQuery }: ReturnType<typeof detailPairs>[number],
     ): SpecProblem[] {
         const problems: SpecProblem[] = [];
         // Resolved as a run resolves them: the workspace's zone is the one a query without its own reads in.
@@ -1480,8 +1485,8 @@ export class Dashboards {
                     }
                 }
             } catch (error) {
-                // A source they can't read is reported with its query.
-                if (!(error instanceof DataError && error.status === 404)) {
+                // A source they can't read is reported with its query; so is a metric's data that can't be read now.
+                if (!metric && !(error instanceof DataError && error.status === 404)) {
                     throw error;
                 }
             }
@@ -2114,16 +2119,9 @@ export class Dashboards {
         );
     }
 
-    /**
-     * An answer over metrics as it is given: what went wrong may name what a metric is made of, or what it can be
-     * split by, which is for who has metrics as it is answered. For others the code says enough.
-     */
+    /** An answer over metrics as it is given: how they are worked out is for who has them then. */
     private toldTo(who: string | DataReader, answer: BlockAnswer): BlockAnswer {
-        if (answer.status !== 'error' || answer.message === undefined || this.hasMetrics(readerOf(who).userId)) {
-            return answer;
-        }
-        const { message: _, ...told } = answer;
-        return told;
+        return this.hasMetrics(readerOf(who).userId) ? answer : withoutWorkings(answer);
     }
 
     /** The metrics among `used` that are still drafts, for who has metrics; nothing without any. */

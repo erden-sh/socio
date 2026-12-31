@@ -193,7 +193,7 @@ const pinsOf = (found: Iterable<UsedMetric>): SavedMetric[] =>
 
 /** What a plugin's page may know of metrics: only those whose data the person and the plugin read, at any moment of a run. */
 export const metricsOnPage = ({ used }: Pick<DashboardMetrics, 'used'>): Pick<DashboardMetrics, 'used'> => ({
-    used: (reader, uses) => used(reader, uses, 'data'),
+    used: (reader, uses, _, unread) => used(reader, uses, 'data', unread),
 });
 
 /** A page's definition over metrics; `stopped`: the problems of its queries over them, which stop only their own blocks. */
@@ -224,7 +224,7 @@ export async function checkMetricPage(
         return { ok: false, problems: own };
     }
     const uses = Object.entries(def.metrics).map(([metric, { version }]) => ({ metric, version }));
-    const found = (await metricsOnPage(metrics).used(reader, uses, 'data')).flatMap((is) => (is ? [is] : []));
+    const found = (await metricsOnPage(metrics).used(reader, uses, 'data', 'told')).flatMap((is) => (is ? [is] : []));
     const { problems, expanded } = pageOver(def, new Map(found.map((is) => [is.standing.metric, is.metric])));
     const { page, stopped } = pageProblems(def, problems);
     return page.length

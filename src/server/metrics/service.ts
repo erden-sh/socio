@@ -1830,6 +1830,7 @@ export class Metrics implements MetricUsesShape {
         who: string | DataReader,
         uses: readonly MetricUse[],
         through: 'data' | 'dashboard',
+        unread?: 'told',
     ): Promise<Array<UsedMetric | undefined>> {
         const access = this.access(who);
         return Promise.all(
@@ -1867,13 +1868,30 @@ export class Metrics implements MetricUsesShape {
                     readsParts,
                     archived: found.metric.archivedAt !== null,
                     reads,
-                    ...(reads && (await this.unitChange(access, version)) ? { unitChanged: true as const } : {}),
+                    ...(reads ? await this.unitOf(access, version, unread) : {}),
                     // By its own data: the version meant may be over some they don't read.
                     ...(await this.newerThan(access, found)),
                     madeAt: found.metric.createdAt,
                 };
             }),
         );
+    }
+
+    /** What there is to say of the unit of one whose data the reader reads. */
+    private async unitOf(
+        access: Access,
+        version: StoredMetricVersion,
+        unread: 'told' | undefined,
+    ): Promise<Pick<UsedMetric, 'unitChanged' | 'unread'>> {
+        try {
+            return (await this.unitChange(access, version)) ? { unitChanged: true } : {};
+        } catch (error) {
+            // Its file is missing, damaged or in use.
+            if (unread && error instanceof DataError) {
+                return { unread: true };
+            }
+            throw error;
+        }
     }
 
     /** The newest version published since one, of those whose data the reader reads, and that `may` be taken. */
