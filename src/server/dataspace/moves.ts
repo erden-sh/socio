@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { datasetBusy } from '@socio/foundation/dataspace/dataset-busy';
 
-import type { MoveReply, MoveTask, MoveWord } from './table-move.js';
+import { HELD_MS, type MoveReply, type MoveTask, type MoveWord } from './table-move.js';
 
 /** Longer than a copy of the largest dataset takes. */
 const LIMIT_MS = 10 * 60_000;
@@ -38,6 +38,12 @@ export class HeldFiles {
             }
         };
     }
+}
+
+/** The process's file, and a shorter time to hold a source (tests). */
+interface MoveTestOptions {
+    entry?: string;
+    heldMs?: number;
 }
 
 /** A move whose source is held: its tables are still there for readers, and nobody writes. */
@@ -116,17 +122,26 @@ function refused(reply: MoveReply | undefined, datasetId: string): DataError {
 export async function holdMove(
     task: { datasetId: string; source: string; target: string; moving: string[]; durable: string[] },
     held: HeldFiles,
-    entry = workerEntry(),
+    { entry = workerEntry(), heldMs = HELD_MS }: MoveTestOptions = {},
 ): Promise<HeldMove> {
     const { datasetId, ...files } = task;
     const worker = start({ kind: 'hold', ...files }, entry);
     let release = () => {};
+    /** Holds the source, and stops the process if it takes too long, whatever it is doing. */
+    const hold = () => {
+        const letGo = held.hold(task.source);
+        const late = setTimeout(worker.stop, heldMs);
+        release = () => {
+            clearTimeout(late);
+            letGo();
+        };
+    };
     void worker.over.then(() => release());
     let reply = await worker.next();
     // Once for each copy it makes; between two of them others write.
     while (reply?.step === 'ready' || reply?.step === 'again') {
         if (reply.step === 'ready') {
-            release = held.hold(task.source);
+            hold();
             worker.tell('hold');
         } else {
             release();
@@ -163,14 +178,16 @@ export async function holdMove(
 export async function finishHeldMove(
     task: { datasetId: string; source: string; moving: string[]; mark: string | null; durable: string[] },
     held: HeldFiles,
-    entry = workerEntry(),
+    { entry = workerEntry(), heldMs = HELD_MS }: MoveTestOptions = {},
 ): Promise<'done' | 'changed' | 'busy'> {
     const { datasetId, ...rest } = task;
     const release = held.hold(task.source);
     const worker = start({ kind: 'finish', ...rest }, entry);
+    const late = setTimeout(worker.stop, heldMs);
     const reply = await worker.next();
     worker.stop();
     await worker.over;
+    clearTimeout(late);
     release();
     if (reply?.step !== 'over') {
         throw refused(reply, datasetId);

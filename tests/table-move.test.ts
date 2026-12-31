@@ -1,5 +1,4 @@
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -176,6 +175,74 @@ describe.each(['DELETE', 'WAL'])('tables leaving a dataset in %s mode', (mode) =
         expect(names(f.source)).not.toContain('orders');
     });
 
+    it('let go of the source in time, whatever the process is doing', async () => {
+        const f = world();
+        const files = { datasetId: 'd1', source: f.source, target: f.target, moving: ['orders'], durable: [] };
+        // While it waits for somebody's write.
+        const writer = new DatabaseSync(f.source);
+        writer.exec('BEGIN IMMEDIATE');
+        const waiting = holdMove(files, f.held, { heldMs: 2_000 });
+        await expect(waiting).rejects.toThrow('The tables could not be moved');
+        expect(f.held.has(f.source)).toBe(false);
+        writer.exec('ROLLBACK');
+        writer.close();
+        // While nobody says how the promotion went.
+        const silent = await holdMove(files, f.held, { heldMs: 2_000 });
+        await vi.waitFor(() => expect([silent.holds(), f.held.has(f.source)]).toEqual([false, false]), 5_000);
+        expect(names(f.source)).toContain('orders');
+        // While it waits for a reader to commit, which only a rollback journal makes it do.
+        if (mode === 'DELETE') {
+            const move = await holdMove(files, f.held, { heldMs: 3_000 });
+            const reader = new DatabaseSync(f.source, { readOnly: true });
+            reader.exec('BEGIN; SELECT * FROM orders');
+            expect(await move.commit()).toBe('busy');
+            expect(f.held.has(f.source)).toBe(false);
+            reader.close();
+            expect(names(f.source)).toContain('orders');
+        }
+    }, 30_000);
+
+    it('are taken out later beside a long read too, and let new readers in meanwhile', async () => {
+        const f = world();
+        const { mark } = await f.hold(['orders']);
+        await killed(f.source);
+        const reader = new DatabaseSync(f.source, { readOnly: true });
+        reader.exec('BEGIN; SELECT * FROM orders');
+        const task = { datasetId: 'd1', source: f.source, moving: ['orders'], mark, durable: [] };
+        const over = finishHeldMove(task, f.held);
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+        const other = new DatabaseSync(f.source, { readOnly: true });
+        other.exec('PRAGMA busy_timeout=1000');
+        expect(other.prepare('SELECT count(*) AS n FROM people').get()).toEqual({ n: 0 });
+        other.close();
+        await new Promise((resolve) => setTimeout(resolve, 4_000));
+        reader.close();
+        expect(await over).toBe('done');
+        expect(names(f.source)).not.toContain('orders');
+    }, 30_000);
+
+    it('leave analytical tables where they are, and those can’t be moved', async () => {
+        const f = world();
+        f.engine.createAnalyticalTable(f.source, {
+            table: 'events',
+            kind: 'analytical',
+            columns: [{ name: 'day', type: 'DATE', notNull: true }],
+            partitionBy: { column: 'day', grain: 'day' },
+        });
+        const move = await f.hold(['orders']);
+        expect(await move.commit()).toBe('done');
+        const analytical = [f.source, f.target].map((path) => f.engine.analyticalTables(path).map(({ name }) => name));
+        expect(analytical).toEqual([['events'], []]);
+        const db = new DatabaseSync(f.target, { readOnly: true });
+        expect(db.prepare("SELECT name FROM sqlite_master WHERE name LIKE '%olap%'").all()).toEqual([]);
+        db.close();
+        const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+        await expect(f.hold(['events'])).rejects.toThrow('The tables could not be moved');
+        expect(log.mock.calls.flat().join()).toContain('analytical table');
+        log.mockRestore();
+        expect(f.held.has(f.source)).toBe(false);
+    });
+
     it('leave once a reader that was there is done', async () => {
         const f = world();
         const move = await f.hold();
@@ -219,21 +286,23 @@ describe.each(['DELETE', 'WAL'])('tables leaving a dataset in %s mode', (mode) =
     });
 });
 
-/** Kills the process that holds a file, as a crash would, by the file it was given. */
+/** Kills the process of a move, as a crash would: the child of this one that has the file open. */
 async function killed(source: string) {
-    const find = spawn('sh', [
-        '-c',
-        `for p in /proc/[0-9]*; do ls -l $p/fd 2>/dev/null | grep -q -- "${source}" && basename $p; done`,
-    ]);
-    let out = '';
-    find.stdout.on('data', (chunk) => (out += chunk));
-    await new Promise((resolve) => find.once('close', resolve));
-    const pids = out
-        .split('\n')
-        .map(Number)
-        .filter((pid) => pid && pid !== process.pid);
+    const files = (pid: string) => {
+        try {
+            const parent = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').at(-1)!.split(' ')[1];
+            const open = () => readdirSync(`/proc/${pid}/fd`).map((fd) => readlinkSync(`/proc/${pid}/fd/${fd}`));
+            return Number(parent) === process.pid ? open() : [];
+        } catch {
+            // It ended meanwhile.
+            return [];
+        }
+    };
+    const pids = readdirSync('/proc').filter((name) => /^\d+$/.test(name) && files(name).includes(source));
     expect(pids).toHaveLength(1);
-    process.kill(pids[0]!, 'SIGKILL');
+    process.kill(Number(pids[0]), 'SIGKILL');
+    // Its locks go with it.
+    await vi.waitFor(() => expect(files(pids[0]!)).toEqual([]), 5_000);
 }
 
 it('counts who holds a file', () => {

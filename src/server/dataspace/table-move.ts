@@ -11,14 +11,17 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { sqliteFailureOf } from '@socio/data/sqlite-errors';
 
+import { OLAP_TABLES } from './analytics/declare.js';
 import { copyDataset } from './dataset-copy.js';
-import { HISTORY_PREFIX, hiddenTable, quoted, STAMP_BUMP } from './sql.js';
+import { HISTORY_PREFIX, hiddenTable, OLAP_PREFIX, quoted, STAMP_BUMP } from './sql.js';
 import { dropStamps, raiseFloorToNow, restartGeneration, stampState } from './stamps.js';
 
 /** How long the copy, or the source's own turn, waits for somebody else's write. */
 const BUSY_MS = 5_000;
 /** How long a commit waits for readers. Nobody new gets in to read meanwhile, so not for long. */
 const COMMIT_MS = 500;
+/** Nobody may keep others from writing to a dataset for longer, from the first wait for it to the end. */
+export const HELD_MS = 30_000;
 /** How often a copy is made again because the source was written meanwhile. */
 const TRIES = 3;
 
@@ -99,11 +102,37 @@ export function prepareTarget(target: string, moving?: readonly string[]) {
             db,
             tableNames(db).filter((name) => moving && !moving.includes(name)),
         );
+        if (moving) {
+            dropCatalog(db);
+        }
         db.exec('COMMIT');
     } finally {
         db.close();
     }
     syncToDisk(target);
+}
+
+/**
+ * Analytical tables (CB-369) stay where they are: their rows are in files
+ * beside the source, which a copy lacks, so it mustn't list them either.
+ */
+function dropCatalog(db: DatabaseSync) {
+    const parts = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all();
+    for (const name of parts.map((row) => String(row.name))) {
+        if (name.toLowerCase().startsWith(OLAP_PREFIX)) {
+            db.exec(`DROP TABLE ${quoted(name)}`);
+        }
+    }
+}
+
+function refuseAnalytical(db: DatabaseSync, moving: readonly string[]) {
+    const listed = db.prepare('SELECT 1 FROM sqlite_master WHERE name=?').get(OLAP_TABLES)
+        ? db.prepare(`SELECT name FROM ${OLAP_TABLES}`).all()
+        : [];
+    const names = new Set(listed.map((row) => String(row.name).toLowerCase()));
+    if (moving.some((name) => names.has(name.toLowerCase()))) {
+        throw new Error('An analytical table can’t be moved.');
+    }
 }
 
 /** The source's side of a move, its transaction open. Ending the process undoes it. */
@@ -142,6 +171,7 @@ export async function holdSource(
         return moving.filter((name) => !there.includes(name)).length;
     };
     try {
+        refuseAnalytical(db, moving);
         for (let attempt = 1; ; attempt++) {
             copied = version();
             rmSync(target, { force: true });
@@ -211,11 +241,16 @@ export function takeOut(db: DatabaseSync, moving: readonly string[]) {
  * After a stop between the two commits: the new dataset is there, and the
  * source still has the tables. They go if nothing was written to the source
  * since the copy. If something was, they stay: that may be nowhere else.
+ * `busy` as in `HeldSource.commit`.
  */
-export function finishMove(source: string, moving: readonly string[], mark: string | null): 'done' | 'changed' {
+export function finishMove(
+    source: string,
+    moving: readonly string[],
+    mark: string | null,
+): 'done' | 'changed' | 'busy' {
     const db = open(source);
     try {
-        db.exec('BEGIN IMMEDIATE');
+        db.exec(`PRAGMA busy_timeout=${COMMIT_MS}; PRAGMA cache_spill=OFF; BEGIN IMMEDIATE`);
         const there = tableNames(db).filter((name) => moving.includes(name));
         const changed = there.length > 0 && (mark === null || writeMark(db) !== mark);
         if (there.length && !changed) {
@@ -223,7 +258,13 @@ export function finishMove(source: string, moving: readonly string[], mark: stri
         }
         db.exec('COMMIT');
         return changed ? 'changed' : 'done';
+    } catch (error) {
+        if (isBusy(error)) {
+            return 'busy';
+        }
+        throw error;
     } finally {
+        // What wasn't committed is undone.
         db.close();
     }
 }
