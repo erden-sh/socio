@@ -475,7 +475,7 @@ describe('the English the screens said before', () => {
             'Child pages',
             'Open the page online to load this view',
             'Loading…',
-            'You don’t have access to this dataset — ask its owner to share it with this Space.',
+            'This data is no longer available, or you don’t have access to it.',
             'The query returned no rows.',
             'Dataset view',
             'Picture',
