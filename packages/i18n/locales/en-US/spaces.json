@@ -83,5 +83,11 @@
         "button": "Dataset",
         "new": "New dataset",
         "existing": "Add existing dataset"
+    },
+    "others": {
+        "dashboards": "Dashboards",
+        "datasets": "Datasets",
+        "dashboards-error": "Couldn’t load this Space’s dashboards.",
+        "datasets-error": "Couldn’t load this Space’s datasets."
     }
 }

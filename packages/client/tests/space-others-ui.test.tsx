@@ -1,0 +1,183 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import type { PageSummary } from '@socio/shared/pages/page-library';
+import type { Space, WorkspaceState } from '@socio/shared/types';
+
+import { SpaceLibrary } from '../src/modules/spaces/SpaceLibrary';
+import { ShellContext, type Shell } from '../src/shell/shell-context';
+
+// What a Space's page shows besides its pages: the published dashboards and
+// the datasets the server lists for this person, and nothing about others.
+
+declare global {
+    var IS_REACT_ACT_ENVIRONMENT: boolean;
+}
+
+const board = (id: string, title: string, more: object = {}) => ({
+    id,
+    title,
+    spaceId: 's1',
+    status: 'published',
+    ...more,
+});
+const dataset = (id: string, title: string, parentId: string | null = null) => ({
+    ...{ kind: 'dataset', id, title, parentId, position: id, version: 1, owner: 'person', tables: [] },
+});
+const page = (id: string, title: string, more: object = {}) =>
+    ({
+        id,
+        title,
+        spaceId: 's1',
+        parentId: null,
+        excerpt: '',
+        updatedAt: 1,
+        createdAt: 1,
+        cover: null,
+        ...more,
+    }) as PageSummary;
+
+let host: HTMLDivElement;
+let root: Root;
+let asked: string[];
+let dashboards: unknown[];
+let items: unknown[];
+/** Lists that answer with an error, by their path. */
+let refused: Record<string, number>;
+
+beforeEach(() => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    [asked, dashboards, items, refused] = [[], [], [], {}];
+    vi.stubGlobal('fetch', async (input: string) => {
+        const url = new URL(input, 'http://app.test');
+        asked.push(url.pathname + url.search);
+        const status = refused[url.pathname];
+        if (status) {
+            return Response.json({ error: 'No.' }, { status });
+        }
+        return Response.json(
+            url.pathname === '/api/dashboards' ? { schema: 1, dashboards } : { schema: 1, spaceId: 's1', items },
+        );
+    });
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+});
+afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+});
+
+const settle = () =>
+    act(async () => {
+        for (let i = 0; i < 5; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 2));
+        }
+    });
+/** Time passes on an open page. */
+const wait = async (ms: number) => {
+    act(() => void vi.advanceTimersByTime(ms));
+    await settle();
+};
+const show = async (pages: PageSummary[] = [], on: string[] = ['dashboards']) => {
+    const workspace = { user: { id: 'bob', name: 'Bob', role: 'member' }, flags: { on } } as unknown as WorkspaceState;
+    act(() =>
+        root.render(
+            <ShellContext.Provider value={{ workspace } as unknown as Shell}>
+                <MemoryRouter>
+                    <SpaceLibrary
+                        space={{ id: 's1', name: 'Shop' } as Space}
+                        pages={pages}
+                        onPage={() => {}}
+                        onNew={() => {}}
+                        onDeleted={() => {}}
+                    />
+                </MemoryRouter>
+            </ShellContext.Provider>,
+        ),
+    );
+    await settle();
+};
+const others = () =>
+    [...host.querySelectorAll('[data-slot="space-others"]')].map((section) => [
+        section.querySelector('h2')!.textContent,
+        ...[...section.querySelectorAll('a')].map((a) => `${a.textContent} ${a.getAttribute('href')}`),
+    ]);
+
+it('shows a Space’s dashboards and datasets, each a link, with or without pages', async () => {
+    dashboards = [board('b1', 'Sales'), board('b2', 'Stock', { description: 'What is left.' })];
+    items = [page('p1', 'Notes'), dataset('d1', 'Orders'), dataset('d2', 'Payments', 'p1')];
+    const both = [
+        ['Dashboards', 'Sales /dashboards/b1', 'StockWhat is left. /dashboards/b2'],
+        ['Datasets', 'Orders /data/datasets/d1', 'Payments /data/datasets/d2'],
+    ];
+    await show();
+    expect(others()).toEqual(both);
+    expect(new Set(asked)).toEqual(new Set(['/api/dashboards?space=s1', '/api/spaces/s1/items']));
+    // Before "No pages yet", and after the pages where there are some.
+    expect(host.textContent).toMatch(/Dashboards.*Datasets.*No pages yet/);
+    await show([page('p1', 'Notes')]);
+    expect(others()).toEqual(both);
+    expect(host.textContent).toMatch(/Notes.*Dashboards.*Datasets/);
+});
+
+it('says nothing where there is nothing the person may open', async () => {
+    await show();
+    expect(others()).toEqual([]);
+    expect(host.querySelector('[role="status"]')).toBeNull();
+    expect(host.textContent).toContain('No pages yet');
+});
+
+it('leaves drafts out, and dashboards as a whole where they are switched off', async () => {
+    dashboards = [board('b1', 'Not yet', { status: 'draft' })];
+    await show();
+    expect(others()).toEqual([]);
+    dashboards = [board('b1', 'Sales')];
+    await wait(30_000);
+    expect(others()).toEqual([['Dashboards', 'Sales /dashboards/b1']]);
+    await show([], []);
+    expect(others()).toEqual([]);
+    asked = [];
+    await wait(30_000);
+    expect(asked.filter((at) => at.startsWith('/api/dashboards'))).toEqual([]);
+});
+
+it('drops what was taken back, from an open page', async () => {
+    dashboards = [board('b1', 'Sales')];
+    items = [dataset('d1', 'Orders')];
+    await show();
+    expect(others()).toHaveLength(2);
+    [dashboards, items] = [[], []];
+    await wait(3_000);
+    expect(others()).toEqual([['Dashboards', 'Sales /dashboards/b1']]);
+    await wait(27_000);
+    expect(others()).toEqual([]);
+});
+
+it('says that a list couldn’t be read, keeps what it has through a hiccup, and not once it is refused', async () => {
+    items = [dataset('d1', 'Orders')];
+    refused = { '/api/dashboards': 500 };
+    await show();
+    expect(host.querySelector('[role="status"]')!.textContent).toBe('Couldn’t load this Space’s dashboards.');
+    refused = { '/api/spaces/s1/items': 500 };
+    await wait(3_000);
+    expect(others()).toEqual([['Datasets', 'Orders /data/datasets/d1']]);
+    refused = { '/api/spaces/s1/items': 404 };
+    await wait(3_000);
+    expect(others()).toEqual([]);
+});
+
+it('stays out of a folder', async () => {
+    dashboards = [board('b1', 'Sales')];
+    await show([page('f1', 'Plans', { folder: true })]);
+    expect(others()).toHaveLength(1);
+    act(() => host.querySelector<HTMLElement>('[data-slot="library-page-card"]')!.click());
+    expect(host.textContent).toContain('This folder is empty');
+    expect(others()).toEqual([]);
+});

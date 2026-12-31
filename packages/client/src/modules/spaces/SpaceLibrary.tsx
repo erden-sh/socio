@@ -46,6 +46,7 @@ import { LibraryEmpty, PagePrimaryButton } from '../pages/page-chrome';
 import { notePageUse } from './page-commands';
 import { SpaceDatasetActions } from './PlaceDatasetDialog';
 import { spaceTitle } from './space-tabs';
+import { SpaceOthers } from './SpaceOthers';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -188,6 +189,8 @@ export function SpaceLibrary({
             onDelete={deletable && (() => setDeleting(deletable))}
         />
     );
+    // The Space's own, so not in a folder of it nor among a search of its pages.
+    const others = !query && !folder && <SpaceOthers key={`${user?.id}:${space.id}`} spaceId={space.id} />;
     return (
         <section
             data-slot="space-library"
@@ -336,6 +339,8 @@ export function SpaceLibrary({
                         </Button>
                     </nav>
                 )}
+                {/* Without pages they come first: below, a phone would show only that there are none. */}
+                {pages.length === 0 && others}
                 <h2
                     className="m-0 mb-3 flex items-baseline gap-2 text-sm font-medium text-muted-foreground"
                     data-slot="library-count"
@@ -522,6 +527,7 @@ export function SpaceLibrary({
                               : t('spaces:library.empty-hint.none')}
                     </LibraryEmpty>
                 )}
+                {pages.length > 0 && others}
                 {onNewFolder && (
                     <NewFolderDialog
                         open={naming}

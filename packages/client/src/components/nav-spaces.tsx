@@ -12,7 +12,7 @@ import {
 } from '@socio/shared/spaces/space-items';
 import type { Space } from '@socio/shared/types';
 
-import { apiIfChanged, PollTags, UNCHANGED } from '../lib/api';
+import { ApiError, apiIfChanged, PollTags, UNCHANGED } from '../lib/api';
 import { useLiveTopic } from '../lib/change-channel';
 import { onPagesChanged } from '../modules/pages/page-events';
 import { spacePath } from '../modules/pages/page-navigation';
@@ -46,17 +46,22 @@ interface TreeEntry {
 export const datasetPath = (id: string) => `/data/datasets/${encodeURIComponent(id)}`;
 
 /**
- * Polls a tree's list while `enabled`: at once, every 3 s, on another
+ * Polls a list while `enabled`: at once, every 3 s (`every`), on another
  * tab's note (`topic`) and when a page of `spaceId` is made or deleted
  * here. A poll with no change is a 304 (api.ts).
  */
-function useTreePoll(
+export function useListPoll<T>(
     path: string,
     enabled: boolean,
-    read: (answer: unknown) => TreeEntry[],
-    { topic, spaceId, error: failed }: { topic?: string; spaceId?: string; error: string },
+    read: (answer: unknown) => T[],
+    {
+        topic,
+        spaceId,
+        error: failed,
+        every = 3000,
+    }: { topic?: string; spaceId?: string; error: string; every?: number },
 ) {
-    const [entries, setEntries] = useState<TreeEntry[]>([]);
+    const [entries, setEntries] = useState<T[]>([]);
     const [error, setError] = useState('');
     const reload = useRef<() => Promise<void>>(undefined);
     const reader = useRef(read);
@@ -79,15 +84,19 @@ function useTreePoll(
                     tags.set(path, answer.tag);
                 }
                 setError('');
-            } catch {
+            } catch (e) {
                 if (current) {
+                    // No longer theirs to read: what was shown goes too.
+                    if (e instanceof ApiError && (e.status === 403 || e.status === 404)) {
+                        setEntries([]);
+                    }
                     setError(failed);
                 }
             }
         };
         void load();
         reload.current = load;
-        const timer = setInterval(() => void load(), 3000);
+        const timer = setInterval(() => void load(), every);
         const stop = onPagesChanged((id) => {
             if (id === spaceId) {
                 void load();
@@ -101,7 +110,7 @@ function useTreePoll(
             clearInterval(timer);
             stop();
         };
-    }, [enabled, path, spaceId, failed]);
+    }, [enabled, path, spaceId, failed, every]);
     return { entries, error };
 }
 
@@ -221,7 +230,7 @@ export function NavSpace({
     const datasetId = useMatch('/data/datasets/:datasetId')?.params.datasetId;
     const [expanded, setExpanded] = useState(false);
     const items = useFlag('datasets-in-spaces');
-    const { entries, error } = useTreePoll(
+    const { entries, error } = useListPoll(
         `/spaces/${space.id}/${items ? 'items' : 'page-tree'}`,
         expanded,
         items ? itemEntries : pageEntries,
@@ -285,7 +294,7 @@ export function NavPrivate({ onNavigate }: { onNavigate: () => void }) {
     const { t } = useTranslation(['spaces.nav']);
     const datasetId = useMatch('/data/datasets/:datasetId')?.params.datasetId;
     const [expanded, setExpanded] = useState(false);
-    const { entries, error } = useTreePoll('/data/private-items', expanded, itemEntries, {
+    const { entries, error } = useListPoll('/data/private-items', expanded, itemEntries, {
         error: t('spaces.nav:private.error'),
     });
     return (

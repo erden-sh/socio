@@ -33,6 +33,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 - **Dashboards: a tile says which days it is compared with.** "↑ 8.7% vs Jul 5 – Oct 2" instead of "vs previous" or "vs previous month", so it shows when a month so far stands beside a whole one. Words that a dashboard's author wrote stay, and no figure changes. Where metrics are on, "How it's worked out" names those days too, with their figure.
 
+### Fixed
+
+- **A Space's page shows its dashboards and datasets,** each as a link, beside its pages. Before, a Space that held only a dashboard and a dataset said "No pages yet" and nothing else. Everyone sees only what they may open.
+
 ## v0.81.3 (2026-12-31)
 
 Promoting a mini app never loses its tables, and a dashboard that was taken back disappears from pages that are open. Pages that couldn't finish loading try again by themselves, and dashboards say more clearly which days a figure covers.

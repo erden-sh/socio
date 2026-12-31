@@ -15,7 +15,7 @@
         "dataset-by-socio": "{{title}} ({{socio}})",
         "items-error": "Could not load items.",
         "pages-error": "Could not load pages.",
-        "items-empty": "Nothing here yet",
+        "items-empty": "No pages or datasets yet",
         "pages-empty": "No pages yet",
         "expand": "Expand {{name}}",
         "collapse": "Collapse {{name}}"
