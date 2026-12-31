@@ -103,6 +103,7 @@ import {
 import type { CompareVersionsBody, CompareVersionsResponse } from '@socio/shared/dashboards/newer-version';
 import { acceptParam, rememberedParams, resolveParams } from '@socio/shared/dashboards/params';
 import { blockHasWindow } from '@socio/shared/dashboards/range';
+import { withoutParts } from '@socio/shared/dashboards/recount';
 import {
     blockSource,
     dashboardTimeZone,
@@ -298,7 +299,16 @@ function notesOf(
             meaning: metric.definition.meaning,
             ...(metric.unit.unit === 'money' ? { basis: metric.unit.basis } : {}),
             ...(owner ? { owner } : {}),
-            ...(recounted ? { recounted: { at: recounted.changedAt, ...(by ? { by } : {}) } } : {}),
+            ...(recounted
+                ? {
+                      recounted: {
+                          at: recounted.changedAt,
+                          ...(by ? { by } : {}),
+                          // The same to everyone, with metrics or without: nothing of how it is worked out.
+                          ...(recounted.changes ? { changes: withoutParts(recounted.changes) } : {}),
+                      },
+                  }
+                : {}),
         };
     };
     const meanings = Object.entries(blocks).flatMap(([block, shown]) => {
@@ -2678,7 +2688,13 @@ export class Dashboards {
                       ...explainedWords(metric.standing, metric.metric, metric.reads && answer.status !== 'no_access'),
                       ...(since ? { since } : {}),
                       ...(recounted && metric.reads && answer.status !== 'no_access'
-                          ? { recounted: { version: recounted.version, publishedAt: recounted.publishedAt } }
+                          ? {
+                                recounted: {
+                                    version: recounted.version,
+                                    publishedAt: recounted.publishedAt,
+                                    ...(recounted.changes ? { changes: recounted.changes } : {}),
+                                },
+                            }
                           : {}),
                   }
                 : null,

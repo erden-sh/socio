@@ -2130,7 +2130,9 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
                 { id: 'd1', title: 'Acme', status: 'published', versionId },
             ];
             const { dashboards } = await f.service.dashboards(who, metric);
-            return [notes!.meanings?.sales?.[metric]?.recounted, words!.recounted, dashboards[0]!.countedUntil];
+            const { countedUntil, changes } = dashboards[0]!;
+            const listed = countedUntil === undefined ? undefined : { countedUntil, changes };
+            return [notes!.meanings?.sales?.[metric]?.recounted, words!.recounted, listed];
         };
         return { f, next, told, day };
     }
@@ -2147,7 +2149,12 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
         await next(2, { meaning: 'Money received.', dimensions: [] });
         expect(await told('bob', saved)).toEqual(NOTHING);
         await next(3, { exclude: undefined });
-        const third = [{ at: 300, by: 'Alice' }, { version: 3, publishedAt: 300 }, 300];
+        const changes = { changes: [{ what: 'leaves_out', how: 'removed', names: ['Test orders'] }] };
+        const third = [
+            { at: 300, by: 'Alice', changes },
+            { version: 3, publishedAt: 300, changes },
+            { countedUntil: 300, changes },
+        ];
         expect(await told('bob', saved)).toEqual(third);
         // Who may change the dashboard, too, and still when they keep its version.
         expect(await told('alice', saved)).toEqual(third);
@@ -2155,12 +2162,17 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
         expect(await told('alice', saved)).toEqual(third);
         // A later one that counts the same as the third: the way it counts came out before.
         await next(4, { exclude: undefined, dimensions: [] });
-        const fourth = [{ at: 300, by: 'Alice' }, { version: 4, publishedAt: 400 }, 300];
+        const fourth = [third[0], { version: 4, publishedAt: 400, changes }, third[2]];
         expect(await told('bob', saved)).toEqual(fourth);
         // Over data Bob can't read: he is told what he was, and nothing of this one.
         await next(5, { source: { dataset: f.ledger, table: 'payments' } });
         expect(await told('bob', saved)).toEqual(fourth);
-        expect(await told('alice', saved)).toEqual([{ at: 500, by: 'Alice' }, { version: 5, publishedAt: 500 }, 300]);
+        const moved = { changes: [{ what: 'table' }] };
+        expect(await told('alice', saved)).toEqual([
+            { at: 500, by: 'Alice', changes: moved },
+            { version: 5, publishedAt: 500, changes: moved },
+            { countedUntil: 300, changes: moved },
+        ]);
         // Without metrics: the day and a name, no version, and nothing that says there are any.
         f.flag.without.push('bob');
         const { answer } = await f.dashboards.read('bob', saved.dashboard.id);
@@ -2170,14 +2182,14 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
                 meaning: 'Payments received.',
                 basis: 'collected',
                 owner: 'Alice',
-                recounted: { at: 300, by: 'Alice' },
+                recounted: { at: 300, by: 'Alice', changes },
             },
         });
         expect(JSON.stringify(bobs)).not.toMatch(/metric/i);
         f.flag.without.pop();
         // Who published it isn't known any more.
         f.db.prepare("UPDATE metric_versions SET publishedBy = 'carol' WHERE version = 3").run();
-        expect((await told('bob', saved))[0]).toEqual({ at: 300 });
+        expect((await told('bob', saved))[0]).toEqual({ at: 300, changes });
         // Out of use, its page still opens with the other figure.
         const { revision } = (await f.repo.get('gross_sales'))!;
         await f.service.archive('alice', 'gross_sales', { baseRevision: revision });
@@ -2207,6 +2219,41 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
         });
         await f.service.publish('alice', 'gross_sales', { version: 3, baseRevision: 5 });
         expect(await told('alice', saved)).toEqual(NOTHING);
+    });
+
+    it('names a date as people call it on the data, and never how it is worked out', async () => {
+        const { f, next, told } = await versions();
+        await published(f, flow(f.sales));
+        const saved = await create(f, sales());
+        goLive(f, saved);
+        await next(2, {
+            time: { field: 'made_on' },
+            measures: [
+                {
+                    name: 'paid',
+                    op: 'sum',
+                    field: 'amount_cents',
+                    where: { field: 'region', op: 'is_not', value: 'north' },
+                },
+            ],
+            value: 'paid',
+        });
+        const said = async () => (await told('alice', saved)).map((one) => (one as { changes: unknown }).changes);
+        const unnamed = { changes: [{ what: 'date' }, { what: 'other' }] };
+        expect(await said()).toEqual([unnamed, unnamed, unnamed]);
+        expect(JSON.stringify(await told('alice', saved))).not.toMatch(/made_on|paid_on|amount_cents|north/);
+        const call = async (column: string, label: string) =>
+            expect(
+                await f.data.saveFieldSetting('alice', f.sales, 'payments', column, {
+                    ...{ schema: 1, kind: 'datetime', label, settings: {}, baseVersion: 0 },
+                } as never),
+            ).toMatchObject({ ok: true });
+        await call('paid_on', 'Paid');
+        // One name alone would leave the reader to guess the other.
+        expect(await said()).toEqual([unnamed, unnamed, unnamed]);
+        await call('made_on', 'Ordered');
+        const named = { changes: [{ what: 'date', from: 'Paid', to: 'Ordered' }, { what: 'other' }] };
+        expect(await said()).toEqual([named, named, named]);
     });
 
     it('says it of a ratio only when what it divides counts otherwise', async () => {
@@ -2241,8 +2288,12 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
         expect(await told('alice', saved, 'refund_rate')).toEqual(NOTHING);
         await next(3, { exclude: undefined });
         await over(3, 3);
+        const part = { changes: [{ what: 'part', names: ['Gross sales'] }] };
         expect(await told('alice', saved, 'refund_rate')).toEqual([
-            ...[{ at: 301, by: 'Alice' }, { version: 3, publishedAt: 301 }, 301],
+            // Which numbers it divides is for who has metrics.
+            { at: 301, by: 'Alice', changes: { changes: [{ what: 'other' }] } },
+            { version: 3, publishedAt: 301, changes: part },
+            { countedUntil: 301, changes: part },
         ]);
     });
 });

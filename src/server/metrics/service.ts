@@ -45,6 +45,7 @@ import type { LevelSamples as KeptSamples } from '@socio/shared/dashboards/level
 import { metricChoices } from '@socio/shared/dashboards/metric-block';
 import { readsOf } from '@socio/shared/dashboards/metric-refs';
 import { versionChanges } from '@socio/shared/dashboards/newer-version';
+import { countChanges, type CountChanges } from '@socio/shared/dashboards/recount';
 import { addDays, bucketCuts, containsDay, todayIn, windowRange } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
@@ -938,22 +939,22 @@ export class Metrics implements MetricUsesShape {
         const stored = metric.versions;
         const versions = new Map(stored.flatMap(({ id, version }) => (id === null ? [] : [[id, version]])));
         const using = (await this.ports.dashboardsUsing?.(access.reader, [...versions.keys()])) ?? [];
-        const until = new Map<number, number>();
+        const until = new Map<number, { countedUntil: number; changes?: CountChanges }>();
         for (const number of new Set(using.map(({ versionId }) => versions.get(versionId)!))) {
             const version = stored.find((one) => one.version === number)!;
             // Whoever can't read the one it shows sees no figure there to wonder about.
             const told =
                 (await this.sees(access, metric, version)) && (await this.recounted(access, { metric, version }));
             if (told && told.until !== undefined) {
-                until.set(number, told.until);
+                const { changes } = told.recounted!;
+                until.set(number, { countedUntil: told.until, ...(changes ? { changes } : {}) });
             }
         }
         return {
             schema: METRICS_SCHEMA,
             dashboards: using.map(({ versionId, ...use }) => {
                 const version = versions.get(versionId)!;
-                const countedUntil = until.get(version);
-                return { ...use, version, ...(countedUntil === undefined ? {} : { countedUntil }) };
+                return { ...use, version, ...until.get(version) };
             }),
         };
     }
@@ -2025,9 +2026,61 @@ export class Metrics implements MetricUsesShape {
                 publishedAt: newest.publishedAt!,
                 changedAt: changed.publishedAt!,
                 changedBy: changed.publishedBy,
+                ...((await this.sees(access, metric, version))
+                    ? { changes: await this.countedOtherwise(access, version, newest) }
+                    : {}),
             },
             until: until.publishedAt!,
         };
+    }
+
+    /** What a newer version counts otherwise, in short: of two that whoever asks reads. */
+    private async countedOtherwise(
+        access: Access,
+        from: StoredMetricVersion,
+        to: StoredMetricVersion,
+    ): Promise<CountChanges> {
+        const [was, is] = [definitionOf(from), definitionOf(to)];
+        if (!was || !is) {
+            return { changes: [{ what: 'other' }] };
+        }
+        const [mine, theirs] = [await this.divided(access, was, from.parts), await this.divided(access, is, to.parts)];
+        const changes = versionChanges(
+            { definition: was, version: from.version, unit: from.unit, ...mine.told },
+            { definition: is, version: to.version, unit: to.unit, ...theirs.told },
+            (id) => id,
+        );
+        const formulas = new Map<string, string>();
+        for (const pin of [from, to].flatMap((version) => {
+            const data = dataOf(version);
+            return data && 'parts' in data ? data.parts : [];
+        })) {
+            const part = await this.usable(access, pin, pin.id);
+            if (part) {
+                formulas.set(`${pin.metric} ${pin.version}`, part.version.formula);
+            }
+        }
+        const formulaOf = ({ metric, version }: { metric: string; version: number }) =>
+            formulas.get(`${metric} ${version}`);
+        const labels = { from: this.labelsOf(access, was), to: this.labelsOf(access, is) };
+        return countChanges(
+            changes,
+            (column, side) => labels[side]().get(column),
+            (one, other) => formulaOf(one) !== undefined && formulaOf(one) === formulaOf(other),
+        );
+    }
+
+    /** What people call the columns of a metric's table, read once it is asked for. */
+    private labelsOf({ reader }: Access, { source }: MetricDefinition) {
+        let found: Map<string, string> | undefined;
+        return () =>
+            (found ??= new Map(
+                source && 'dataset' in source
+                    ? this.ports.specs
+                          .declaredFields(reader, source.dataset, source.table)
+                          .flatMap(({ column, label }) => (label ? [[column, label] as const] : []))
+                    : [],
+            ));
     }
 
     /**

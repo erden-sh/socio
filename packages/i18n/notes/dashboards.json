@@ -527,5 +527,7 @@
     "review.figure.error": "In place of a metric's figure there. A button to try again follows.",
     "review.figure.again": "For screen readers, the name of that button. {{label}}: the metric.",
     "review.nightly": "There, under a metric that counts how much there is, such as open orders, and that goes live with the dashboard.",
-    "review.share": "There, beside the button “Share to a Space…”, for a draft that is in no Space."
+    "review.share": "There, beside the button “Share to a Space…”, for a draft that is in no Space.",
+    "newer.stays-until": "newer.stays, when newer.what follows and says what the newer version does.",
+    "newer.what": "After newer.stays-until: {{changes}} is one or more of recount.now in blocks.json, as a list (\"also leaves out “Test orders”\")."
 }

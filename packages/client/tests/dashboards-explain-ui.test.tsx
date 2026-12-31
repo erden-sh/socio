@@ -344,6 +344,23 @@ it('says which version the dashboard shows and that it stays, once a newer one c
     expect(panel()!.textContent).not.toContain('has been published since');
 });
 
+it('says what the newer version counts otherwise, where there are words for it', async () => {
+    const { explain } = server;
+    const publishedAt = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    const changes = { changes: [{ what: 'leaves_out', how: 'added', names: ['Gift cards'] }] };
+    server.explain = (metric) => {
+        const answer = explain(metric) as DashboardExplainResponse;
+        return { ...answer, metric: { ...answer.metric!, recounted: { version: 2, publishedAt, changes } } } as never;
+    };
+    await page();
+    await open();
+    const said =
+        'This dashboard shows version 1. It stays that way until one of its editors switches to version 2, ' +
+        'which came out on December 31. Version 2 also leaves out “Gift cards”.';
+    await until(() => panel()!.textContent!.includes(said), 'what it changes');
+    expect(panel()!.textContent).not.toContain('counts differently');
+});
+
 it('tells a ratio’s owner that its parts have a newer version, on the page and in the panel, unless they keep theirs', async () => {
     const lines = () => [...document.querySelectorAll('[data-slot="newer-parts-line"]')].map((one) => one.textContent);
     const part = (label: string, more = {}) => ({ metric: label.toLowerCase(), version: 1, newer: 2, label, ...more });
