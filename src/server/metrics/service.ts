@@ -61,6 +61,8 @@ import {
     METRIC_API_LIMITS,
     METRIC_ROUTE_CODES,
     type ArchiveMetricBody,
+    type CompareMetricVersionsBody,
+    type MetricVersionsCompared,
     type TakeOverMetricBody,
     type CreateMetricBody,
     type DiscardMetricBody,
@@ -804,6 +806,20 @@ export class Metrics implements MetricUsesShape {
         return { schema: METRICS_SCHEMA, ...(byLabel ? pickPage(metrics, most, query.after) : { metrics }) };
     }
 
+    /** `MetricUsesShape.over`. */
+    async over(reader: DataReader, dataset: string) {
+        const found: Array<Pick<MetricListItem, 'metric' | 'label'>> = [];
+        for (const archived of ['false', 'true'] as const) {
+            let after: string | undefined;
+            do {
+                const page = await this.list(reader, { dataset, archived, ...(after ? { after } : {}) });
+                found.push(...page.metrics.map(({ metric, label }) => ({ metric, label })));
+                after = page.next;
+            } while (after);
+        }
+        return found.sort((a, b) => a.label.localeCompare(b.label) || a.metric.localeCompare(b.metric));
+    }
+
     /** The datasets a version the reader sees reads, a ratio's through its parts. */
     private async datasets(access: Access, version: StoredMetricVersion): Promise<string[]> {
         const data = dataOf(version);
@@ -866,6 +882,18 @@ export class Metrics implements MetricUsesShape {
             }
         }
         return undefined;
+    }
+
+    /** The unit a draft would be published in, as `check` finds it; none while a published part no longer has its own. */
+    private async unitLive(access: Access, version: StoredMetricVersion): Promise<MetricUnit | undefined> {
+        const data = dataOf(version);
+        for (const pin of data && 'parts' in data ? data.parts : []) {
+            const part = await this.pinned(access, pin, pin.id);
+            if (part && isPublished(part.version) && (await this.unitChange(access, part.version))) {
+                return undefined;
+            }
+        }
+        return (await this.unitNow(access, version)) ?? undefined;
     }
 
     /** Whether the figures of a listed version are in another unit now, by its definition as it is stored. */
@@ -1853,7 +1881,15 @@ export class Metrics implements MetricUsesShape {
                     }
                     parts.push(part);
                 }
-                const [numerator, denominator] = parts;
+                const { unit: live, ...said } = reads ? await this.unitOf(access, version, unread, use.goingLive) : {};
+                const [numerator, denominator] = await Promise.all(
+                    parts.map(async (part) => ({
+                        ...resolvedPart(part),
+                        ...(live && !part.standing.published
+                            ? { unit: (await this.unitNow(access, part.version)) ?? part.unit }
+                            : {}),
+                    })),
+                );
                 // Who reads a ratio reads both.
                 const readsParts = await Promise.all(
                     parts.map((part) => reads || this.sees(access, part.metric, part.version)),
@@ -1862,17 +1898,16 @@ export class Metrics implements MetricUsesShape {
                     standing,
                     metric: {
                         definition,
-                        unit,
+                        unit: live ?? unit,
                         version: version.version,
-                        ...(numerator && denominator
-                            ? { parts: { numerator: resolvedPart(numerator), denominator: resolvedPart(denominator) } }
-                            : {}),
+                        ...(numerator && denominator ? { parts: { numerator, denominator } } : {}),
                     },
                     parts: parts.map((part) => part.standing),
                     readsParts,
                     archived: found.metric.archivedAt !== null,
+                    ...(standing.ownerUserId === access.reader.userId ? { revision: found.metric.revision } : {}),
                     reads,
-                    ...(reads ? await this.unitOf(access, version, unread) : {}),
+                    ...said,
                     // By its own data: the version meant may be over some they don't read.
                     ...(await this.newerThan(access, found)),
                     madeAt: found.metric.createdAt,
@@ -1886,8 +1921,13 @@ export class Metrics implements MetricUsesShape {
         access: Access,
         version: StoredMetricVersion,
         unread: 'told' | undefined,
-    ): Promise<Pick<UsedMetric, 'unitChanged' | 'unread'>> {
+        goingLive = false,
+    ): Promise<Pick<UsedMetric, 'unitChanged' | 'unread'> & { unit?: MetricUnit }> {
         try {
+            if (goingLive && !isPublished(version)) {
+                const unit = await this.unitLive(access, version);
+                return unit ? { unit } : { unitChanged: true };
+            }
             return (await this.unitChange(access, version)) ? { unitChanged: true } : {};
         } catch (error) {
             // Its file is missing, damaged or in use.
@@ -2410,6 +2450,7 @@ export class Metrics implements MetricUsesShape {
                     comparison: {
                         ...told,
                         losesDashboards: (await this.usingDraft(reader, is.id)).dashboards,
+                        at,
                         draft: { ...draft, ...(counts ? { figure: counts } : {}) },
                         ...(published ? { published: { ...published, ...(counted ? { figure: counted } : {}) } } : {}),
                         ...(flows
@@ -2423,6 +2464,37 @@ export class Metrics implements MetricUsesShape {
                 throw await this.conflict(reader, name);
             }
         }
+    }
+
+    /** `POST /metrics/:name/versions/compare`, for who reads both: what one version says otherwise than an older one. */
+    async compareVersions(
+        userId: string,
+        name: string,
+        { from, to }: CompareMetricVersionsBody,
+    ): Promise<MetricVersionsCompared> {
+        const access = this.access(userId);
+        const metric = await this.readable(access, name);
+        // Both have to be theirs to know of, before anything is said of either.
+        const both = [from, to].map((asked) => {
+            const version = metric.versions.find((one) => one.version === asked);
+            const definition = definitionOf(version);
+            if (!version || !definition) {
+                throw notFound();
+            }
+            return { asked, version, definition };
+        });
+        const sides = [];
+        for (const { asked, version, definition } of both) {
+            // Its owner knows of a version whose data they can't read any more, but not what it counts.
+            if (!(await this.sees(access, metric, version))) {
+                return { schema: METRICS_SCHEMA, from, to, hidden: asked };
+            }
+            const { told } = await this.divided(access, definition, version.parts);
+            sides.push({ definition, version: asked, unit: version.unit, ...told });
+        }
+        const names = new Map(this.ports.specs.sources(access.reader).map((source) => [source.id, source.name]));
+        const changes = versionChanges(sides[0]!, sides[1]!, (id) => names.get(id) ?? id);
+        return { schema: METRICS_SCHEMA, from, to, changes };
     }
 
     /** What the owner of a draft decides by, but for the figures; how both are read; and the state of the data behind. */

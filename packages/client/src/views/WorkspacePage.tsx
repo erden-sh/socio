@@ -56,7 +56,7 @@ export function PageHeader({
             <div className="mr-auto grid min-w-0 flex-1 basis-56 gap-0.5">
                 <h1
                     data-slot={titleSlot}
-                    className="text-2xl font-medium tracking-tight break-words md:text-[1.75rem] md:leading-9"
+                    className="text-2xl font-medium tracking-tight [overflow-wrap:anywhere] md:text-[1.75rem] md:leading-9"
                 >
                     {title}
                 </h1>

@@ -123,6 +123,8 @@ export interface SpaceAccessShape {
     level(spaceId: string, userId: string, loaded?: { users: User[]; spaces: Space[] }): SpaceAccessLevel | null;
     /** `reads` for a person: the one read check. */
     canRead(spaceId: string, userId: string): boolean;
+    /** Whether they read it only as a workspace admin: it is for its people, and they aren't one of them. */
+    readsAsAdmin(spaceId: string, userId: string): boolean;
     canEdit(spaceId: string, userId: string): boolean;
     /** The one read check: whether `reader` may read the Space and anything in it now. */
     reads(spaceId: string, reader: SpaceReader, loaded?: { users: User[]; spaces: Space[] }): boolean;

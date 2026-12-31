@@ -50,10 +50,12 @@
         "cant": "It can’t be published:",
         "archived": "Restore the metric to publish this draft.",
         "with-dashboard": "It’s published together with a dashboard that uses it.",
+        "how": "How version {{version, number}} is worked out",
         "publish": "Publish…",
         "discard": "Discard…"
     },
     "publish": {
+        "first": "Publish {{label}}?",
         "title": "Publish version {{version, number}} of {{label}}?",
         "line": "Everyone who can read its data can see it and use it on dashboards.",
         "dashboards": "Dashboards keep the version they use until someone updates them.",
@@ -68,6 +70,18 @@
         "dashboards": "These dashboards use the draft. They’ll say it’s gone until you choose another version:",
         "metrics": "These drafts of yours used it and need another one now: {{names, list}}.",
         "action": "Discard draft"
+    },
+    "versions": {
+        "title": "Versions",
+        "version": "Version {{version, number}}",
+        "on": "published {{day}}",
+        "by": "published {{day}} by {{name}}",
+        "by-you": "published {{day}} by you",
+        "what": "What changed",
+        "what-in": "What changed in version {{version, number}}",
+        "compared-with": "Compared with",
+        "since": "Since version {{version, number}}",
+        "error": "Couldn’t compare these versions."
     },
     "archived": {
         "title": "Archived",
