@@ -115,7 +115,9 @@ it('shows a button’s name when the keyboard reaches it, and not when a click o
     // jsdom doesn't know how the focus came.
     let byKeyboard = false;
     const matches = button.matches.bind(button);
-    button.matches = (selector) => (selector === ':focus-visible' ? byKeyboard : matches(selector));
+    vi.spyOn(button, 'matches').mockImplementation((selector: string) =>
+        selector === ':focus-visible' ? byKeyboard : matches(selector),
+    );
     await act(async () => button.focus());
     expect(tip()).toBeUndefined();
     await act(async () => button.blur());
