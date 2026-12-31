@@ -52,7 +52,10 @@ export interface StoredMetricVersion extends MetricSave {
 }
 
 /** One save's words. */
-export type StoredWording = Pick<MetricSave, 'savedBy' | 'savedAt' | 'savedVia'> & { label: unknown; meaning: unknown };
+export type StoredWording = Pick<MetricSave, 'definition' | 'parts' | 'savedBy' | 'savedAt' | 'savedVia'> & {
+    label: unknown;
+    meaning: unknown;
+};
 
 /** A metric with its versions, newest first. */
 export interface StoredMetricWithVersions extends StoredMetric {

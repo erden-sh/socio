@@ -435,9 +435,11 @@ interface Checked {
     parts?: MetricParts;
 }
 
-/** Which metric of its name one is, once published: the id of its first version, which no other ever has. */
-const identityOf = ({ versions }: Pick<StoredMetricWithVersions, 'versions'>) =>
-    versions.findLast(isPublished)?.id ?? undefined;
+/** Which metric of its name one is, once published: by its first version's id, which no other ever has and no answer names. */
+const identityOf = ({ versions }: Pick<StoredMetricWithVersions, 'versions'>) => {
+    const id = versions.findLast(isPublished)?.id;
+    return id ? createHash('sha256').update(id).digest('base64url') : undefined;
+};
 /**
  * Whether a request to change one whose data was deleted means this one. An owner's revisions go on past every
  * one they knew of the name; an admin's may be of another person's before, so they say which.
@@ -928,7 +930,14 @@ export class Metrics implements MetricUsesShape {
         // Others see a published version from the save it was published with: its drafts stay its owner's.
         const from =
             reader.userId === metric.ownerUserId ? (metric.unseenTo ?? -1) + 1 : (shown.publishedRevision ?? 0);
-        const wordings = await this.ports.repo.wordings(name, shown.version, from, METRIC_API_LIMITS.wordings);
+        const saves = await this.ports.repo.wordings(name, shown.version, from, METRIC_API_LIMITS.wordings);
+        // Of a save by an owner before over data its owner now doesn't read, or that was deleted since, they aren't told.
+        const wordings: typeof saves = [];
+        for (const save of saves) {
+            if (save.savedBy === reader.userId || (await this.sees(access, metric, { ...shown, ...save }))) {
+                wordings.push(save);
+            }
+        }
         const unitChanged = (await this.sees(access, metric, shown)) && (await this.unitChange(access, shown));
         const recording = await this.recording(reader, metric, shown);
         return {

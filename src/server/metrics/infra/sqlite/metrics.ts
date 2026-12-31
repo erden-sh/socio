@@ -133,6 +133,8 @@ export class SqliteMetrics implements MetricRepository {
             .select({
                 label: sql<unknown>`json_extract(${r.definition}, '$.label')`,
                 meaning: sql<unknown>`json_extract(${r.definition}, '$.meaning')`,
+                definition: r.definition,
+                parts: r.parts,
                 savedBy: r.savedBy,
                 savedAt: r.savedAt,
                 savedVia: r.savedVia,

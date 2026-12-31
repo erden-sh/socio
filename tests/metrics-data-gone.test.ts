@@ -32,8 +32,10 @@ type World = Awaited<ReturnType<typeof fixture>>;
 const names = async (f: World, userId: string) =>
     (await f.service.withoutData(userId)).metrics.map(({ metric }) => metric);
 /** What an admin's change of someone else's says: which metric of the name it means. */
-const idOf = async (f: World, name: string) =>
-    (await f.repo.get(name))!.versions.findLast((v) => v.publishedAt !== null)!.id!;
+const idOf = async (f: World, name: string) => {
+    const { ownerUserId } = (await f.repo.get(name))!;
+    return (await f.service.openGone(ownerUserId, name))!.dataGone.id!;
+};
 const NOT_REMOVABLE = { status: 409, code: 'metrics.not_removable' };
 
 it('tells only its owner and admins of a metric whose dataset was deleted, and an admin nothing of what it counts', async () => {
@@ -375,6 +377,31 @@ it('never shows who took one over what the owner before wrote, a draft they neve
         expect(wordings.map(({ label }) => label)).toEqual(['His']);
         expect(versions.map((one) => one.version)).toEqual([2]);
     }
+});
+
+it('says nothing after an ordinary takeover of a draft over data its new owner never read, also once that is deleted', async () => {
+    const f = await fixture();
+    f.admins.add('bob');
+    await published(f, flow(f.sales, 'gross_sales', { label: 'Everyone’s' }));
+    const secret = flow(f.ledger, 'gross_sales', { label: 'Secret', meaning: 'Not for him.', exclude: [] });
+    await f.service.save('alice', 'gross_sales', { version: 1, baseRevision: 2, definition: secret });
+    f.left.add('alice');
+    const said: unknown[] = [await f.service.takeOver('bob', 'gross_sales')];
+    const look = async () => {
+        said.push(await f.service.read('bob', 'gross_sales'), await f.service.list('bob'));
+        await expect(f.service.read('bob', 'gross_sales', 2)).rejects.toMatchObject(NOT_FOUND);
+        await expect(f.service.open('bob', 'gross_sales', 2)).rejects.toMatchObject(NOT_FOUND);
+        expect((await f.service.read('bob', 'gross_sales')).metric).not.toHaveProperty('draftVersion');
+    };
+    await look();
+    f.data.deleteDataset('alice', f.ledger);
+    await look();
+    // It stands in his way no more, and what he saves over it brings none of her words along.
+    const definition = flow(f.sales, 'gross_sales', { label: 'His', exclude: [] });
+    const { revision: baseRevision } = (await f.repo.get('gross_sales'))!;
+    said.push(await f.service.save('bob', 'gross_sales', { version: 2, baseRevision, definition }));
+    said.push(await f.service.read('bob', 'gross_sales', 2));
+    expect(JSON.stringify(said)).not.toMatch(/Secret|Not for him/);
 });
 
 it('lets its owner go on past a draft whose data was deleted', async () => {
