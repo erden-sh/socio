@@ -112,21 +112,30 @@ const box = () =>
 const focusIsBackOn = (button: HTMLButtonElement) =>
     act(() => vi.waitFor(() => expect(document.activeElement).toBe(button)));
 
-it('shows a button’s name when the keyboard reaches it, and not when a click on it is over', async () => {
+it('shows a button’s name when the keyboard reaches it, and not when what it opened is closed', async () => {
     render();
     const tip = () => document.querySelector('[data-slot="tooltip-content"]')?.firstChild?.textContent;
-    const button = buttons()[0]!;
-    // jsdom doesn't know how the focus came.
-    let byKeyboard = false;
-    const matches = button.matches.bind(button);
-    vi.spyOn(button, 'matches').mockImplementation((selector: string) =>
-        selector === ':focus-visible' ? byKeyboard : matches(selector),
-    );
-    await act(async () => button.focus());
+    const [button, next] = buttons();
+    // jsdom has no answer of its own: a browser says yes with the keyboard, after Escape too.
+    for (const one of [button!, next!]) {
+        const matches = one.matches.bind(one);
+        vi.spyOn(one, 'matches').mockImplementation(
+            (selector: string) => selector === ':focus-visible' || matches(selector),
+        );
+    }
+    await act(async () => next!.focus());
+    await act(async () => button!.focus());
+    expect(tip()).toBe('What it means');
+    await act(async () => button!.click());
+    expect(box()).toHaveLength(1);
     expect(tip()).toBeUndefined();
-    await act(async () => button.blur());
-    byKeyboard = true;
-    await act(async () => button.focus());
+    await act(async () => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(box()).toEqual([]);
+    await focusIsBackOn(button!);
+    expect(tip()).toBeUndefined();
+    await act(async () => next!.focus());
     expect(tip()).toBe('What it means');
 });
 

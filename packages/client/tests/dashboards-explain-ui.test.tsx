@@ -1031,8 +1031,17 @@ it('stops the refresh of a block when the page is left', async () => {
     root = createRoot(host);
 });
 
+/** What only an expert reads: folded until its line is pressed. */
+const experts = () => panel()!.querySelector<HTMLDetailsElement>('details.explain-experts')!;
+const unfold = async () => {
+    expect(experts().open).toBe(false);
+    await act(async () => experts().querySelector('summary')!.click());
+    expect(experts().open).toBe(true);
+};
 const tab = (name: string) =>
     act(async () => {
+        // Nobody can press what is folded.
+        expect(experts().open).toBe(true);
         const at = [...panel()!.querySelectorAll('[role="tab"]')].find((one) => one.textContent === name)!;
         at.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
     });
@@ -1078,15 +1087,15 @@ it('starts a definition with its first lines, and shows all of it when asked', a
     await open();
     await until(() => !!panel()!.querySelector('[role="tab"]'), 'the tabs');
     // The rows are for everyone. What only an expert reads is folded, under them.
-    const experts = panel()!.querySelector('details')!;
-    expect([experts.open, experts.querySelector('summary')!.textContent]).toEqual([false, 'For experts']);
-    expect([...experts.querySelectorAll('[role="tab"]')].map((one) => one.textContent)).toEqual([
+    expect(experts().querySelector('summary')!.textContent).toBe('For experts');
+    expect([...experts().querySelectorAll('[role="tab"]')].map((one) => one.textContent)).toEqual([
         'Definition',
         'Query',
     ]);
     const listed = panel()!.querySelector('.explain-listed')!;
-    expect(listed.nextElementSibling).toBe(experts);
+    expect(listed.nextElementSibling).toBe(experts());
     expect(listed.querySelector('h3')!.textContent).toBe('Rows');
+    await unfold();
     const more = () => panel()!.querySelector<HTMLButtonElement>('.explain-more')!;
     const code = () => panel()!.querySelector('.explain-code')!.textContent!;
     expect([more().textContent, more().ariaExpanded]).toEqual(['Show all', 'false']);
@@ -1149,6 +1158,7 @@ it('gets a ratio’s two queries once their tab opens, and takes them away with 
     await open();
     await until(() => lists().length === 2, 'the rows');
     expect(queries()).toEqual([]);
+    await unfold();
     await tab('Query');
     await until(() => panel()!.querySelectorAll('pre').length === 2, 'both queries');
     expect(queries()).toEqual([0, 1]);
@@ -1536,6 +1546,7 @@ it('says to reload a page that was loaded too long ago, until its figures are re
     await open();
     await until(() => !!panel()!.querySelector('[role="tab"]'), 'its tabs');
     expect(reload()).toBeUndefined();
+    await unfold();
     await tab('Query');
     await until(() => reload() === RELOAD, 'the refusal of its query');
 });
