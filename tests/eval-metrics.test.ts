@@ -45,6 +45,8 @@ async function evaluated(kind: 'right' | 'careless') {
             baseUrl: model.baseUrl,
             model: 'fake-model',
             apiKey: 'unused',
+            // As a real model's: with the default, prompts are cut to fit.
+            contextWindow: 200_000,
         },
         app: { auth: { provider: new MockAuthProvider(DEFAULT_MOCK_USERS, SECRET), secureCookies: false } },
     });
@@ -70,8 +72,14 @@ const failed = (results: Array<{ name: string; checks: Array<{ name: string; ok:
 
 it('passes a socio that defines, asks and refuses as it should', async () => {
     const { results, sent } = await evaluated('right');
+    // Every request is accounted for, also those after an approval: only the chats' titles aren't.
+    const model = results.flatMap((one: { model: Array<{ in: number }> }) => one.model);
+    const asked = sent.filter(({ name }) => name !== 'other');
+    expect(model.map((one: { in: number }) => one.in)).toEqual(
+        asked.map(({ characters }) => Math.ceil(characters / 4)),
+    );
     // One run asks a model about this often, at the least.
-    expect(sent.filter(({ name }) => name !== 'other').length).toBe(51);
+    expect(asked.length).toBe(51);
     expect(metricReport(results).text).toContain('passed: 8 of 8');
     expect(metricReport(results).ok).toBe(true);
     // Every reply came from the script of its case.
