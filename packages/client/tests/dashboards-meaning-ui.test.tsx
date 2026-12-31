@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 /** What a figure means and who defined it, for people who aren't shown how it is worked out. */
+import axe from 'axe-core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -118,6 +119,31 @@ it('has a button on each card whose figures it can say something of, and says it
         ['Net', 'Payments received minus refunds.', 'Defined by Ada'],
         ['Back', 'Money given back.'],
     ]);
+});
+
+it('is reached, opened, read and closed without a mouse', async () => {
+    render();
+    const [button] = buttons();
+    // A button in the tab order, not one that only the mouse brings out.
+    expect(button!.matches('button:not([tabindex="-1"]):not([disabled]):not([hidden]):not([aria-hidden])')).toBe(true);
+    act(() => button!.focus());
+    expect(document.activeElement).toBe(button);
+    expect(button!.getAttribute('aria-expanded')).toBe('false');
+    // What Enter and Space do on a button.
+    await act(async () => button!.click());
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(dialog.getAttribute('aria-label')).toBe('What it means: Net sales');
+    expect(document.getElementById(dialog.getAttribute('aria-describedby')!)!.textContent).toBe(
+        'Net salesPayments received minus refunds.Defined by Ada',
+    );
+    expect((await axe.run(document.body, { rules: { region: { enabled: false } } })).violations).toEqual([]);
+    await act(async () => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(box()).toEqual([]);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.activeElement).toBe(button);
 });
 
 it('leaves it to the panel for who is shown how a figure is worked out', () => {

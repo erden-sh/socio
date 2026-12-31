@@ -1,4 +1,5 @@
 import { Info } from 'lucide-react';
+import { useId } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import type { FigureMeaning } from '@socio/shared/dashboards/api';
@@ -14,6 +15,7 @@ export type SaidMeaning = FigureMeaning & { label: string };
  */
 export function MeaningButton({ label, meanings }: { label: string; meanings: readonly SaidMeaning[] }) {
     const { t } = useTranslation(['blocks']);
+    const text = useId();
     const name = t('blocks:meaning.name', { label });
     return (
         <Popover>
@@ -25,24 +27,28 @@ export function MeaningButton({ label, meanings }: { label: string; meanings: re
             <PopoverContent
                 align="end"
                 collisionPadding={16}
+                // Read out as the box opens: nothing in it takes the focus.
+                aria-describedby={text}
                 aria-label={name}
-                className="grid w-72 max-w-[calc(100vw-2rem)] gap-3 text-sm"
+                className="w-72 max-w-[calc(100vw-2rem)] text-sm"
             >
-                {meanings.map((said) => (
-                    <div
-                        key={`${said.label} ${said.meaning}`}
-                        data-slot="figure-meaning"
-                        className="grid gap-1 wrap-anywhere"
-                    >
-                        <p className="font-medium">{said.label}</p>
-                        <p>{said.meaning}</p>
-                        {said.owner && (
-                            <p className="text-xs text-muted-foreground">
-                                {t('blocks:meaning.owner', { name: said.owner })}
-                            </p>
-                        )}
-                    </div>
-                ))}
+                <div id={text} className="grid gap-3">
+                    {meanings.map((said) => (
+                        <div
+                            key={`${said.label} ${said.meaning}`}
+                            data-slot="figure-meaning"
+                            className="grid gap-1 wrap-anywhere"
+                        >
+                            <p className="font-medium">{said.label}</p>
+                            <p>{said.meaning}</p>
+                            {said.owner && (
+                                <p className="text-xs text-muted-foreground">
+                                    {t('blocks:meaning.owner', { name: said.owner })}
+                                </p>
+                            )}
+                        </div>
+                    ))}
+                </div>
             </PopoverContent>
         </Popover>
     );
