@@ -5,8 +5,10 @@ import {
     type DashboardResponse,
     type DashboardRunResponse,
 } from '@socio/shared/dashboards/api';
+import { readDashboardDefinition, type DashboardDefinition } from '@socio/shared/dashboards/definition';
 import type { ShownRun } from '@socio/shared/dashboards/kept';
-import type { ParamValues } from '@socio/shared/dashboards/resolve';
+import { blockSource, type ParamValues } from '@socio/shared/dashboards/resolve';
+import { canonicalJson } from '@socio/shared/jcs';
 
 import type { SqlConnection } from '../data';
 import type { AuthedFetch } from '../net/authed-fetch';
@@ -75,6 +77,7 @@ export interface StoredDashboard {
     readonly ranAt: number | null;
     /**
      * The open rows the server hasn't taken yet, by table: its answer doesn't rule them, and they are sent again.
+     * Of this version of the dashboard: a newer one keeps those of the tables that are the same (`sameTable`).
      * Every reader's: only `toggled` and `saved` change them.
      */
     readonly unsaved?: OpenRows | undefined;
@@ -195,8 +198,8 @@ export interface DashboardCopies {
      * it was just answered. Nothing else changes the run kept: a reader has only the last one it saw itself.
      */
     keep(copy: StoredDashboard, ran?: 'ran'): void;
-    /** The person left a table with these rows open: unsaved until `saved`. */
-    toggled(id: string, table: string, rows: readonly string[]): void;
+    /** The person left a table of this version with these rows open: unsaved until `saved`. */
+    toggled(id: string, version: number, table: string, rows: readonly string[]): void;
     /** The server took these open rows, or refused them for good: they are saved, but for a table changed since. */
     saved(id: string, sent: OpenRows): void;
     /** Calls `listener` with each change, as it happens. */
@@ -237,6 +240,31 @@ const withUnsaved = (copy: StoredDashboard, unsaved: OpenRows | undefined): Stor
     );
     return { ...copy, unsaved, dashboard: { ...copy.dashboard, state: { params: state?.params ?? {}, open } } };
 };
+
+/**
+ * Whether a table is written the same in two versions of a dashboard, so that its rows are the same ones and
+ * those left open still mean what they did.
+ */
+export function sameTable(was: DashboardResponse, is: DashboardResponse, name: string): boolean {
+    if (was.dashboard.version === is.dashboard.version) {
+        return true;
+    }
+    const [before, after] = [was, is].map(({ dashboard }) => {
+        const def = readDashboardDefinition(dashboard.definition);
+        const block = def && Object.hasOwn(def.blocks, name) ? def.blocks[name] : undefined;
+        const query = def && blockSource(def as DashboardDefinition, name)?.query;
+        const source = typeof query?.source === 'string' ? def?.sources[query.source] : undefined;
+        return block?.type === 'table' && query
+            ? canonicalJson([query, source ?? null, block.label.column, !!block.detail])
+            : undefined;
+    });
+    return before !== undefined && before === after;
+}
+
+/** The open rows of a copy that a newer one keeps waiting for the server. */
+const carried = ({ dashboard, unsaved }: StoredDashboard, next: StoredDashboard) =>
+    unsaved &&
+    Object.fromEntries(Object.entries(unsaved).filter(([table]) => sameTable(dashboard, next.dashboard, table)));
 
 const keyOf = ({ dashboard: { dashboard } }: StoredDashboard) => dashboardCopyKey(dashboard.spaceId, dashboard.id);
 
@@ -382,7 +410,9 @@ export function createDashboardCopies(options: DashboardCopiesOptions = {}): Das
             const given = decision.stands ? (more.copy ?? null) : null;
             const held = given === null ? undefined : copies.get(given.dashboard.dashboard.id);
             const copy =
-                given === null || answer.kind === 'stored' ? given : withUnsaved(withRunOf(held, given), held?.unsaved);
+                given === null || answer.kind === 'stored'
+                    ? given
+                    : withUnsaved(withRunOf(held, given), held && carried(held, given));
             const gone = (id: string, spaceId: string | null) =>
                 decision.remove.some((removal) => goes(removal, id, spaceId));
             if (decision.remove.length > 0) {
@@ -446,9 +476,9 @@ export function createDashboardCopies(options: DashboardCopiesOptions = {}): Das
                 put(withUnsaved(ran === undefined ? withRunOf(held, next) : next, held.unsaved));
             }
         },
-        toggled(id, table, rows) {
+        toggled(id, version, table, rows) {
             const held = copies.get(id);
-            if (held !== undefined) {
+            if (held?.dashboard.dashboard.version === version) {
                 put(withUnsaved(held, { ...held.unsaved, [table]: rows }));
             }
         },

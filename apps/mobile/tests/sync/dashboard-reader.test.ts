@@ -835,8 +835,8 @@ describe('catching up after no answer', () => {
         const { setTimer, clearTimer } = timers;
         const { saveState } = fake.source;
         let down = false;
-        fake.source.saveState = async (id, body) => {
-            await saveState(id, body);
+        fake.source.saveState = async (...asked) => {
+            await saveState(...asked);
             if (down) {
                 throw new DashboardSourceError('offline', 'no answer');
             }
@@ -870,6 +870,85 @@ describe('catching up after no answer', () => {
         last.close();
     });
 
+    describe.each(['over a restart', 'on the screen'])(
+        'rows opened offline before the dashboard changed, %s',
+        (when) => {
+            /** Opens West offline on version 3; version 4 is `definition`. What shows then, and what each save sends. */
+            const changed = async (definition: object) => {
+                const fake = fakeSource();
+                const { copies } = memoryCopies();
+                const { setTimer, clearTimer, fire, size } = manualTimers();
+                const { read, saveState } = fake.source;
+                const saves: Array<[open: unknown, version: number]> = [];
+                let down = false;
+                fake.source.saveState = async (id, body, version) => {
+                    await saveState(id, body, version);
+                    if (down) {
+                        throw new DashboardSourceError('offline', 'no answer');
+                    }
+                    saves.push([body.open, version]);
+                };
+                fake.source.read = async (id, tag) => {
+                    const answer = await read(id, tag);
+                    if (answer.status !== 'fresh' || answer.response.dashboard.version < 4) {
+                        return answer;
+                    }
+                    const next = { ...answer.response.dashboard, definition } as DashboardResponse['dashboard'];
+                    return { ...answer, response: { ...answer.response, dashboard: next } };
+                };
+                const open = () =>
+                    createDashboardReader({ source: fake.source, copies, id: 'db1', setTimer, clearTimer });
+                let reader = open();
+                await reader.open();
+                fake.offline(true);
+                down = true;
+                reader.toggleRow('by_region', 'West');
+                fire();
+                await vi.waitFor(() => expect(fake.calls.state).toHaveLength(1));
+                await new Promise((resolve) => setImmediate(resolve));
+                fake.offline(false);
+                down = false;
+                fake.setVersion(4);
+                if (when === 'over a restart') {
+                    reader.close();
+                    reader = open();
+                    await reader.open();
+                } else {
+                    await reader.refresh();
+                }
+                expect(reader.state().dashboard?.dashboard.version).toBe(4);
+                if (size() > 0) {
+                    fire();
+                }
+                await vi.waitFor(() => expect(copies.held('db1')?.unsaved).toBeUndefined());
+                const shown = reader.state().open;
+                // Nothing is left to catch up with.
+                await reader.refresh();
+                expect([size(), reader.state().open]).toEqual([0, shown]);
+                reader.close();
+                return { shown, saves };
+            };
+            const { by_region } = salesDashboard.blocks;
+            const withTable = (more: object) => ({
+                ...salesDashboard,
+                blocks: { ...salesDashboard.blocks, by_region: { ...by_region, ...more } },
+            });
+
+            it('stay and are sent as of the new version, when the table is the same', async () => {
+                const renamed = { ...withTable({ title: 'Regions' }), title: 'Acme, renamed' };
+                expect(await changed(renamed)).toEqual({
+                    shown: { by_region: ['West'] },
+                    saves: [[{ by_region: ['West'] }, 4]],
+                });
+            });
+
+            it('go when the table has other rows, and are never sent for it', async () => {
+                const query = { ...by_region.query, groupBy: [{ field: 'channel' }] };
+                expect(await changed(withTable({ query }))).toEqual({ shown: {}, saves: [] });
+            });
+        },
+    );
+
     it('sends open rows a server refuses only once', async () => {
         const fake = fakeSource();
         const { copies } = memoryCopies();
@@ -902,8 +981,8 @@ describe('catching up after no answer', () => {
             const timers = manualTimers();
             const { saveState } = fake.source;
             let failure: DashboardSourceError | null = null;
-            fake.source.saveState = async (id, body) => {
-                await saveState(id, body);
+            fake.source.saveState = async (...asked) => {
+                await saveState(...asked);
                 if (failure !== null) {
                     throw failure;
                 }

@@ -28,6 +28,7 @@ import {
     type OpenRows,
     pairedRun,
     type StoredDashboard,
+    sameTable,
 } from './dashboard-copies';
 import {
     createLiveDashboardSource,
@@ -506,9 +507,14 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
     }
 
-    /** The server's answer with this visit's toggled tables' open rows, as the screen shows them. */
-    const withToggled = (response: DashboardResponse): DashboardResponse =>
-        toggled.size === 0
+    /**
+     * The server's answer with this visit's toggled tables' open rows, as the screen shows them, but for a
+     * table that isn't the same in it: which rows are open there is the server's to say.
+     */
+    const withToggled = (response: DashboardResponse): DashboardResponse => {
+        const shown = state.dashboard;
+        const same = [...toggled].filter((block) => shown === null || sameTable(shown, response, block));
+        return same.length === 0
             ? response
             : {
                   ...response,
@@ -516,10 +522,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
                       params: response.state?.params ?? {},
                       open: {
                           ...response.state?.open,
-                          ...Object.fromEntries([...toggled].map((block) => [block, [...(state.open[block] ?? [])]])),
+                          ...Object.fromEntries(same.map((block) => [block, [...(state.open[block] ?? [])]])),
                       },
                   },
               };
+    };
 
     /** A dashboard's answer as it is kept: this visit's toggles stay in it until their save lands, and the last run. */
     const whole = (response: DashboardResponse, tag: string | null): StoredDashboard => ({
@@ -723,8 +730,23 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         }
     }
 
+    /** Before `next` shows: what was toggled in a table that isn't the same in it goes, and isn't sent. */
+    function forgetOtherRows(next: DashboardResponse) {
+        const shown = state.dashboard;
+        const others = shown === null ? [] : [...toggled].filter((block) => !sameTable(shown, next, block));
+        for (const block of others) {
+            toggled.delete(block);
+            pendingOpen.delete(block);
+        }
+        if (others.length > 0) {
+            // The copy came without them: when they were all that waited for the server, nothing does.
+            settleOpen({});
+        }
+    }
+
     /** Shows a dashboard's answer, with its run when it ran with that version. */
     function show(dashboard: DashboardResponse, run: ShownRun | null, from: 'stored' | 'server') {
+        forgetOtherRows(dashboard);
         const definition = readDashboardDefinition(dashboard.dashboard.definition);
         const kept = dashboard.state?.open ?? {};
         const paired = pairedRun(run, dashboard.dashboard.version);
@@ -1149,6 +1171,7 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
         // The person's choices as they stand: one whose run failed was put back (`putBack`).
         const params = pendingParams ? sentParams(rememberedParams(def, valuesFor(def, state.dashboard))) : undefined;
         const rows = [...pendingOpen];
+        const { version } = state.dashboard!.dashboard;
         pendingParams = false;
         pendingOpen.clear();
         // One save at a time per dashboard, this reader's and any other's (a reopen while one is out),
@@ -1169,7 +1192,11 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
             const asked = copies.ask();
             try {
                 // Remembering is a convenience: a failed save leaves the screen as it is,
-                await source.saveState(id, { ...(params ? { params } : {}), ...(some ? { open } : {}) });
+                await source.saveState(
+                    id,
+                    { ...(params ? { params } : {}), ...(some ? { open } : {}) },
+                    held?.dashboard.dashboard.version ?? version,
+                );
                 settleOpen(open);
                 answered(asked);
             } catch (error) {
@@ -1194,7 +1221,9 @@ export function createDashboardReader(options: DashboardReaderOptions): Dashboar
     function keepOpen(block: string) {
         const rows = state.open[block] ?? [];
         pendingOpen.set(block, rows);
-        copies.toggled(id, block, rows);
+        if (state.dashboard !== null) {
+            copies.toggled(id, state.dashboard.dashboard.version, block, rows);
+        }
         if (stored === null) {
             return;
         }
