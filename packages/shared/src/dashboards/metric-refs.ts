@@ -168,8 +168,8 @@ export const metricDashboardJsonSchema = () =>
     dashboardDefinitionJsonSchema(metricDashboard.partial({ metrics: true }), {
         metrics: 'The metrics the blocks name, each with its version; in a query, the metrics it shows side by side.',
         metric: 'The metric to show, by its name in the dashboard’s "metrics".',
-        compare:
-            'Also show each figure for the dates before, or a year earlier, as "<metric>:previous". Its change is good or bad as "better" or the metric says, and neither when both say nothing.',
+        compare: 'Also show each figure for the dates before, or a year earlier, as "<metric>:previous".',
+        better: 'Which direction of change is good. Without it, what the metric says, and neither if it doesn’t say; for a figure without a metric, up.',
         comparedBecause: 'Why the chart shows two kinds of money together.',
     });
 

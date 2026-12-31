@@ -634,7 +634,7 @@ function describeFields(node: unknown, help: Record<string, string>, inner: Reco
  * `dashboardDefinition` so it can't drift. It carries the shape, the
  * limits and the closed enums; the rules between parts and the live
  * fields are the server's (`checkDashboardDefinition`). Of another `definition`
- * that extends it, with the words of the fields it adds.
+ * that extends it, with the words of the fields it adds, or that mean more there.
  */
 export function dashboardDefinitionJsonSchema(
     definition: z.ZodType = dashboardDefinition,
@@ -657,7 +657,7 @@ export function dashboardDefinitionJsonSchema(
     }) as {
         properties: Record<string, unknown>;
     };
-    describeFields(json, { ...help, ...FIELD_HELP }, { ...help, ...INNER_FIELD_HELP });
+    describeFields(json, { ...FIELD_HELP, ...help }, { ...INNER_FIELD_HELP, ...help });
     json.properties.$schema = {
         type: 'string',
         description: 'Where this schema is served. Optional: a saved dashboard leaves it out.',

@@ -12,6 +12,7 @@ import { salesDashboard } from '@socio/shared/dashboards/definition-fixtures';
 import { expandMetricDashboard } from '@socio/shared/dashboards/metric-expand';
 import {
     checkMetricDashboard,
+    metricDashboardJsonSchema,
     metricUseProblems,
     sharedDimensions,
     usesMetrics,
@@ -160,7 +161,17 @@ describe('a dashboard that names metrics', () => {
             was: 'tiles',
             title: 'Sales',
         });
-        expect(JSON.stringify(dashboardDefinitionJsonSchema())).not.toMatch(/metric/i);
+        const [without, withMetrics] = [dashboardDefinitionJsonSchema(), metricDashboardJsonSchema()].map((schema) =>
+            JSON.stringify(schema),
+        );
+        expect(without).not.toMatch(/metric/i);
+        // Which way is good without "better" isn't the same with metrics, and each says its own, for a tile, a column and one that a row opens to.
+        const up = 'Which direction of change is good. Without it, up.';
+        const metrics =
+            'Without it, what the metric says, and neither if it doesn’t say; for a figure without a metric, up.';
+        const times = (text: string, said: string) => text.split(said).length - 1;
+        expect([times(without!, up), times(without!, metrics)]).toEqual([3, 0]);
+        expect([times(withMetrics!, up), times(withMetrics!, metrics)]).toEqual([0, 3]);
     });
 
     it('pins a version of every metric it names, and of no other', () => {
