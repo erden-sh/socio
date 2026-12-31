@@ -69,11 +69,12 @@ export interface ExplainedMeasure {
 
 /**
  * Rows an exclusion leaves out that none before it does, in the definition's order: each row is in one of them,
- * so that they add up to all that is missing.
+ * so that they add up to all that is missing. Only rows the figure would count otherwise: not those of another
+ * kind than its measures take, nor those without the amount they add up.
  */
 export interface ExplainedLeftOut {
     label: string;
-    /** Null when they weren't counted: past `EXPLAIN_LIMITS.leftOut`, or more than one query may ask for. */
+    /** Null when they weren't counted: past `EXPLAIN_LIMITS.leftOut`, or more than one query or filter may ask for. */
     rows: number | null;
     /** What the figure would be over these rows alone. */
     value: SpecCell;
