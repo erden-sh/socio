@@ -4,6 +4,7 @@ import type { SqliteData } from '@socio/data/open';
 import { DASHBOARD_EVENTS, type DashboardEvent, type DashboardState } from '@socio/shared/dashboards/api';
 import { withoutSchemaRef } from '@socio/shared/dashboards/definition';
 
+import type { LostMetric } from '../../../metrics/contract.js';
 import {
     viaOf,
     type DashboardMove,
@@ -38,7 +39,8 @@ const columns = {
     ...summaryColumns,
     definition: d.definition,
     // In the definition's own read, so they are always of the same save.
-    metrics: sql<string>`(SELECT json_group_array(json_object('metric', m.metric, 'version', m.version, 'versionId', m.versionId))
+    metrics: sql<string>`(SELECT json_group_array(json_object('metric', m.metric, 'version', m.version, 'versionId', m.versionId,
+        'lostLabel', m.lostLabel))
         FROM dashboard_metrics AS m WHERE m.dashboardId = ${d.id})`,
 };
 /**
@@ -375,6 +377,18 @@ export class SqliteDashboards implements DashboardRepository {
                 .set({ keptFrom: sql`json_remove(${dashboardState.keptFrom}, ${path})` })
                 .where(sql`json_extract(${dashboardState.keptFrom}, ${path}) IS NOT NULL`)
                 .run();
+        });
+    }
+
+    keepLabels(lost: readonly LostMetric[]) {
+        return this.write('keep what lost metrics were called', async () => {
+            for (const { versionId, label } of lost) {
+                await this.db
+                    .update(dashboardMetrics)
+                    .set({ lostLabel: label })
+                    .where(eq(dashboardMetrics.versionId, versionId))
+                    .run();
+            }
         });
     }
 

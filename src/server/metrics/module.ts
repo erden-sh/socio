@@ -68,6 +68,7 @@ export function metricsService({
             draftDashboards: (...asked) => services.get(MetricDashboards).drafts(...asked),
             dashboardsUsing: (...asked) => services.get(MetricDashboards).using(...asked),
             forgetOnDashboards: (metric) => services.get(MetricDashboards).forget(metric),
+            keepLabelsOnDashboards: (lost) => services.get(MetricDashboards).keepLabels(lost),
             isAdmin: (userId) =>
                 !people.isDeactivated(userId) &&
                 people.users().some((user) => user.id === userId && user.role === 'admin'),

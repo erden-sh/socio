@@ -148,7 +148,7 @@ import {
     type DataTableViewsShape,
     type DataWriter,
 } from '../dataspace/contract.js';
-import type { MetricUse, UsedMetric } from '../metrics/contract.js';
+import type { LostMetric, MetricUse, UsedMetric } from '../metrics/contract.js';
 
 import { columnProblems, usesColumn, type QueryAnswer } from './columns.js';
 import {
@@ -802,6 +802,11 @@ export class Dashboards {
     /** Which newer versions of a metric people chose not to be told of, dropped as it is removed (`MetricDashboardsShape`). */
     forgetMetric(metric: string) {
         return this.ports.repo.forgetKept(metric);
+    }
+
+    /** What metrics that are going were called, kept for the dashboards that use them (`MetricDashboardsShape`). */
+    keepMetricLabels(lost: readonly LostMetric[]) {
+        return this.ports.repo.keepLabels(lost);
     }
 
     /** The titles of the dashboards the person sees that read the column, themselves or through a metric, by title. */

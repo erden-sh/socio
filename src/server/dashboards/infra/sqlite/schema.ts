@@ -56,7 +56,13 @@ export const dashboardState = sqliteTable(
 
 export const dashboardMetrics = sqliteTable(
     'dashboard_metrics',
-    { dashboardId: id().notNull(), metric: str().notNull(), version: int().notNull(), versionId: str().notNull() },
+    {
+        dashboardId: id().notNull(),
+        metric: str().notNull(),
+        version: int().notNull(),
+        versionId: str().notNull(),
+        lostLabel: str(),
+    },
     (table) => [primaryKey({ columns: [table.dashboardId, table.metric] })],
 );
 

@@ -16,6 +16,7 @@ import { MODULE_IDS } from '@socio/shared/modules';
  * - `dashboard_metrics`: which version of each metric the current definition
  *   names it was saved over. The definition says what it uses: a row it
  *   doesn't bear out means nothing (an older release saves without them).
+ *   Once the version is gone, what it was called.
  */
 export const dashboardsSchema: SchemaSet = {
     id: MODULE_IDS.dashboards,
@@ -88,6 +89,12 @@ export const dashboardsSchema: SchemaSet = {
             name: 'the newer metric versions a person isn’t told of again',
             // By metric, the newest one they chose not to move to; NULL for none. An older release never reads or writes it.
             up: `ALTER TABLE dashboard_state ADD COLUMN keptFrom TEXT;`,
+        },
+        {
+            version: 6,
+            name: 'what a dashboard’s metric was called when it went',
+            // NULL while it is there. An older release never reads or writes it: it shows the metric's name, as before.
+            up: `ALTER TABLE dashboard_metrics ADD COLUMN lostLabel TEXT;`,
         },
     ],
 };

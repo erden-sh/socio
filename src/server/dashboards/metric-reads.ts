@@ -213,7 +213,9 @@ export async function readMetrics(
         const only = names.filter((name) => !own.includes(name));
         return only.length ? [[block, only] as const] : [];
     });
-    const expanded = expandMetricDashboard(def, new Map(found.map(([name, { metric }]) => [name, metric])));
+    // For who may open it, as the words of its other metrics are: nobody can tell one that is gone by its name.
+    const lost = new Map(saved.flatMap(({ metric, lostLabel }) => (lostLabel ? [[metric, lostLabel] as const] : [])));
+    const expanded = expandMetricDashboard(def, new Map(found.map(([name, { metric }]) => [name, metric])), lost);
     /**
      * What answers a query is settled for all its metrics at once: half of
      * them beside an empty other half would read as none of it.
@@ -261,7 +263,7 @@ export async function readMetrics(
         expanded,
         told,
         locked,
-        drawn: unread.size ? expandMetricDashboard(told, unnamedOnes()).definition : expanded.definition,
+        drawn: unread.size ? expandMetricDashboard(told, unnamedOnes(), lost).definition : expanded.definition,
         runs: new Map(runs),
         used: metrics,
         info: {
