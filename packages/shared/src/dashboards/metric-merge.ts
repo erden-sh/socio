@@ -534,9 +534,7 @@ export function mergeMetricResults(
         ...(ungrouped.length ? { ungrouped: Object.fromEntries(ungrouped) } : {}),
         ...(zone ? { recordedZone: zone } : {}),
         ...(zones.some((one) => one !== (zone ?? first.timeZone)) ? { recordedIn: zones } : {}),
-        ...(early.size
-            ? { recordedEarly: [...early.values()].sort((a, b) => a.day.localeCompare(b.day) || a.takenAt - b.takenAt) }
-            : {}),
+        ...(early.size ? { recordedEarly: [...early.values()].sort((a, b) => a.takenAt - b.takenAt) } : {}),
         ...(every.some(({ sampled }) => sampled) ? { sampled: true as const } : {}),
         ...(unchecked.length ? { amountsUnchecked: unchecked.map(({ metric }) => metric) } : {}),
         ...(first.limited ? { limited: first.limited } : {}),
