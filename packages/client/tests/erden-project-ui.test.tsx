@@ -54,6 +54,8 @@ let now: Record<string, string>;
 let latest: number;
 let unlisted: boolean;
 let did: string | undefined;
+/** Answers as a server did before saves said what they changed. */
+let older: boolean;
 let host: HTMLDivElement;
 let root: Root;
 let router: ReturnType<typeof createMemoryRouter>;
@@ -75,6 +77,7 @@ beforeEach(() => {
     latest = 3;
     unlisted = false;
     did = undefined;
+    older = false;
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
         const url = new URL(String(input), 'https://socio.example.com');
         if (url.pathname.endsWith('/words')) {
@@ -83,6 +86,9 @@ beforeEach(() => {
         if (url.pathname.endsWith('/saves')) {
             if (unlisted) {
                 return Response.json({ error: 'Down.' }, { status: 503 });
+            }
+            if (older) {
+                return Response.json({ saves: [{ revision: 3, savedByName: 'Ada', savedAt: 1 }] });
             }
             return Response.json({
                 saves: [
@@ -347,6 +353,9 @@ it('says under each save which files it changed', async () => {
     expect(host.querySelector('[data-slot="erden-saves"] li:nth-child(2)')!.textContent).toMatch(
         /AdaOnly the name changed$/,
     );
+    older = true;
+    await act(async () => refreshShown());
+    expect(host.querySelector('[data-slot="erden-saves"]')!.textContent).toMatch(/Ada$/);
 });
 
 it('copies and downloads the file as it is', async () => {

@@ -139,9 +139,12 @@ export interface ErdenProjectSave {
     /** Null: someone no longer in the workspace. */
     savedByName: string | null;
     savedAt: number;
-    /** Some of the files it was about, the removed ones first, then the added ones: what people look for. */
-    files: ErdenSavedFile[];
-    moreFiles: number;
+    /**
+     * Some of the files it was about, the removed ones first, then the added ones: what people look for.
+     * Absent from a server before this, which a newer page may ask during an upgrade.
+     */
+    files?: ErdenSavedFile[];
+    moreFiles?: number;
     /** What a save without files did; absent when that isn't known. */
     did?: 'renamed' | 'archived' | 'restored';
 }

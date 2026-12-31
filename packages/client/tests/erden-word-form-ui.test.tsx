@@ -150,13 +150,7 @@ beforeEach(() => {
             const read = odd && { words, rules: [{ text: 'Has a name.' }], moreWords: 0, rest: false, ...odd };
             return Response.json({ revision, words: read });
         } else if (url.pathname.endsWith('/saves')) {
-            const all = saves.map((savedByName, i) => ({
-                revision: i + 1,
-                savedByName,
-                savedAt: 1,
-                files: [],
-                moreFiles: 0,
-            }));
+            const all = saves.map((savedByName, i) => ({ revision: i + 1, savedByName, savedAt: 1 }));
             return Response.json({ saves: all.reverse() });
         }
         return Response.json(project(init?.method === 'PUT' ? saves.length : revision));

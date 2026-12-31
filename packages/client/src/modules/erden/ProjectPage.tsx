@@ -392,8 +392,11 @@ export function ProjectPage({ id }: { id: string }) {
 }
 
 /** What a save was about, a line for each kind of change. */
-function SaveFiles({ save: { revision, files, moreFiles, did } }: { save: ErdenProjectSave }) {
+function SaveFiles({ save: { revision, files, moreFiles = 0, did } }: { save: ErdenProjectSave }) {
     const { t } = useTranslation(['erden']);
+    if (!files) {
+        return null;
+    }
     const named = (change?: ErdenSavedFile['change']) =>
         listFormat({ type: 'unit' }).format(
             files.filter((file) => !change || file.change === change).map(({ name }) => name),
