@@ -730,12 +730,49 @@ it.each(['checkpoint', 'leave', 'switch'] as const)(
         }
         expect(wrote).toBe(true);
         expect(jobs.some(({ shut }) => shut)).toBe(true);
+        if (how === 'switch') {
+            // The door opened at once: nobody looked a second time behind it.
+            expect(jobs.filter(({ shut }) => shut)).toHaveLength(1);
+        }
         for (const { shut, before } of jobs) {
             expect(shut ? before : 0).toBeLessThan(100_000);
         }
         expect(await count()).toBe(how === 'checkpoint' ? 3 : 2);
     },
 );
+
+it('starts the next job only once a process that was told to stop is gone', async () => {
+    const { path, runner, engine } = setup({ rows: 1 });
+    const second = `${path}.second.sqlite`;
+    engine.create(second);
+    engine.createTable(second, { table: 'orders', columns: [{ name: 'id', type: 'INTEGER' }] }, ROOM, BY);
+    const { checkpoint } = QueryRunner.prototype;
+    const seen: string[] = [];
+    vi.spyOn(QueryRunner.prototype, 'checkpoint').mockImplementation(async function (this: QueryRunner, ...args) {
+        const [job, , signal] = args;
+        const name = job.path === path ? 'first' : 'second';
+        seen.push(`${name} starts`);
+        if (job.shut && name === 'first') {
+            // One that takes a while to end, after the door has long opened.
+            await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+            await pause(400);
+        }
+        const result = await checkpoint.apply(this, args);
+        seen.push(`${name} ends`);
+        return result;
+    });
+    // Someone in the file, so that it comes to the door.
+    const read = reading(path);
+    const first = engine.wal.leave(path, AbortSignal.timeout(600));
+    await vi.waitFor(() => expect(runner.doors.shut(path)).toBe(true));
+    const next = engine.wal.leave(second);
+    expect(await first).toBe('inUse');
+    expect(await next).toBe('switched');
+    read();
+    for (let i = 0; i < seen.length; i += 2) {
+        expect(seen[i + 1]).toBe(seen[i]!.replace('starts', 'ends'));
+    }
+});
 
 it('leaves the door open while a read holds back what leaving WAL has to bring in', async () => {
     const limits = { softBytes: 100_000, firmBytes: 200_000, restBytes: 50_000, pauseMs: 20 };
