@@ -227,8 +227,7 @@ const TABLES: Record<string, string> = {
     notification_in_app: 'in-app notice state; independent configurable forever default (CB-193)',
     notification_images: 'a notification’s image copy, kept 7 days',
     notification_push_subscriptions: 'a browser’s push endpoint: removed by its person or its push service',
-    // Only a dataset a failed move half made: it held nothing of its own.
-    data_datasets: 'a half-made dataset (moveToNewDataset)',
+    data_table_moves: 'the record of a move of tables, once their old dataset gave them up (analytics-90)',
     // The analytics DuckDB store (CB-187): copies of SQLite's turns and
     // their totals, rewritten by the ETL, never the data itself.
     f_turn: 'analytics facts, rewritten from agent_runs; retention',

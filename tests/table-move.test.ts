@@ -305,6 +305,20 @@ async function killed(source: string) {
     await vi.waitFor(() => expect(files(pids[0]!)).toEqual([]), 5_000);
 }
 
+it('lets go of everything when its process can’t even start or copy', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cb-move-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const held = new HeldFiles();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const task = { datasetId: 'd1', source: join(dir, 'none', 'a.sqlite'), target: join(dir, 'b.sqlite') };
+    for (const options of [{ entry: join(dir, 'none.js') }, {}]) {
+        const move = holdMove({ ...task, moving: ['a'], durable: [] }, held, options);
+        await expect(move).rejects.toThrow('The tables could not be moved');
+        expect(held.has(task.source)).toBe(false);
+    }
+    log.mockRestore();
+});
+
 it('counts who holds a file', () => {
     const held = new HeldFiles();
     const [one, other] = [held.hold('a'), held.hold('a')];
