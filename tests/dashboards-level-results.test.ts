@@ -422,6 +422,43 @@ it('says in which zones its figures were recorded, once the workspace has change
     expect(withoutRecorded(merged, 'Other')).not.toHaveProperty('recordedIn');
 });
 
+it('says when its groups were read, on the nights that had more than an hour to go', () => {
+    const kept = (day: string, takenAt: string, timeZone = 'America/New_York') => ({
+        ...split(day, [{ group: 'north', value: 60 }]),
+        ...{ takenAt: Date.parse(takenAt), timeZone },
+    });
+    // Seven in the evening there, a quarter past eleven, and ten.
+    const [october, november, december] = [
+        kept('2026-10-31', '2026-10-31T23:00:00Z'),
+        kept('2026-11-30', '2026-12-01T04:15:00Z'),
+        kept('2026-12-05', '2026-12-06T03:00:00Z'),
+    ];
+    const nights = { first: '2026-10-25', samples: [october, november, december] };
+    const of = (from: string, to: string, by: 'region' | null = 'region') =>
+        alone(
+            levelResult(asked(from, to, { bucket: 'month', ...(by ? { splits: [REGION] } : {}) }), {
+                whole: { ...NIGHTS, samples: [{ ...whole('2026-10-31', 80), takenAt: 1, timeZone: 'UTC' }] },
+                split: nights,
+            }),
+            { bucket: 'month', splits: by ? [by] : [] },
+        );
+    const when = ({ day, takenAt, timeZone }: typeof october) => ({ day, takenAt, timeZone });
+    expect(of('2026-10-01', '2026-12-05').recordedEarly).toEqual([when(october), when(december)]);
+    expect(of('2026-11-01', '2026-11-30')).not.toHaveProperty('recordedEarly');
+    // Only what is shown: without the split, nothing of its reads.
+    expect(of('2026-10-01', '2026-10-31', null)).not.toHaveProperty('recordedEarly');
+    expect(withoutRecorded(of('2026-10-01', '2026-12-05'), 'Other')).not.toHaveProperty('recordedEarly');
+    // A ratio only uses them, which don't add up in it anyway.
+    const level = levelResult(asked('2026-10-01', '2026-10-31', { splits: [REGION] }), {
+        whole: { samples: [] },
+        split: nights,
+    });
+    const paid = answer('paid', [{ values: { region: 'north', paid: 6 } }], 6, { columns: [REGION] });
+    const { figures } = plan();
+    const ratio = mergeMetricResults(plan({ splits: ['region'], figures: [figures[2]!] }), [level, paid]);
+    expect(ratio.recordedEarly).toEqual([{ ...when(october), ofPart: true }]);
+});
+
 it('gives a client from before no figure of another day, and a name for the other values', () => {
     const cells = (values: Record<string, SpecCell>, more: Partial<SpecRow> = {}): SpecRow => ({ values, ...more });
     const late = { recorded: { open: { sampledOn: '2026-11-28' } } };
