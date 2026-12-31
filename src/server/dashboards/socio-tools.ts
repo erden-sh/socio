@@ -180,7 +180,7 @@ export function dashboardTools(
         }),
         defineTool({
             name: 'preview_dashboard',
-            description: `${format} Run a dashboard and summarize each block (status, row count, totals, a few rows) and each check (pass, fail or unknown, with its figures). Not the rendered page. Give a saved dashboard's id, or an unsaved definition to try before you save it: it is checked first (problems with JSON paths), run fresh, and saved nowhere. A block over data you can't read says no_access. ${UNTRUSTED}`,
+            description: `${format} Run a dashboard and summarize each block (status, row count, totals, a few rows) and each check (pass, fail or unknown, with its figures). Not the rendered page. Give a saved dashboard's id, or an unsaved definition to try before you save it: it is checked first (problems with JSON paths), run fresh, and saved nowhere. A block whose data is no longer available, or that you can't read, says no_access. ${UNTRUSTED}`,
             parameters: z.object({
                 id: id.optional().describe('A saved dashboard’s id. Give this or definition.'),
                 definition: jsonObject

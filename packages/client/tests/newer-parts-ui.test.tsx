@@ -173,7 +173,9 @@ it('has a card for each of two parts and one for both, with why one can’t be p
         [...host.querySelectorAll('table')[1]!.querySelectorAll('th span:first-child')].map((one) => one.textContent),
     ).toEqual(['Dates', 'This month', 'Last month', 'Last 12 months']);
     // Of the older version of Refunds or Orders, the owner can't read the data.
-    expect(host.textContent).toContain('You don’t have access to the data behind version 3');
+    expect(host.textContent).toContain(
+        'The data behind version 3 is no longer available, or you don’t have access to it',
+    );
 });
 
 it('says why the ratio as it is has no figures', async () => {

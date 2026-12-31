@@ -173,9 +173,13 @@ it('words a check’s reason in en-XA from its code', () => {
             <ChecksCard
                 now={0}
                 checks={[
-                    check('You don’t have access to the data this check reads.', 'no_access', {
-                        source: 'Books match',
-                    }),
+                    check(
+                        'The data this check reads is no longer available, or you don’t have access to it.',
+                        'no_access',
+                        {
+                            source: 'Books match',
+                        },
+                    ),
                     check('Plugin data sources aren’t available yet.', 'source_unavailable'),
                     check('Its query didn’t run.', 'query_failed'),
                 ]}

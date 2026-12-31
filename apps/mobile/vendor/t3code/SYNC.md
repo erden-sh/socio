@@ -39,7 +39,8 @@ The two code files keep T3 Code's formatting, so they diff cleanly against upstr
   the three folders are in the graph instead.
 - The source root is a parameter of `buildPlatformGraph` and `resolveRelative` instead of `__dirname`, so
   fixtures go through the same code, and the graph carries it for `findCycles`. The helpers the test uses
-  are exported.
+  are exported. `buildPlatformGraph` can be given what reads a file's imports, so the test parses the app's
+  source once for all its checks.
 - Upstream's layer edges (`layerOf`, `crossLayerEdges`, over T3's `state`, `lib`, `components`, `native`
   and `features`) are left out: upstream computes them but checks nothing, and the app's folders differ.
 - **`resolveRelative` finds a name written in full.** Upstream always appends an extension, so
