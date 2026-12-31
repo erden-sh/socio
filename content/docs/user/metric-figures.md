@@ -31,8 +31,6 @@ A period is also partial when the dashboard's dates start or end in the middle o
 
 In a tooltip or a table, a week goes by its first and last day, such as "Dec 7 – 13, 2026". If it isn't whole, the mark says how many of its days count: "Partial, 4 of 7 days".
 
-A figure for the last 90 days, or any other dates that always end today, isn't marked: no more days are to come.
-
 Compare a partial period with the same days of an earlier one, not with a whole one.
 
 Figures that say how much there is at one time, such as open orders, aren't marked. They don't add up over days, so an unfinished month doesn't make them smaller.
