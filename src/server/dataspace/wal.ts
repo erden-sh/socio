@@ -22,10 +22,12 @@ export interface WalLimits {
     firmBytes: number;
     /**
      * The last resort, when long reads (never waited for) keep it in use:
-     * new writes are refused as busy, at once, until it is started afresh.
+     * from here on new writes are refused as busy, at once, until it is
+     * started afresh. The server looks at the size itself before each write,
+     * so it never grows past this by more than one write or batch.
      */
     lastBytes: number;
-    /** The longest writes are refused for at a time. */
+    /** How long one try then waits for those reads. */
     lastWaitMs: number;
     /** Between two tries, while reads keep it in use. */
     pauseMs: number;
@@ -174,7 +176,7 @@ export class DatasetJobs {
  * process has done that (`checkpoint`).
  */
 export class WalKeeper {
-    private readonly kept = new Map<string, { db: DatabaseSync; emptying: boolean }>();
+    private readonly kept = new Map<string, DatabaseSync>();
     private closed = false;
 
     constructor(
@@ -183,9 +185,9 @@ export class WalKeeper {
         private readonly limits: WalLimits = WAL_LIMITS,
     ) {}
 
-    /** Whether writes are refused at the moment so that the `-wal` can be started afresh. */
-    emptying(path: string) {
-        return !!this.kept.get(path)?.emptying;
+    /** Whether a dataset's `-wal` is too large for one more write (`lastBytes`). */
+    full(path: string) {
+        return walBytes(path) >= this.limits.lastBytes;
     }
 
     close(db: DatabaseSync, path: string) {
@@ -193,7 +195,7 @@ export class WalKeeper {
             db.close();
             return;
         }
-        this.kept.set(path, { db, emptying: false });
+        this.kept.set(path, db);
         void this.bringIn(path);
     }
 
@@ -201,7 +203,7 @@ export class WalKeeper {
     release(path: string) {
         const kept = this.kept.get(path);
         this.kept.delete(path);
-        kept?.db.close();
+        kept?.close();
     }
 
     /** Nothing more runs; what is left in a `-wal` is brought in by a later write. */
@@ -225,7 +227,6 @@ export class WalKeeper {
             let pause = this.limits.pauseMs;
             try {
                 if (size >= this.limits.lastBytes) {
-                    kept.emptying = true;
                     done = await small(this.limits.lastWaitMs);
                 } else if (size >= this.limits.firmBytes) {
                     done = (await this.jobs.alone(path, () => small(100))) === 'switched';
@@ -236,7 +237,6 @@ export class WalKeeper {
             } catch {
                 // Tried again below; writes go on meanwhile.
             }
-            kept.emptying = false;
             if (!done) {
                 await new Promise((resolve) => setTimeout(resolve, pause).unref());
             }

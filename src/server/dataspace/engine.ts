@@ -715,7 +715,11 @@ export class DatasetEngine {
             db.enableDefensive(true);
             const as = guardWrites(db);
             // Its commit never brings a `-wal` in: closing does (`WalKeeper`).
-            const wait = `PRAGMA busy_timeout=${this.wal.emptying(path) ? 0 : 2000};`;
+            if (this.wal.full(path)) {
+                // Closing `db` below has it brought in.
+                throw datasetBusy();
+            }
+            const wait = 'PRAGMA busy_timeout=2000;';
             db.exec(wait);
             const journal = this.journal();
             if (journalModeOf(db) !== journal) {
