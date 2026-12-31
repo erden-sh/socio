@@ -233,3 +233,26 @@ it('says once under a block that rows without an amount aren’t counted', () =>
         line('3 rows have no amount for Net sales'),
     );
 });
+
+it('names the dates of an answer whose step the server chose by that step, in a chart, its table view and a table', () => {
+    const { bucket: _, ...line } = BLOCKS.line;
+    const blocks = {
+        ...BLOCKS,
+        line,
+        table: { ...BLOCKS.table, label: { column: 'month', label: 'Date' }, columns: series },
+    };
+    const rows = [month('10', 5, null), month('11', null, null, { net: 'no_rows' }), month('12', 4, null)];
+    const labels = () => [...host.querySelectorAll('.x-labels text')].map((label) => label.textContent);
+    const names = () => [...host.querySelectorAll('tbody th')].map((name) => name.textContent);
+    show('line', answer(rows, { step: 'month' }), blocks);
+    expect(labels()).toEqual(['Oct', 'Nov', 'Dec']);
+    expect(notes()).toEqual(['No rows in Nov 2026.']);
+    show('table', answer(rows, { step: 'month' }), blocks);
+    expect(names()).toEqual(['Oct 2026', 'Nov 2026', 'Dec 2026']);
+    // The next answer may be by another.
+    show('table', answer(rows, { step: 'day' }), blocks);
+    expect(names()).toEqual(['Oct 1, 2026', 'Nov 1, 2026', 'Dec 1, 2026']);
+    // A block that names its own step keeps it.
+    show('table', answer(rows, { step: 'day' }));
+    expect(names()).toEqual(['Oct 2026', 'Nov 2026', 'Dec 2026']);
+});

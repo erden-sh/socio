@@ -119,7 +119,7 @@ it('does not warn after the session was revoked elsewhere (sign out everywhere)'
     expect(warning()).toBeNull();
 });
 
-it('drops the warning when loader data for another person arrives', async () => {
+it('drops the warning, and the page, when loader data for another person arrives', async () => {
     data = signedIn('a1');
     const router = await mount();
     writeDraft('a1', 'new:d1', 'a1 draft');
@@ -127,6 +127,9 @@ it('drops the warning when loader data for another person arrives', async () => 
     expect(warning()).not.toBeNull();
     data = signedIn('b1');
     await act(async () => router.revalidate());
-    expect(document.querySelector('[data-testid="sign-out"]')).not.toBeNull();
+    // The tab is loading its address again (auth-broadcast-ui.test.tsx).
+    expect(document.querySelector('[data-testid="sign-out"]')).toBeNull();
     expect(warning()).toBeNull();
+    // Nothing the person before had written is kept in the browser.
+    expect(Object.keys(localStorage)).toEqual([]);
 });

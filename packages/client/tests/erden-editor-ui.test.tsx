@@ -505,9 +505,9 @@ it('leaves someone where they went while a save was brought back', async () => {
 it('offers no check of a project without a file', async () => {
     store('Ada', { 'a.ttl': null, 'b.ttl': null, 'c.ttl': null });
     await show('/erden/p1');
-    expect(host.textContent).toContain('This project has no files yet.');
+    expect(host.textContent).toContain('What does your workspace talk about?');
     expect(button('Check')).toBeUndefined();
-    await press('Edit');
+    await press('Edit files');
     expect(button('Check')).toBeUndefined();
     await press('Add file');
     await write('input', 'words');

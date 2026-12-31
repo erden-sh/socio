@@ -16,6 +16,7 @@ import { legacyLocationPath, setAppNavigator } from '../modules/pages/page-navig
 import { recordNavigation, recordRoute } from '../modules/settings/performance/recorder';
 import { unlock, unlockError } from '../views/unlock';
 
+import { loadForAccount } from './account-change';
 import { AppShell } from './AppShell';
 import { forgetSessionMemory, onAuthEvent, postAuthEvent } from './auth-channel';
 import { authSession } from './auth-client';
@@ -86,7 +87,8 @@ export function App() {
         action: '',
     });
     const error = visibleNotice(notices);
-    const [gate, setGate] = useState<'sign-in' | undefined>(() => fromLoader(data).gate);
+    /** `other-account`: another one signed in in this browser, and the page the last one had open is gone. */
+    const [gate, setGate] = useState<'sign-in' | 'other-account' | undefined>(() => fromLoader(data).gate);
     // Drafts less than a day old, asked about before signing out (CB-171).
     const [unsent, setUnsent] = useState<{ owner: string; scopes: string[] }>();
     // New loader data (a revalidation after sign-in or sign-out) replaces
@@ -94,20 +96,27 @@ export function App() {
     const [loaded, setLoaded] = useState(data);
     if (loaded !== data) {
         const next = fromLoader(data);
+        // Another account's, or data that arrives while the tab is loading again for one.
+        const other =
+            gate === 'other-account' ||
+            (!!workspace && !!next.workspace && next.workspace.user.id !== workspace.user.id);
         setLoaded(data);
-        setState(next.state);
-        setWorkspace(next.workspace);
+        setState(other ? undefined : next.state);
+        setWorkspace(other ? undefined : next.workspace);
         setOwner(next.workspace?.user.id);
         // The warning is about the person it was opened for.
         if (unsent && unsent.owner !== next.workspace?.user.id) {
             setUnsent(undefined);
         }
-        setGate(next.gate);
+        setGate(other ? 'other-account' : next.gate);
     }
     // Better Auth's methods once signed in (the account menu); none for mock.
     const [methods, setMethods] = useState<SignInMethods>();
     const userId = workspace?.user.id;
     const signedOut = gate === 'sign-in';
+    // Nothing is asked for a shell that isn't there: signed out, or loading again for another account
+    // (which only waits for the server to be up, `reloadWhenUp`).
+    const quiet = gate !== undefined;
     useWorkspaceTheme(state, workspace, signedOut);
     // Counts sessions that ended here, so a poll that was in flight when
     // this tab signed out doesn't bring the old data back.
@@ -141,6 +150,28 @@ export function App() {
         tags.forget();
         forgetSessionMemory();
     }, [tags]);
+    // Another account (account-change.ts). By now the page is down, and with it
+    // its "Leave this page?", so nothing keeps the last person's work on screen.
+    // On a one-time link, the sign-in screen goes on by itself.
+    const link = oneTimeLink(location);
+    const changing = useRef(false);
+    useEffect(() => {
+        if (gate !== 'other-account') {
+            changing.current = false;
+            return;
+        }
+        if (changing.current) {
+            return;
+        }
+        changing.current = true;
+        dropSession();
+        if (!link && loadForAccount()) {
+            setGate('other-account');
+        } else {
+            setGate(undefined);
+            void revalidate();
+        }
+    }, [gate, link, dropSession, revalidate]);
     useEffect(() => {
         if (userId) {
             void authSession()
@@ -181,9 +212,11 @@ export function App() {
             }
             refreshApplied.current = revision;
             // Another account signed in in this browser (a sign-in link opened
-            // in another tab): the pages' loader data is the previous user's.
+            // in another tab): the page and its data are the previous person's.
             if (w !== UNCHANGED && shownUser.current && shownUser.current !== w.data.user.id) {
-                void revalidate();
+                dropSession();
+                setGate('other-account');
+                return;
             }
             if (s !== UNCHANGED) {
                 setState(s.data);
@@ -256,21 +289,21 @@ export function App() {
             resolve();
         }
     }, [commits]);
-    useLiveTopic(signedOut ? undefined : 'shell', async () => {
+    useLiveTopic(quiet ? undefined : 'shell', async () => {
         await refresh();
         await new Promise<void>((resolve) => {
             afterCommit.current.push(resolve);
             setCommits((count) => count + 1);
         });
     });
-    useTabRefresh(!signedOut);
+    useTabRefresh(!quiet);
     // Started from the loader's data, the first poll waits its 3 s. Signed
     // out, there is no poll. While the server is away, a tick waits out the
     // backoff (about 2 s, 4 s… up to 10 s, on the 3 s ticks) before it asks
     // again.
     const loadedFirst = useRef(data !== undefined);
     useEffect(() => {
-        if (signedOut) {
+        if (quiet) {
             return;
         }
         if (!loadedFirst.current) {
@@ -283,11 +316,11 @@ export function App() {
             }
         }, 3000);
         return () => clearInterval(timer);
-    }, [refresh, signedOut]);
+    }, [refresh, quiet]);
     // The browser went offline: say so at once, not that the server is
     // updating. Back online, ask at once instead of waiting out the backoff.
     useEffect(() => {
-        if (signedOut) {
+        if (quiet) {
             return;
         }
         const offline = () =>
@@ -308,7 +341,7 @@ export function App() {
             window.removeEventListener('offline', offline);
             window.removeEventListener('online', online);
         };
-    }, [refresh, signedOut]);
+    }, [refresh, quiet]);
     // A tab that loads signed in (a reload, a new tab, the way back from a
     // provider or a sign-in link) tells the signed-out tabs to ask again.
     const loadedSignedIn = useRef(data?.session === 'signed-in');
@@ -318,9 +351,10 @@ export function App() {
         }
     }, []);
     // Signed in: another tab signed out. Show sign-in at once, then ask the
-    // server (if the session is still good, the shell comes back).
+    // server (if the session is still good, the shell comes back). Not while
+    // the tab is loading again: the load finds out who is signed in.
     useEffect(() => {
-        if (signedOut) {
+        if (quiet) {
             return;
         }
         return onAuthEvent((event) => {
@@ -330,7 +364,7 @@ export function App() {
             dropSession();
             void revalidate();
         });
-    }, [signedOut, dropSession, revalidate]);
+    }, [quiet, dropSession, revalidate]);
     // Signed out: ask the server again when another tab signs in, and when
     // this tab comes back into view or gains focus (a sign-in in another
     // window). One question at a time; an event during one asks once more.
