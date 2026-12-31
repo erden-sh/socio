@@ -67,7 +67,11 @@ it('tells why it can’t, saves nothing, and can be tried again', async () => {
 
 it('ends the export when the same button comes to stand for another dataset', async () => {
     await press();
-    const other = <DatasetExport datasetId="d 2" table="orders" children="Export CSV" />;
+    const other = (
+        <DatasetExport datasetId="d 2" table="orders">
+            Export CSV
+        </DatasetExport>
+    );
     await act(async () => root.render(other));
     expect(asked[0]!.signal.aborted).toBe(true);
     await act(async () => asked[0]!.fail(new Error('aborted')));
