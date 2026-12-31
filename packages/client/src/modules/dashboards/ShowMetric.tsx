@@ -12,7 +12,7 @@ import {
     type MetricShow,
     type WrittenDashboard,
 } from '@socio/shared/dashboards/metric-block';
-import { RANGE_PARAM } from '@socio/shared/dashboards/range';
+import { blockHasWindow, RANGE_PARAM } from '@socio/shared/dashboards/range';
 import type { QueryWindow, SpecProblem } from '@socio/shared/dataset-query/spec';
 import type { MetricChoicesResponse, MetricSummary } from '@socio/shared/metrics/api';
 
@@ -257,6 +257,8 @@ function ShowOne({
                         def={ran.def}
                         run={ran.run}
                         canEdit
+                        // By the definition it ran: a level without dates is as it is now.
+                        dateless={blockHasWindow(ran.def, now.block) ? [] : [now.block]}
                         // None of these blocks has rows that open.
                         open={{}}
                         onOpen={() => undefined}

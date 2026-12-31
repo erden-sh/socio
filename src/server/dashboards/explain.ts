@@ -22,7 +22,7 @@ import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-exp
 import { mergeMetricResults, type ReadResult } from '@socio/shared/dashboards/metric-merge';
 import { bothFilters, type MetricQueryForm } from '@socio/shared/dashboards/metric-refs';
 import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio/shared/dashboards/resolve';
-import type { ClosedRange } from '@socio/shared/dataset-query/dates';
+import { isRolling, type ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult } from '@socio/shared/dataset-query/result';
 import type { BaseMeasure, FilterNode } from '@socio/shared/dataset-query/spec';
 import type { FieldDisplay, ViewFile, ViewUser } from '@socio/shared/dataset-views/contract';
@@ -411,7 +411,9 @@ export async function explainFigure(
           )
         : undefined;
     const { totalsEmpty, totalsMissing } = merged;
-    const window = merged.window && row?.days ? daysIn(row.days, merged.today) : merged.window;
+    /** One of the block's periods has dates of its own, which end with the period. */
+    const ofPeriod = !!merged.window && !!row?.days;
+    const window = ofPeriod ? daysIn(row!.days!, merged.today) : merged.window;
     return {
         status: 'ok',
         value: merged.totals?.[metric] ?? null,
@@ -419,7 +421,12 @@ export async function explainFigure(
         ...(totalsMissing?.[metric] ? { missing: totalsMissing[metric] } : {}),
         ...(merged.amountsUnchecked?.includes(metric) ? { amountsUnchecked: true as const } : {}),
         range: window
-            ? { from: window.from, to: window.to, ...(window.partial ? { partial: true as const } : {}) }
+            ? {
+                  from: window.from,
+                  to: window.to,
+                  ...(window.partial ? { partial: true as const } : {}),
+                  ...(!ofPeriod && isRolling(merged.window!.label) ? { rolling: true as const } : {}),
+              }
             : null,
         ...(reads.some(({ kind, recorded }) => kind === 'balance' && !recorded) ? { asOf: merged.today } : {}),
         timeZone: merged.timeZone,

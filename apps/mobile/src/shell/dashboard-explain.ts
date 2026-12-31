@@ -16,7 +16,7 @@ import {
     sameFigure,
 } from '@socio/shared/dashboards/explain-words';
 import { tileRecorded } from '@socio/shared/dashboards/recorded-notes';
-import { todayIn } from '@socio/shared/dataset-query/dates';
+import { isRolling, todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
 
 import { dashboards, dataspaceViews, type Line, webDashboards, type Words } from '../i18n/words';
@@ -132,7 +132,10 @@ function shownFigure(state: DashboardReadState, { block, metric, row }: ExplainA
     const { on, none } = tileRecorded(result, metric, undefined);
     const { window } = result;
     // Still going on when it was read, which may be days ago, and over by now.
-    const soFar = !!window?.partial && window.to.slice(0, 10) >= todayIn(state.run?.timeZone ?? 'UTC', now);
+    const soFar =
+        !!window?.partial &&
+        !isRolling(window.label) &&
+        window.to.slice(0, 10) >= todayIn(state.run?.timeZone ?? 'UTC', now);
     return {
         cell,
         value: figureText(cell, columnOf(result, metric)),

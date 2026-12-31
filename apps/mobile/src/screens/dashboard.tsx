@@ -16,6 +16,7 @@ import {
     type ParamRow,
     paramRows,
     rangeFailedOf,
+    rangeShown,
     rangeView,
     runLine,
     sourceErrorLine,
@@ -217,6 +218,7 @@ function Dashboard({ id }: { id: string }) {
                   details: state.details,
                   metrics: state.dashboard?.dashboard.metrics,
                   notes: state.dashboard?.dashboard.notes,
+                  rangeDays: rangeShown(state, Date.now()),
                   now: Date.now(),
                   words: {
                       none: say(dashboards('value.none')),

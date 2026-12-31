@@ -89,11 +89,13 @@ import {
     sampledOn,
     saysWhy,
     tileRecorded,
+    tilePartial,
     tileSoFar,
     usesDay,
     whenNotes,
 } from '@socio/shared/dashboards/recorded-notes';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
+import type { ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     NAMED_WINDOWS,
@@ -895,6 +897,8 @@ function tilesView(
     figures: DashboardFigures,
     ran: boolean,
     explains: readonly string[],
+    /** The days said over the blocks, for a block that follows them. */
+    above: ClosedRange | undefined,
 ): TileView[] {
     const unverified = blockUnverified(block, figures);
     return block.tiles.map((tile) => {
@@ -915,7 +919,7 @@ function tilesView(
             recorded:
                 value === null
                     ? []
-                    : [result && tileSoFar(result, tile.measure), said.on, said.against].flatMap((note) =>
+                    : [result && tileSoFar(result, tile.measure, above), said.on, said.against].flatMap((note) =>
                           note ? [recordedWords(note)] : [],
                       ),
             change:
@@ -927,7 +931,7 @@ function tilesView(
                 tile.showPrevious === true && previous !== null
                     ? dashboards('tile.previous', { value: formatFigure(previous, column) })
                     : null,
-            partial: !!(column?.partial ?? (result as Pick<SpecResult, 'window'> | undefined)?.window?.partial),
+            partial: !!result && tilePartial(result, tile.measure),
             warning: ran && tile.warnWhen !== undefined && conditionHolds(tile.warnWhen, figures),
             unverified,
             highlight: tile.highlight === true,
@@ -1369,6 +1373,8 @@ export interface BlocksInput {
     /** The metrics each block shows (`DashboardMetricsInfo.blocks`). */
     readonly metrics?: DashboardMetricsInfo | undefined;
     readonly notes?: DashboardNotes | undefined;
+    /** The days the date range over the blocks says (`rangeShown`). */
+    readonly rangeDays?: ClosedRange | undefined;
     /** The device's clock, for "Checked 3 minutes ago". */
     readonly now: number;
     /** The words for values that have none of their own, in the app's language ("No value", "Yes"). */
@@ -1460,7 +1466,7 @@ function blockView(
                 ...base,
                 kind: 'tiles',
                 state,
-                tiles: tilesView(block, result, figures, ran, base.explains),
+                tiles: tilesView(block, result, figures, ran, base.explains, inRange ? input.rangeDays : undefined),
                 recorded: result
                     ? missingAmounts(
                           result,
@@ -1680,11 +1686,8 @@ export interface RangeView {
     readonly to: string | null;
 }
 
-/** The dashboard's date range, or null for one without. */
-export function rangeView(
-    state: Pick<DashboardReadState, 'definition' | 'run' | 'params' | 'asked'>,
-    now: number,
-): RangeView | null {
+/** A dashboard's date range: the one its figures are of (`shown`), the one asked for since (`value`), and its days once they are known. */
+function rangeOf(state: Pick<DashboardReadState, 'definition' | 'run' | 'params' | 'asked'>, now: number) {
     const param = state.definition === null ? undefined : rangeParam(state.definition);
     if (param === undefined) {
         return null;
@@ -1699,6 +1702,23 @@ export function rangeView(
         : state.run === null
           ? null
           : rangeDays(value, state.run.timeZone, now);
+    return { param, value, shown, own, days };
+}
+
+/** The days the date range over the blocks says, where they are known. */
+export const rangeShown = (...of: Parameters<typeof rangeOf>): ClosedRange | undefined =>
+    rangeOf(...of)?.days ?? undefined;
+
+/** The dashboard's date range, or null for one without. */
+export function rangeView(
+    state: Pick<DashboardReadState, 'definition' | 'run' | 'params' | 'asked'>,
+    now: number,
+): RangeView | null {
+    const range = rangeOf(state, now);
+    if (range === null) {
+        return null;
+    }
+    const { param, value, shown, own, days } = range;
     return {
         label: param.label,
         value: rangeName(value),

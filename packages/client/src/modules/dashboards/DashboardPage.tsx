@@ -27,7 +27,7 @@ import {
     type ShownRun,
 } from '@socio/shared/dashboards/kept';
 import { paramQueryKey, paramsFromQuery, paramsToQuery } from '@socio/shared/dashboards/params';
-import { checksOtherDates, onlyRangeDiffers, RANGE_PARAM, rangeParam } from '@socio/shared/dashboards/range';
+import { checksOtherDates, onlyRangeDiffers, RANGE_PARAM, rangeDays, rangeParam } from '@socio/shared/dashboards/range';
 import { datelessBlocks } from '@socio/shared/dashboards/range-lines';
 import { blockSource, type ParamValue, type ParamValues } from '@socio/shared/dashboards/resolve';
 import { unrecordedOf } from '@socio/shared/dashboards/unrecorded';
@@ -373,6 +373,10 @@ function OpenDashboard({ id }: { id: string }) {
     const loadingRange =
         !!range && !!known && !runError && onlyRangeDiffers(JSON.parse(known.asked) as ParamValues, params);
     const run = known && (known.asked === paramsKey || loadingRange) ? known.answer : undefined;
+    /** The range over the blocks: the one asked for, while its figures load. */
+    const rangeAsked = ((loadingRange ? undefined : run?.params[RANGE_PARAM]) ?? params[RANGE_PARAM]) as
+        | QueryWindow
+        | undefined;
     // A block just added is at the end of the page: the person is taken to it, and again once
     // its figures are there, since the charts above it get their height with theirs.
     useEffect(() => {
@@ -917,9 +921,7 @@ function OpenDashboard({ id }: { id: string }) {
             {range && (
                 <DateRange
                     param={range}
-                    value={
-                        ((loadingRange ? undefined : run?.params[RANGE_PARAM]) ?? params[RANGE_PARAM]) as QueryWindow
-                    }
+                    value={rangeAsked!}
                     shown={loadingRange ? (run?.params[RANGE_PARAM] as QueryWindow) : undefined}
                     timeZone={run?.timeZone}
                     onChange={(window) => change(RANGE_PARAM, window)}
@@ -946,6 +948,7 @@ function OpenDashboard({ id }: { id: string }) {
                 open={open}
                 onOpen={openRows}
                 dates={!!range}
+                {...(range && run && rangeAsked ? { rangeDays: rangeDays(rangeAsked, run.timeZone) } : {})}
                 dateless={datelessBlocks(def, dashboard)}
                 canEdit={dashboard.canEdit}
                 {...(dashboard.notes?.meanings ? { meanings: dashboard.notes.meanings } : {})}

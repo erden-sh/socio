@@ -329,6 +329,12 @@ export function windowLabel(window: QueryWindow): string {
     return `last_${window.last_n.count}_${window.last_n.unit}`;
 }
 
+/**
+ * Whether the window of this label ends today on any day: the last so many days, months or years.
+ * It has all the days it ever has, unlike a month or a year that isn't over.
+ */
+export const isRolling = (label: string): boolean => label === 'trailing_12_months' || /^last_\d+_/.test(label);
+
 /** One stretch of a zone's offset: from `at` (ms, inclusive) until the next stretch. */
 export interface ZoneStretch {
     at: number;

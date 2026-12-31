@@ -751,6 +751,15 @@ it('says which day a level is from, that a period isn’t over, and which rows l
     await until(() => panel()!.textContent!.includes('As of Dec 1, 2025'), 'the figure once more');
     expect(panel()!.textContent).toContain(formatDays('2025-11-01', '2025-11-30'));
     expect(panel()!.textContent).not.toContain('so far');
+    // Dates that end today on any day don't go on either.
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    vi.mocked(Date.now).mockReturnValue(Date.parse('2025-11-30T12:00:00Z'));
+    server.explain = () => explained(figure({ range: { ...range, rolling: true }, missing, asOf: '2025-12-01' }));
+    await open();
+    await until(() => panel()!.textContent!.includes('As of Dec 1, 2025'), 'the last 30 days');
+    expect(panel()!.textContent).toContain(formatDays('2025-11-01', '2025-11-30'));
+    expect(panel()!.textContent).not.toContain('so far');
     // Without arithmetic, under the reason there is none.
     await escape();
     await until(() => !panel(), 'the panel closed');
