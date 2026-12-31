@@ -234,6 +234,27 @@ it('compares a period that isn’t over with as many days of the one before, in 
     expect(JSON.stringify(dashboardDefinitionJsonSchema())).toContain('add \\"compare\\": \\"previous\\"');
 });
 
+it('names a comparison’s column by what it compares with, as every guide says', async () => {
+    const f = await fixture(true);
+    const example = JSON.stringify(jsonBlocks(f.dataset).find((block) => block.schema === 1));
+    const written = (compare: string, column: string) =>
+        JSON.parse(
+            example.replace('"compare":"previous"', `"compare":"${compare}"`).replace('"net:previous"', `"${column}"`),
+        );
+    for (const [compare, column, ok] of [
+        ['previous', 'net:previous', true],
+        ['previous_year', 'net:previous_year', true],
+        ['previous_year', 'net:previous', false],
+    ] as const) {
+        const answer = await f.call('validate_dashboard', { definition: written(compare, column) });
+        expect([compare, column, answer.ok]).toEqual([compare, column, ok]);
+    }
+    for (const guide of [SHORT, DATA_SHORT, LONG]) {
+        expect(guide).toContain('`<measure>:<compare>`');
+        expect(guide).not.toMatch(/`previous_year`[^.\n]*adds `<measure>:previous`:/);
+    }
+});
+
 it('arrives whole in one read_docs result on a 32,768-token window, and links to the long reference', async () => {
     const f = await fixture(true);
     const read = await f.help('read_docs', { path: DASHBOARD_DOCS_PATH });
