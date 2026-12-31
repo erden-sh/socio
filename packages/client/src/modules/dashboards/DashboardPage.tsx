@@ -864,6 +864,7 @@ function OpenDashboard({ id }: { id: string }) {
                 open={open}
                 onOpen={openRows}
                 dates={!!range}
+                canEdit={dashboard.canEdit}
                 {...(dashboard.metrics ? { explain: { metrics: dashboard.metrics, open: setAsked } } : {})}
             />
             {dashboard.canEdit && metrics && (

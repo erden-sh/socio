@@ -30,9 +30,10 @@ import { jsonTokens } from '@socio/shared/text/json-tokens';
 
 import { useErrorText } from '../../i18n/error-text';
 import { useInlinedOrOnDemand } from '../../i18n/on-demand';
-import { api, ApiError } from '../../lib/api';
+import { api } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
+import { useReaderWords } from './block-error';
 import { isRowGone, isTooLongAgo, type FigureAsked } from './explain-asked';
 import { ExplainQuery } from './ExplainQuery';
 import { RecordedFigure, RecordedPart, useExplainWords } from './ExplainRecorded';
@@ -136,6 +137,7 @@ type Answer = { at: number | undefined } & (
 function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: ExplainAsked; open: boolean }) {
     const { t } = useTranslation(['dashboards']);
     const errorText = useErrorText(['dashboards', 'dataspace']);
+    const readerWords = useReaderWords();
     const [chosen, setMetric] = useState(asked.metric ?? asked.metrics[0]!);
     const metric = asked.metrics.includes(chosen) ? chosen : asked.metrics[0]!;
     const [answer, setAnswer] = useState<Answer>();
@@ -299,7 +301,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                         compact
                         state={{
                             status: 'error',
-                            message: errorText(new ApiError(result.message ?? '', 200, result.code), ''),
+                            message: readerWords(result.code, result.message),
                             onRetry: again,
                         }}
                     />

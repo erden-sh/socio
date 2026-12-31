@@ -70,6 +70,15 @@
         "gap-fresh": "{{label}}: the newest row is from {{newest}}",
         "vs": "vs {{window}}"
     },
+    "run": {
+        "timeout": "It took too long to read.",
+        "timeout-range": "It took too long to read. Choose a shorter date range.",
+        "analytics-off": "The data it reads is turned off right now.",
+        "rate-limited": "Too many figures were asked for at once. Wait a minute, then try again.",
+        "spec-problems": "Its query no longer fits its data. Someone who can edit this dashboard can fix it.",
+        "table-missing": "The table it reads is gone.",
+        "too-many-buckets": "These dates hold more points than a chart can draw. Choose fewer."
+    },
     "window": {
         "ytd": "Year to date",
         "previous_year": "Previous year",
