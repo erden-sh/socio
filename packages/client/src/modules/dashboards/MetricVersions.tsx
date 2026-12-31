@@ -1,3 +1,4 @@
+import { ChevronRight } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
@@ -72,7 +73,7 @@ export function MetricVersions({
                                 {older.length > 0 && (
                                     <Button
                                         variant="link"
-                                        className="ml-auto h-auto p-0 max-[700px]:min-h-11"
+                                        className="group h-auto gap-1 p-0 has-[>svg]:px-0 max-[700px]:min-h-11 max-[700px]:basis-full max-[700px]:justify-start min-[701px]:ml-auto"
                                         aria-expanded={from !== undefined}
                                         aria-controls={place}
                                         aria-label={t('dashboards.metrics:versions.what-in', { version })}
@@ -83,6 +84,10 @@ export function MetricVersions({
                                             })
                                         }
                                     >
+                                        <ChevronRight
+                                            aria-hidden="true"
+                                            className="size-4 transition-transform group-aria-expanded:rotate-90"
+                                        />
                                         {t('dashboards.metrics:versions.what')}
                                     </Button>
                                 )}
