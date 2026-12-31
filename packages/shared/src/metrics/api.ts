@@ -15,6 +15,8 @@
  *   `POST /metrics/:name/publish` (`publishMetricBody`), and
  *   `POST /metrics/:name/archive` and `/restore` (`archiveMetricBody`).
  * - `POST /metrics/:name/draft/compare`: the owner's draft beside what is published (`CompareDraftResponse`).
+ * - `POST /metrics/:name/versions/compare` (`compareMetricVersionsBody`): what one version says otherwise than an
+ *   older one (`MetricVersionsCompared`).
  * - `POST /metrics/:name/discard` (`discardMetricBody`): a draft thrown away (`MetricDiscarded`).
  * - `PUT /metrics/:name/newer-parts` (`keepPartsBody`): a ratio's owner stays with its parts as they are (`MetricNewerParts`).
  * - `POST /metrics/:name/newer-parts/compare`: its figures with those parts as they are and newer (`ComparePartsResponse`).
@@ -32,6 +34,7 @@
 import { z } from 'zod';
 
 import type { MetricChoices } from '../dashboards/metric-block.js';
+import type { VersionChange } from '../dashboards/newer-version.js';
 import type { BucketCut, EmptyReason, MissingAmounts, SpecColumn, SpecRow } from '../dataset-query/result.js';
 import { DATE_BUCKETS, queryWindow, type SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
@@ -351,6 +354,22 @@ export type SaveMetricBody = z.infer<typeof saveMetricBody>;
 /** `of`: the comparison the owner decides by (`DraftComparison.of`); where that isn't what is so now, nothing is published. */
 export const publishMetricBody = z.object({ version, baseRevision, of: z.string().min(1).max(64).optional() }).strict();
 export type PublishMetricBody = z.infer<typeof publishMetricBody>;
+
+/** Two versions of a metric, the older one first. */
+export const compareMetricVersionsBody = z
+    .object({ from: version, to: version })
+    .strict()
+    .refine(({ from, to }) => from < to);
+export type CompareMetricVersionsBody = z.infer<typeof compareMetricVersionsBody>;
+/** `POST /metrics/:name/versions/compare`: what `to` says otherwise than `from`. */
+export interface MetricVersionsCompared {
+    schema: typeof METRICS_SCHEMA;
+    from: number;
+    to: number;
+    /** Absent when the owner can't read the data of one of them (`hidden`); for anyone else there is no such version. */
+    changes?: VersionChange[];
+    hidden?: number;
+}
 
 export const discardMetricBody = z.object({ version, baseRevision }).strict();
 export type DiscardMetricBody = z.infer<typeof discardMetricBody>;
