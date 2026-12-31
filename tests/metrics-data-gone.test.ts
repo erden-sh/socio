@@ -96,18 +96,21 @@ it('removes an archived one for good, and only once its dataset is deleted', asy
     await f.service.archive('alice', 'gross_sales', { baseRevision: 3 }, false);
 
     f.data.deleteDataset('alice', f.sales);
+    const which = await idOf(f, 'gross_sales');
     // In use still: archived first, by an admin here, and never brought back.
-    await expect(f.service.remove('carol', 'gross_sales', { baseRevision: 4, id })).rejects.toMatchObject(
+    await expect(f.service.remove('carol', 'gross_sales', { baseRevision: 4, id: which })).rejects.toMatchObject(
         NOT_REMOVABLE,
     );
-    expect(await f.service.archive('carol', 'gross_sales', { baseRevision: 4, id })).toMatchObject({
+    expect(await f.service.archive('carol', 'gross_sales', { baseRevision: 4, id: which })).toMatchObject({
         // The page says before that dashboards lose it.
         dataGone: { archivedAt: expect.any(Number), onDashboards: true, canRemove: true },
     });
-    await expect(f.service.archive('carol', 'gross_sales', { baseRevision: 5, id }, false)).rejects.toMatchObject({
+    await expect(
+        f.service.archive('carol', 'gross_sales', { baseRevision: 5, id: which }, false),
+    ).rejects.toMatchObject({
         code: 'metrics.data_gone',
     });
-    await expect(f.service.remove('carol', 'gross_sales', { baseRevision: 4, id })).rejects.toMatchObject({
+    await expect(f.service.remove('carol', 'gross_sales', { baseRevision: 4, id: which })).rejects.toMatchObject({
         code: 'metrics.conflict',
     });
     f.db
@@ -116,7 +119,7 @@ it('removes an archived one for good, and only once its dataset is deleted', asy
          VALUES (?, '2026-11-30', '', ?, 1, 'UTC', 'timeout')`,
         )
         .run(id, f.sales);
-    expect(await f.service.remove('carol', 'gross_sales', { baseRevision: 5, id })).toEqual({
+    expect(await f.service.remove('carol', 'gross_sales', { baseRevision: 5, id: which })).toEqual({
         schema: 1,
         removed: 'gross_sales',
     });
