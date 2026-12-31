@@ -161,7 +161,7 @@ import {
     type DashboardMetrics,
 } from './metric-saves.js';
 import { comparedVersions } from './newer.js';
-import { otherRows } from './open-rows.js';
+import { otherRows, type MetricReads } from './open-rows.js';
 import { fingerprint, goingLive, onDashboard, reviewed, withExact } from './review.js';
 import {
     clockOf,
@@ -973,6 +973,18 @@ export class Dashboards {
         return used.flatMap((is) => (is ? [is] : []));
     }
 
+    /** What each of these metrics reads, by its name. */
+    private async metricReads(userId: string, metrics: readonly SavedMetric[] = []): Promise<MetricReads> {
+        const used = metrics.length ? await this.ports.metrics?.used(userId, metrics, 'dashboard') : undefined;
+        return new Map(
+            metrics.map(({ metric, versionId }, i) => {
+                const is = used?.[i];
+                // One that is gone is the same only as itself.
+                return [metric, is ? readsOf(is.metric).map(({ source, time }) => ({ source, time })) : versionId];
+            }),
+        );
+    }
+
     /**
      * `GET /dashboards/:id/review`: what the person who may publish it looks at
      * first. Its checks run now, as they do again when it is published.
@@ -1479,6 +1491,10 @@ export class Dashboards {
         if (live && !unchanged) {
             await this.mustPass(reader, id, definition as DashboardDefinition);
         }
+        const rows = otherRows(
+            { definition: d.definition as DashboardDefinition, reads: await this.metricReads(userId, before) },
+            { definition: definition as DashboardDefinition, reads: await this.metricReads(userId, metrics) },
+        );
         const write = () =>
             this.ports.repo.save(
                 id,
@@ -1494,7 +1510,7 @@ export class Dashboards {
                 {
                     draftOnly: agent,
                     unchanged,
-                    otherRows: otherRows(d.definition as DashboardDefinition, definition as DashboardDefinition),
+                    otherRows: rows,
                 },
             );
         const saved =
@@ -1763,7 +1779,8 @@ export class Dashboards {
                 .map(([name]) => name),
         );
         // Rows of another version may be of a table that is another by now. The page reads the new one by itself.
-        const changed = Object.entries((version ?? d.version) === d.version ? (body.open ?? {}) : {})
+        const of = version ?? d.version;
+        const changed = Object.entries(of === d.version ? (body.open ?? {}) : {})
             .filter(([name]) => tables.has(name))
             .map(([name, keys]) => [name, [...new Set(keys)].slice(0, OPEN_ROWS)] as const);
         /** The rows open before, per table the dashboard still has, with the body's tables replaced. */
@@ -1797,9 +1814,10 @@ export class Dashboards {
         const saved = await this.ports.repo.updateState(
             id,
             userId,
-            (before) => ({
+            (before, now) => ({
                 params: params.length ? chosen(before?.params, Object.fromEntries(params)) : (before?.params ?? {}),
-                open: openAfter(before?.open ?? {}),
+                // Saved since it was read above: what that left open stays as it is.
+                open: now === of ? openAfter(before?.open ?? {}) : (before?.open ?? {}),
             }),
             this.now(),
         );

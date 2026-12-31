@@ -118,11 +118,14 @@ export interface DashboardRepository {
     /** The version of `metric` in each save up to the dashboard's version `until`, newest first; null where it didn't name it. */
     metricVersions(id: string, metric: string, until: number): Promise<Array<{ savedAt: number; uses: number | null }>>;
     state(id: string, userId: string): Promise<(DashboardState & { updatedAt: number }) | undefined>;
-    /** The person's state as `merge` makes it from the one before, read and written as one unit. */
+    /**
+     * The person's state as `merge` makes it from the one before, read and written as one unit.
+     * `version`: the dashboard's then, which a save may have changed since the caller read it.
+     */
     updateState(
         id: string,
         userId: string,
-        merge: (before: DashboardState | undefined) => DashboardState,
+        merge: (before: DashboardState | undefined, version: number | undefined) => DashboardState,
         at: number,
     ): Promise<DashboardState>;
     /** By metric, the newest version the person chose not to move the dashboard to. */
