@@ -699,6 +699,8 @@ export const VIEW_WRITE_CODES = {
     quotaFull: 'dataspace.quota_full',
     /** 400: the dataset's database refused the write (a CHECK, a trigger, a UNIQUE column). */
     databaseError: 'dataspace.database_error',
+    /** 503, with `Retry-After`: the dataset's file was held by a read or another write; nothing was saved. */
+    datasetBusy: 'dataspace.dataset_busy',
 } as const;
 export type ViewWriteCode = (typeof VIEW_WRITE_CODES)[keyof typeof VIEW_WRITE_CODES];
 
