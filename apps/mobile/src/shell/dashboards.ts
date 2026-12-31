@@ -1044,7 +1044,7 @@ function chartSummary(block: ChartBlock, result: SpecResult, model: ChartModel):
             return (
                 !!row?.empty?.[column] ||
                 (note !== undefined && 'notSampled' in note) ||
-                (row !== undefined && byGroup && isNotAddedUp(result, row, column))
+                (row !== undefined && byGroup && isNotAddedUp(row, column))
             );
         });
     const unsaid = missing.filter((i) => !reasoned(i)).map((i) => model.titles[i]!);

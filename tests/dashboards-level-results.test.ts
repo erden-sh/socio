@@ -241,7 +241,7 @@ it('keeps “other values” apart from the rows without one, last, also as it i
     expect(result.subtotals!.time!.map(({ values }) => values.open)).toEqual([null, null, 24]);
     // A figure that doesn't add up, or that lacks groups, is empty.
     const average = withOthersTogether(now, [{ name: 'open', op: 'avg', field: 'amount' }], 'region', () => false);
-    expect(average.rows).toEqual([{ values: { region: null }, figure: { value: null }, other: true }]);
+    expect(average.rows).toEqual([{ values: { region: null }, figure: { value: null, cannotAdd: true }, other: true }]);
     const cut = withOthersTogether({ ...now, truncated: true }, SUM, 'region', () => false);
     expect(cut.rows[0]!.figure).toEqual({ value: null, why: 'cut_short' });
 });
@@ -386,7 +386,7 @@ it('gives a client from before no figure of another day, and a name for the othe
     const late = { recorded: { open: { sampledOn: '2026-11-28' } } };
     const result = answer(
         'open',
-        [cells({ region: null, open: 5 }, { other: true }), cells({ region: 'a', open: 6 }, late)],
+        [cells({ region: null, open: 5 }, { other: true, cannotAdd: ['late'] }), cells({ region: 'a', open: 6 }, late)],
         11,
         {
             columns: [REGION, { name: 'open', kind: 'number', role: 'measure' }],

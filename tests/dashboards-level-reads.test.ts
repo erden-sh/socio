@@ -41,16 +41,24 @@ async function world(
         counted = false,
         averaged = false,
         regions = ['n', null, 'elsewhere'],
-    }: { counted?: boolean; averaged?: boolean; regions?: Array<string | null> } = {},
+        amounts = [500, 200, 40],
+        shape,
+    }: {
+        counted?: boolean;
+        averaged?: boolean;
+        regions?: Array<string | null>;
+        amounts?: Array<number | null>;
+        /** What the balance is made of, for another than a sum, a count or an average. */
+        shape?: Json;
+    } = {},
 ) {
-    const paid = (id: string, amount_cents: number, region: string | null) => ({
+    const paid = (id: string, amount_cents: number | null, region: string | null) => ({
         id,
         amount_cents,
         region,
         kind: 'charge',
         paid_on: '2026-11-20T10:00:00Z',
     });
-    const amounts = [500, 200, 40];
     const rows = amounts.flatMap((amount, i) => (i < regions.length ? [paid('abc'[i]!, amount, regions[i]!)] : []));
     const f = await metricsWorld(cleanup, rows);
     await f.declare(f.sales, 'region', {
@@ -67,7 +75,8 @@ async function world(
     const measure = counted
         ? { name: 'open', op: 'count' as const }
         : { name: 'open', op: averaged ? ('avg' as const) : ('sum' as const), field: 'amount_cents' };
-    await published(f, { ...rest, ...(counted ? { basis: undefined } : {}), measures: [measure], value: 'open' });
+    const made = { measures: [measure], value: 'open', ...shape };
+    await published(f, { ...rest, ...(counted ? { basis: undefined } : {}), ...made });
     await published(f, flowMetric(f.sales, 'gross_sales', { dimensions }));
     const versionId = await f.service.versionId('alice', { metric: 'open_orders', version: 1 });
     const runs = vi.spyOn(f.specs, 'run');
@@ -1017,8 +1026,9 @@ it('gives the others of an average no figure, and never what their averages add 
         ['s', 400],
         ['others', null],
     ]);
-    // The answer has no reason for it, which an app from before would have no words for: the apps tell it.
+    // An app from before would have no words for a reason, so the answer says it beside those.
     expect(rows[1]).not.toHaveProperty('empty');
+    expect(rows[1]).toHaveProperty('cannotAdd', ['open_orders']);
     expect(whyOf(past)).toEqual([{ key: 'not-added-up', values: { others: ['Other values'] } }]);
     // Of a night before the last too, whose day the row has.
     expect(
@@ -1086,8 +1096,8 @@ it('adds up the others of a night only where that is what they come to together'
 });
 
 /** A ratio of sales by what was open, in a block; and every row's figures as the block shows them and as they are explained. */
-async function ratioWorld() {
-    const f = await world();
+async function ratioWorld(more: Parameters<typeof world>[1] = {}) {
+    const f = await world('UTC', more);
     const rate = {
         numerator: { metric: 'gross_sales', version: 1 },
         denominator: { metric: 'open_orders', version: 1 },
@@ -1570,4 +1580,146 @@ it('sends a choice’s label with its column, from the table and from samples al
     await f.declare(f.sales, 'region', { kind: 'select', settings: { options } }, 1);
     expect(await region(live)).toEqual(named('Far North'));
     expect(await region(past)).toEqual(named('Far North'));
+});
+
+const TOTAL = { name: 'total', op: 'sum', field: 'amount_cents' };
+/** What a balance may be made of: its value only adds, takes away or scales measures. */
+const SHAPES = {
+    'a sum': { measures: [TOTAL], value: 'total' },
+    'a sum times a number': { measures: [TOTAL], value: { mul: ['total', 2] } },
+    'an average': { measures: [{ ...TOTAL, op: 'avg' }], value: 'total' },
+    // Its value doesn't use the average.
+    'a sum beside an average': { measures: [TOTAL, { ...TOTAL, name: 'each', op: 'avg' }], value: 'total' },
+    'a distinct count': {
+        ...{ basis: undefined, measures: [{ name: 'ids', op: 'count_distinct', field: 'id' }], value: 'ids' },
+    },
+};
+type Shape = keyof typeof SHAPES;
+/** The others of a night, by what is the matter with them; "n" is the block's first group. */
+const CAUSES: Record<string, SampleGroup[] | 'timed_out' | 'owner_no_access' | 'too_many_groups' | undefined> = {
+    'several have a figure': [
+        { group: 's', value: 40 },
+        { group: null, value: 60 },
+    ],
+    'their sum is too large to tell': [
+        { group: 's', value: 10_000_000_000 },
+        { group: null, value: -9_999_999_999 },
+    ],
+    'together they are 0': [
+        { group: 's', value: 40 },
+        { group: null, value: -40 },
+    ],
+    'one has a figure, one no amounts': [
+        { group: 's', value: 40 },
+        { group: null, value: null, why: 'no_amounts' },
+    ],
+    'none has an amount': [
+        { group: 's', value: null, why: 'no_amounts' },
+        { group: null, value: null, why: 'no_amounts' },
+    ],
+    'there is only one': [{ group: 's', value: 40 }],
+    'the read ran out of time': 'timed_out',
+    'its owner lost access': 'owner_no_access',
+    'too much to read': 'too_many_groups',
+    'no record': undefined,
+};
+const saidOfOthers = (result: SpecResult) => {
+    const columns = result.columns.flatMap(({ name, role }) =>
+        role === 'measure' ? [{ column: name, label: name }] : [],
+    );
+    const { reasons } = recordedNotes(result, {
+        columns,
+        rowName: ({ values, other }) => (other ? 'Other values' : String(values.region)),
+    });
+    return reasons.filter(({ key }) => key.startsWith('not-added-up')).map(({ key, values }) => [key, values.parts]);
+};
+const LINE = [['not-added-up', undefined]];
+
+it.each([
+    ['a sum', false],
+    ['a sum times a number', false],
+    ['a sum beside an average', false],
+    ['an average', true],
+    ['a distinct count', true],
+] as const)('says the others of a night can’t be added up only where that is why: %s', async (shape, apart) => {
+    const f = await world('UTC', { shape: SHAPES[shape as Shape] });
+    const id = await f.make({ ...open, window: NOVEMBER, ...LARGEST_AND_REST });
+    const by = await f.make({ ...open, window: OCTOBER_ON, ...BY_MONTH });
+    for (const [cause, others] of Object.entries(CAUSES)) {
+        if (others) {
+            const night = Array.isArray(others) ? [{ group: 'n', value: 20_000_000_000 }, ...others] : others;
+            // A night is kept once: each cause has its own.
+            f.db.prepare('DELETE FROM metric_samples').run();
+            await (Array.isArray(night)
+                ? f.keep('2026-11-30', night)
+                : f.samples.record({
+                      ...{ versionId: await f.service.versionId('alice', { metric: 'open_orders', version: 1 }) },
+                      ...{ day: '2026-11-30', split: 'region', datasetId: f.sales, takenAt: 1, timeZone: 'UTC' },
+                      ...{ state: night, figure: null, groups: null },
+                  } as never));
+        } else {
+            f.db.prepare('DELETE FROM metric_samples').run();
+        }
+        const line =
+            apart && ['several have a figure', 'their sum is too large to tell', 'together they are 0'].includes(cause);
+        const past = await f.result(id);
+        expect([cause, saidOfOthers(past)]).toEqual([cause, line ? LINE : []]);
+        // With today in it, whose others have a figure from their own rows.
+        const steps = await f.result(by);
+        expect([cause, saidOfOthers(steps)]).toEqual([cause, line ? [['not-added-up-earlier', undefined]] : []]);
+    }
+});
+
+it.each([
+    ['a sum', 'amounts', [500, 200, 40], []],
+    ['a sum', 'too large', [500, 10_000_000_000, -9_999_999_999], []],
+    ['a sum times a number', 'too large', [500, 10_000_000_000, -9_999_999_999], []],
+    ['a sum beside an average', 'amounts', [500, 200, 40], []],
+    ['a sum', 'no amounts', [500, null, null], []],
+    ['an average', 'amounts', [500, 200, 40], LINE],
+    ['an average', 'one amount', [500, 200, null], []],
+    ['an average', 'no amounts', [500, null, null], []],
+    ['a distinct count', 'amounts', [500, 200, 40], LINE],
+] as const)(
+    'says it of today’s values that aren’t choices only where that is why: %s, %s',
+    async (shape, _, amounts, line) => {
+        const f = await world('UTC', { shape: SHAPES[shape], amounts: [...amounts], regions: ['n', 'x', 'y'] });
+        const result = await f.result(
+            await f.make({ ...open, window: OCTOBER_ON, bucket: 'month', groupBy: ['region'] }),
+        );
+        // October and November, which weren't recorded, have a reason of their own.
+        expect(result.rows.filter(({ other, empty }) => other && empty?.open_orders !== 'not_sampled')).toHaveLength(1);
+        expect(saidOfOthers(result)).toEqual(line);
+    },
+);
+
+it.each([
+    ['a sum', 'several have a figure', false],
+    ['a sum', 'their sum is too large to tell', false],
+    ['a sum', 'together they are 0', false],
+    ['an average', 'several have a figure', true],
+] as const)('says it of a ratio over %s where %s only if its part can’t be added up', async (shape, cause, apart) => {
+    const f = await ratioWorld({ shape: SHAPES[shape] });
+    await f.keep('2026-11-30', [{ group: 'n', value: 20_000_000_000 }, ...(CAUSES[cause] as SampleGroup[])]);
+    const query = { window: NOVEMBER, groupBy: ['region'], limit: { rows: 1, others: true } };
+    const sort = [{ field: 'region', dir: 'asc' }];
+    const result = await f.result(await f.make({ metric: 'sold_rate', ...query, sort }));
+    const others = result.rows.find(({ other }) => other)!;
+    expect(others.values.sold_rate === null).toBe(apart || cause !== 'several have a figure');
+    expect(others.empty?.sold_rate).toBe(cause === 'together they are 0' ? 'no_divisor' : undefined);
+    expect(saidOfOthers(result)).toEqual(apart ? LINE : []);
+});
+
+it('says of which of several figures it is, and nothing of a flow whose sum is too large to tell', async () => {
+    const amounts = [500, 10_000_000_000, -9_999_999_999];
+    const f = await world('UTC', { averaged: true, amounts, regions: ['n', 'x', 'y'] });
+    await f.keep('2026-11-30', [
+        { group: 'n', value: 200 },
+        { group: 's', value: 40 },
+        { group: null, value: 60 },
+    ]);
+    const query = { metrics: ['open_orders', 'gross_sales'], window: NOVEMBER, ...LARGEST_AND_REST };
+    const result = await f.result(await f.make(query));
+    expect(result.sampled).toBe(true);
+    expect(saidOfOthers(result)).toEqual([['not-added-up-under', ['open_orders']]]);
 });

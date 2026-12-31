@@ -157,6 +157,7 @@ const byRegion = (rows: SpecRow[], more: Partial<SpecResult> = {}) =>
 it('says once that the other values have no figure since theirs don’t add up, and nothing where they have one', () => {
     const others = (open: number | null, more: Partial<SpecRow> = {}) => ({
         ...{ values: { region: null, open }, other: true as const },
+        ...(open === null ? { cannotAdd: ['open'] } : {}),
         ...more,
     });
     const north = { values: { region: 'North', open: 50_000 } };
@@ -176,10 +177,9 @@ it('says once that the other values have no figure since theirs don’t add up, 
     expect(said(others(null, { empty: { open: 'not_sampled' }, recorded: none({ why: 'timed_out' }) }))).toEqual([
         'Not recorded for Other values: reading it took too long.',
     ]);
-    // Of figures that do add up, that aren't recorded ones, or whose amounts nobody could count, it isn't known.
-    expect(said(others(null), { columns: [REGION, { ...OPEN, adds: true }] })).toEqual([]);
-    expect(said(others(null), { sampled: undefined })).toEqual([]);
-    expect(said(others(null), { amountsUnchecked: ['open'] })).toEqual([]);
+    // Empty for a reason the server doesn't tell, such as a sum too large, it isn't known; nor where one row of them is.
+    expect(said(others(null, { cannotAdd: undefined }))).toEqual([]);
+    expect(said(others(null, { cannotAdd: ['late'] }))).toEqual([]);
     // By month too: none before the figure of today, and nothing where it isn't the last one there is.
     const month = (time: string, open: number | null) => others(open, { values: { month: time, region: null, open } });
     const monthly = (...rows: SpecRow[]) => {
@@ -191,10 +191,13 @@ it('says once that the other values have no figure since theirs don’t add up, 
     ]);
     expect(monthly(month('2026-10-01', null), month('2026-11-01', null))).toEqual([line]);
     expect(monthly(month('2026-10-01', 3000), month('2026-11-01', null))).toEqual([]);
+    const untold = { ...month('2026-12-01', null), cannotAdd: undefined };
+    expect(monthly(month('2026-11-01', null), untold)).toEqual([]);
     // Each figure from its own first month: the one with an earlier start is no reason to say nothing.
     const two = (...figures: Array<[open: number | null, late: number | null]>) => {
         const rows = figures.map(([open, late], i) => ({
             ...{ values: { month: `2026-1${i}-01`, region: null, open, late }, other: true as const },
+            cannotAdd: [...(open === null ? ['open'] : []), ...(late === null ? ['late'] : [])],
         }));
         render(
             <DataTable

@@ -25,7 +25,7 @@ import {
     type SampleNote,
 } from '../metrics/samples.js';
 
-import type { ReadResult, ReadRow, SampleOf } from './metric-merge.js';
+import { apartMeasures, type ReadResult, type ReadRow, type SampleOf } from './metric-merge.js';
 
 /** One night of a level, whole (`figure`) or by one split (`groups`). */
 export interface LevelSample {
@@ -300,7 +300,14 @@ export function withOthersTogether(
                       some.map(({ values }) => values),
                       measures,
                   );
-            const figure: Figure = { value: null, ...(result.truncated ? { why: 'cut_short' as const } : {}) };
+            // Of a measure that can't be added up, once several of these have an amount of it.
+            const apart = apartMeasures(measures).some(
+                (name) => some.filter(({ values }) => (values[name] ?? null) !== null).length > 1,
+            );
+            const figure: Figure = {
+                value: null,
+                ...(result.truncated ? { why: 'cut_short' as const } : apart ? { cannotAdd: true as const } : {}),
+            };
             out.push({
                 values: {
                     ...sum,
@@ -357,6 +364,8 @@ export function firstOfLevel(
     split: string,
     { rows: most, others, chosen }: Pick<FirstGroups, 'rows' | 'others' | 'chosen'>,
     adds: boolean,
+    /** Whether they can't be added up whatever they are (`apartMeasures`). */
+    never = false,
 ): ReadResult {
     if (!chosen) {
         return result;
@@ -374,10 +383,12 @@ export function firstOfLevel(
             const one = some[0]!;
             // Alone it is what it is; and a step without a record says why, the same of each of them.
             const own = some.length === 1 || one.figure?.why === 'not_sampled';
+            const apart = never && some.filter(({ figure }) => (figure?.value ?? null) !== null).length > 1;
+            const none: Figure = { value: null, ...(apart ? { cannotAdd: true as const } : {}) };
             return {
                 ...one,
                 values: { ...one.values, [split]: null },
-                ...(own ? {} : { figure: figureOfAll(some, adds) ?? { value: null } }),
+                ...(own ? {} : { figure: figureOfAll(some, adds) ?? none }),
                 other: true,
             };
         });
@@ -408,7 +419,7 @@ export function withoutRecorded(result: SpecResult, otherLabel: string): SpecRes
         };
     };
     const rowsOf = (rows: readonly SpecRow[]) =>
-        rows.map(({ recorded, earlierStep: _step, other, empty, ...row }): SpecRow => {
+        rows.map(({ recorded, earlierStep: _step, cannotAdd: _apart, other, empty, ...row }): SpecRow => {
             const { values, why } = emptied(row.values, recorded);
             const all = { ...empty, ...why };
             const named = other

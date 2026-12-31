@@ -357,33 +357,25 @@ function emptyReasons(
     });
 }
 
-type OthersOf = Pick<SpecResult, 'columns'> & Partial<Pick<SpecResult, 'sampled' | 'amountsUnchecked'>>;
 /**
- * Whether a row of the other values together has no figure since theirs don't add up, such as averages or
- * distinct counts. The answer gives no reason for it, so that no app from before is sent one it has no words
- * for. Beside levels' past figures two more are empty without one: a metric whose amounts couldn't be counted,
- * which `amountsUnchecked` names, and one that does add up (`adds`) with amounts too large to tell the sum of.
+ * Whether a row of the other values together has no figure since theirs can't be added up, such as averages or
+ * distinct counts: only where the server says so. One may be empty without a reason for others, such as amounts
+ * too large to tell their sum.
  */
-export const isNotAddedUp = (
-    { columns, sampled, amountsUnchecked }: OthersOf,
-    { other, values, empty, recorded }: SpecRow,
-    column: string,
-): boolean =>
-    !!sampled &&
+export const isNotAddedUp = ({ other, values, empty, recorded, cannotAdd }: SpecRow, column: string): boolean =>
     !!other &&
     values[column] === null &&
+    !!cannotAdd?.includes(column) &&
     !empty?.[column] &&
-    !(recorded?.[column] && 'notSampled' in recorded[column]) &&
-    !amountsUnchecked?.includes(column) &&
-    !columns.some(({ name, adds }) => name === column && adds);
+    !(recorded?.[column] && 'notSampled' in recorded[column]);
 
 /**
  * That the other values together have no figure in these `columns`, or none before the one they have now, told
  * for each column on its own: one may have figures from an earlier day than another. Nothing for a column that
- * lacks one after it had another, which no answer of today's figure does.
+ * lacks one after it had another, or where another of its rows is empty and nothing says why: that isn't this.
  */
 function notAddedUp(
-    result: Pick<SpecResult, 'rows'> & OthersOf,
+    result: Pick<SpecResult, 'columns' | 'rows'>,
     columns: ReadonlyMap<string, string>,
     lineNames: readonly string[],
 ): RecordedText[] {
@@ -393,10 +385,13 @@ function notAddedUp(
     const said = new Map<string, { others: string[]; earlier: boolean; labels: string[] }>();
     for (const [column, label] of columns) {
         const empty = result.rows.flatMap((row, line) =>
-            isNotAddedUp(result, row, column) ? [{ row, name: lineNames[line]! }] : [],
+            isNotAddedUp(row, column) ? [{ row, name: lineNames[line]! }] : [],
         );
         const known = result.rows.filter(({ other, values }) => other && (values[column] ?? null) !== null);
-        if (!empty.length || !empty.every(({ row }) => known.every((one) => step(row) < step(one)))) {
+        const unsaid = result.rows.some(
+            (row) => row.other && row.values[column] === null && !row.empty?.[column] && !isNotAddedUp(row, column),
+        );
+        if (!empty.length || unsaid || !empty.every(({ row }) => known.every((one) => step(row) < step(one)))) {
             continue;
         }
         const others = [...new Set(empty.map(({ name }) => name))];
@@ -497,7 +492,6 @@ function addUpTo(figures: readonly number[], whole: number): boolean {
 export function recordedNotes(
     result: Pick<SpecResult, 'columns' | 'rows' | 'totals' | 'today'> &
         FigureReasons &
-        OthersOf &
         Partial<Pick<SpecResult, 'totalsRecorded' | 'ungrouped' | 'window' | 'windows' | 'truncated'>>,
     shown: {
         columns: readonly RecordedColumn[];

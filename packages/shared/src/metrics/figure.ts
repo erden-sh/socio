@@ -32,6 +32,8 @@ export interface Figure {
     why?: EmptyReason;
     /** The amounts it lacks, by the measure that would add them up; none named where they weren't counted (`amountsUnchecked`). */
     missing?: MissingAmounts[];
+    /** Empty since it is of several groups whose figures can't be added up, whatever they are (`SpecRow.cannotAdd`). */
+    cannotAdd?: true;
 }
 type PartKind = Exclude<MetricKind, 'ratio'>;
 

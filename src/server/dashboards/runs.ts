@@ -29,6 +29,7 @@ import { comparedDates, comparedRange, comparedSteps, overlap } from '@socio/sha
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import {
     addsUp,
+    apartMeasures,
     compareFigures,
     cutBeforeSort,
     mergeMetricResults,
@@ -1308,7 +1309,16 @@ export class DashboardRuns {
                     const live = onlyPast ? undefined : () => now(free);
                     const answer = await readLevel(levels!, who, asked, one, past, range, live);
                     return few && answer.status === 'ok' && plan.splits.length === 1
-                        ? { ...answer, result: firstOfLevel(answer.result, plan.splits[0]!, few, addsUp(read)) }
+                        ? {
+                              ...answer,
+                              result: firstOfLevel(
+                                  answer.result,
+                                  plan.splits[0]!,
+                                  few,
+                                  addsUp(read),
+                                  apartMeasures(read.query.measures as QueryMeasure[]).length > 0,
+                              ),
+                          }
                         : answer;
                 };
             });
