@@ -23,7 +23,9 @@ const moment = (at: number) => dateTimeFormat({ dateStyle: 'medium', timeStyle: 
 interface Asked {
     id: string;
     revision: number;
-    /** With its times: it was kept from before. */
+    /** When the check was that was kept as they asked. */
+    before?: number | undefined;
+    /** With its times: it was kept. Beside an error, what is known all the same. */
     answer?: ErdenProjectCheck | ErdenKeptCheck;
     error?: unknown;
 }
@@ -31,8 +33,8 @@ interface Asked {
 /** Asks Erden about a project as one save left it. */
 export function useCheck(id: string) {
     const [asked, setAsked] = useState<Asked>();
-    const run = async (revision: number) => {
-        const mine: Asked = { id, revision };
+    const run = async ({ revision, check }: ErdenProject) => {
+        const mine: Asked = { id, revision, before: check?.checkedAt };
         setAsked(mine);
         // An answer that comes after another question is nobody's.
         const settle = (outcome: Pick<Asked, 'answer' | 'error'>) =>
@@ -48,9 +50,20 @@ export function useCheck(id: string) {
     return {
         run,
         busy: !!last && !last.answer && !last.error,
-        /** What is known of the save that is shown, asked here or kept from before: nothing of any other. */
-        of: ({ revision, check }: ErdenProject): Asked | undefined =>
-            last?.revision === revision ? last : check && { id, revision, answer: check },
+        /**
+         * What is known of the save that is shown, and nothing of any other: what was
+         * asked here, until the project is read with a check that was kept since.
+         */
+        of: ({ revision, check }: ErdenProject): Asked | undefined => {
+            const kept = check && { id, revision, answer: check };
+            if (last?.revision !== revision) {
+                return kept;
+            }
+            if (last.error) {
+                return { ...last, ...kept };
+            }
+            return last.answer && kept && check.checkedAt !== last.before ? kept : last;
+        },
     };
 }
 export type Checking = ReturnType<typeof useCheck>;
@@ -124,35 +137,37 @@ export function CheckResult({
         return null;
     }
     const { answer, error } = asked;
-    if (error) {
-        return (
-            <p role="alert" className="text-sm text-destructive">
-                {errorText(error, t('erden:check.error'))}
-            </p>
-        );
-    }
     return (
-        <div data-slot="erden-check" className="grid gap-3 rounded-xl border px-4 py-3 text-sm">
-            <p role="status" className="font-medium">
-                {!answer
-                    ? t('erden:check.busy')
-                    : answer.status === 'failed'
-                      ? t('erden:check.failed', { count: answer.problems.length })
-                      : t(`erden:check.${answer.status}`)}
-            </p>
-            {answer && 'checkedAt' in answer && (
-                <p className="-mt-2 text-xs text-muted-foreground">
-                    <Trans t={t} i18nKey="erden:check.kept" components={times(answer)} />
+        <>
+            {!!error && (
+                <p role="alert" className="text-sm text-destructive">
+                    {errorText(error, t('erden:check.error'))}
                 </p>
             )}
-            {answer && <Problems all={answer.problems} toLine={toLine} />}
-            {!!answer?.notes.length && (
-                <section className="grid gap-1.5">
-                    <h2 className="font-medium text-muted-foreground">{t('erden:check.notes')}</h2>
-                    <Problems all={answer.notes} toLine={toLine} />
-                </section>
+            {(!error || answer) && (
+                <div data-slot="erden-check" className="grid gap-3 rounded-xl border px-4 py-3 text-sm">
+                    <p role="status" className="font-medium">
+                        {!answer
+                            ? t('erden:check.busy')
+                            : answer.status === 'failed'
+                              ? t('erden:check.failed', { count: answer.problems.length })
+                              : t(`erden:check.${answer.status}`)}
+                    </p>
+                    {answer && 'checkedAt' in answer && (
+                        <p className="-mt-2 text-xs text-muted-foreground">
+                            <Trans t={t} i18nKey="erden:check.kept" components={times(answer)} />
+                        </p>
+                    )}
+                    {answer && <Problems all={answer.problems} toLine={toLine} />}
+                    {!!answer?.notes.length && (
+                        <section className="grid gap-1.5">
+                            <h2 className="font-medium text-muted-foreground">{t('erden:check.notes')}</h2>
+                            <Problems all={answer.notes} toLine={toLine} />
+                        </section>
+                    )}
+                </div>
             )}
-        </div>
+        </>
     );
 }
 

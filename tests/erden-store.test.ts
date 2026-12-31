@@ -98,6 +98,29 @@ it('keeps the last check of a project, never an older save’s or one that could
     expect({ ...db.prepare('SELECT count(*) AS n FROM erden_project_checks').get() }).toEqual({ n: 1 });
 });
 
+it('keeps a check that ends while something else is being written, whatever comes of that', async () => {
+    const { data, repo } = store();
+    await repo.insert(project(), 'alice', 1);
+    let stop = () => {};
+    let begun = () => {};
+    const open = new Promise<void>((resolve) => (begun = resolve));
+    const other = data.uow.run(
+        async () => {
+            begun();
+            await new Promise<void>((_, reject) => (stop = () => reject(new Error('stop'))));
+        },
+        { label: 'other' },
+    );
+    await open;
+    const kept = repo.keepCheck('p1', { revision: 1, status: 'passed', checkedAt: 2, problems: [], notes: [] });
+    // Time to join the other one, if it would.
+    await new Promise((resolve) => setImmediate(resolve));
+    stop();
+    await expect(other).rejects.toThrow('stop');
+    await kept;
+    expect(await repo.checkOf('p1', 1)).toMatchObject({ status: 'passed', checkedAt: 2 });
+});
+
 it('leaves nothing of a save that fails', async () => {
     const { data, repo } = store();
     await repo.insert(project(), 'alice', 1);
