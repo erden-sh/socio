@@ -272,7 +272,7 @@ it('runs a block before it is added, and shows then what the dashboard shows aft
     let [version, definition] = [dashboard.version, empty()];
     const metric = await choicesOf(w, 'gross_sales');
     const params = { range: november };
-    for (const show of ['figure', 'time', { split: 'region' }] satisfies MetricShow[]) {
+    for (const show of ['figure', 'compared', 'time', { split: 'region' }] satisfies MetricShow[]) {
         const added = addMetricBlock(definition, metric, show, words, { timeZone: 'UTC' });
         if (!added.ok) {
             throw new Error(added.full);
@@ -301,6 +301,25 @@ it('runs a block before it is added, and shows then what the dashboard shows aft
             readDashboardDefinition(page.dashboard.definition)!.blocks[added.block],
         );
     }
+});
+
+it('compares a month that isn’t over with as many days of the one before', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-11-10T12:00:00Z') });
+    cleanup.push(() => vi.useRealTimers());
+    const w = await world();
+    await w.publish(flow(w.id));
+    const metric = await choicesOf(w, 'gross_sales');
+    const added = addMetricBlock(empty(), metric, 'compared', words, { timeZone: 'UTC' });
+    const definition = added.ok ? onlyBlock(added.definition, added.block, 'gross_sales') : {};
+    const { blocks } = await json<UnsavedRunResponse>(
+        w.alice('/dashboards/preview', 'POST', { definition, params: { range: 'this_month' } }),
+    );
+    const answer = blocks.gross_sales!;
+    // The sale of October 5 is among them.
+    expect(answer.status === 'ok' && [answer.result.windows, answer.result.totals]).toMatchObject([
+        [{ from: '2026-10-01', to: '2026-10-10' }],
+        { gross_sales: 500, 'gross_sales:previous': 900 },
+    ]);
 });
 
 it('previews one block, of what the person reads, only with metrics on', async () => {

@@ -1247,6 +1247,83 @@ it('shows the arithmetic of a figure that is 0 beside another metric, and no cou
     );
 });
 
+it('opens the rows without an amount from the page’s line, goes to them, and shows all of them when asked', async () => {
+    const missing = [{ metric: 'net', measure: 'charges', rows: 1 }];
+    const { total, regions } = server.run.blocks as Record<string, { result: object }>;
+    for (const block of [total!, regions!]) {
+        Object.assign(block.result, { totalsMissing: { net: [{ ...missing[0], question: 'q' }] } });
+    }
+    const [read] = figure().reads;
+    server.explain = () => explained(figure({ missing, reads: [{ ...read!, missing }] }));
+    const row = { values: { id: 'p9' }, brings: { charges: null }, counted: false };
+    server.rows = () => rowsOf({ ...noRows, rows: [row], total: { rows: 1, counted: 0 } }, explainedAt);
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = into;
+    try {
+        await page();
+        const line = host.querySelector<HTMLElement>('[data-slot="block-recorded"]')!;
+        const button = line.querySelector('button')!;
+        button.focus();
+        await act(async () => button.click());
+        await until(() => !!panel()?.querySelector('.explain-rows'), 'the rows');
+        expect(lists().map(({ body }) => body.lacking)).toEqual([['charges']]);
+        expect(panel()!.querySelector('.explain-rows > p')!.textContent).toBe('1 row has no amount.');
+        // Only once they are there: before, there is nothing to go to.
+        expect(into.mock.calls).toEqual([[{ block: 'start' }]]);
+        const other = (words: string) => [...panel()!.querySelectorAll('button')].find((b) => b.textContent === words);
+        await act(async () => other('Show all rows')!.click());
+        await until(() => lists().length === 2, 'all of them');
+        expect(lists()[1]!.body).not.toHaveProperty('lacking');
+        await until(() => !!other('Show only rows without an amount'), 'the way back');
+        expect(into).toHaveBeenCalledTimes(1);
+        await escape();
+        await until(() => !panel(), 'the panel closed');
+        await until(() => document.activeElement === button, 'the focus back on the line’s button');
+        // Asked how it is worked out, the panel starts at the top, with all rows.
+        await open();
+        await until(() => lists().length === 3, 'its rows');
+        expect(lists()[2]!.body).not.toHaveProperty('lacking');
+        expect(into).toHaveBeenCalledTimes(1);
+    } finally {
+        Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
+});
+
+it('opens the rows of the one part of a ratio its line is of, and of both parts when asked for all', async () => {
+    const lacks = [
+        { metric: 'refunds', measure: 'charges', rows: 1, question: 'top', part: 0 },
+        { metric: 'sales', measure: 'charges', rows: 2, question: 'bottom', part: 1 },
+    ];
+    const { total } = server.run.blocks as Record<string, { result: object }>;
+    Object.assign(total!.result, { totalsMissing: { net: lacks } });
+    const [read] = figure().reads;
+    const missing = lacks.map(({ metric, measure, rows }) => ({ metric, measure, rows }));
+    const reads = missing.map((one, i) => ({ ...read!, label: ['Refunds', 'Sales'][i]!, missing: [one] }));
+    server.explain = () =>
+        explained(figure({ value: 1, reads, missing, definition: { ...definition, kind: 'ratio' } as never }));
+    const row = { values: { id: 'p9' }, brings: { charges: null }, counted: false };
+    server.rows = () => rowsOf({ ...noRows, rows: [row], total: { rows: 1, counted: 0 } }, explainedAt);
+    await page();
+    const buttons = host.querySelectorAll<HTMLButtonElement>(
+        '[data-block="total"] [data-slot="block-recorded"] button',
+    );
+    expect(buttons).toHaveLength(2);
+    await act(async () => buttons[1]!.click());
+    await until(() => !!panel()?.querySelector('.explain-rows'), 'the rows');
+    expect(lists().map(({ body }) => [body.read, body.lacking])).toEqual([[1, ['charges']]]);
+    const all = [...panel()!.querySelectorAll('button')].find((one) => one.textContent === 'Show all rows')!;
+    await act(async () => all.click());
+    await until(() => lists().length === 3, 'both lists');
+    expect(
+        lists()
+            .slice(1)
+            .map(({ body }) => [body.read, body.lacking]),
+    ).toEqual([
+        [0, undefined],
+        [1, undefined],
+    ]);
+});
+
 it('names a row by the number that tells it apart, with the title several have beside it', async () => {
     const field = (name: string, label: string, kind: string) => ({
         ...{ field: name, label, kind, fallback: kind, settings: {} },

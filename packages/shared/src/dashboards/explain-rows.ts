@@ -60,14 +60,15 @@ const signed = (sums: NonNullable<ReturnType<typeof added>>, { brings }: Pick<Ro
 /**
  * What a row brings to the figure: one amount where they are added up, else
  * one for each measure that takes it. None where rows are only counted.
+ * `apart`: never added up, to say which of them it holds no amount for.
  */
-export function rowAmounts(read: Made, row: Pick<RowBehind, 'brings'>): RowAmount[] {
+export function rowAmounts(read: Made, row: Pick<RowBehind, 'brings'>, apart = false): RowAmount[] {
     const used = [...new Set(exprMeasures(read.arithmetic).map(({ name }) => name))].flatMap(
         (name) => read.measures.find((one) => one.name === name) ?? [],
     );
     const sums = added(read);
     // Also one measure named twice, which the row brings twice.
-    if (sums && sums.length > 1) {
+    if (!apart && sums && sums.length > 1) {
         const amounts = signed(sums, row);
         return [{ value: amounts.length ? addAmounts(amounts) : null, unit: used[0]!.unit }];
     }
