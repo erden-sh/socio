@@ -116,6 +116,41 @@ it('draws each month at its end, says a day that isn’t its last, and today’s
     expect(alone(days, { bucket: 'day' }).rows.map(({ values }) => values.time)).toEqual(['2026-12-09', '2026-12-10']);
 });
 
+it('calls only a figure read from the table today’s, whatever the step and the answer’s own day', () => {
+    const regions = [split('2026-12-05', [{ group: 'north', value: 60 }])];
+    const nights = { first: '2026-10-25', samples: [...NIGHTS.samples, whole('2026-12-05', 90)] };
+    const by = { bucket: 'month' as const, splits: [REGION] };
+    const splits = { bucket: 'month' as const, splits: ['region'] };
+    // December has today in it, but the dates end before: that night's figure, and not a part of anything.
+    const early = levelResult(asked('2026-12-01', '2026-12-05', by), {
+        whole: nights,
+        split: { first: '2026-10-25', samples: regions },
+    });
+    const past = alone(early, splits);
+    const recorded = { open: { sampledOn: '2026-12-05' } };
+    expect(past.rows).toEqual([{ values: { time: '2026-12-01', region: 'north', open: 60 }, recorded }]);
+    expect(past.subtotals!.time).toEqual([{ values: { time: '2026-12-01', open: 90 }, recorded }]);
+
+    // December began in the workspace, and not yet where the answer is shown.
+    const row = { values: { region: 'north', open: 700 } };
+    const live = answer('open', [row], 700, { columns: [REGION, ...answer('open', [], null).columns] });
+    const ahead = asked('2026-11-01', '2026-12-31', {
+        ...by,
+        today: '2026-12-01',
+        shown: { timeZone: 'America/New_York', today: '2026-11-30' },
+    });
+    const current = alone(levelResult(ahead, { whole: NIGHTS, split: { samples: [] }, live }), splits);
+    const months = (rows: readonly SpecRow[]) => rows.map(({ values, now }) => [values.time, values.open, now]);
+    expect(months(current.rows)).toEqual([
+        ['2026-11-01', null, undefined],
+        ['2026-12-01', 700, true],
+    ]);
+    expect(months(current.subtotals!.time!)).toEqual([
+        ['2026-11-01', 100, undefined],
+        ['2026-12-01', 700, true],
+    ]);
+});
+
 it('stands beside a flow, and is what a ratio divides by, with the day it is from', () => {
     const paid = (time: string, amount: number): SpecRow => ({ values: { paid_on: time, paid: amount } });
     const flow = answer('paid', [paid('2026-10-01', 40), paid('2026-11-01', 25)], 65, {
@@ -172,11 +207,14 @@ it('never counts the days of a step for a level, and does for what stands beside
             window: { label: 'window', from: '2026-10-28', to: '2026-12-31', partial: true },
         },
     );
-    expect(mergeMetricResults(plan({ bucket: 'month' }), [level, paid]).rows.map(({ cut }) => cut)).toEqual([
-        [{ days: 4, of: 31 }],
-        undefined,
-        [{ days: 10, of: 31 }],
+    const both = mergeMetricResults(plan({ bucket: 'month' }), [level, paid]).rows;
+    // The flow's are of the days so far, so the row isn't of today.
+    expect(both.map(({ partial, now }) => [partial, now])).toEqual([
+        [undefined, undefined],
+        [undefined, undefined],
+        [true, undefined],
     ]);
+    expect(both.map(({ cut }) => cut)).toEqual([[{ days: 4, of: 31 }], undefined, [{ days: 10, of: 31 }]]);
 });
 
 it('compares with what was recorded at the end of the earlier dates, each side with its own day', () => {

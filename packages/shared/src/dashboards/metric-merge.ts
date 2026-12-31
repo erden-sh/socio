@@ -308,6 +308,7 @@ export function mergeRows(
             ...said,
             ...(present[0]!.row.other ? { other: true as const } : {}),
             ...(present.some(({ row }) => row.partial) ? { partial: true as const } : {}),
+            ...(present.some(({ row }) => row.now) ? { now: true as const } : {}),
             ...(present.some(({ row }) => row.unverified) ? { unverified: true as const } : {}),
         };
     });
@@ -362,7 +363,7 @@ export function mergeMetricResults(
     const running = plan.bucket && bucketStart(first.today, plan.bucket);
     /** Earlier rows, each at the step it is compared with: it is that step which may still be running. */
     const earlierParts = (rows: readonly ReadRow[], names: readonly string[], stepped: boolean) =>
-        partsOf(rows, names).flatMap(({ at, row: { partial: _, ...row } }): Part[] => {
+        partsOf(rows, names).flatMap(({ at, row: { partial: _, now: _now, ...row } }): Part[] => {
             if (!stepped) {
                 return [{ at, row }];
             }
@@ -392,9 +393,9 @@ export function mergeMetricResults(
         const cut = bucket && bucketCuts(buckets, bucket, first.today);
         return cut ? { ...row, cut } : row;
     };
-    /** A step's row of levels alone: with today in it, it isn't a part of anything, but the level now. */
-    const asOfNow = ({ partial, ...row }: SpecRow): SpecRow =>
-        partial && row.values[METRIC_TIME_COLUMN] === running ? { ...row, now: true } : row;
+    /** A step's row of levels alone isn't a part of anything; beside other figures it isn't only of now. */
+    const ofItsKind = ({ partial, now, ...row }: SpecRow): SpecRow =>
+        ofDays ? withCuts({ ...row, ...(partial ? { partial } : {}) }) : { ...row, ...(now ? { now } : {}) };
     /** A step's row that says something of the earlier level beside it, with which step that is. */
     const withEarlier = (row: SpecRow): SpecRow => {
         const then = earlier?.steps.get(String(row.values[METRIC_TIME_COLUMN]));
@@ -435,9 +436,7 @@ export function mergeMetricResults(
             !!plan.limit,
         );
         return stepped
-            ? rows.map((row) =>
-                  row.values[METRIC_TIME_COLUMN] === null ? row : withEarlier(ofDays ? withCuts(row) : asOfNow(row)),
-              )
+            ? rows.map((row) => (row.values[METRIC_TIME_COLUMN] === null ? row : withEarlier(ofItsKind(row))))
             : rows;
     };
 

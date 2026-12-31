@@ -178,10 +178,12 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
                     ],
           )
         : [{ step: '', period: all, partial: false }];
-    const placed = (row: ReadRow, { step, partial }: (typeof periods)[number]): ReadRow => ({
+    const placed = (row: ReadRow, { step, period, partial }: (typeof periods)[number]): ReadRow => ({
         ...row,
         values: { ...row.values, ...(bucket ? { [STEP]: step } : {}) },
         ...(partial ? { partial: true as const } : {}),
+        // Only what was read from the table: a step may have today in it and the dates asked for end before.
+        ...(live && containsDay(period, today) ? { now: true as const } : {}),
     });
 
     const steps = periods.map((one) => placed(wholeAt(one.period), one));
