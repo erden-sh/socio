@@ -17,6 +17,7 @@ import { parseDocument } from 'yaml';
 
 import type { DocsPage, DocsScreen, DocsTree } from '@socio/shared/docs';
 import type { FlagKey } from '@socio/shared/flags';
+import { NAMED_GUIDES } from '@socio/shared/named-guides';
 import type { Role } from '@socio/shared/types';
 
 import {
@@ -26,7 +27,7 @@ import {
     type DocsFile,
     type ReaderHas,
 } from './contract.js';
-import { FLAGGED_GUIDES, NAMED_GUIDES } from './flagged.js';
+import { FLAGGED_GUIDES } from './flagged.js';
 
 interface Page extends DocsPage {
     audience: Audience;
