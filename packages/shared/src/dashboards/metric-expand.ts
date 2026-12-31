@@ -231,13 +231,18 @@ export function expandMetricDashboard(
 
     const blocks = Object.entries(def.blocks).map(([name, block]) => {
         const own = new Set(metricsOf(def, name));
-        /** A figure's words: the author's, else its metric's. */
-        const worded = <T extends { label?: string | undefined; better?: string | undefined }>(
+        /**
+         * A figure's words: the author's, else its metric's. When neither says which way is good, a metric's change is
+         * neither: more refunds are no good news. Without a metric a rise is good, as it always was.
+         */
+        const worded = <
+            T extends { label?: string | undefined; better?: string | undefined; comparison?: string | undefined },
+        >(
             shown: T,
             of: string,
         ) => {
             const metric = own.has(of) ? metrics.get(of)?.definition : undefined;
-            const better = shown.better ?? metric?.better;
+            const better = shown.better ?? metric?.better ?? (metric && shown.comparison ? 'none' : undefined);
             return { ...shown, label: shown.label ?? metric?.label ?? of, ...(better ? { better } : {}) };
         };
         const plan = plans.get(name);

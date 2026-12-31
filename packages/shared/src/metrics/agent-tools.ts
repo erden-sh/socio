@@ -88,6 +88,7 @@ export const METRIC_FORMAT = {
         `basis, for money only: ${MONEY_BASES.map((basis) => `${basis} (${MONEY_WORDS[basis]})`).join(', ')}. If two fit, ask in these words, not by name: “Money that came in, or orders placed?”`,
         'value: one measure, or add, sub or mul of measures and numbers. where and when are preview_query’s conditions.',
         'label and each exclusion’s label are read by people: say what is left out in plain words.',
+        'better: "up", "down" or "none", which way is good. Ask if it isn’t plain, and tell the person which you wrote.',
     ],
 } as const;
 
