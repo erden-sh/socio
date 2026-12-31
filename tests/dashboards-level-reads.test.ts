@@ -1827,3 +1827,26 @@ it('says a ratio has nothing to divide by, or lacks a part’s amounts, before t
     // Too large to tell: nothing says why.
     expect(divided({ value: null }, other!)).toEqual({ value: null });
 });
+
+it('says which rows lack an amount of what a level is now, and not of a past night, whose rows weren’t kept', async () => {
+    const f = await world('UTC', { amounts: [500, null, 40] });
+    const versionId = await f.service.versionId('alice', { metric: 'open_orders', version: 1 });
+    const missing = [{ metric: 'open_orders', measure: 'open', rows: 1 }];
+    f.samples.record({
+        ...{ versionId, day: '2026-11-30', split: '', datasetId: f.sales, timeZone: 'UTC' },
+        ...{
+            takenAt: Date.parse('2026-11-30T23:30:00Z'),
+            state: 'taken',
+            figure: { value: 540, missing },
+            groups: null,
+        },
+    });
+    const past = await f.result(await f.make({ ...open, window: NOVEMBER }));
+    expect(past.totalsMissing).toEqual({ open_orders: missing });
+    // Alone, and by steps whose last has today in it.
+    const alone = await f.result(await f.make({ ...open, window: OCTOBER_ON }));
+    const stepped = await f.result(await f.make({ ...open, window: OCTOBER_ON, bucket: 'month' }));
+    const question = expect.stringMatching(/^[0-9a-f]{32}$/);
+    expect(alone.totalsMissing).toEqual({ open_orders: [{ ...missing[0], question }] });
+    expect(stepped.totalsMissing).toEqual(alone.totalsMissing);
+});
