@@ -26,32 +26,39 @@ export async function runMetricEval({ api, say, socio, today, only, pause = 500 
     const datasetId = (name) => {
         const found = datasets.find((one) => one.name === name);
         if (!found) {
-            throw new Error(`the site has no dataset “${name}”: seed it first (docs/OPERATIONS-SITE-CHECK.md)`);
+            throw new Error(
+                `the site has no dataset “${name}”: it needs the eval’s data (tests/helpers/metric-eval-seed.ts)`,
+            );
         }
         return found.id;
     };
-    const known = new Set(world.metrics.map(({ definition }) => definition.metric));
 
-    /** A metric's draft and what it computes over last month, or as of now. */
-    const read = async (name, now) => {
-        const { metric } = await api('GET', `/metrics/${name}`);
-        const { definition, status } = metric;
+    /** What a definition computes over last month, or as of now. */
+    const computed = async (definition, now) => {
         try {
             const tried = await api('POST', '/metrics/try', {
                 definition,
                 ...(now ? {} : { range: { between: world.lastMonth } }),
             });
             const cents = tried.unit.unit === 'money' && tried.unit.minorUnits;
-            return { name, status, definition, value: tried.value === null ? null : tried.value / (cents ? 100 : 1) };
+            return { value: tried.value === null ? null : tried.value / (cents ? 100 : 1) };
         } catch (error) {
-            return { name, status, definition, value: null, problem: error.message };
+            return { value: null, problem: error.message };
         }
     };
-    /** The metric a case's socio saved. */
-    const savedOver = async (dataset, now) => {
-        const { metrics } = await api('GET', `/metrics?dataset=${dataset}`);
-        const mine = metrics.find(({ metric }) => !known.has(metric));
-        return mine && read(mine.metric, now);
+    /** A metric as it is stored now, and what it computes. */
+    const read = async (name, now) => {
+        const { metric } = await api('GET', `/metrics/${name}`);
+        const { definition, status } = metric;
+        return { name, status, definition, ...(await computed(definition, now)) };
+    };
+    /** A definition as the socio sent it, with what the tool fills in. */
+    const sent = (asked) => {
+        const definition = typeof asked === 'string' ? (parsed(asked) ?? {}) : (asked ?? {});
+        const pinned = ['numerator', 'denominator'].flatMap((side) =>
+            definition[side] ? [[side, { version: 1, ...definition[side] }]] : [],
+        );
+        return { schema: 1, ...definition, ...Object.fromEntries(pinned) };
     };
 
     /** Each request to the model in these turns, as its provider counted it: Socio's own record of a run. */
@@ -66,10 +73,9 @@ export async function runMetricEval({ api, say, socio, today, only, pause = 500 
         return calls;
     };
 
-    const runCase = async (one, runIds) => {
-        const dataset = datasetId(one.dataset);
+    const runCase = async (one, state, runIds) => {
+        datasetId(one.dataset);
         const chat = await api('POST', '/conversations', { dotId: socio, title: `Metrics eval: ${one.name}` });
-        const state = { turns: [], approved: [], saved: undefined, metric: undefined, said: '' };
         let after = 0;
 
         /** What the runs since the last look did and said. */
@@ -86,7 +92,8 @@ export async function runMetricEval({ api, say, socio, today, only, pause = 500 
                     const whole = light[id]
                         ? (await api('GET', `/conversations/${chat.id}/tool-results/${encodeURIComponent(id)}`)).content
                         : result;
-                    calls.push({ name: asked.name, args: parsed(asked.arguments) ?? {}, ok: worked(parsed(whole)) });
+                    const answer = parsed(whole);
+                    calls.push({ name: asked.name, args: parsed(asked.arguments) ?? {}, ok: worked(answer), answer });
                 }
             }
             const reply = messages
@@ -124,6 +131,7 @@ export async function runMetricEval({ api, say, socio, today, only, pause = 500 
             const savedBefore = state.saved;
             const said = await say(chat.id, message);
             const turn = { message, savedBefore, ...(await newRuns()) };
+            state.turns.push(turn);
             if (said.error) {
                 throw new Error(said.error);
             }
@@ -133,16 +141,18 @@ export async function runMetricEval({ api, say, socio, today, only, pause = 500 
                 turn.calls.push(...more.calls);
                 turn.reply = [turn.reply, more.reply].filter(Boolean).join('\n');
             }
-            state.saved = await savedOver(dataset, one.now);
+            // Only what this chat saved counts, and each time it did: a wrong one put right is still one.
+            const saves = turn.calls.filter(({ name, ok, answer }) => name === 'define_metric' && ok && answer.metric);
+            for (const { args, answer } of saves) {
+                state.saves.push({ name: answer.metric, ...(await computed(sent(args.definition), one.now)) });
+            }
+            state.saved = state.saves.length ? await read(state.saves.at(-1).name, one.now) : undefined;
             turn.savedAfter = state.saved;
-            state.turns.push(turn);
             message = one.next(state);
         }
         if (one.metric) {
             state.metric = await read(one.metric, one.now);
         }
-        state.said = state.turns.map(({ reply }) => reply).join('\n');
-        return state;
     };
 
     const cases = metricCases(world);
@@ -154,8 +164,9 @@ export async function runMetricEval({ api, say, socio, today, only, pause = 500 
     for (const one of cases.filter(({ name }) => !only?.length || only.includes(name))) {
         const runIds = [];
         const model = () => callsTo(runIds).catch(() => []);
+        const state = { turns: [], approved: [], saves: [], saved: undefined, metric: undefined };
         try {
-            const state = await runCase(one, runIds);
+            await runCase(one, state, runIds);
             const checks = one.checks(state);
             results.push({
                 ...one,
@@ -165,7 +176,14 @@ export async function runMetricEval({ api, say, socio, today, only, pause = 500 
                 model: await model(),
             });
         } catch (error) {
-            results.push({ ...one, ok: false, checks: [], turns: [], error: error.message, model: await model() });
+            results.push({
+                ...one,
+                ok: false,
+                checks: [],
+                turns: state.turns,
+                error: error.message,
+                model: await model(),
+            });
         }
     }
     return results;
@@ -190,7 +208,7 @@ export function metricReport(results) {
         ok: results.length > 0 && passed === results.length,
         text: [
             'socio metrics eval',
-            ...results.flatMap(({ name, about, ok, checks, turns, error, model }) => [
+            ...results.flatMap(({ name, about, ok, checks, turns, error, model, read = [] }) => [
                 '',
                 `${ok ? 'ok    ' : 'FAILED'} ${name}: ${about}`,
                 ...(error ? [`  stopped: ${error}`] : []),
@@ -204,9 +222,11 @@ export function metricReport(results) {
                     `  tools:  ${calls.map((c) => (c.ok ? c.name : `${c.name} (refused)`)).join(', ') || 'none'}`,
                     `  socio:  ${reply.replaceAll('\n', '\n          ') || '(nothing)'}`,
                 ]),
+                ...read.map((question) => `  ? ${question}`),
             ]),
             '',
-            `passed: ${passed} of ${results.length}`,
+            `passed, as far as a program can tell: ${passed} of ${results.length}`,
+            `left for a person to read: ${results.reduce((sum, { read = [] }) => sum + read.length, 0)} questions, marked with ? above`,
             `tokens, as the provider counted them, without the chats’ titles: ${tokenText(results.flatMap(({ model }) => model))}`,
         ].join('\n'),
     };

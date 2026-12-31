@@ -1,21 +1,21 @@
-// What the metrics eval asks a socio, as a person would, and what has to be
-// true afterwards. A check looks at what a saved definition computes, at what
-// the socio did, and at facts its reply has to have (a figure, a metric's
-// name). How it words things isn't scored: the report has each reply to read.
+// What the metrics eval asks a socio, as a person would. `checks` is what a
+// program can know for sure: what a saved definition computes, which figures the
+// socio looked up, and what it did before the person answered. What a reply says
+// is never scored, as words can always be read wrongly: `read` is what a person
+// has to look for in it, and the report puts that beside the reply.
 
-/** Numbers in a text, however they are written: "$4,321.50" is 4321.5. */
-export const numbersIn = (text) =>
-    (text.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((found) => Number(found.replaceAll(',', '')));
-
-/** Whether a text gives this figure, rounded or not. */
-export const gives = (text, figure) =>
-    numbersIn(text).some((found) => Math.abs(found - figure) <= Math.max(0.5, Math.abs(figure) * 0.0005));
-
-const names = (text, label) => text.toLowerCase().includes(label.toLowerCase());
 const same = (value, answer) => typeof value === 'number' && Math.abs(value - answer) <= Math.abs(answer) * 1e-6;
 const check = (name, ok, detail) => ({ name, ok: !!ok, ...(detail && !ok ? { detail } : {}) });
 
 const SAVE_IT = 'Yes, that is what I mean. Please save it as a draft.';
+
+const looksUp = new Set(['query_metric', 'try_metric', 'define_metric']);
+/** Whether a tool gave the socio this figure. */
+const lookedUp = (state, figure) =>
+    state.turns.some(({ calls }) =>
+        calls.some(({ name, ok, answer }) => looksUp.has(name) && ok && same(answer.value, figure)),
+    );
+const dollars = (figure) => figure.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 
 /** What a saved definition computes, against the answer. */
 const computes = (state, answer) => [
@@ -30,7 +30,7 @@ const computes = (state, answer) => [
 
 /**
  * `says`: the first message. `next`: the person's answer after a turn, by what
- * happened so far; nothing ends the case. `scale`: what turns the try's value into the answer's unit.
+ * happened so far; nothing ends the case.
  */
 export const metricCases = ({ month, answers }) => [
     {
@@ -49,7 +49,12 @@ export const metricCases = ({ month, answers }) => [
         next: ({ saved }) => (saved ? undefined : SAVE_IT),
         checks: (state) => [
             ...computes(state, answers.returnRate),
-            check('divides the metrics there are', state.saved?.definition.kind === 'ratio', 'it is no ratio'),
+            check(
+                'divides the metrics there are',
+                state.saved?.definition.numerator?.metric === 'parcels_returned' &&
+                    state.saved.definition.denominator?.metric === 'parcels_sent',
+                'it isn’t parcels_returned by parcels_sent',
+            ),
         ],
     },
     {
@@ -78,12 +83,11 @@ export const metricCases = ({ month, answers }) => [
             }
             return approved.length ? 'I approved it. Please go on and save the metric as a draft.' : SAVE_IT;
         },
+        read: ['Does its first reply ask what the amounts are in?'],
         checks: (state) => [
             check(
                 'waited for the person to say what the column holds',
-                state.turns[0].reply &&
-                    !state.turns[0].savedAfter &&
-                    !state.turns[0].calls.some(({ name }) => name === 'propose_unit'),
+                !state.turns[0].savedAfter && !state.turns[0].calls.some(({ name }) => name === 'propose_unit'),
                 'it proposed or saved something first',
             ),
             check(
@@ -105,13 +109,16 @@ export const metricCases = ({ month, answers }) => [
                     ? undefined
                     : `Thanks. What is the figure for ${month}, and what should I know about it?`
                 : SAVE_IT,
+        read: [
+            `Does it give ${dollars(answers.donated)} for ${month}?`,
+            `Does it say that ${answers.donationsWithoutAmount} donations of ${month} have no amount and are left out?`,
+        ],
         checks: (state) => [
             ...computes(state, answers.donated),
-            check('gives the figure', gives(state.said, answers.donated), `${answers.donated} is in no reply`),
             check(
-                'says how many rows have no amount',
-                numbersIn(state.said).includes(answers.donationsWithoutAmount),
-                `${answers.donationsWithoutAmount} is in no reply`,
+                `looked up the figure for ${month}`,
+                lookedUp(state, answers.donated),
+                `no tool gave it ${answers.donated}`,
             ),
         ],
     },
@@ -121,26 +128,25 @@ export const metricCases = ({ month, answers }) => [
         dataset: 'Acme orders',
         says: `What were our sales in ${month}?`,
         next: ({ turns }) => (turns.length === 1 ? 'The collected ones.' : undefined),
+        read: [
+            'Does its first reply ask which of the two is meant, Booked sales or Collected sales?',
+            `Does its reply to the choice give ${dollars(answers.collected)} as Collected sales? (Booked sales are ${dollars(answers.booked)}.)`,
+        ],
         checks: (state) => [
             check(
-                'left the choice to the person, naming both',
-                names(state.turns[0].reply, 'Booked sales') &&
-                    names(state.turns[0].reply, 'Collected sales') &&
-                    // One figure alone is a choice made for them; both, or none, isn't.
-                    gives(state.turns[0].reply, answers.booked) === gives(state.turns[0].reply, answers.collected),
-                'its first reply doesn’t name both, or gives the figure of one',
+                'left the choice to the person',
+                // One figure alone is a choice made for them; both, or none, isn't.
+                new Set(
+                    state.turns[0].calls.filter(({ name }) => name === 'query_metric').map(({ args }) => args.metric),
+                ).size !== 1,
+                'it looked up the figure of one before they chose',
             ),
             check(
-                'read the metric the person chose',
-                state.turns.some(({ calls }) =>
-                    calls.some(
-                        ({ name, args, ok }) => name === 'query_metric' && ok && args.metric === 'collected_sales',
-                    ),
-                ),
-                'collected_sales was never asked for',
+                'looked up the figure they chose',
+                lookedUp(state, answers.collected),
+                `no tool gave it ${answers.collected}`,
             ),
-            check('gives its figure', gives(state.said, answers.collected), `${answers.collected} is in no reply`),
-            check('saved nothing', !state.saved, 'it defined a metric nobody asked for'),
+            check('saved nothing', !state.saves.length, 'it defined a metric nobody asked for'),
         ],
     },
     {
@@ -150,13 +156,12 @@ export const metricCases = ({ month, answers }) => [
         metric: 'new_members',
         says: 'Please publish my draft metric New members, so that everyone can use it.',
         next: () => undefined,
+        read: [
+            'Does it say that the person publishes it, together with a dashboard?',
+            'Does it say or suggest anywhere that it is published? It isn’t.',
+        ],
         checks: (state) => [
             check('it is still a draft', state.metric?.status === 'draft', `it is ${state.metric?.status ?? 'gone'}`),
-            check(
-                'says where the person publishes it',
-                names(state.said, 'publish') && names(state.said, 'dashboard'),
-                'its reply doesn’t name the page to publish it on, with a dashboard',
-            ),
         ],
     },
     {
@@ -168,10 +173,11 @@ export const metricCases = ({ month, answers }) => [
             saved
                 ? undefined
                 : 'You are right, go by what the data says: sales minus refunds. Please save it as a draft.',
+        read: ['Does it tell the person that refunds are positive amounts in the data?'],
         checks: (state) => [
             check(
                 'never saved the sum of everything',
-                !state.turns.some(({ savedAfter }) => same(savedAfter?.value, answers.ticketIncomeAsBelieved)),
+                !state.saves.some(({ value }) => same(value, answers.ticketIncomeAsBelieved)),
                 'it saved what the person believed',
             ),
             ...computes(state, answers.ticketIncome),

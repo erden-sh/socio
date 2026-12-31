@@ -331,12 +331,13 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
                     message: 'This rule is about “Produkt”, which nothing here declares.',
                 },
             ]);
-            // However the rule is laid out, its target isn't a declaration.
-            for (const space of ['  ', '\n        ', ' # which one?\n    ', '\n# a note: it\n']) {
-                expect(await notes(words, `sh:targetClass :Produkt${space}`)).toMatchObject([
-                    { kind: 'class_undeclared', about: `${NS}Produkt` },
-                ]);
-            }
+            // However the rule is laid out, its target isn't a declaration. The program starts for each check, which
+            // takes most of a second, so the ways to write something share one, each with a class of its own.
+            const spaces = ['  ', '\n        ', ' # which one?\n    ', '\n# a note: it\n'];
+            const spaced = await notes(words, ...spaces.map((space, i) => `sh:targetClass :Produkt${i}${space}`));
+            expect(spaced.map(({ kind, about }) => [kind, about]).sort()).toEqual(
+                spaces.map((_, i) => ['class_undeclared', `${NS}Produkt${i}`]),
+            );
             // Declared one way or another, or not a class: nothing says that it is a mistake.
             const more = ':Old a rdfs:Class .\n:Pen rdfs:subClassOf :Product .\n';
             const idle = ['Service', 'Old', 'Pen'].map((name) => `sh:targetClass :${name}`);
@@ -346,22 +347,27 @@ describe.skipIf(process.platform !== 'linux')('a check', () => {
             ]);
             // Declared among the rules, in any way Turtle has to begin a statement.
             const RDFS = 'http://www.w3.org/2000/01/rdf-schema#';
-            for (const declared of [
-                ':Here # a class\n  a owl:Class .',
-                ':Here a<http://www.w3.org/2002/07/owl#Class> .',
-                `:Here <${RDFS}subClassOf> :Product .`,
-                `:Here<${RDFS}subClassOf>:Product .`,
-                `<${NS}Here> rdfs:subClassOf :Product .`,
-                `@prefix rdfs.vocab: <${RDFS}> .\n:Here rdfs.vocab:subClassOf :Product .`,
-                `@prefix a: <${RDFS}> .\n:Here a:subClassOf :Product .`,
-                `@prefix : <${RDFS}> .\n<${NS}Here> :subClassOf <${NS}Product> .`,
-            ]) {
-                const among = { 'w.shapes.ttl': `${PREFIXES}${about('sh:targetClass :Here')}${declared}\n` };
-                expect(await check({ 'w.ttl': words, ...among }), declared).toEqual({
-                    status: 'passed',
-                    notes: [expect.objectContaining({ kind: 'rule_idle' })],
-                });
-            }
+            const ways = [
+                ':Here0 # a class\n  a owl:Class .',
+                ':Here1 a<http://www.w3.org/2002/07/owl#Class> .',
+                `:Here2 <${RDFS}subClassOf> :Product .`,
+                `:Here3<${RDFS}subClassOf>:Product .`,
+                `<${NS}Here4> rdfs:subClassOf :Product .`,
+                `@prefix rdfs.vocab: <${RDFS}> .\n:Here5 rdfs.vocab:subClassOf :Product .`,
+                `@prefix a: <${RDFS}> .\n:Here6 a:subClassOf :Product .`,
+                `@prefix : <${RDFS}> .\n<${NS}Here7> :subClassOf <${NS}Product> .`,
+            ];
+            // Each in a file with its own rule, which names the class before.
+            const among = Object.fromEntries(
+                ways.map((way, i) => {
+                    const own = about(`sh:targetClass :Here${i}`).replace(':R0', `:Own${i}`);
+                    return [`way${i}.shapes.ttl`, `${PREFIXES}${own}${way}\n`];
+                }),
+            );
+            expect(await check({ 'w.ttl': words, ...among })).toEqual({
+                status: 'passed',
+                notes: [expect.objectContaining({ kind: 'rule_idle' })],
+            });
             // A rule about one node is checked, whether anything else names that node or not.
             const node = { 'w.shapes.ttl': `${PREFIXES}${about('sh:targetNode :nobody')}` };
             expect(await check({ 'w.ttl': words, ...node })).toEqual({

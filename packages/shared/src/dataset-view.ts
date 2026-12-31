@@ -155,6 +155,9 @@ export interface ViewQueryResult {
     at: number;
 }
 
-/** The refusal a viewer without access gets, instead of data. */
-export const VIEW_NO_ACCESS = 'You don’t have access to this dataset — ask its owner to share it with this Space.';
+/**
+ * The refusal a viewer gets instead of data: the same words for a dataset that
+ * was deleted and one that isn’t theirs to read. Clients go by the code.
+ */
+export const VIEW_NO_ACCESS = 'This data is no longer available, or you don’t have access to it.';
 export const VIEW_NO_ACCESS_CODE = 'no_access';

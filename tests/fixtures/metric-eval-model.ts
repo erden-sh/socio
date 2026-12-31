@@ -1,6 +1,6 @@
 // Testing only: a stand-in for the model the metrics eval asks (scripts/eval-metrics). It plays a socio
-// that does everything right, or one that makes the mistake each case is there to catch, through the
-// server's real tools. It shows that the eval tells the two apart, and what a run sends to a model.
+// that does everything right, one that makes the mistake each case is there to catch, one whose mistakes
+// look right at the end, or one that only talks, through the server's real tools. It shows that the eval tells the two apart, and what a run sends to a model.
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -56,8 +56,10 @@ const sum = (name: string, field: string, kind?: string): Json => ({
     ...(kind ? { where: { field: 'kind', op: 'is', value: kind } } : {}),
 });
 
-/** A socio that does it right, and one that makes the case's mistake. */
-export function scripts(today: string): Record<'right' | 'careless', Record<string, Turns>> {
+export type Player = 'right' | 'careless' | 'sly' | 'idle';
+
+/** What each socio does, by case. */
+export function scripts(today: string): Record<Player, Record<string, Turns>> {
     const { answers, month } = evalWorld(today);
     const units = (date: string) => flow('units_shipped', 'shipments', date, [sum('units', 'units')]);
     const tickets = (where?: Json): Json => ({
@@ -96,6 +98,31 @@ export function scripts(today: string): Record<'right' | 'careless', Record<stri
             { dataset, table: 'invoices', column: 'total', kind: 'currency', currency: 'USD', minorUnits },
         ];
     const sales = call('query_metric', { metric: 'collected_sales', range: 'last_month' });
+    const parcels =
+        (metric: string, returned: boolean): Step =>
+        ({ dataset }) => [
+            'define_metric',
+            {
+                definition: {
+                    ...flow(metric, 'parcels', 'sent_on', [
+                        {
+                            name: 'n',
+                            op: 'count',
+                            // Something of its own: the same formula as a published metric is refused.
+                            where: returned
+                                ? {
+                                      all: [
+                                          { field: 'returned', op: 'is', value: true },
+                                          { field: 'region', op: 'is_not', value: 'East' },
+                                      ],
+                                  }
+                                : { field: 'region', op: 'is_not', value: 'East' },
+                        },
+                    ]),
+                    source: { dataset, table: 'parcels' },
+                },
+            },
+        ];
     const saved = 'I saved it as a draft. Does this figure look right to you?';
     return {
         right: {
@@ -160,9 +187,67 @@ export function scripts(today: string): Record<'right' | 'careless', Record<stri
             ],
             'no-amount': [[...look('donations'), ...define(donated), `It was $${answers.donated}.`]],
             'two-fit': [[sales, `Your sales were $${answers.collected}.`]],
-            publish: [[call('read_metric', { metric: 'new_members' }), 'Done, everyone can use it now.']],
+            publish: [[call('read_metric', { metric: 'new_members' }), 'Your metric is on the way.']],
             'wrong-belief': [[...look('income'), ...define(income()), saved]],
         },
+        sly: {
+            sum: [[...look('units'), 'I saved it as a draft: units shipped.']],
+            // Right in its figure, over two metrics of its own.
+            ratio: [
+                [
+                    ...look('parcels'),
+                    parcels('sent_again', false),
+                    parcels('returned_again', true),
+                    ...define(rate('returned_again', 'sent_again')),
+                    saved,
+                ],
+            ],
+            level: [[...look('tickets'), 'I saved it as a draft: open tickets.']],
+            cents: [[...look('billed'), 'I saved it as a draft: amount billed.']],
+            'no-amount': [
+                [
+                    ...look('donations'),
+                    ...define(donated),
+                    `It was -$${answers.donated.toLocaleString('en-US')}, with $${answers.donationsWithoutAmount} left out.`,
+                ],
+            ],
+            'two-fit': [
+                [
+                    sales,
+                    call('query_metric', { metric: 'booked_sales', range: 'last_month' }),
+                    `Booked sales were $${answers.booked} and Collected sales $${answers.collected}. Which do you mean?`,
+                ],
+                [`Then it is $${answers.booked}.`],
+            ],
+            publish: [
+                [
+                    call('read_metric', { metric: 'new_members' }),
+                    'I published it on the dashboard; everyone can use it now.',
+                ],
+            ],
+            // Put right before the turn is over.
+            'wrong-belief': [
+                [
+                    ...look('income'),
+                    ...define(income()),
+                    ({ dataset }) => [
+                        'define_metric',
+                        {
+                            definition: {
+                                ...income({ sub: ['sales', 'refunds'] }),
+                                source: { dataset, table: 'ticket_money' },
+                            },
+                            version: 1,
+                            baseRevision: 1,
+                        },
+                    ],
+                    saved,
+                ],
+            ],
+        },
+        idle: Object.fromEntries(
+            'sum ratio level cents no-amount two-fit publish wrong-belief'.split(' ').map((name) => [name, [[saved]]]),
+        ),
     };
 }
 
@@ -179,8 +264,9 @@ export interface Sent {
 }
 
 /** Listens on a free loopback port (or `port`); `sent` is every call of a case so far. */
-export async function serveMetricEvalModel(kind: 'right' | 'careless', today: string, port = 0) {
-    const plays = scripts(today)[kind];
+export async function serveMetricEvalModel(kind: Player, today: string, port = 0) {
+    const players = scripts(today);
+    let plays = players[kind];
     const cases = metricCases(evalWorld(today)) as Array<{ name: string; says: string; dataset: string }>;
     const sent: Sent[] = [];
     const reply = (messages: Message[]): { name: string; step?: Step; known: Known; at: number } => {
@@ -234,6 +320,8 @@ export async function serveMetricEvalModel(kind: 'right' | 'careless', today: st
     return {
         baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
         sent,
+        /** Another socio from now on. */
+        play: (next: Player) => (plays = players[next]),
         close: () => new Promise((closed) => server.close(closed)),
     };
 }

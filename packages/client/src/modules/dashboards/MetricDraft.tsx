@@ -23,6 +23,11 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 type Metric = MetricResponse['metric'];
 export type DraftChange = 'publish' | 'discard';
+/**
+ * Told of a failed read of the metric's data. True when the metric is read again for it, as it may not be theirs to
+ * see any more or its data deleted: then there is nothing to say yet.
+ */
+export type OnRefused = (failure: unknown) => boolean;
 
 interface MetricDraftProps {
     metric: Metric;
@@ -32,6 +37,7 @@ interface MetricDraftProps {
     onChange: (what: DraftChange, comparison: DraftComparison) => Promise<void>;
     /** The metric isn't any more what the page shows, or its draft couldn't be read. */
     onStale: () => void;
+    onRefused: OnRefused;
 }
 
 /**
@@ -40,7 +46,7 @@ interface MetricDraftProps {
  * one comparison, which goes back with their choice (`DraftComparison.of`), and
  * which belongs to one answer about the metric, as its figure does.
  */
-function WordedMetricDraft({ metric, busy, onChange, onStale }: MetricDraftProps) {
+function WordedMetricDraft({ metric, busy, onChange, onStale, onRefused }: MetricDraftProps) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards.newer', 'dashboards']);
     const [read, setRead] = useState<{ of: Metric; comparison?: DraftComparison | null }>();
     const [asking, setAsking] = useState<{ what: DraftChange; of: string }>();
@@ -60,10 +66,14 @@ function WordedMetricDraft({ metric, busy, onChange, onStale }: MetricDraftProps
                 none.current = comparison === null ? metric.revision : undefined;
                 setRead(again ? { of: metric } : { of: metric, comparison });
             },
-            () => !ended.signal.aborted && setRead({ of: metric }),
+            (failure: unknown) => {
+                if (!ended.signal.aborted && !onRefused(failure)) {
+                    setRead({ of: metric });
+                }
+            },
         );
         return () => ended.abort();
-    }, [metric]);
+    }, [metric, onRefused]);
     const comparison = now?.comparison;
     // Saved, published or discarded since the page was read: that is read again before anything of it is shown.
     const newer = comparison === null || (!!comparison && comparison.revision > (metric.revision ?? 0));

@@ -133,6 +133,7 @@ import type { StageAnswer, WorkerJob } from './analytics/ipc.js';
 import type { Turn } from './analytics/line.js';
 import { DatasetAnalytics } from './analytics/process.js';
 import { DataApiTokens, type DataApiTokenAuditLine } from './api-tokens.js';
+import { AskedExports } from './asked-exports.js';
 import type {
     AgentActor,
     AppDataDelegation,
@@ -186,6 +187,7 @@ import { isJsonArray } from './query-spec/duckdb.js';
 import { sharedQueryBudget, SpecRunner } from './query-spec/run.js';
 import type { CellEditOutcome, RowCreateOutcome } from './row-edits.js';
 import { identifier } from './sql.js';
+import { strayDatasetFiles } from './stray-files.js';
 import {
     DEFAULT_VIEW_ID,
     newViewId,
@@ -509,6 +511,8 @@ export class DataSpace implements DataSpaceShape {
     private runner = new QueryRunner();
     /** Exports people ask for, each made in a process of its own. */
     private readonly exports: DatasetExports;
+    /** Those the app asks about while they are made. */
+    readonly askedExports: AskedExports;
     private box: SecretBox;
     /** What each scheduled reads' entry covers, and how many are left of it. */
     private scheduled = new WeakMap<
@@ -656,6 +660,7 @@ export class DataSpace implements DataSpaceShape {
             freeBytes: (dir) => this.engine.freeBytes(dir),
             ...options.exports,
         });
+        this.askedExports = new AskedExports(this.exports);
         this.analytics = new DatasetAnalytics(options.analyticsMode ?? 'off', { log: (line) => console.log(line) });
         // Analytical tables wait, during a deploy, until every runtime knows
         // their catalog (CB-369): an older one would show it as tables.
@@ -5877,6 +5882,11 @@ export class DataSpace implements DataSpaceShape {
                 ...(turn ? { turn } : {}),
             },
         );
+    }
+    /** Dataset files no dataset names, deleted ones included: counted, never removed (`strayDatasetFiles`). */
+    strayFiles(now = Date.now()) {
+        const known = this.db.prepare('SELECT 1 FROM data_datasets WHERE id=?');
+        return strayDatasetFiles(this.options.dir, (id) => known.get(id) !== undefined, now);
     }
     /**
      * Clears what an interrupted append left: staged files and
