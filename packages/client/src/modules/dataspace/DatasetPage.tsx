@@ -31,6 +31,7 @@ import { openAsk } from '../ask/ask-context';
 import { AnalyticalRetentionControl, useRetentionLine } from './AnalyticalRetention';
 import { AuditTable, DatasetKind } from './DataPage';
 import { DatasetExport } from './DatasetExport';
+import { LeaveSpaceDialog, LosesFigures, othersRead, useDatasetUses } from './DatasetLeaves';
 import { FieldsPanel } from './FieldsPanel';
 import { fieldClass, formatTime } from './format';
 import { PluginSharing } from './PluginSharing';
@@ -182,6 +183,8 @@ export function DatasetPage({
     const [analyticsSql, setAnalyticsSql] = useState(false);
     const [audit, setAudit] = useState<DataAuditEntry[]>();
     const [confirm, setConfirm] = useState(false);
+    // The Space it is to leave, and where it goes, while the person is asked.
+    const [leaving, setLeaving] = useState<{ from: string; to: string | null }>();
     // A table whose row history the owner is turning off (CB-369).
     const [historyOff, setHistoryOff] = useState<string>();
     const [removeRow, setRemoveRow] = useState<{
@@ -296,6 +299,22 @@ export function DatasetPage({
             toast.error(message(e, latestT.current('dataspace.dataset:save-failed')));
         }
     };
+    /** Puts it in a Space, or in none. Others lose it with the Space it leaves: that is asked first. */
+    const place = async (to: string | null) => {
+        const from = detail?.dataset.sharedSpaceId;
+        const { spaces, user } = shell.workspace;
+        if (
+            from &&
+            (await othersRead(
+                spaces.find((space) => space.id === from),
+                user.id,
+            ))
+        ) {
+            setLeaving({ from, to });
+        } else {
+            await patch({ sharedSpaceId: to });
+        }
+    };
     if (missing) {
         return (
             <WorkspacePage
@@ -403,7 +422,7 @@ export function DatasetPage({
                                     data-slot="dataset-share"
                                     className={`${fieldClass} w-full sm:w-auto`}
                                     value={dataset.sharedSpaceId ?? ''}
-                                    onChange={(event) => void patch({ sharedSpaceId: event.target.value || null })}
+                                    onChange={(event) => void place(event.target.value || null)}
                                 >
                                     <option value="">{t('dataspace.dataset:settings.nobody')}</option>
                                     {/* Only a Space's editors place datasets in it (CB-451); its own stays listed. */}
@@ -783,12 +802,24 @@ export function DatasetPage({
             )}
             {confirm && (
                 <DeleteDatasetDialog
+                    datasetId={datasetId}
                     base={base}
                     name={dataset.name}
                     plugin={dataset.plugin?.name}
                     shared={!!dataset.sharedSpaceId}
                     onClose={() => setConfirm(false)}
                     deleted={() => navigate('/data')}
+                />
+            )}
+            {/* Moved meanwhile, it isn't what they were asked any more. */}
+            {leaving && leaving.from === dataset.sharedSpaceId && (
+                <LeaveSpaceDialog
+                    {...leaving}
+                    datasetId={datasetId}
+                    name={dataset.name}
+                    spaces={shell.workspace.spaces}
+                    onClose={() => setLeaving(undefined)}
+                    moved={load}
                 />
             )}
         </WorkspacePage>
@@ -918,6 +949,7 @@ const HistoryOffDialog = onDemand(
 const DeleteDatasetDialog = onDemand(
     ['dataspace.dialogs'],
     function DeleteDatasetDialog({
+        datasetId,
         base,
         name,
         plugin,
@@ -925,6 +957,7 @@ const DeleteDatasetDialog = onDemand(
         onClose,
         deleted,
     }: {
+        datasetId: string;
         /** `/data/datasets/<id>`. */
         base: string;
         name: string;
@@ -937,6 +970,7 @@ const DeleteDatasetDialog = onDemand(
     }) {
         const { t } = useTranslation(['dataspace.dialogs']);
         const message = useErrorText(['dataspace', 'common']);
+        const uses = useDatasetUses(datasetId);
         const context = plugin ? (shared ? 'workspace-shared' : 'workspace') : shared ? 'shared' : undefined;
         return (
             <AlertDialog open onOpenChange={(open) => !open && onClose()}>
@@ -948,10 +982,12 @@ const DeleteDatasetDialog = onDemand(
                             {t('dataspace.dialogs:delete-dataset.body', { context })}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
+                    <LosesFigures uses={uses} />
                     <AlertDialogFooter>
                         <AlertDialogCancel>{t('dataspace.dialogs:cancel')}</AlertDialogCancel>
                         <Button
                             variant="destructive"
+                            disabled={uses.loading}
                             onClick={async () => {
                                 try {
                                     await api(base, 'DELETE');
