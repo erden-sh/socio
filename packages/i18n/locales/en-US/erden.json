@@ -77,7 +77,8 @@
         "failed": "The saves couldn’t be read."
     },
     "earlier": {
-        "line": "You are reading an earlier save.",
+        "line": "You’re reading an earlier save.",
+        "line-of": "You’re reading the save of <time/>.",
         "back": "Read the newest",
         "bring-back": "Bring this save back",
         "is-back": "The save of <time/> is back, as a new save.",

@@ -52,6 +52,9 @@ const day = dateTimeFormat({ dateStyle: 'medium' });
 const moment = dateTimeFormat({ dateStyle: 'medium', timeStyle: 'short' });
 /** When a save was made: "Dec 30, 2026, 9:05 AM". */
 export const savedLine = ({ savedAt }: ErdenProjectSave) => moment.format(savedAt);
+/** Over an earlier save: that what follows is of then. */
+export const earlierLine = (save: ErdenProjectSave, say: Say) =>
+    plain(filled(say(erden('earlier.line-of')), { time: [{ text: savedLine(save) }] }));
 
 export interface ProjectRow {
     readonly id: string;
