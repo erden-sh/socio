@@ -61,7 +61,7 @@
         return Promise.all(
             lost.map(function (url) {
                 return fetch(url, { cache: 'reload' }).then(function (answer) {
-                    return answer.blob();
+                    return answer.ok ? answer.blob() : Promise.reject();
                 });
             }),
         );

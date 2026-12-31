@@ -242,6 +242,26 @@ it('fetches the lost files again before it reloads, and says so when that fails 
     expect(bad.reload).toHaveBeenCalledTimes(1);
 });
 
+it.each([404, 503])('takes a lost file that answers %i as still lost, until it is there', async (status) => {
+    let there = false;
+    const file = () => Promise.resolve({ ok: there, status, blob: () => Promise.resolve() });
+    const page = load({ health: (url) => (url === '/healthz' ? HEALTHY() : file()) });
+    page.loseFile('/assets/a.js');
+    page.lose();
+    await vi.advanceTimersByTimeAsync(2_500);
+    expect([page.reload.mock.calls.length, notice()]).toEqual([0, null]);
+    there = true;
+    await vi.advanceTimersByTimeAsync(500);
+    expect([page.reload.mock.calls.length, notice()]).toEqual([1, null]);
+    page.start();
+    there = false;
+    const gone = load({ health: (url) => (url === '/healthz' ? HEALTHY() : file()) });
+    gone.loseFile('/assets/a.js');
+    gone.lose();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect([gone.reload.mock.calls.length, !!notice()]).toEqual([0, true]);
+});
+
 it('counts a page as failed that lost a file and hasn’t started 3 seconds after it loaded', async () => {
     const started = load();
     started.loseFile('/assets/a.js');
