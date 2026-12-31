@@ -1499,8 +1499,9 @@ export class BetterAuthProvider implements AuthProvider {
             // For a browser signed in before its session was named beside the cookie.
             const here = this.hereValue(response.session.id);
             if (!headers.getSetCookie().length && !this.cookies.hasHere(request.headers, here)) {
+                const forgets = this.cookies.hasCookie(request.headers, 'dont_remember');
                 const left = Math.max(1, Math.floor((toMs(session.expiresAt) - now) / 1000));
-                setHeader?.('Set-Cookie', this.cookies.hereSetCookie(here, left));
+                setHeader?.('Set-Cookie', this.cookies.hereSetCookie(here, forgets ? undefined : left));
             }
         }
         this.recordActivity(response.user.id);
@@ -1596,48 +1597,50 @@ export class BetterAuthProvider implements AuthProvider {
         ctx: { headers?: Headers; context: { session?: { session: unknown } | null } } | null,
     ) {
         try {
-            const old = this.sessionBefore(ctx);
-            if (!old || old.id === made.id || (old.deviceId ?? null) !== (made.deviceId ?? null)) {
-                return;
-            }
-            if (old.userId === made.userId) {
-                for (const listener of this.replacedListeners) {
-                    await listener(old.id, made.id);
+            for (const old of this.sessionsBefore(ctx)) {
+                if (old.id === made.id || (old.deviceId ?? null) !== (made.deviceId ?? null)) {
+                    continue;
                 }
+                if (old.userId === made.userId) {
+                    for (const listener of this.replacedListeners) {
+                        await listener(old.id, made.id);
+                    }
+                }
+                await this.endSession(old.token);
             }
-            await this.endSession(old.token);
         } catch (error) {
             reportFailure('Ending a replaced session failed', [safeFailure(error)]);
         }
     }
 
     /**
-     * The session the browser had when it asked for a new one: the request's
+     * The sessions the browser had when it asked for a new one: the request's
      * (a password change has just ended it, but still names it), the session
-     * cookie's, or, where the browser holds that one back because the request
-     * comes from another site (a provider's return, a link in an email), the
-     * one named beside it.
+     * cookie's, and the one named beside it. That last one alone comes along
+     * when the request comes from another site (a provider's return, a link
+     * in an email). They differ only after a release that sets just one.
      */
-    private sessionBefore(
-        ctx: { headers?: Headers; context: { session?: { session: unknown } | null } } | null,
-    ): { id: string; userId: string; token: string; deviceId?: string | null } | undefined {
-        type Old = ReturnType<BetterAuthProvider['sessionBefore']>;
-        const own = ctx?.context.session?.session as Old;
-        if (own || !ctx?.headers) {
-            return own;
-        }
+    private sessionsBefore(ctx: { headers?: Headers; context: { session?: { session: unknown } | null } } | null) {
+        type Old = { id: string; userId: string; token: string; deviceId?: string | null };
+        const found = new Map<string, Old>();
+        const add = (old: Old | undefined) => old && !found.has(old.id) && found.set(old.id, old);
         const read = (column: 'token' | 'id', value: string) =>
-            this.database()
-                .prepare(`SELECT id, userId, token, deviceId FROM auth_session WHERE ${column} = ?`)
-                .get(value) as Old;
-        const cookie = this.cookies.receivedValue(ctx.headers, 'session_token');
-        if (cookie !== undefined) {
-            const token = sessionToken(cookie);
-            return token ? read('token', token) : undefined;
+            add(
+                this.database()
+                    .prepare(`SELECT id, userId, token, deviceId FROM auth_session WHERE ${column} = ?`)
+                    .get(value) as Old | undefined,
+            );
+        add(ctx?.context.session?.session as Old | undefined);
+        const token = sessionToken((ctx?.headers && this.cookies.receivedValue(ctx.headers, 'session_token')) ?? '');
+        if (token) {
+            read('token', token);
         }
-        const here = this.cookies.receivedValue(ctx.headers, 'session_here');
+        const here = ctx?.headers && this.cookies.receivedValue(ctx.headers, 'session_here');
         const id = here?.slice(0, here.lastIndexOf('.'));
-        return id && here === this.hereValue(id) ? read('id', id) : undefined;
+        if (id && here === this.hereValue(id)) {
+            read('id', id);
+        }
+        return found.values();
     }
 
     /** The name that goes with a browser's session cookie; a device's session has none. */

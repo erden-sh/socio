@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { expect, it, vi } from 'vitest';
 
 import { HostCookies } from '../src/server/auth/host-cookies.js';
@@ -69,4 +72,38 @@ it('rewrites a response, keeping its status, body and other headers', async () =
         '__Host-cb.state=; Max-Age=0; Path=/; Secure',
     ]);
     expect(await out.text()).toBe('{"ok":true}');
+});
+
+it('is the only place that lets a session cookie out, with the one that names the session', () => {
+    const lines = readdirSync('src', { recursive: true, encoding: 'utf8' })
+        .filter((file) => /\.tsx?$/.test(file) && !file.endsWith(join('auth', 'host-cookies.ts')))
+        .flatMap((file) =>
+            readFileSync(join('src', file), 'utf8')
+                .split('\n')
+                .map((line) => `${file.replaceAll('\\', '/')}: ${line.trim()}`),
+        );
+    // Better Auth's answers and headers leave through `outgoing` or `response`.
+    // A new line here must do the same, or browsers lose the second cookie.
+    expect(
+        lines.filter((line) =>
+            /auth\.handler\(|[gG]etSetCookie\(|sessionSetCookie\(|asResponse|returnHeaders|cb\.session_token=/.test(
+                line,
+            ),
+        ),
+    ).toMatchInlineSnapshot(`
+      [
+        "server/auth/better-auth.ts: const cookies = response.headers.getSetCookie();",
+        "server/auth/better-auth.ts: returnHeaders: true,",
+        "server/auth/better-auth.ts: for (const cookie of this.deviceCookies(this.cookies.outgoing(headers.getSetCookie()))) {",
+        "server/auth/better-auth.ts: if (!headers.getSetCookie().length && !this.cookies.hasHere(request.headers, here)) {",
+        "server/auth/better-auth.ts: setHeader?.('Set-Cookie', this.cookies.sessionSetCookie(value!, DEVICE_SESSION_SECONDS));",
+        "server/auth/better-auth.ts: returnHeaders: true,",
+        "server/auth/better-auth.ts: return this.cookies.outgoing(headers.getSetCookie());",
+        "server/auth/better-auth.ts: returnHeaders: true,",
+        "server/auth/better-auth.ts: for (const cookie of this.cookies.outgoing(answer.headers.getSetCookie())) {",
+        "server/auth/better-auth.ts: returnHeaders: true,",
+        "server/auth/better-auth.ts: for (const cookie of this.cookies.outgoing(answer.headers.getSetCookie())) {",
+        "server/auth/better-auth.ts: auth.handler(new Request(forward, { headers })),",
+      ]
+    `);
 });

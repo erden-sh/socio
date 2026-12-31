@@ -27,6 +27,7 @@ import { authFromEnv } from '../src/server/composition/auth.js';
 import { schemas } from '../src/server/modules/index.js';
 
 import { AUTH_PAGE, fakeIssuer, ISSUER, statementClaims, type FakeIssuer } from './fixtures/fake-cloud-issuer.js';
+import { expectSessionNamed } from './helpers/session-cookies.js';
 import { Store } from './helpers/stores.js';
 import { testDatabaseFile } from './helpers/test-database.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
@@ -62,6 +63,7 @@ class Jar {
     /** Each cookie's SameSite, as set (Lax when it says none, as browsers default). */
     sameSite = new Map<string, 'strict' | 'lax' | 'none'>();
     store(response: Response) {
+        expectSessionNamed(response);
         for (const header of response.headers.getSetCookie()) {
             const [pair] = header.split(';');
             const index = pair.indexOf('=');
@@ -297,6 +299,21 @@ async function adaLinked(b: Brain, provider: 'google' | 'apple' = 'google') {
     b.linkRow(ada.id, provider, `${provider}-sub-ada`);
     return ada;
 }
+
+it.each(['google', 'apple'] as const)('ends the session a sign-in with %s takes the place of', async (provider) => {
+    const b = await brain();
+    const ada = await adaLinked(b, provider);
+    const bob = await b.account('bob@example.com', 'Bob');
+    const jar = await b.signIn('bob@example.com');
+    const left = () => b.db.prepare('SELECT userId FROM auth_session').all();
+    expect(left()).toEqual([{ userId: bob.id }]);
+    await b.flow(jar, provider, `${provider}-sub-ada`);
+    expect(left()).toEqual([{ userId: ada.id }]);
+    // And this one's is ended by the next, with the session cookie held back or not.
+    jar.cookies.delete(SESSION);
+    await b.call(jar, '/api/auth/sign-in/email', { body: { email: 'bob@example.com', password: PASSWORD } });
+    expect(left()).toEqual([{ userId: bob.id }]);
+});
 
 describe('start', () => {
     it('answers the cloud’s page and sets a binding cookie whose hash alone is stored with the nonce', async () => {
