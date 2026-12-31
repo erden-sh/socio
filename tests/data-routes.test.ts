@@ -6,7 +6,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import type { StorageSettings } from '@socio/data/storage/settings';
 import type { ApprovalsState, ApprovalView } from '@socio/shared/approvals';
-import type { DataSpaceState, DatasetDetail, DatasetView, RowsPage } from '@socio/shared/data-types';
+import type {
+    DataSpaceState,
+    DatasetDetail,
+    DatasetExportState,
+    DatasetView,
+    RowsPage,
+} from '@socio/shared/data-types';
 import { rowChanges } from '@socio/shared/dataset-views/contract';
 import type { SetupStatus } from '@socio/shared/types';
 
@@ -315,6 +321,60 @@ it('runs ANALYZE for a token and for the dataset’s owner, as a declared operat
             ['user', 'analyze notes'],
         ]),
     );
+});
+
+it('makes an export while its person asks how it goes, and gives its file once, to them alone', async () => {
+    const f = await fixture();
+    const { token } = await f.platform.data.tokens.forCommand('bob', f.dot.id, 60_000, 'person');
+    const computer = f.withToken(token);
+    await computer('/data/datasets/scratch/tables', 'POST', { table: 't', columns: [{ name: 'a' }] });
+    await computer('/data/datasets/scratch/tables/t/rows', 'POST', { rows: [{ a: 'Acme' }] });
+    const { id } = (await json<DataSpaceState>(f.bob('/data'))).datasets[0]!;
+    const asked = async (input: object) => {
+        const answer = await f.bob(`/data/datasets/${id}/exports`, 'POST', input);
+        expect(answer.status).toBe(202);
+        const one = (await answer.json()) as DatasetExportState;
+        await vi.waitFor(
+            async () => expect(await json(f.bob(`/data/exports/${one.id}`))).toEqual({ id: one.id, state: 'ready' }),
+            10_000,
+        );
+        return `/data/exports/${one.id}`;
+    };
+    const csv = await asked({ format: 'csv', table: 't' });
+    // Nobody else's, a socio's computer included, and asking about it doesn't use it up.
+    for (const path of [csv, `${csv}/file`]) {
+        expect((await f.alice(path)).status).toBe(404);
+        expect((await computer(path)).status).toBe(403);
+        expect((await f.bob(path, 'HEAD')).status).toBe(200);
+    }
+    const file = await f.bob(`${csv}/file`);
+    expect(file.headers.get('content-disposition')).toMatch(/^attachment; filename="[^"]+-t\.csv"$/);
+    expect(file.headers.get('content-length')).toBe('9');
+    expect(await file.text()).toBe('a\r\nAcme\r\n');
+    expect(await (await f.bob(`${csv}/file`)).json()).toMatchObject({ code: 'dataspace.export_gone' });
+    // The page hears that it was fetched, again when the first answer got lost.
+    for (let n = 0; n < 2; n++) {
+        expect(await json(f.bob(csv))).toMatchObject({ state: 'taken' });
+    }
+
+    // What isn't theirs, isn't there, or was canceled.
+    expect((await f.alice(`/data/datasets/${id}/exports`, 'POST', { format: 'sqlite' })).status).toBe(404);
+    expect((await computer(`/data/datasets/${id}/exports`, 'POST', { format: 'sqlite' })).status).toBe(403);
+    for (const input of [{ format: 'csv' }, { format: 'csv', table: 'nope' }]) {
+        expect((await f.bob(`/data/datasets/${id}/exports`, 'POST', input)).status).toBeGreaterThanOrEqual(400);
+    }
+    const canceled = await asked({ format: 'sqlite' });
+    expect((await f.bob(canceled, 'DELETE')).status).toBe(200);
+    expect((await f.bob(`${canceled}/file`)).status).toBe(404);
+
+    // Someone who can't read it any more by the time it is ready gets nothing.
+    const late = await asked({ format: 'sqlite' });
+    expect((await f.bob(`/data/datasets/${id}`, 'DELETE')).status).toBe(200);
+    expect(await (await f.bob(`${late}/file`)).json()).toMatchObject({ code: 'dataspace.dataset_not_found' });
+    // Which only the page can tell them: the browser downloads it by itself.
+    for (let n = 0; n < 2; n++) {
+        expect(await (await f.bob(late)).json()).toMatchObject({ code: 'dataspace.dataset_not_found' });
+    }
 });
 
 it('looks at access again once an export is made, and gives the file although the database was busy', async () => {

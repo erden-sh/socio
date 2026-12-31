@@ -15,7 +15,6 @@
  */
 import {
     SPEC_NAME,
-    type BaseMeasure,
     type DateBucket,
     type FigureMeasures,
     type MeasureExpr,
@@ -41,6 +40,7 @@ import {
 } from './metric-refs.js';
 import type { SourceQuery } from './resolve.js';
 import { limitOrder, type LimitOrder, type RowLimit } from './row-limit.js';
+import { standIn } from './stand-in.js';
 import { AUTO_STEP } from './steps.js';
 
 /** One query of a plan: a metric that reads a table, at one version. */
@@ -194,12 +194,6 @@ function planOf(
         ...(dated ? { dated: { window, ...(filter ? { filtered: true } : {}) } } : {}),
     };
 }
-
-/**
- * A figure of a stand-in. No table has a column of this name (`:`), so a client that
- * saved the expanded definition as its own is refused, never given a count under the metric's name.
- */
-const standIn = (name: string): BaseMeasure => ({ name, op: 'sum', field: `${name}:figure` });
 
 /** The query clients get: what the block chose and the answer's columns, whatever it runs as. */
 function shownQuery({ window, filter }: MetricQueryForm, plan: MetricPlan | MetricsMissing): SourceQuery {
