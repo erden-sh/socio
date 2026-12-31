@@ -55,9 +55,12 @@ beforeEach(() => {
     root = createRoot(host);
 });
 afterEach(() => {
+    const shown = document.body.textContent;
     act(() => root.unmount());
     document.body.innerHTML = '';
     vi.unstubAllGlobals();
+    // No text is left with a value nobody filled in.
+    expect(shown).not.toContain('{{');
 });
 
 const text = () => document.body.textContent ?? '';
