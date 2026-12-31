@@ -82,6 +82,77 @@ describe('server-only documentation catalog', () => {
         expect(await request().docsPage?.('/docs/unknown')).toBeNull();
         expect(calls).toBe(8);
     });
+    it('shows a guide that needs a flag to who has the flag, and to no one else on any surface', async () => {
+        const some = [
+            ...files,
+            page('user', 'numbers.md', 'NUMBERS_SENTINEL told here. [More](/docs/words)'),
+            page('user', 'words.md', 'NUMBERS_SENTINEL again'),
+            page('admin', 'files.md', 'FILES_SENTINEL for admins'),
+        ];
+        const guides = {
+            '/docs/numbers': 'metrics',
+            '/docs/words': 'metrics',
+            '/docs/admin/files': 'erden-projects',
+        } as const;
+        const docs = await buildDocsCatalog(some, guides);
+        let [viewer, on]: [User | null, string[]] = [{ id: 'ada', role: 'member' } as User, []];
+        const app = new Hono<AppEnv>();
+        const services = () =>
+            userServices(
+                { docs, flags: { enabled: (flag, id) => id === 'ada' && on.includes(flag) } } as WebServiceSources,
+                async () => viewer,
+            );
+        mountDocsExports(app, {
+            origin: 'https://socio.example',
+            services: () => ({ headers: [], services: services() }),
+        } as unknown as WebOptions);
+        const asked = async (path: string) => {
+            const answer = await app.request(`https://socio.example${path}`);
+            return `${answer.status} ${await answer.text()}`;
+        };
+        /** All a reader gets of a guide: its address, the navigation, and what is exported and found. */
+        const surfaces = async (url: string, word: string) => ({
+            page: !!(await services().docsPage!(url)),
+            menu: JSON.stringify(await services().docsTree!()).includes(`${url}"`),
+            besides: JSON.stringify(await services().docsPage!('/docs')).includes(`${url}"`),
+            markdown: (await asked(`${url}.md`)).startsWith('200'),
+            short: (await asked('/llms.txt')).includes(`${url}.md`),
+            full: (await asked('/llms-full.txt')).includes(word),
+            found: (await asked(`/docs/search?query=${word}`)).includes(url),
+        });
+        const all = (is: boolean) =>
+            Object.fromEntries(
+                ['page', 'menu', 'besides', 'markdown', 'short', 'full', 'found'].map((name) => [name, is]),
+            );
+        const numbers = () => surfaces('/docs/numbers', 'NUMBERS_SENTINEL');
+        const adminFiles = () => surfaces('/docs/admin/files', 'FILES_SENTINEL');
+        expect(await numbers()).toEqual(all(false));
+        on = ['metrics', 'erden-projects'];
+        expect(await numbers()).toEqual(all(true));
+        // The role still counts, and each guide goes by its own flag.
+        expect(await adminFiles()).toEqual(all(false));
+        viewer = { id: 'ada', role: 'admin' } as User;
+        expect(await adminFiles()).toEqual(all(true));
+        on = ['erden-projects'];
+        expect([await numbers(), await adminFiles()]).toEqual([all(false), all(true)]);
+        // Someone without it, and no one at all.
+        on = ['metrics'];
+        viewer = { id: 'bob', role: 'admin' } as User;
+        expect(await numbers()).toEqual(all(false));
+        viewer = null;
+        expect(await numbers()).toEqual(all(false));
+        // A caller that says nothing of flags gets none, and a guide left out is as one that isn't there.
+        expect(docs.list('admin').map(({ url }) => url)).toEqual(['/docs', '/docs/admin', '/docs/operate']);
+        expect(docs.screen('/docs/numbers', 'admin')).toEqual(docs.screen('/docs/no-such-page', 'admin'));
+    });
+    it('refuses a link to a guide that needs a flag from one that doesn’t need it, and a flag for no guide', async () => {
+        const linked = [...files, page('user', 'numbers.md', 'n'), page('user', 'chats.md', '[n](/docs/numbers#top)')];
+        await expect(buildDocsCatalog(linked, { '/docs/numbers': 'metrics' })).rejects.toThrow('needs a flag');
+        const other = { '/docs/numbers': 'metrics', '/docs/chats': 'erden-projects' } as const;
+        await expect(buildDocsCatalog(linked, other)).rejects.toThrow('needs a flag');
+        await expect(buildDocsCatalog(files, { '/docs/numbers': 'metrics' })).rejects.toThrow('missing page');
+        await expect(buildDocsCatalog(await readDocs())).resolves.toBeDefined();
+    });
     it('rejects executable markup, unsafe URLs, audience overrides, collisions and restricted public links', async () => {
         for (const body of [
             '<script>alert(1)</script>',

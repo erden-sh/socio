@@ -18,6 +18,7 @@ import type { AgentDocsCatalog, CimdOptions } from '../src/server/agents/contrac
 import type { BetterAuthProvider } from '../src/server/auth/better-auth.js';
 import { authFromEnv } from '../src/server/composition/auth.js';
 import { loadDocs } from '../src/server/composition/lifecycle/docs.js';
+import { buildDocsCatalog } from '../src/server/docs/catalog.js';
 import type { DocsCatalogShape } from '../src/server/docs/contract.js';
 import { schemas } from '../src/server/modules/index.js';
 
@@ -962,6 +963,35 @@ it('fetches client metadata only from public https hosts, without redirects, sma
     await authorize(b, jar, authorizeQuery());
     await authorize(b, jar, authorizeQuery());
     expect(b.metadata.requests.filter((url) => url === CLIENT).length).toBe(Math.max(fetched, 1));
+});
+
+it('tells an agent of a help article that needs a flag only while the flag is on for the person', async () => {
+    const guide = (name: string, body: string) => ({
+        ...{ audience: 'user' as const, name },
+        markdown: `---\ntitle: 'A guide'\ndescription: 'Help'\n---\n\n${body}`,
+    });
+    const catalog = await buildDocsCatalog([guide('index.md', 'Start here'), guide('numbers.md', 'NUMBERS_SENTINEL')], {
+        '/docs/numbers': 'metrics',
+    });
+    for (const metrics of [false, true]) {
+        const b = await brain({ flags: { metrics } });
+        await loadDocs(b.edge, async () => catalog);
+        const { jar } = await b.person('ada@example.com', 'Ada');
+        const { access_token } = await connect(b, jar, { label: 'Help only', scope: 'docs:read' });
+        const client = new Client({ name: 'help-reader', version: '1' });
+        await client.connect(
+            new StreamableHTTPClientTransport(new URL(MCP), {
+                requestInit: { headers: { Authorization: `Bearer ${access_token}` } },
+                fetch: async (url, init) => b.app.request(String(url), init),
+            }),
+        );
+        cleanups.push(() => client.close());
+        const said = async (name: string, args: Record<string, unknown> = {}) =>
+            JSON.stringify(await client.callTool({ name, arguments: args }));
+        expect((await said('list_docs')).includes('/docs/numbers')).toBe(metrics);
+        expect((await said('read_docs', { path: '/docs/numbers' })).includes('NUMBERS_SENTINEL')).toBe(metrics);
+        expect((await said('search_docs', { query: 'NUMBERS_SENTINEL' })).includes('/docs/numbers')).toBe(metrics);
+    }
 });
 
 it('requires separate docs consent and rechecks current role and grant revocation for help', async () => {
