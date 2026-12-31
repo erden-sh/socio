@@ -10,15 +10,19 @@ import code from '../src/shell/start-check.js?raw';
 
 const HEALTHY = (_?: string) => Promise.resolve({ ok: true, blob: () => Promise.resolve() });
 let undo: Array<() => void> = [];
+let said: string[] = [];
 beforeEach(() => {
     vi.useFakeTimers({ now: 1_000_000 });
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    said = [];
+    vi.spyOn(console, 'warn').mockImplementation((line: string) => void said.push(line));
     document.body.innerHTML = '<div id="root"><p>The page</p><input></div>';
 });
 afterEach(() => {
     undo.forEach((work) => work());
     undo = [];
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     vi.useRealTimers();
     document.body.removeAttribute('style');
 });
@@ -112,6 +116,7 @@ it('says so when the reload didn’t help, and shares its mark with the app’s 
     first.lose();
     await first.settle();
     expect([...first.storage]).toEqual([[CHUNK_RELOAD_KEY, '1000000']]);
+    expect(said).toEqual(['[start-check] a file of the page was lost; reloading once']);
     vi.setSystemTime(1_029_999);
     const second = load({ storage: first.storage });
     second.lose();
@@ -120,6 +125,7 @@ it('says so when the reload didn’t help, and shares its mark with the app’s 
         0,
         'Socio couldn’t finish loading.Try again',
     ]);
+    expect(said.slice(1)).toEqual(['[start-check] the app has not started; the page says so']);
     second.start();
     // Another tab has a mark of its own; half a minute later this one may try again.
     const other = load();
