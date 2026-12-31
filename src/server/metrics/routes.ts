@@ -145,6 +145,10 @@ export function metricRoutes(service: Metrics, flags: FlagGate) {
         answer(async (c, userId) => service.keepParts(userId, c.req.param('name')!, await body(c, keepPartsBody))),
     );
     app.post(
+        '/metrics/:name/draft/compare',
+        answer((c, userId) => service.compareDraft(userId, c.req.param('name')!, c.req.raw.signal)),
+    );
+    app.post(
         '/metrics/:name/newer-parts/compare',
         answer((c, userId) => service.compareParts(userId, c.req.param('name')!, c.req.raw.signal)),
     );
