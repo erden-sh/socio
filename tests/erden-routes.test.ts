@@ -100,7 +100,21 @@ it('takes a project from new to changed, archived and restored', async () => {
     expect((await json<ErdenProject>(w.bob(`${at}?revision=1`))).files).toEqual(NEW.files);
     expect(await json(w.bob(`${at}/saves`))).toEqual({
         // Names, and nobody's id.
-        saves: [2, 1].map((revision) => ({ revision, savedByName: 'Alice', savedAt: expect.any(Number) })),
+        saves: [2, 1].map((revision) => ({
+            revision,
+            savedByName: 'Alice',
+            savedAt: expect.any(Number),
+            files:
+                revision === 2
+                    ? [
+                          { name: 'words.ttl', change: 'removed' },
+                          { name: 'more.ttl', change: 'added' },
+                      ]
+                    : Object.keys(NEW.files)
+                          .sort()
+                          .map((name) => ({ name, change: 'added' })),
+            moreFiles: 0,
+        })),
     });
     await json(w.alice(`${at}/archive`, 'POST', { baseRevision: 2 }));
     expect(await json(w.bob(AT))).toEqual({ projects: [] });
