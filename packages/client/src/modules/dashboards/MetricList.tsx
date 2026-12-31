@@ -1,5 +1,5 @@
 import { Search } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
 import { useRangeWords } from '@socio/plugin-ui/blocks';
@@ -9,21 +9,16 @@ import { rangeDays } from '@socio/shared/dashboards/range';
 import { datesText } from '@socio/shared/dashboards/range-lines';
 import type { QueryWindow } from '@socio/shared/dataset-query/spec';
 import { daysText } from '@socio/shared/locale';
-import {
-    METRIC_API_LIMITS,
-    type MetricListItem,
-    type MetricListResponse,
-    type MetricSummary,
-} from '@socio/shared/metrics/api';
+import { METRIC_API_LIMITS, type MetricListItem, type MetricSummary } from '@socio/shared/metrics/api';
 
 import { useErrorText } from '../../i18n/error-text';
 import { onDemand } from '../../i18n/on-demand';
-import { api } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
 import { askableSocios, openAsk } from '../ask/ask-context';
 import { usePeopleNames } from '../dataspace/views/people';
 
 import { FigureReads, useListedFigure } from './metric-figure';
+import { useMetricPages } from './metric-pages';
 import { NewerPartsLine } from './NewerPartsLine';
 import './add-block.css';
 
@@ -32,10 +27,27 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 
-/** Metrics a page of the list has. */
-const PAGE = 20;
-/** Typing asks once it pauses. */
-const SEARCH_WAIT_MS = 250;
+/** That there are none yet, what one is, and a socio to ask for one. `onAsk`: before the person goes there. */
+export function NoMetrics({ onAsk }: { onAsk?: () => void }) {
+    const { t } = useTranslation(['dashboards.add']);
+    const socios = askableSocios(useShell().workspace.dots).length > 0;
+    return (
+        <div className="add-block-none" data-slot="metrics-none">
+            <h3>{t('dashboards.add:none.title')}</h3>
+            <p>{t(socios ? 'dashboards.add:none.line-socio' : 'dashboards.add:none.line')}</p>
+            {socios && (
+                <Button
+                    onClick={() => {
+                        onAsk?.();
+                        openAsk({ draft: t('dashboards.add:none.prompt') });
+                    }}
+                >
+                    {t('dashboards.add:none.ask')}
+                </Button>
+            )}
+        </div>
+    );
+}
 
 export interface MetricListProps {
     /** The dates the page shows its figures for, and the zone its days are in, where it is known. */
@@ -60,78 +72,17 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
     const { t } = useTranslation(['dashboards.add', 'dashboards']);
     const errorText = useErrorText(['metrics', 'dataspace']);
     const said = useRangeWords();
-    const { workspace } = useShell();
     const [typed, setTyped] = useState('');
-    const words = typed.trim();
-    /** The list asked for, by its words and the dashboard's status, which orders it. Asked for again later, it is another. */
-    const [list, setList] = useState({ words, live });
-    if (list.words !== words || list.live !== live) {
-        setList({ words, live });
-    }
-    const [found, setFound] = useState<{ list: typeof list; metrics: MetricListItem[]; next?: string }>();
-    const [failure, setFailure] = useState<unknown>();
-    const [tries, setTries] = useState(0);
-    /** Where the next page starts, in the list it is a place in. */
-    const [more, setMore] = useState<{ list: typeof list; after: string }>();
-    const after = more?.list === list ? more.after : undefined;
-    const current = found?.list === list;
+    // By name, and last what this dashboard can't take: the server knows, so no row moves when its figure comes.
+    const { words, found, current, failure, retry, more } = useMetricPages(typed, {
+        pick: live ? 'published' : 'draft',
+    });
     const reads = useRef<FigureReads>(undefined);
     reads.current ??= new FigureReads();
-    /** Whether anything was found before: the first answer comes without a pause. */
-    const started = useRef(false);
 
-    useEffect(() => {
-        const ended = new AbortController();
-        const query = new URLSearchParams({
-            // By name, and last what this dashboard can't take: the server knows, so no row moves when its figure comes.
-            pick: list.live ? 'published' : 'draft',
-            limit: String(PAGE),
-            ...(list.words ? { q: list.words } : {}),
-            ...(after ? { after } : {}),
-        });
-        const ask = () => {
-            started.current = true;
-            api<MetricListResponse>(`/metrics?${query.toString()}`, 'GET', undefined, ended.signal).then(
-                ({ metrics, next }) => {
-                    if (ended.signal.aborted) {
-                        return;
-                    }
-                    setFailure(undefined);
-                    setFound((before) => ({
-                        list,
-                        metrics: after && before?.list === list ? [...before.metrics, ...metrics] : metrics,
-                        ...(next ? { next } : {}),
-                    }));
-                },
-                (error: unknown) => !ended.signal.aborted && setFailure(error),
-            );
-        };
-        const timer = setTimeout(ask, started.current && !after ? SEARCH_WAIT_MS : 0);
-        return () => {
-            clearTimeout(timer);
-            ended.abort();
-        };
-    }, [list, after, tries]);
-
-    const none = found && !found.list.words && !found.metrics.length;
+    const none = found && !found.words && !found.metrics.length;
     if (none && !failure && !words) {
-        const socios = askableSocios(workspace.dots).length > 0;
-        return (
-            <div className="add-block-none" data-slot="metrics-none">
-                <h3>{t('dashboards.add:none.title')}</h3>
-                <p>{t(socios ? 'dashboards.add:none.line-socio' : 'dashboards.add:none.line')}</p>
-                {socios && (
-                    <Button
-                        onClick={() => {
-                            onAsk();
-                            openAsk({ draft: t('dashboards.add:none.prompt') });
-                        }}
-                    >
-                        {t('dashboards.add:none.ask')}
-                    </Button>
-                )}
-            </div>
-        );
+        return <NoMetrics onAsk={onAsk} />;
     }
     const dates = said(datesText(range));
     const own = typeof range === 'object' && 'between' in range;
@@ -166,11 +117,11 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
             {failure ? (
                 <div role="alert" className="grid justify-items-start gap-2 text-sm">
                     <p className="text-destructive">{errorText(failure, t('dashboards.add:error'))}</p>
-                    <Button variant="outline" size="sm" onClick={() => setTries((n) => n + 1)}>
+                    <Button variant="outline" size="sm" onClick={retry}>
                         {t('dashboards:page.retry')}
                     </Button>
                 </div>
-            ) : !found ? (
+            ) : !found || (!current && !found.metrics.length) ? (
                 <div aria-busy="true" className="grid gap-4">
                     <span className="sr-only">{t('dashboards.add:loading')}</span>
                     <Skeleton className="h-14" />
@@ -202,11 +153,7 @@ function WordedMetricList({ range, timeZone, versionOn, live, onPick, onAsk }: M
                     </ul>
                     {found.next && (
                         // Off while another list is on its way: the next page is this one's.
-                        <Button
-                            variant="outline"
-                            disabled={!current}
-                            onClick={() => setMore({ list, after: found.next! })}
-                        >
+                        <Button variant="outline" disabled={!current} onClick={more}>
                             {t('dashboards.add:more')}
                         </Button>
                     )}
