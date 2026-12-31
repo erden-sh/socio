@@ -509,7 +509,7 @@ it('counts each row under the first exclusion that leaves it out, so that they a
         const { value, reads } = await f.figure(id, metric);
         return { value, leftOut: reads[0]!.leftOut.map(({ label, rows, value: of }) => [label, rows, of]) };
     };
-    // November's charges are 150,381, and a refund is a row that brings nothing to them.
+    // November's charges are 150,381. A refund brings nothing to them, so it isn't among the rows left out.
     expect(await leftOutOf('no_tests_first', [tests, south])).toEqual({
         value: 100_011,
         leftOut: [
@@ -532,7 +532,7 @@ it('counts each row under the first exclusion that leaves it out, so that they a
         leftOut: [
             ['Tests', 2, 307],
             ['South', 2, 50_063],
-            ['North', 2, 100_000],
+            ['North', 1, 100_000],
             ['Tests again', 0, null],
         ],
     });
@@ -541,6 +541,98 @@ it('counts each row under the first exclusion that leaves it out, so that they a
     expect((await leftOutOf('tests_in_south', [tests, north], { filter })).leftOut).toEqual([
         ['Tests', 1, 7],
         ['North', 0, null],
+    ]);
+});
+
+it('counts as left out only rows the figure would have counted, whatever it is worked out from', async () => {
+    const rows = [
+        ...ROWS,
+        // Tests, all in November: a refund, a charge without an amount, and a charge nobody says a region of.
+        row('t1', 'refund', 40, '2025-11-04', { is_test: true, region: 'south' }),
+        row('t2', 'charge', null, '2025-11-05', { is_test: true }),
+        row('t3', 'charge', 60, '2025-11-06', { is_test: true, region: null }),
+    ];
+    const f = await world(rows);
+    const kind = (value: string) => ({ field: 'kind', op: 'is', value });
+    const sum = (name: string, value: string) => ({ name, op: 'sum', field: 'amount_cents', where: kind(value) });
+    const leftOut = async (metric: string, more: Json, query: Json = { window: NOVEMBER }) => {
+        await published(f, flowMetric(f.sales, metric, more as never));
+        const id = await f.make([metric], { metric, ...query });
+        return (await f.figure(id, metric)).reads[0]!.leftOut.map(({ rows, value }) => [rows, value]);
+    };
+    const count = { basis: undefined, value: 'n' };
+    const cases: Array<[name: string, metric: Json, rows: number, value: unknown]> = [
+        // p4 and t3; t2 has no amount, and t1 is a refund.
+        ['a_sum', { measures: [sum('charged', 'charge')], value: 'charged' }, 2, 360],
+        // A part the figure isn't worked out from takes no rows.
+        ['a_part_unused', { measures: [sum('charged', 'charge'), sum('back', 'refund')], value: 'back' }, 1, 40],
+        [
+            'two_sums',
+            { measures: [sum('charged', 'charge'), sum('back', 'refund')], value: { sub: ['charged', 'back'] } },
+            ...[3, 320],
+        ],
+        // Two sums that both take a row count it once.
+        [
+            'twice',
+            { measures: [sum('charged', 'charge'), sum('again', 'charge')], value: { add: ['charged', 'again'] } },
+            ...[2, 720],
+        ],
+        ['a_smallest', { measures: [{ ...sum('least', 'charge'), op: 'min' }], value: 'least' }, 2, 60],
+        ['a_count', { ...count, measures: [{ name: 'n', op: 'count', where: kind('charge') }] }, 3, 3],
+        ['a_count_of_all', { ...count, measures: [{ name: 'n', op: 'count' }] }, 4, 4],
+        ['a_count_of_amounts', { ...count, measures: [{ name: 'n', op: 'count', field: 'amount_cents' }] }, 3, 3],
+        // t3 has no region, and p4 and t2 have the same one.
+        [
+            'different_ones',
+            { ...count, kind: 'distinct', measures: [{ name: 'n', op: 'count_distinct', field: 'region' }] },
+            ...[3, 2],
+        ],
+        // By different fields: a charge with an amount, or any row with a region.
+        [
+            'by_two_fields',
+            {
+                ...count,
+                measures: [
+                    { name: 'n', op: 'count', field: 'amount_cents', where: kind('charge') },
+                    { name: 'regions', op: 'count_distinct', field: 'region' },
+                ],
+                value: { add: ['n', 'regions'] },
+            },
+            ...[4, 4],
+        ],
+        // A checkbox can't be asked whether it is empty: the figure is there, and these say they weren't counted.
+        [
+            'with_a_checkbox',
+            {
+                ...count,
+                measures: [
+                    { name: 'ticks', op: 'count_distinct', field: 'is_test' },
+                    { name: 'regions', op: 'count_distinct', field: 'region' },
+                ],
+                value: { add: ['ticks', 'regions'] },
+            },
+            ...[null, null],
+        ],
+    ] as never;
+    for (const [metric, more, rows, value] of cases) {
+        expect([metric, await leftOut(metric, more)]).toEqual([metric, [[rows, value]]]);
+    }
+    // A level: of the refunds there are now, one is a test.
+    const level = { kind: 'balance', time: undefined, ...count };
+    const refunds = { ...level, measures: [{ name: 'n', op: 'count', where: kind('refund') }] };
+    expect(await leftOut('a_level', refunds, {})).toEqual([[1, 1]]);
+    const none = { ...level, measures: [{ name: 'n', op: 'count', where: kind('gift') }] };
+    expect(await leftOut('an_empty_level', none, {})).toEqual([[0, 0]]);
+    // Each side of a ratio says its own.
+    const g = await world(rows);
+    await published(g, flowMetric(g.sales));
+    await published(g, refundsMetric(g.sales));
+    await make(g, ratioMetric());
+    await publishMetric(g, 'refund_rate', 1, 1);
+    const id = await g.make(['refund_rate'], { metric: 'refund_rate', window: NOVEMBER });
+    expect((await g.figure(id, 'refund_rate')).reads.map(({ metric, leftOut: of }) => [metric, of])).toEqual([
+        ['refunds', [{ label: 'Test orders', rows: 1, value: 40 }]],
+        ['gross_sales', [{ label: 'Test orders', rows: 2, value: 360 }]],
     ]);
 });
 
@@ -673,7 +765,8 @@ it('still gives the figure of a metric with no room in its query for more counts
         const { value, reads } = await f.figure(id, metric);
         return { value, rows: reads[0]!.measures.map(({ rows }) => rows), leftOut: reads[0]!.leftOut };
     };
-    const tests = [{ label: 'Test orders', rows: 1, value: 1 }];
+    // Which rows count takes as many conditions again as the measure has.
+    const tests = [{ label: 'Test orders', rows: null, value: null }];
     await published(f, full('kinds', 49, 0));
     expect(await counts('kinds')).toEqual({ value: 2, rows: none, leftOut: tests });
     // Only what the source is verified by takes it past.
