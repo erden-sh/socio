@@ -138,6 +138,27 @@ it('says why a way can’t be published, and gives it no figures where they’d 
     ]);
 });
 
+it('says the same of the ratio as it is: a part out of use, or in another unit since', async () => {
+    const f = await world();
+    await next(f, flow(f.sales, 'gross_sales', SOUTH));
+    const archive = async (archived: boolean) => {
+        const { revision } = (await f.repo.get('refunds'))!;
+        await f.service.archive('alice', 'refunds', { baseRevision: revision }, archived);
+    };
+    const codes = (comparison: PartsComparison | null) =>
+        comparison!.ways.map(({ problems }) => problems.map(({ code }) => code));
+    await archive(true);
+    const without = await compare(f);
+    expect(codes(without)).toEqual([['part_archived'], ['part_archived']]);
+    // Out of use, it still counts what it did.
+    expect(values(without)[0]).toEqual(['', [0.1, 0.1, 0.1]]);
+    await archive(false);
+    await f.declare(f.sales, 'amount_cents', { kind: 'currency', settings: { currency: 'EUR', minorUnits: true } }, 1);
+    const moved = await compare(f);
+    expect(codes(moved)[0]).toEqual(['part_unfit', 'part_unfit']);
+    expect(values(moved)[0]).toEqual(['', undefined]);
+});
+
 it('gives a level as it is now, and last month’s only where it was recorded', async () => {
     const f = await metricsWorld(cleanup, ROWS);
     const { time: _, exclude: __, basis: ___, ...level } = flow(f.sales, 'open_orders');
@@ -201,6 +222,31 @@ it('never answers with a version that was replaced, or a part that went, while i
         1,
     );
     expect(await compare(f)).toBeNull();
+});
+
+it('looks again when a table went between the check and the read, and keeps what can still be read', async () => {
+    const f = await world();
+    await next(f, flow(f.ledger, 'gross_sales', SOUTH));
+    // As the runner refuses it: an answer with problems, and not an error.
+    const { run } = f.specs;
+    const problems = [{ path: '$.source.table', message: 'There is no such table.', code: 'no_table' }];
+    let meanwhile: (() => Promise<unknown>) | undefined;
+    vi.spyOn(f.specs, 'run').mockImplementation(async (...asked) => {
+        const { source } = (asked[1] as { spec: { source: { dataset: string } } }).spec;
+        if (source.dataset !== f.ledger) {
+            return run(...asked);
+        }
+        const act = meanwhile;
+        meanwhile = undefined;
+        await act?.();
+        return { ok: false, problems };
+    });
+    expect(values(await compare(f))).toEqual([
+        ['', [0.1, 0.1, 0.1]],
+        ['gross_sales', ['failed', 'failed', 'failed']],
+    ]);
+    meanwhile = () => next(f, flow(f.sales, 'gross_sales', SOUTH));
+    expect(values(await compare(f))[1]).toEqual(['gross_sales', [0.1, 0.15, 0.1357]]);
 });
 
 it('leaves out a figure that can’t be read and keeps the others, but not once there were too many reads', async () => {

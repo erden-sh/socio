@@ -1821,15 +1821,17 @@ export class Metrics implements MetricUsesShape {
         const reads: Array<[Reading] | [Reading, Reading] | undefined> = [];
         for (const take of [[], ...each, ...(newer.length > 1 ? [newer] : [])]) {
             const way = withParts(def, take);
-            const { problems, unit } = take.length
-                ? await this.check(reader, way, { of: name, publishing: new Set() })
-                : {
-                      problems: [],
-                      unit:
-                          (await this.sees(access, metric!, current)) && !(await this.unitChange(access, current))
-                              ? current.unit
-                              : undefined,
-                  };
+            // As it is, its name and what it counts are its own already, and its figures are in the unit it was saved with.
+            const checked = await this.check(reader, way, {
+                ...(take.length ? { of: name } : { trying: true }),
+                publishing: new Set(),
+            });
+            const holds =
+                !take.length &&
+                (await this.sees(access, metric!, current)) &&
+                !(await this.unitChange(access, current));
+            const unit = take.length ? checked.unit : holds ? current.unit : undefined;
+            const { problems } = checked;
             ways.push({ take: take.map((part) => part.metric), problems, ...(unit ? { unit } : {}) });
             reads.push(unit && (await this.reading(access, way)));
         }
@@ -1902,8 +1904,10 @@ export class Metrics implements MetricUsesShape {
                             ...(hasLevel(way) && isNow ? { asOf: today } : {}),
                         }),
                         (error: unknown): PartsFigure => {
-                            // One that takes too long leaves the others; too many reads a minute doesn't.
-                            if (signal?.aborted || !(error instanceof DataError) || error.status === 429) {
+                            // One that takes too long, or whose table went since it was checked (`run` refuses
+                            // that), leaves the others: what is so now is looked at next. Too many reads a minute doesn't.
+                            const one = error instanceof DataError || error instanceof MetricError;
+                            if (signal?.aborted || !one || error.status === 429) {
                                 throw error;
                             }
                             return { failed: true };
