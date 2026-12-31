@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ErdenProject, ErdenProjectSummary, ErdenProjectWords, ErdenWords } from '@socio/shared/erden/api';
 
-import { dropKeptErden, LAST_SCREEN_KEY } from '../../src/shell/last-screen';
+import { dropKeptOff, LAST_SCREEN_KEY } from '../../src/shell/last-screen';
 import type { BoundedItem, BoundedItemState } from '../../src/sync/bounded-kind';
 import { colorsOf } from '../../src/theme/theme';
 
@@ -959,7 +959,10 @@ describe('the list', () => {
         expect(list).not.toHaveBeenCalled();
         const start = (kept: string, on: boolean) => {
             const values = new Map([[LAST_SCREEN_KEY, kept]]);
-            dropKeptErden({ get: (key) => values.get(key), set: (key, value) => void values.set(key, value) }, on);
+            dropKeptOff(
+                { get: (key) => values.get(key), set: (key, value) => void values.set(key, value) },
+                { dashboards: true, erden: on },
+            );
             return values.get(LAST_SCREEN_KEY);
         };
         expect(start('Erden', false)).toBe('Home');
