@@ -37,6 +37,7 @@ import { isAdmin } from '@socio/shared/roles';
 import { simpleHtmlToMarkdown } from '@socio/shared/text/simple-html';
 import type { User } from '@socio/shared/types';
 
+import type { ReaderHas } from '../docs/contract.js';
 import { BOARD_SEARCH_STATUSES, IssueError, type BoardShape, LIST_SORTS } from '../issues/contract.js';
 import type { Page } from '../pages/contract.js';
 import { SpaceAccessError } from '../spaces/contract.js';
@@ -269,6 +270,7 @@ export function agentMcpServer({
     person,
     origin,
     docs,
+    has,
     data,
     writes,
     metrics,
@@ -285,6 +287,8 @@ export function agentMcpServer({
     origin: string;
     /** Static product documentation; never workspace pages or secret values. */
     docs?: AgentDocsCatalog;
+    /** Whether a flag is on for the person: the help articles that need one. */
+    has?: ReaderHas;
     /** The read-only data tools' work (`data:read`, CB-452); none without it. */
     data?: AgentDataReads;
     /** The writing data tools' work (`dashboards:write`) and `list_views`, CB-452 step 14b; none without it. */
@@ -394,7 +398,7 @@ export function agentMcpServer({
                 inputSchema: {},
                 annotations: READ,
             },
-            () => ({ articles: docs.list(person.role) }),
+            () => ({ articles: docs.list(person.role, has) }),
         );
         tool(
             'read_docs',
@@ -409,7 +413,7 @@ export function agentMcpServer({
                 },
                 annotations: READ,
             },
-            ({ path }) => readAgentDocs(path, (url) => docs.markdown(url, person.role), compactDocs),
+            ({ path }) => readAgentDocs(path, (url) => docs.markdown(url, person.role, has), compactDocs),
         );
         tool(
             'search_docs',
@@ -419,7 +423,7 @@ export function agentMcpServer({
                 inputSchema: { query: z.string().trim().min(2).max(128) },
                 annotations: READ,
             },
-            async ({ query }) => ({ results: await docs.search(query, person.role) }),
+            async ({ query }) => ({ results: await docs.search(query, person.role, has) }),
         );
     }
 

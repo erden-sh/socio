@@ -47,6 +47,8 @@ const DAY = `'%Y-%m-%d'`;
 const DATE_TEXT = `'[0-9]{4}-[0-9]{2}-[0-9]{2}'`;
 /** The JSON number grammar, which `cellNumber` holds text to. */
 const JSON_NUMBER = `'-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?'`;
+/** Text as a bound value arrives: DuckDB's JSON takes no half of a surrogate pair. */
+const wellFormed = (text: string) => Buffer.from(text).toString();
 const UPPER = `'ABCDEFGHIJKLMNOPQRSTUVWXYZ'`;
 const LOWER = `'abcdefghijklmnopqrstuvwxyz'`;
 /** DuckDB's `date_trunc` and `date_diff` parts for each bucket. */
@@ -265,6 +267,15 @@ export const DUCKDB: Dialect = {
         return `CASE WHEN strlen(${text}) = length(${text}) THEN lower(${text}) ELSE ${DUCKDB.lowerOnce(text)} END`;
     },
     lowerOnce: (c) => `translate(${c}, ${UPPER}, ${LOWER})`,
+    nameOf(id, people, bind, join) {
+        // A table of them, one bound text, joined to the rows as they are read: a CASE of 2,000 names goes through
+        // them all for each row, and a subquery holds every column of every row. The first of two with one id
+        // counts, as in a CASE.
+        const names = new Map([...people].reverse().map((p) => [wellFormed(p.id), wellFormed(p.name)]));
+        const table = `SELECT unnest(from_json(${bind(JSON.stringify([...names]))}, '[["VARCHAR"]]')) AS c_v`;
+        const n = join((i) => `LEFT JOIN (${table}) AS c_p${i} ON c_p${i}.c_v[1] = ${id}`);
+        return `coalesce(c_p${n}.c_v[2], ${id})`;
+    },
     binary: (c) => c,
     endsWith: (low, p) => `suffix(${low}, ${p})`,
     noItems: (c, type) => `(len(${items(c, type)}) = 0)`,

@@ -117,13 +117,13 @@ it('a docs-only grant reads product help without gaining workspace page or board
         path: '/docs/chats',
         markdown: '# Chats\nStart here.',
     });
-    expect(docs.markdown).toHaveBeenCalledWith('/docs/chats', 'member');
+    expect(docs.markdown).toHaveBeenCalledWith('/docs/chats', 'member', undefined);
     const search = await client.callTool({
         name: 'search_docs',
         arguments: { query: 'conversation' },
     });
     expect(JSON.stringify(search)).not.toContain('OPERATOR_SENTINEL');
-    expect(docs.search).toHaveBeenCalledWith('conversation', 'member');
+    expect(docs.search).toHaveBeenCalledWith('conversation', 'member', undefined);
 });
 
 it('hidden and missing articles have the same refusal and caller arguments cannot supply a role', async () => {

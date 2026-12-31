@@ -433,6 +433,8 @@ class Compiler {
     /** The day a row counts on, and how many rows a group has. */
     private readonly countedOn: string;
     private readonly allRows: string;
+    /** What the rows are joined to for their order (`Dialect.nameOf`). */
+    private readonly joins: string[] = [];
     /** Each measure's columns: a row's value and whether it takes the row, their total, and the measure. */
     private readonly columns: ReadonlyArray<Record<'result' | 'value' | 'taken' | 'total', string>>;
     private span: { from: number; to: number } = { from: -Infinity, to: Infinity };
@@ -724,10 +726,11 @@ class Compiler {
             case 'person': {
                 const people = this.input.people ?? [];
                 const text = `(${dl.textOf(raw, type)})`;
-                // Names bound as parameters; past 2,000 people, by id.
+                // Past 2,000 people, by id.
+                const join = (sql: (n: number) => string) => this.joins.push(sql(this.joins.length)) - 1;
                 const name =
                     people.length && people.length <= 2_000
-                        ? `(CASE ${text} ${people.map((p) => `WHEN ${this.b.bind(p.id)} THEN ${this.b.bind(p.name)}`).join(' ')} ELSE ${text} END)`
+                        ? dl.nameOf(text, people, (v) => this.b.bind(v), join)
                         : text;
                 const keyed = (key: string) => `(CASE WHEN ${blank} THEN NULL ELSE ${key} END)${d}`;
                 return [emptyLast(blank), keyed(dl.lowerOnce(name)), keyed(dl.binary(name))];
@@ -1155,9 +1158,10 @@ class Compiler {
         }
         const head = this.head(where);
         const by = order.map(this.d.orderTerm).join(', ');
+        const joined = this.joins.map((join) => ` ${join}`).join('');
         const sql = apart
-            ? `WITH ${head.join(',\n')},\nq4 AS NOT MATERIALIZED (SELECT * FROM q3 WHERE ${this.inRange(range)})\nSELECT ${select.join(', ')} FROM q4, (SELECT count(*) AS c_n FROM q4) AS n ORDER BY ${by}${limit}`
-            : `WITH ${head.join(',\n')}\nSELECT ${select.join(', ')} FROM q3 WHERE ${this.inRange(range)}${after} ORDER BY ${by}${limit}`;
+            ? `WITH ${head.join(',\n')},\nq4 AS NOT MATERIALIZED (SELECT * FROM q3 WHERE ${this.inRange(range)})\nSELECT ${select.join(', ')} FROM q4${joined}, (SELECT count(*) AS c_n FROM q4) AS n ORDER BY ${by}${limit}`
+            : `WITH ${head.join(',\n')}\nSELECT ${select.join(', ')} FROM q3${joined} WHERE ${this.inRange(range)}${after} ORDER BY ${by}${limit}`;
         return {
             sql,
             params: this.b.params,
