@@ -31,6 +31,7 @@ const read = (metric: string, kind: MetricRead['kind']): MetricRead => ({
     value: metric,
     rows: {},
 });
+const OPEN = read('open', 'balance');
 const plan = (more: Partial<MetricPlan> = {}): MetricPlan => ({
     reads: [read('open', 'balance'), read('paid', 'flow')],
     figures: [
@@ -254,7 +255,7 @@ it('keeps “other values” apart from the rows without one, last, also as it i
         24,
         { columns: [REGION, { name: 'open', kind: 'number', role: 'measure' }] },
     );
-    const live = withOthersTogether(now, SUM, 'region', (v) => v === null || v === 'north');
+    const live = withOthersTogether(now, OPEN, 'region', (v) => v === null || v === 'north');
     const level = levelResult(months, { whole: { samples: [] }, split: groups, live });
     const result = alone(level, { bucket: 'month', splits: ['region'] });
     const seen = result.rows.map(({ values: { time, region, open }, other }) => [
@@ -279,9 +280,10 @@ it('keeps “other values” apart from the rows without one, last, also as it i
     expect(result.subtotals!.region!.map(({ values }) => values.open)).toEqual([7, 3, 14]);
     expect(result.subtotals!.time!.map(({ values }) => values.open)).toEqual([null, null, 24]);
     // A figure that doesn't add up, or that lacks groups, is empty.
-    const average = withOthersTogether(now, [{ name: 'open', op: 'avg', field: 'amount' }], 'region', () => false);
+    const averaged = { ...OPEN, query: { source: 'entries', measures: [{ ...SUM[0]!, op: 'avg' }] } };
+    const average = withOthersTogether(now, averaged as MetricRead, 'region', () => false);
     expect(average.rows).toEqual([{ values: { region: null }, figure: { value: null, cannotAdd: true }, other: true }]);
-    const cut = withOthersTogether({ ...now, truncated: true }, SUM, 'region', () => false);
+    const cut = withOthersTogether({ ...now, truncated: true }, OPEN, 'region', () => false);
     expect(cut.rows[0]!.figure).toEqual({ value: null, why: 'cut_short' });
 });
 

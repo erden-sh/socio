@@ -11,6 +11,7 @@ import { firstOfLevel } from '@socio/shared/dashboards/level-results';
 import type { ReadResult } from '@socio/shared/dashboards/metric-merge';
 import { recordedNotes } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
+import { dividedFigure, type Figure } from '@socio/shared/metrics/figure';
 import type { SampleGroup } from '@socio/shared/metrics/samples';
 
 import { dataReads } from '../src/server/dashboards/agent-read.js';
@@ -43,6 +44,7 @@ async function world(
         regions = ['n', null, 'elsewhere'],
         amounts = [500, 200, 40],
         shape,
+        more = [],
     }: {
         counted?: boolean;
         averaged?: boolean;
@@ -50,6 +52,8 @@ async function world(
         amounts?: Array<number | null>;
         /** What the balance is made of, for another than a sum, a count or an average. */
         shape?: Json;
+        /** Rows beside those. */
+        more?: Json[];
     } = {},
 ) {
     const paid = (id: string, amount_cents: number | null, region: string | null) => ({
@@ -60,7 +64,7 @@ async function world(
         paid_on: '2026-11-20T10:00:00Z',
     });
     const rows = amounts.flatMap((amount, i) => (i < regions.length ? [paid('abc'[i]!, amount, regions[i]!)] : []));
-    const f = await metricsWorld(cleanup, rows);
+    const f = await metricsWorld(cleanup, [...rows, ...more]);
     await f.declare(f.sales, 'region', {
         kind: 'select',
         settings: {
@@ -1081,7 +1085,7 @@ it('adds up the others of a night only where that is what they come to together'
         }) as unknown as ReadResult;
     const first = { rows: 1, others: true, chosen: { groups: [['n']], of: 3 } };
     const others = (groups: readonly SampleGroup[], adds: boolean) =>
-        firstOfLevel(night(groups), 'region', first, adds)
+        firstOfLevel(night(groups), 'region', first, { adds })
             .rows.filter(({ other }) => other)
             .map(({ figure }) => figure);
     const lacks = (rows: number) => [{ metric: 'open_orders', measure: 'open', rows }];
@@ -1595,6 +1599,25 @@ const SHAPES = {
     'an average': { measures: [{ ...TOTAL, op: 'avg' }], value: 'total' },
     // Its value doesn't use the average.
     'a sum beside an average': { measures: [TOTAL, { ...TOTAL, name: 'each', op: 'avg' }], value: 'total' },
+    // A measure with the metric's own name, which its query doesn't work out again.
+    'a sum of its own name beside an average': {
+        ...{
+            measures: [
+                { ...TOTAL, name: 'open_orders' },
+                { ...TOTAL, name: 'each', op: 'avg' },
+            ],
+            value: 'open_orders',
+        },
+    },
+    'an average of its own name': { measures: [{ ...TOTAL, name: 'open_orders', op: 'avg' }], value: 'open_orders' },
+    // Of rows of its own, none of which has an amount in the tests that lack them.
+    'an average less a sum': {
+        measures: [
+            { ...TOTAL, op: 'avg' },
+            { ...TOTAL, name: 'fees', where: { field: 'kind', op: 'is', value: 'refund' } },
+        ],
+        value: { sub: ['total', 'fees'] },
+    },
     'a distinct count': {
         ...{ basis: undefined, measures: [{ name: 'ids', op: 'count_distinct', field: 'id' }], value: 'ids' },
     },
@@ -1644,6 +1667,9 @@ it.each([
     ['a sum', false],
     ['a sum times a number', false],
     ['a sum beside an average', false],
+    ['a sum of its own name beside an average', false],
+    ['an average of its own name', true],
+    ['an average less a sum', true],
     ['an average', true],
     ['a distinct count', true],
 ] as const)('says the others of a night can’t be added up only where that is why: %s', async (shape, apart) => {
@@ -1680,6 +1706,9 @@ it.each([
     ['a sum', 'too large', [500, 10_000_000_000, -9_999_999_999], []],
     ['a sum times a number', 'too large', [500, 10_000_000_000, -9_999_999_999], []],
     ['a sum beside an average', 'amounts', [500, 200, 40], []],
+    ['a sum of its own name beside an average', 'amounts', [500, 200, 40], []],
+    ['an average of its own name', 'amounts', [500, 200, 40], LINE],
+    ['an average less a sum', 'amounts', [500, 200, 40], LINE],
     ['a sum', 'no amounts', [500, null, null], []],
     ['an average', 'amounts', [500, 200, 40], LINE],
     ['an average', 'one amount', [500, 200, null], []],
@@ -1727,4 +1756,31 @@ it('says of which of several figures it is, and nothing of a flow whose sum is t
     const result = await f.result(await f.make(query));
     expect(result.sampled).toBe(true);
     expect(saidOfOthers(result)).toEqual([['not-added-up-under', ['open_orders']]]);
+});
+
+it('says of groups that lack the amounts of one measure that they do, not that they can’t be added up', async () => {
+    const f = await world('UTC', {
+        shape: SHAPES['an average less a sum'],
+        regions: ['n', 'x', 'y'],
+        more: ['x', 'y'].map((region, i) => ({ id: `r${i}`, amount_cents: null, region, kind: 'refund' })),
+    });
+    const by = { window: OCTOBER_ON, bucket: 'month', groupBy: ['region'] };
+    const { rows } = await f.result(await f.make({ ...open, ...by }));
+    const today = rows.find(({ values, other }) => other && values.time === '2026-12-01')!;
+    expect(today).toMatchObject({ values: { open_orders: null }, empty: { open_orders: 'no_amounts' } });
+    expect(today).not.toHaveProperty('cannotAdd');
+});
+
+it('says a ratio has nothing to divide by, or lacks a part’s amounts, before that a part can’t be added up', () => {
+    const [apart, other]: Figure[] = [{ value: null, cannotAdd: true }, { value: 40 }];
+    const divided = (top: Figure, bottom: Figure) => dividedFigure(top, bottom, 'balance');
+    expect(divided(apart!, { value: 0 })).toEqual({ value: null, why: 'no_divisor' });
+    expect(divided(apart!, { value: null, why: 'no_rows' })).toEqual({ value: null, why: 'no_divisor' });
+    for (const why of ['no_amounts', 'not_sampled'] as const) {
+        expect(divided(apart!, { value: null, why })).toEqual({ value: null, why });
+        expect(divided({ value: null, why }, apart!)).toEqual({ value: null, why });
+    }
+    expect([divided(apart!, other!), divided(other!, apart!)]).toEqual([apart, apart]);
+    // Too large to tell: nothing says why.
+    expect(divided({ value: null }, other!)).toEqual({ value: null });
 });

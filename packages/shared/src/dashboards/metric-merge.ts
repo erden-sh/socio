@@ -27,7 +27,7 @@
  */
 import { bucketCuts, bucketStart, type ClosedRange } from '../dataset-query/dates.js';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
-import type { MeasureExpr, QueryMeasure, QuerySort } from '../dataset-query/spec.js';
+import type { MeasureExpr, QuerySort } from '../dataset-query/spec.js';
 import type { BaseMeasure } from '../dataset-query/spec.js';
 import { exprMeasures } from '../metrics/definition.js';
 import { amountsUnchecked, dividedFigure, readFigure, type Figure } from '../metrics/figure.js';
@@ -101,18 +101,26 @@ export const addsUp = ({ kind, value, query }: MetricRead) =>
         ),
     );
 
-/**
- * The measures a figure is worked out from that can't be added up over groups: neither sums nor counts. A
- * metric's value only adds, takes away or scales its measures, so with one of these no such figure can be. Without
- * any it still may not be `addsUp`: a sum times a number could be, though that isn't done for a past night.
- */
-export function apartMeasures(measures: readonly QueryMeasure[]): string[] {
-    const used = new Set(
-        measures.flatMap((one) => ('expr' in one ? exprMeasures(one.expr).map(({ name }) => name) : [])),
-    );
-    return measures.flatMap((one) =>
-        'op' in one && one.op !== 'sum' && one.op !== 'count' && (!used.size || used.has(one.name)) ? [one.name] : [],
-    );
+/** What may be said of several groups' figures of a balance together. */
+export interface Together {
+    /** They add up (`addsUp`). */
+    adds: boolean;
+    /**
+     * They can't be, whatever they are: a measure of its value is neither a sum nor a count. Not the opposite of
+     * `adds`: a sum times a number could be added up, though that isn't done for a past night.
+     */
+    apart?: boolean;
+    /** Its value has one measure: where no group has an amount of it, neither have they together. */
+    single?: boolean;
+}
+export function togetherOf(read: MetricRead): Together {
+    const used = new Set(exprMeasures(read.value).map(({ name }) => name));
+    const measures = (read.query.measures as readonly BaseMeasure[]).filter(({ name }) => used.has(name));
+    return {
+        adds: addsUp(read),
+        apart: measures.some(({ op }) => op !== 'sum' && op !== 'count'),
+        single: used.size === 1,
+    };
 }
 
 /** The figures of one row from each read's values there (`undefined` where a read has no row), and why the empty ones are. */

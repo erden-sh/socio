@@ -28,8 +28,7 @@ import { firstOfLevel, withOthersTogether } from '@socio/shared/dashboards/level
 import { comparedDates, comparedRange, comparedSteps, overlap } from '@socio/shared/dashboards/metric-compare';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import {
-    addsUp,
-    apartMeasures,
+    togetherOf,
     compareFigures,
     cutBeforeSort,
     mergeMetricResults,
@@ -72,7 +71,6 @@ import {
     type QuerySpec,
     type QueryWindow,
     type FigureMeasures,
-    type QueryMeasure,
 } from '@socio/shared/dataset-query/spec';
 import { canonicalJson } from '@socio/shared/metrics/definition';
 import { readFigure } from '@socio/shared/metrics/figure';
@@ -448,10 +446,10 @@ function mergedAnswer(
             return [];
         }
         // Beside a level kept by its choices alone, the others have the same groups.
-        const { kind, query } = plan.reads[i % plan.reads.length]!;
+        const read = plan.reads[i % plan.reads.length]!;
         return [
-            choices && kind !== 'balance'
-                ? withOthersTogether(answer.result, query.measures as QueryMeasure[], plan.splits[0]!, choices)
+            choices && read.kind !== 'balance'
+                ? withOthersTogether(answer.result, read, plan.splits[0]!, choices)
                 : answer.result,
         ];
     });
@@ -1311,13 +1309,7 @@ export class DashboardRuns {
                     return few && answer.status === 'ok' && plan.splits.length === 1
                         ? {
                               ...answer,
-                              result: firstOfLevel(
-                                  answer.result,
-                                  plan.splits[0]!,
-                                  few,
-                                  addsUp(read),
-                                  apartMeasures(read.query.measures as QueryMeasure[]).length > 0,
-                              ),
+                              result: firstOfLevel(answer.result, plan.splits[0]!, few, togetherOf(read)),
                           }
                         : answer;
                 };
