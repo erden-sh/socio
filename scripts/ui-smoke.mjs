@@ -745,6 +745,7 @@ try {
         // Before any app code: the page is dark from public/theme-init.js alone
         // (no app code, so nothing hydrates).
         const bare = await context.newPage();
+        network.leave(bare);
         await bare.route(/\/assets\/.*\.js$/, (route) => route.abort());
         await bare.goto(base);
         const first = await bare.evaluate(() => ({

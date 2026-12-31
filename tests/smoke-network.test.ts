@@ -15,11 +15,13 @@ beforeEach(() => {
     context = new EventEmitter();
     network.watch(context as never);
 });
-function request(path: string, reason?: string) {
+const usual = {} as never;
+function request(path: string, reason?: string, page: unknown = usual) {
     const made = {
         url: () => `http://127.0.0.1:4310${path}`,
         method: () => 'GET',
         resourceType: () => 'script',
+        frame: () => ({ page: () => page }),
         failure: () => (reason ? { errorText: reason } : null),
         headers: () => ({ cookie: 'session=canary-cookie' }),
         postData: () => 'canary-body',
@@ -35,7 +37,7 @@ function request(path: string, reason?: string) {
 it('says nothing about a run whose requests all came', () => {
     context.emit('requestfinished', request('/assets/entry.client-S5IxcuSd.js'));
     request('/api/events');
-    context.emit('console', { text: () => 'something else' });
+    context.emit('console', { text: () => 'something else', page: () => usual });
     expect([network.lines(false), network.trouble, network.restarts]).toEqual([[], [], []]);
 });
 
@@ -43,7 +45,10 @@ it('reports what the network lost and the page that started again, also when the
     request('/assets/entry.client-S5IxcuSd.js?v=canary-query', 'net::ERR_NETWORK_CHANGED');
     // The page's own doing: only after a failure.
     request('/api/state', 'net::ERR_ABORTED');
-    context.emit('console', { text: () => '[start-check] a file of the page was lost; reloading once' });
+    context.emit('console', {
+        text: () => '[start-check] a file of the page was lost; reloading once',
+        page: () => usual,
+    });
     expect(network.lines(false)).toEqual([
         "network failures, not the app's: 1",
         '  2026-12-31T12:00:00.000Z GET /assets/entry.client-S5IxcuSd.js (script): net::ERR_NETWORK_CHANGED after 12 ms',
@@ -65,6 +70,25 @@ it('lists every failed and open request after a failure, without anything privat
         '  2026-12-31T12:00:00.024Z GET /api/conversations/…/events (script): no answer yet after 12 ms',
     ]);
     expect(lines.join('\n')).not.toMatch(/canary/);
+});
+
+it('leaves out a page whose files the step blocks itself, and takes a service worker’s requests', () => {
+    const blocked = {} as never;
+    network.leave(blocked);
+    request('/assets/a.js', 'net::ERR_NETWORK_CHANGED', blocked);
+    context.emit('console', {
+        text: () => '[start-check] the app has not started; the page says so',
+        page: () => blocked,
+    });
+    expect(network.lines(true)).toEqual(['failed requests: 0', 'requests still open: 0']);
+    const worker = {
+        ...request('/sw.js'),
+        frame: () => {
+            throw new Error('Service Worker requests do not have a frame');
+        },
+    };
+    context.emit('request', worker);
+    expect(network.lines(true)[1]).toBe('requests still open: 2');
 });
 
 it('keeps the names of routes and built files', () => {

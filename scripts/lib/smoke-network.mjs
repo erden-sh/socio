@@ -29,8 +29,18 @@ export function loggedPath(url) {
         .join('/');
 }
 
+/** The page a request belongs to; none for a service worker's. */
+function pageOf(request) {
+    try {
+        return request.frame().page();
+    } catch {
+        return undefined;
+    }
+}
+
 export class SmokeNetwork {
     #open = new Map();
+    #left = new Set();
     #failed = [];
     #restarts = [];
     #now;
@@ -41,13 +51,21 @@ export class SmokeNetwork {
 
     /** Follows a browser context's requests and its pages' own check, in all its pages and workers. */
     watch(context) {
-        context.on('console', (message) => this.#hear(message.text()));
-        context.on('request', (request) => this.#open.set(request, this.#now()));
+        context.on('console', (message) => this.#left.has(message.page()) || this.#hear(message.text()));
+        context.on('request', (request) => this.#left.has(pageOf(request)) || this.#open.set(request, this.#now()));
         context.on('requestfinished', (request) => this.#open.delete(request));
         context.on('requestfailed', (request) => {
+            if (!this.#open.has(request)) {
+                return;
+            }
             this.#failed.push(this.#entry(request, request.failure()?.errorText ?? 'failed'));
             this.#open.delete(request);
         });
+    }
+
+    /** Leaves a page out whose files a step blocks itself. */
+    leave(page) {
+        this.#left.add(page);
     }
 
     #hear(text) {
@@ -82,7 +100,7 @@ export class SmokeNetwork {
     }
 
     #entry(request, reason) {
-        const from = this.#open.get(request) ?? this.#now();
+        const from = this.#open.get(request);
         const took = this.#now() - from;
         const text = `${new Date(from).toISOString()} ${request.method()} ${loggedPath(request.url())} (${request.resourceType()}): ${reason} after ${took} ms`;
         return { reason, text };
