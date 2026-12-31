@@ -18,21 +18,22 @@ import { MODULE_IDS } from '@socio/shared/modules';
 
 import { watchReturns } from '../../hooks/use-tab-refresh';
 import { useErrorText } from '../../i18n/error-text';
-import { api, ApiError } from '../../lib/api';
+import { api } from '../../lib/api';
 import { useCrumbTitle } from '../../shell/crumb-title';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { useDifference } from './difference';
-import { useProblemLine } from './problem-line';
+import { isOver, Problems, usePublishParts } from './publish-parts';
 import { VersionChanges } from './VersionChanges';
 import './compare.css';
 
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Skeleton } from '@/components/ui/skeleton';
 
 const CARD = 'grid gap-4 rounded-2xl border bg-card p-5 [overflow-wrap:anywhere]';
-/** Refused for what is so now, and not for a slow line or a busy server: what the page shows isn't so any more. */
-const isOver = (failure: unknown) => failure instanceof ApiError && [403, 404, 409].includes(failure.status);
+/** What was looked at isn't so any more: that alone, or that their press did nothing too. */
+type Changed = 'shown' | 'not-saved' | 'not-published';
 
 const compare = (path: string, signal: AbortSignal) =>
     api<ComparePartsResponse>(`${path}/compare`, 'POST', undefined, signal).catch((failure: unknown) => ({ failure }));
@@ -48,11 +49,13 @@ export function NewerParts({ name }: { name: string }) {
     const errorText = useErrorText(['metrics', 'dataspace']);
     const path = `/metrics/${encodeURIComponent(name)}/newer-parts`;
     const [found, setFound] = useState<Pick<ComparePartsResponse, 'comparison'> | { failure: unknown }>();
+    /** The parts they chose to take at the newer version. */
+    const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
     const showing = useRef<AbortController>(undefined);
     /** The parts whose Keep or Undo isn't answered yet: until then theirs can't be pressed again, so no two cross. */
     const [waiting, setWaiting] = useState<ReadonlySet<string>>(new Set());
-    /** What they are told of a page that isn't what they opened: that alone, or that their press did nothing too. */
-    const [changed, setChanged] = useState<'shown' | 'not-saved'>();
+    /** What they are told of a page that isn't what they opened. */
+    const [changed, setChanged] = useState<Changed>();
     const shown = useRef(found);
     useEffect(() => {
         shown.current = found;
@@ -60,11 +63,12 @@ export function NewerParts({ name }: { name: string }) {
     /** The look on coming back to the tab. */
     const looking = useRef<AbortController>(undefined);
     const load = useCallback(
-        async (why?: 'not-saved') => {
+        async (why?: Changed) => {
             looking.current?.abort();
             showing.current?.abort();
             const { signal } = (showing.current = new AbortController());
             setFound(undefined);
+            setTicked(new Set());
             setChanged(why);
             const answer = await compare(path, signal);
             if (!signal.aborted) {
@@ -80,8 +84,16 @@ export function NewerParts({ name }: { name: string }) {
             showing.current?.abort();
         };
     }, [load]);
+    const comparison = found && 'comparison' in found ? found.comparison : undefined;
+    /** Once they press, what was being looked for is of before. */
+    const begin = useCallback(() => {
+        looking.current?.abort();
+        setChanged(undefined);
+    }, []);
+    const over = useCallback(() => load('not-published'), [load]);
+    const publish = usePublishParts(path, comparison, ticked, { showing, begin, over, reload: load });
     /** Back at the tab, the figures are read again under what is shown, and what isn't so any more goes. */
-    const pending = waiting.size > 0;
+    const pending = waiting.size > 0 || publish.busy;
     useEffect(() => {
         if (pending) {
             return;
@@ -99,18 +111,18 @@ export function NewerParts({ name }: { name: string }) {
                 }
                 if ('failure' in now || now.comparison?.of !== before.comparison?.of) {
                     setChanged('shown');
+                    setTicked(new Set());
                 }
                 setFound(now);
             });
         });
     }, [pending, path]);
-    const comparison = found && 'comparison' in found ? found.comparison : undefined;
     useCrumbTitle(name, comparison?.label ?? '');
 
     const page = { slot: 'newer-parts', module: MODULE_IDS.dashboards, title: t('dashboards.newer:title') };
     const since = changed && (
         <p role="alert" className="text-sm">
-            {changed === 'not-saved' && `${t('dashboards.newer:parts.not-saved')} `}
+            {changed !== 'shown' && `${t(`dashboards.newer:parts.${changed}`)} `}
             {t('dashboards.newer:parts.changed')}
         </p>
     );
@@ -131,16 +143,25 @@ export function NewerParts({ name }: { name: string }) {
                         </Button>
                     </div>
                 ) : (
-                    <p className="text-sm">{t('dashboards.newer:parts.nothing')}</p>
+                    <div className="grid gap-3 text-sm">
+                        <p>{t('dashboards.newer:parts.nothing')}</p>
+                    </div>
                 )}
             </WorkspacePage>
         );
     }
     const { label, parts, ways, unsteady } = comparison;
+    const tick = (metric: string, is: boolean) => {
+        // Over what is ticked by now: keeping a version unticks it once the server has answered.
+        setTicked((now) => {
+            const next = new Set(now);
+            next[is ? 'add' : 'delete'](metric);
+            return next;
+        });
+    };
     const keep = async ({ metric, newer }: NewerPart, kept: boolean) => {
         const { signal } = showing.current!;
-        looking.current?.abort();
-        setChanged(undefined);
+        begin();
         setWaiting((now) => new Set([...now, metric]));
         const answer = await api<MetricNewerParts>(path, 'PUT', {
             keep: { [metric]: kept ? newer : null },
@@ -157,6 +178,9 @@ export function NewerParts({ name }: { name: string }) {
         if ('failure' in answer) {
             toast.error(errorText(answer.failure, t('dashboards.newer:keep-error')));
             return;
+        }
+        if (kept) {
+            tick(metric, false);
         }
         const told = answer.newerParts.find((part) => part.metric === metric)?.kept;
         setFound((now) =>
@@ -178,6 +202,7 @@ export function NewerParts({ name }: { name: string }) {
         <WorkspacePage {...page} description={t('dashboards.newer:parts.description', { label, count: parts.length })}>
             <div className="grid max-w-3xl gap-4 text-sm">
                 {since}
+                {publish.draft}
                 {unsteady && (
                     <div className="grid justify-items-start gap-2">
                         <p>{t('dashboards.newer:unsteady')}</p>
@@ -188,15 +213,22 @@ export function NewerParts({ name }: { name: string }) {
                 )}
                 {/* What is wrong with it either way, each card says of its own. */}
                 {!ways[0]!.unit && (
-                    <Problems heading={t('dashboards.newer:parts.no-figures')} way={ways[0]!} label={label} />
+                    <Problems
+                        heading={t('dashboards.newer:parts.no-figures')}
+                        problems={ways[0]!.problems}
+                        label={label}
+                    />
                 )}
                 {parts.map((part, i) => (
                     <Part
                         key={part.metric}
                         {...{ part, comparison }}
                         way={ways[i + 1]!}
-                        waiting={waiting.has(part.metric)}
+                        waiting={publish.busy || waiting.has(part.metric)}
                         onKeep={(kept) => void keep(part, kept)}
+                        ticked={ticked.has(part.metric)}
+                        disabled={publish.busy || !publish.canTake(part.metric)}
+                        onTick={(is) => tick(part.metric, is)}
                     />
                 ))}
                 {both && (
@@ -211,6 +243,7 @@ export function NewerParts({ name }: { name: string }) {
                         />
                     </section>
                 )}
+                {publish.bar}
             </div>
         </WorkspacePage>
     );
@@ -221,13 +254,21 @@ function Part({
     part,
     comparison,
     way,
+    ticked,
+    disabled,
     waiting,
+    onTick,
     onKeep,
 }: {
     part: ComparedNewerPart;
     comparison: PartsComparison;
     way: PartsWay;
+    ticked: boolean;
+    /** The ratio can't be published with it. */
+    disabled: boolean;
+    /** For an answer: of its own Keep or Undo, or of publishing. */
     waiting: boolean;
+    onTick: (ticked: boolean) => void;
     onKeep: (keep: boolean) => void;
 }) {
     const { t } = useTranslation(['dashboards.newer']);
@@ -253,10 +294,20 @@ function Part({
                     <p>{t('dashboards.newer:changes-hidden', { version })}</p>
                 )}
             </div>
-            <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
                 <p role="status" className="w-full empty:hidden">
                     {kept && t('dashboards.newer:kept', { version, next: newer + 1 })}
                 </p>
+                {/* oxlint-disable-next-line jsx-a11y/label-has-associated-control -- Checkbox renders its button inside */}
+                <label className="flex min-h-11 items-center gap-2 font-medium">
+                    <Checkbox
+                        checked={ticked}
+                        disabled={disabled}
+                        onCheckedChange={(is) => onTick(is === true)}
+                        aria-label={t('dashboards.newer:parts.use-of', { version: newer, label })}
+                    />
+                    {t('dashboards.newer:parts.use', { version: newer })}
+                </label>
                 <Button
                     variant="outline"
                     size="sm"
@@ -363,23 +414,7 @@ function WayFigures({ comparison, way, heading }: { comparison: PartsComparison;
                     })}
                 </tbody>
             </table>
-            <Problems heading={t('dashboards.newer:parts.cant')} way={way} label={label} />
-        </div>
-    );
-}
-
-/** What is wrong with a way, a line each; the sentences name the metric a problem is of, and each is of the ratio. */
-function Problems({ heading, way, label }: { heading: string; way: PartsWay; label: string }) {
-    const line = useProblemLine();
-    const problems = way.problems.map((problem) => ({ ...problem, params: { ...problem.params, label } }));
-    return problems.length === 0 ? null : (
-        <div className="grid gap-1">
-            <p>{heading}</p>
-            <ul className="grid list-disc gap-1 pl-5">
-                {[...new Set(problems.map(line))].map((words) => (
-                    <li key={words}>{words}</li>
-                ))}
-            </ul>
+            <Problems heading={t('dashboards.newer:parts.cant')} problems={way.problems} label={label} />
         </div>
     );
 }
