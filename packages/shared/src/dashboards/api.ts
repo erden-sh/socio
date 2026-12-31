@@ -317,6 +317,11 @@ export interface DashboardResponse {
          * some. A run that has figures for one (`unlockedSince`) means that has changed: read it again.
          */
         locked?: string[];
+        /**
+         * To who edits it (`DASHBOARD_EDIT_FORM`): `POST /dashboards/validate` takes this dashboard's id from
+         * them, and then checks as a save over it does. An older server refuses the key.
+         */
+        checkedAsSaved?: true;
     };
     state: DashboardState | null;
 }

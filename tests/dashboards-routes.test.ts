@@ -2755,6 +2755,41 @@ it('says nothing of metrics without their flag, and gives who has it the fields 
     }
 });
 
+it('says to who edits a dashboard that a check may be of it, and finds nothing then that a save would take', async () => {
+    const f = await fixture();
+    const share = { source: 'payments', where: { field: 'kind', op: 'is_empty' }, of: { op: 'count' }, max: 0.5 };
+    const range = { name: 'range', label: 'Dates', kind: 'window', default: 'this_month', remember: 'url' };
+    const dated = definitionOf(f.dataset.id);
+    (dated.parameters as unknown[]).push(range);
+    Object.assign(dated.blocks.by_kind, { unverifiedWhen: ['named'] });
+    Object.assign(dated.blocks.by_kind.query, { time: { field: 'paid_on' }, window: { $param: 'range' } });
+    const checked = (more: object = {}) => ({
+        ...dated,
+        checks: [{ name: 'named', label: 'Payments have a kind', share: { ...share, ...more } }],
+    });
+    const old = checked();
+    const id = await makeDraft(f, checked({ time: { field: 'paid_on' }, window: { $param: 'range' } }));
+    // Saved before a save asked for dates.
+    f.db.prepare('UPDATE dashboards SET definition = ? WHERE id = ?').run(JSON.stringify(old), id);
+    const read = await f.alice(`/dashboards/${id}?form=edit`);
+    const { dashboard } = await json<DashboardResponse>(read);
+    expect(dashboard).toMatchObject({ checkedAsSaved: true, definition: old });
+    const reader = await f.alice(`/dashboards/${id}`);
+    expect((await json<DashboardResponse>(reader)).dashboard).not.toHaveProperty('checkedAsSaved');
+    // A copy an older server gave, which doesn't say so, isn't this one.
+    expect(read.headers.get('etag')).not.toBe(reader.headers.get('etag'));
+
+    const check = (body: object) => json<DashboardValidation>(f.alice('/dashboards/validate', 'POST', body));
+    expect(await check({ definition: old, dashboard: id })).toEqual({ ok: true, problems: [] });
+    const body = { baseVersion: 1, definition: old };
+    await json(f.alice(`/dashboards/${id}?form=edit`, 'PUT', body));
+    // As a new one it is asked, by a check and by a save alike.
+    const asked = [{ path: '$.checks[0].share', code: 'check_dates', params: { check: 'named', block: 'by_kind' } }];
+    expect((await check({ definition: old })).problems).toMatchObject(asked);
+    const refused = await json<{ problems: unknown[] }>(f.alice('/dashboards', 'POST', { definition: old }), 400);
+    expect(refused.problems).toMatchObject(asked);
+});
+
 it('answers a dashboard anew when a metric it names changes, though the dashboard didn’t', async () => {
     const f = await fixture({ dashboards: true, metrics: true });
     const orders = {

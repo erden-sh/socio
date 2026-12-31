@@ -58,8 +58,10 @@ const dated = (c: Context<AppEnv>) => c.req.query('levels') === 'dated';
 export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
     const app = new Hono<AppEnv>();
     /** A dashboard as this client asked for it (`Dashboards.shown`). */
-    const sent = (c: Context<AppEnv>, dashboard: DashboardResponse['dashboard']) =>
-        service.shown(c.get('user').id, dashboard, edits(c));
+    const sent = async (c: Context<AppEnv>, dashboard: DashboardResponse['dashboard']) => {
+        const shown = await service.shown(c.get('user').id, dashboard, edits(c));
+        return edits(c) ? { ...shown, checkedAsSaved: true as const } : shown;
+    };
     const sentIn = async (c: Context<AppEnv>, answer: DashboardResponse): Promise<DashboardResponse> => ({
         ...answer,
         dashboard: await sent(c, answer.dashboard),
@@ -167,11 +169,11 @@ export function dashboardRoutes(service: Dashboards, flags: FlagGate) {
         answer(async (c, userId) => {
             const { answer: stored, etag: whole } = await service.read(userId, c.req.param('id')!);
             const read = await sentIn(c, stored);
-            const { definition, metrics, locked } = read.dashboard;
+            const { definition, metrics, locked, checkedAsSaved } = read.dashboard;
             // A copy kept with the whole definition's tag isn't this one. A metric changes without the dashboard:
             // its words, its unit, whether it is still there. So does what the person may read.
             const form = createHash('sha256')
-                .update(JSON.stringify([definition, metrics, locked]))
+                .update(JSON.stringify([definition, metrics, locked, ...(checkedAsSaved ? [checkedAsSaved] : [])]))
                 .digest('base64url')
                 .slice(0, 16);
             const etag = read.dashboard === stored.dashboard ? whole : whole.replace(/"$/, `.${form}"`);
