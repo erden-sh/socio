@@ -124,6 +124,11 @@ export interface SpecRow {
      * are empty, as they are for the rows without a value: look at this first, or the two are taken for one.
      */
     other?: true;
+    /**
+     * An `other` row's empty figures that several values have but that can't be added up, such as averages or
+     * distinct counts. No `EmptyReason`: a client from before it has no words for a new one.
+     */
+    cannotAdd?: string[];
     /** A row behind a figure: what it brings to each measure that takes it (`RowBehind.brings`). */
     brings?: Record<string, string | null>;
 }
@@ -148,6 +153,8 @@ export interface SpecResult {
      * short. For a view, `{ count }`; for the rows behind a figure, `{ rows, counted }`. Running values have none.
      */
     totals: Record<string, SpecCell> | null;
+    /** Of a list of rows cut short (`FirstRows`): how many there are. */
+    listedOf?: number;
     /** A metric query's: why its empty totals are. */
     totalsEmpty?: EmptyFigures;
     /**

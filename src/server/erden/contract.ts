@@ -37,6 +37,8 @@ export interface ErdenProblem {
     /** The property it is about, and the rule it breaks, as IRIs. */
     path?: string;
     rule?: string;
+    /** The value that breaks the rule, for a person to read and, unless it is very long, as Erden has it: an N-Triples term. */
+    value?: { text: string; term?: string };
     /** The file that couldn't be read, and where. */
     file?: string;
     line?: number;

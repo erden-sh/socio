@@ -76,6 +76,7 @@ const everyRoute = (id: string) => {
         [`${at}/archive`, 'POST', { baseRevision: 3 }],
         [`${at}/restore`, 'POST', { baseRevision: 3 }],
         [`${at}/newer-parts`, 'PUT', { keep: {} }],
+        [`${at}/newer-parts/compare`, 'POST'],
         [`${at}/take-over`, 'POST'],
     ] as const;
 };
@@ -200,6 +201,7 @@ it('says to someone without its data what it says of a metric that isn’t there
         'POST /metrics/gross_sales/archive': '403 metrics.forbidden',
         'POST /metrics/gross_sales/restore': '403 metrics.forbidden',
         'PUT /metrics/gross_sales/newer-parts': '403 metrics.forbidden',
+        'POST /metrics/gross_sales/newer-parts/compare': '403 metrics.forbidden',
         'POST /metrics/gross_sales/take-over': '403 metrics.not_yours',
     });
     await w.share(w.id, null);

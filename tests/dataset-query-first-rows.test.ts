@@ -1,0 +1,118 @@
+/**
+ * Only the first rows of a query that lists them (`CompileInput.listed`), on both engines: the same ones in the
+ * same order as without a limit, each time, and how many there are.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { payment, rangeWorld, resultOf } from './helpers/range-world.js';
+import { specFixture } from './helpers/spec-fixture.js';
+
+const cleanup: Array<() => unknown> = [];
+afterEach(async () => {
+    for (const fn of cleanup.splice(0).reverse()) {
+        await fn();
+    }
+});
+
+/** 60 payments of two regions, over 6 days, many alike. */
+const ROWS = Array.from({ length: 60 }, (_, i) => ({
+    id: `p${(i * 37) % 60}`,
+    region: i % 3 ? 'West' : 'East',
+    amount: i % 4,
+    day: `2026-02-0${1 + (i % 6)}`,
+}));
+
+describe.each(['sqlite', 'duckdb'] as const)('the first rows on %s', (engine) => {
+    const world = async () => {
+        const f = await specFixture(
+            [
+                {
+                    name: 'payments',
+                    columns: [
+                        { name: 'id', type: 'TEXT' },
+                        { name: 'region', type: 'TEXT' },
+                        { name: 'amount', type: 'INTEGER' },
+                        { name: 'day', type: 'TEXT' },
+                    ],
+                    rows: ROWS,
+                    settings: [{ column: 'day', kind: 'date' }],
+                },
+            ],
+            { analyticalPerMinute: 100_000 },
+            {},
+            { engine },
+        );
+        cleanup.push(f.close);
+        return f;
+    };
+
+    it('are those that come first without a limit, whatever the order leaves open, and say how many there are', async () => {
+        const f = await world();
+        const exact = [{ field: 'region', value: 'West' }];
+        const dates = { time: { field: 'day' }, window: { between: ['2026-02-02', '2026-02-05'] } };
+        for (const spec of [{}, { sort: [{ field: 'amount', dir: 'desc' }] }, dates, { groupBy: [{ field: 'day' }] }]) {
+            const all = await f.run(spec, { exact });
+            expect(all.truncated).toBe(false);
+            expect(all).not.toHaveProperty('listedOf');
+            const some = await f.run(spec, { exact, first: { listed: 7 } });
+            expect([some.rows, some.truncated, some.listedOf]).toEqual([all.rows.slice(0, 7), true, all.rows.length]);
+            expect((await f.run(spec, { exact, first: { listed: 7 } })).rows).toEqual(some.rows);
+        }
+        const counted = await f.run({ groupBy: [{ field: 'day' }], totals: true }, { exact, first: { listed: 7 } });
+        expect([counted.totals, counted.listedOf]).toEqual([{ count: 40 }, 40]);
+    });
+
+    it('say nothing where they are all there are, or none', async () => {
+        const f = await world();
+        for (const [value, rows] of [
+            ['West', 40],
+            ['Nowhere', 0],
+        ] as const) {
+            const all = await f.run({}, { exact: [{ field: 'region', value }], first: { listed: 40 } });
+            expect([all.rows.length, all.truncated]).toEqual([rows, false]);
+            expect(all).not.toHaveProperty('listedOf');
+        }
+    });
+
+    it('leave groups and their figures as they are', async () => {
+        const f = await world();
+        const spec = {
+            groupBy: [{ field: 'day' }],
+            measures: [{ name: 'n', op: 'count' }],
+            totals: true,
+        };
+        const [all, asked] = [await f.run(spec), await f.run(spec, { first: { listed: 2 } })];
+        expect([asked.rows, asked.totals, asked.truncated]).toEqual([all.rows, all.totals, false]);
+        expect(asked.rows).toHaveLength(6);
+    });
+});
+
+it('opens a dashboard table’s row to 500 of its rows and says how many there are, and to all of fewer', async () => {
+    const f = await rangeWorld(
+        cleanup,
+        ['West', 'East'].flatMap((region, at) =>
+            Array.from({ length: 503 - 13 * at }, (_, i) => payment(`${region}${i}`, '2026-02-01', i, region)),
+        ),
+    );
+    const list = { source: 'pay', sort: [{ field: 'amount_cents', dir: 'desc' }] };
+    const table = (detail: Record<string, unknown>) => ({
+        ...{ type: 'table', title: 'T', label: { column: 'region', label: 'Region' } },
+        query: { source: 'pay', groupBy: [{ field: 'region' }], measures: [{ name: 'n', op: 'count' }] },
+        columns: [{ column: 'n', label: 'Payments' }],
+        detail: { query: detail, label: { column: 'id', label: 'Payment' } },
+    });
+    const definition = f.definition({ one: table(list) });
+    expect(resultOf(await f.dashboards.preview('alice', definition)).rows).toHaveLength(2);
+    const opened = async (region: string) => {
+        const { answer } = await f.dashboards.previewDetail('alice', definition, {
+            ...{ block: 'one', row: JSON.stringify([region]) },
+        });
+        return resultOf({ blocks: { one: answer } } as never);
+    };
+    const west = await opened('West');
+    expect([west.rows.length, west.truncated, west.listedOf]).toEqual([500, true, 503]);
+    expect([west.rows[0]!.values.id, west.rows.at(-1)!.values.id]).toEqual(['West502', 'West3']);
+    const east = await opened('East');
+    expect([east.rows.length, east.truncated]).toEqual([490, false]);
+    expect(east).not.toHaveProperty('listedOf');
+});

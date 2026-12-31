@@ -15,7 +15,7 @@
 import { bucketsOf, containsDay, todayIn, type ClosedRange } from '../dataset-query/dates.js';
 import type { RecordedFigures, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 import type { DateBucket, FirstGroups, QueryMeasure } from '../dataset-query/spec.js';
-import type { Figure } from '../metrics/figure.js';
+import { readFigure, type Figure } from '../metrics/figure.js';
 import {
     addedUp,
     sampleAtEnd,
@@ -26,7 +26,8 @@ import {
     type UntriedLevel,
 } from '../metrics/samples.js';
 
-import type { ReadResult, ReadRow, SampleOf } from './metric-merge.js';
+import type { MetricRead } from './metric-expand.js';
+import { togetherOf, type ReadResult, type ReadRow, type SampleOf, type Together } from './metric-merge.js';
 
 /** One night of a level, whole (`figure`) or by one split (`groups`). */
 export interface LevelSample {
@@ -281,7 +282,7 @@ export function levelResult(asked: LevelAsked, { whole, split, never, live }: Le
  */
 export function withOthersTogether(
     result: SpecResult,
-    measures: readonly QueryMeasure[],
+    read: MetricRead,
     split: string,
     isChoice: (value: SpecCell) => boolean,
 ): ReadResult {
@@ -303,9 +304,9 @@ export function withOthersTogether(
                 ? undefined
                 : addedUp(
                       some.map(({ values }) => values),
-                      measures,
+                      read.query.measures as readonly QueryMeasure[],
                   );
-            const figure: Figure = { value: null, ...(result.truncated ? { why: 'cut_short' as const } : {}) };
+            const figure: Figure = result.truncated ? { value: null, why: 'cut_short' } : notTogether(some, read);
             out.push({
                 values: {
                     ...sum,
@@ -331,8 +332,41 @@ export function withOthersTogether(
     };
 }
 
-/** Several groups' figures of one night as one: undefined where they don't add up. */
-function figureOfAll(rows: readonly ReadRow[], adds: boolean): Figure | undefined {
+/** The amounts several groups' figures lack, together. */
+function missingOf(figures: readonly Figure[]): Pick<Figure, 'missing'> {
+    const missing = new Map<string, NonNullable<Figure['missing']>[number]>();
+    for (const one of figures.flatMap((figure) => figure.missing ?? [])) {
+        const key = JSON.stringify([one.metric, one.measure]);
+        missing.set(key, { ...one, rows: one.rows + (missing.get(key)?.rows ?? 0) });
+    }
+    return missing.size ? { missing: [...missing.values()] } : {};
+}
+const hasSeveral = (figures: readonly Figure[]) => figures.filter(({ value }) => value !== null).length > 1;
+
+/** What to say of groups read now whose rows can't be made one: only what is sure, and else nothing. */
+function notTogether(rows: readonly ReadRow[], read: MetricRead): Figure {
+    const figureOf = (values: ReadRow['values']) => readFigure(read.metric, read.kind, read, values);
+    if (togetherOf(read).apart && hasSeveral(rows.map(({ values }) => figureOf(values)))) {
+        return { value: null, cannotAdd: true };
+    }
+    // Where none of them has an amount of some measure, neither have they together: one row with what any of them has.
+    const counts = new Set([...Object.values(read.rows), ...Object.values(read.amounts ?? {})]);
+    const names = [...new Set(rows.flatMap(({ values }) => Object.keys(values)))];
+    const any = names.map((name): [string, SpecCell] => {
+        const cells = rows.map(({ values }) => values[name] ?? null);
+        return [
+            name,
+            counts.has(name)
+                ? cells.reduce<number>((all, cell) => all + Number(cell ?? 0), 0)
+                : (cells.find((cell) => cell !== null) ?? null),
+        ];
+    });
+    const figure = figureOf(Object.fromEntries(any));
+    return figure.why === 'no_amounts' ? figure : { value: null };
+}
+
+/** Several groups' figures of one night as one. */
+function figureOfAll(rows: readonly ReadRow[], { adds, apart, single }: Together): Figure {
     const figures = rows.map(({ figure }) => figure ?? { value: null });
     const sum = adds
         ? addedUp(
@@ -340,28 +374,28 @@ function figureOfAll(rows: readonly ReadRow[], adds: boolean): Figure | undefine
               [{ name: 'sum', op: 'sum', field: 'sum' }],
           )
         : undefined;
-    if (!sum) {
-        return undefined;
+    if (sum) {
+        const why = sum.sum === null ? figures[0]?.why : undefined;
+        return { value: sum.sum!, ...(why ? { why } : {}), ...missingOf(figures) };
     }
-    const missing = new Map<string, NonNullable<Figure['missing']>[number]>();
-    for (const one of figures.flatMap((figure) => figure.missing ?? [])) {
-        const key = JSON.stringify([one.metric, one.measure]);
-        missing.set(key, { ...one, rows: one.rows + (missing.get(key)?.rows ?? 0) });
+    if (apart && hasSeveral(figures)) {
+        return { value: null, cannotAdd: true };
     }
-    const why = sum.sum === null ? figures[0]?.why : undefined;
-    return { value: sum.sum!, ...(why ? { why } : {}), ...(missing.size ? { missing: [...missing.values()] } : {}) };
+    // Of several measures, one group may lack an amount of one, and another of the other.
+    const none = single && figures.every(({ why }) => why === 'no_amounts');
+    return { value: null, ...(none ? { why: 'no_amounts' as const, ...missingOf(figures) } : {}) };
 }
 
 /**
  * A level's rows of the block's first groups alone, and of all its others as one: those past them and those that
  * aren't among the split's choices. A figure read now has them so already; a night's are added up here, and where
- * they don't add up (`adds`), what the others come to isn't known.
+ * they don't add up (`Together`), what the others come to isn't known.
  */
 export function firstOfLevel(
     result: ReadResult,
     split: string,
     { rows: most, others, chosen }: Pick<FirstGroups, 'rows' | 'others' | 'chosen'>,
-    adds: boolean,
+    how: Together,
 ): ReadResult {
     if (!chosen) {
         return result;
@@ -382,7 +416,7 @@ export function firstOfLevel(
             return {
                 ...one,
                 values: { ...one.values, [split]: null },
-                ...(own ? {} : { figure: figureOfAll(some, adds) ?? { value: null } }),
+                ...(own ? {} : { figure: figureOfAll(some, how) }),
                 other: true,
             };
         });
@@ -413,7 +447,7 @@ export function withoutRecorded(result: SpecResult, otherLabel: string): SpecRes
         };
     };
     const rowsOf = (rows: readonly SpecRow[]) =>
-        rows.map(({ recorded, earlierStep: _step, other, empty, ...row }): SpecRow => {
+        rows.map(({ recorded, earlierStep: _step, cannotAdd: _apart, other, empty, ...row }): SpecRow => {
             const { values, why } = emptied(row.values, recorded);
             const all = { ...empty, ...why };
             const named = other

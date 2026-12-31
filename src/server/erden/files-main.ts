@@ -4,6 +4,7 @@ import type { AddErdenWordBody, WriteErdenWordBody } from '@socio/shared/erden/a
 import { addWord } from './add-word.js';
 import { fileProblem } from './files.js';
 import { namesIn } from './known-names.js';
+import type { Stated } from './names.js';
 import { placesIn } from './places.js';
 import { wordsOf } from './words.js';
 import { writeWord } from './write-words.js';
@@ -16,6 +17,7 @@ import { writeWord } from './write-words.js';
 export interface Asked {
     files: Record<string, string>;
     addresses?: string[];
+    stated?: Stated[];
     names?: string[];
     /** Those they read, the one they want most first. */
     languages?: readonly string[];
@@ -26,10 +28,10 @@ export interface Asked {
     added?: { word: AddErdenWordBody; namespace: string };
 }
 
-function answerTo({ files, addresses, names, languages, word, seen, added }: Asked) {
+function answerTo({ files, addresses, stated, names, languages, word, seen, added }: Asked) {
     const began = (file: string) => void process.send!({ file });
     if (addresses) {
-        return [...placesIn(files, new Set(addresses), began)];
+        return [...placesIn(files, new Set(addresses), began, stated)];
     }
     if (names) {
         return [...namesIn(files, new Set(names), began)];
