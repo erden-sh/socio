@@ -14,6 +14,7 @@ import {
     columnAt,
     STATUS_COLORS,
     COMPARISON_DASH,
+    PARTIAL_DASH,
     DASHBOARD_CHART_HEIGHT,
     type SeriesMark,
     seriesLook,
@@ -443,6 +444,16 @@ export function DashboardChart(props: {
                                             strokeLinejoin="round"
                                             strokeLinecap="round"
                                         />
+                                        {line.partial ? (
+                                            // Flat ends: round ones would close its gaps.
+                                            <Path
+                                                d={line.partial}
+                                                fill="none"
+                                                stroke={palette[look.color - 1]}
+                                                strokeWidth={2}
+                                                strokeDasharray={PARTIAL_DASH}
+                                            />
+                                        ) : null}
                                         {line.dots.map((dot) => (
                                             <Circle
                                                 key={dot.x}

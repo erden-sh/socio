@@ -13,6 +13,7 @@ import {
     COMPARISON_DASH,
     DASHBOARD_CHART_HEIGHT,
     labelWidth,
+    PARTIAL_DASH,
     scaleFraction,
     REST_COLORS,
     seriesLook,
@@ -220,6 +221,62 @@ describe('the chart’s geometry', () => {
         expect(spark.last.x).toBeCloseTo(94);
     });
 
+    it('draws the step into a month that isn’t over apart, for each series, and never its comparison’s', () => {
+        const lines = (partial: boolean[], values: (number | null)[], more: object = {}) =>
+            chartGeometry(
+                {
+                    ...model,
+                    series: model.series.map((s) => ({ ...s, values })),
+                    labels: ['a', 'b', 'c'],
+                    partial,
+                    ...more,
+                },
+                'line',
+                false,
+                300,
+            );
+        const whole = [false, false, false];
+        const last = [false, false, true];
+        const solid = lines(whole, [1, 2, 3], { comparison: undefined }).lines[0]!;
+        expect(solid.partial).toBe('');
+        const comparison = { ...model.comparison!, values: [1, 2, 3] };
+        const open = lines(last, [1, 2, 3], { comparison });
+        const points = solid.path.split(/[ML]/).slice(1);
+        expect(open.lines).toHaveLength(2);
+        for (const line of open.lines) {
+            // The whole line ends at the last whole month, where the dashed step starts.
+            expect(line.path).toBe(`M${points[0]}L${points[1]}M${points[2]}`);
+            expect(line.partial).toBe(`M${points[1]}L${points[2]}`);
+            expect(line.dots).toEqual([]);
+        }
+        expect(open.comparison).toMatchObject({ kind: 'line', path: solid.path });
+        // No step without a value before it, nor into the first month, which the range may cut short.
+        expect(lines(last, [1, null, 3], { comparison: undefined }).lines[0]!.partial).toBe('');
+        const first = lines([true, false, false], [1, 2, 3], { comparison: undefined }).lines[0]!;
+        expect([first.path, first.partial]).toEqual([solid.path, '']);
+        const sheet = join(import.meta.dirname, '../../../../packages/plugin-ui/src/blocks/series-chart.css');
+        const web = readFileSync(sheet, 'utf8').match(/\.line\.partial \{\s*stroke-dasharray: ([^;]+);/)?.[1];
+        expect(PARTIAL_DASH).toBe(web);
+    });
+
+    it('draws a balance’s last step solid: with today in it, it is what there is now, and no part', () => {
+        const month = (time: string, open: number, more: object = {}) => ({ values: { time, open }, ...more });
+        const result = (more: object) => ({
+            columns: [
+                { name: 'time', kind: 'date' as const, role: 'time' as const },
+                { name: 'open', kind: 'number' as const, role: 'measure' as const },
+            ],
+            rows: [month('2026-10-01', 4), month('2026-11-01', 5), month('2026-12-01', 6, more)],
+            totals: null,
+            today: '2026-12-10',
+        });
+        const block = { x: 'time', series: [{ column: 'open', label: 'Open' }], bucket: 'month' as const };
+        const last = (more: object) =>
+            chartGeometry(chartModel(result(more) as never, block as never), 'line', false, 300).lines[0]!.partial;
+        expect(last({ now: true })).toBe('');
+        expect(last({ partial: true })).toMatch(/^M.+L/);
+    });
+
     it('marks a value with no neighbor with a dot: one bucket, or a gap on both sides, the comparison too', () => {
         const sparse = chartGeometry(
             {
@@ -397,7 +454,7 @@ describe('a chart over extreme values', () => {
             series: values.map((v, i) => ({ ...model.series[i % model.series.length]!, values: v })),
             ...(comparison ? { comparison: { ...model.comparison!, values: comparison } } : {}),
             labels: values[0]!.map((_, i) => `m${i}`),
-            partial: values[0]!.map(() => false),
+            partial: values[0]!.map((_, i, all) => i === all.length - 1),
             unverified: values[0]!.map((_, i) => i === 0),
         };
     };
@@ -411,7 +468,10 @@ describe('a chart over extreme values', () => {
             ...geometry.unverified,
             ...geometry.lines.flatMap((line) => line.dots.flatMap((dot) => [dot.x, dot.y])),
         ];
-        const paths = [...geometry.bars.map((bar) => bar.path), ...geometry.lines.map((line) => line.path)];
+        const paths = [
+            ...geometry.bars.map((bar) => bar.path),
+            ...geometry.lines.flatMap((line) => [line.path, line.partial]),
+        ];
         if (geometry.comparison?.kind === 'line') {
             paths.push(geometry.comparison.path);
             numbers.push(...geometry.comparison.dots.flatMap((dot) => [dot.x, dot.y]));
