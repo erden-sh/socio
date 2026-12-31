@@ -66,6 +66,7 @@ it('renders assistant chart data with native SVG, accessible labels, keyboard re
 it('says a tapped point until a tap elsewhere', () => {
     const view = render(<Markdown reply>{markdown}</Markdown>);
     const svg = view.querySelector('svg[data-chart]')!;
+    svg.getBoundingClientRect = () => new DOMRect(0, 0, 600, 240);
     const touch = (type: string, on: Element) =>
         act(() => {
             const event = new MouseEvent(type, { bubbles: true, clientX: 0 });
