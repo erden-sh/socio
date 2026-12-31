@@ -143,8 +143,8 @@ export interface CompileInput {
     first?: FirstGroups;
     /** Only so many rows, for a spec that lists them (`FirstRows`); one with groups and figures doesn't use it. */
     listed?: number;
-    /** The most rows the read keeps, where the engine is told: a spec that lists rows asks for no more than show that there are more. */
-    kept?: number;
+    /** The most rows a DuckDB read keeps, and how many the table has: a list of them may ask for no more (`sortsShort`). */
+    kept?: { rows: number; of: number };
     /** The key columns in key order (`PRAGMA table_info`'s `pk`); default: in column order. */
     keys?: readonly string[];
     /** The engine the statement is for: SQLite (the default) or DuckDB. */
@@ -412,6 +412,15 @@ class FieldRefs {
         return { q0, q1, q2, each };
     }
 }
+
+/**
+ * Whether DuckDB sorts only for the first rows. It does up to 5,000 of them, or 0.7% of the rows it expects (its own
+ * rule, `TopN::CanOptimize`); past that it sorts them all, and slower than with the count beside them, since numbering
+ * an analytical table's rows then keeps the sort on one thread. It expects fewer rows than a filter leaves, so a
+ * filtered list isn't asked this way. For 10,001 rows, before and after: 1 million 1.0 and 1.5 s (so it stays as
+ * before), 2 million 3.1 and 0.6 s, 6 million 10.4 and 1.2 s.
+ */
+const sortsShort = (first: number, of: number) => first <= 5_000 || first <= of * 0.007;
 
 /** Compiles a checked spec to one statement (SQLite unless the input names a dialect) and the plan to shape its rows. */
 export function compileSpec(input: CompileInput): CompiledSpec {
@@ -1126,7 +1135,8 @@ class Compiler {
         order.push(...(keys.length ? keys.map((_, i) => `k${i}`) : ['k0']));
         const page = this.input.page;
         const { listed, kept } = this.input;
-        const first = listed ?? (kept === undefined ? undefined : kept + 1);
+        const narrowed = where !== and([]) || !!this.near || range !== null;
+        const first = listed ?? (kept && !narrowed && sortsShort(kept.rows + 1, kept.of) ? kept.rows + 1 : undefined);
         // DuckDB counts them by themselves, and sorts only for the first: beside the rows it would hold every
         // column of each of them.
         const apart = first !== undefined && this.d.engine === 'duckdb';

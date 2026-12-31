@@ -4,6 +4,10 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { checkSpec, specFields } from '../src/server/dataspace/query-spec/check.js';
+import { compileSpec } from '../src/server/dataspace/query-spec/compile.js';
+import { DUCKDB } from '../src/server/dataspace/query-spec/duckdb.js';
+
 import { payment, rangeWorld, resultOf } from './helpers/range-world.js';
 import { specFixture } from './helpers/spec-fixture.js';
 
@@ -119,7 +123,7 @@ it('keeps the first rows and the count of a list past the row cap, asking an ana
     for (const spec of [
         {},
         { sort: [{ field: 'amount', dir: 'desc' }] },
-        { totals: true, filter: { field: 'region', op: 'is', value: 'West' }, groupBy: [{ field: 'day' }] },
+        { totals: true, groupBy: [{ field: 'day' }] },
     ]) {
         const all = await whole.run(spec);
         const some = await capped.run(spec);
@@ -133,6 +137,15 @@ it('keeps the first rows and the count of a list past the row cap, asking an ana
         expect([(await exactly.run(spec)).rows, (await exactly.run(spec)).truncated]).toEqual([all.rows, false]);
         expect(all.truncated).toBe(false);
     }
+    // A filtered one is asked as before: DuckDB can't tell how many rows are left to sort.
+    const filtered = {
+        totals: true,
+        filter: { field: 'region', op: 'is', value: 'West' },
+        groupBy: [{ field: 'day' }],
+    };
+    const [west, allWest] = [await capped.run(filtered), await whole.run(filtered)];
+    expect(asked.mock.lastCall![2]).not.toMatch(/ LIMIT /);
+    expect([west.rows, west.totals, west.truncated]).toEqual([allWest.rows.slice(0, 10), allWest.totals, true]);
     const none = await capped.run({
         totals: true,
         filter: { field: 'region', op: 'is', value: 'Nowhere' },
@@ -142,6 +155,42 @@ it('keeps the first rows and the count of a list past the row cap, asking an ana
     // One row asked of ten kept says ten.
     const few = await capped.run({}, { first: { listed: 1 } });
     expect([few.rows.length, few.listedOf]).toEqual([1, 40]);
+});
+
+it('asks for no more than it keeps only where DuckDB sorts for those alone', () => {
+    const columns = ['who', 'day'].map((name) => ({ name, type: 'TEXT', notNull: false, primaryKey: false }));
+    const table = { name: 'payments', columns: columns.map((c) => ({ ...c, defaultValue: null })) };
+    const settings = [{ column: 'day', kind: 'date' as const }];
+    const sql = (of: number, spec: Record<string, unknown> = {}, rows = 10_000) => {
+        const check = checkSpec({ source: { dataset: 'd', table: 'payments' }, ...spec }, { table, settings } as never);
+        expect(check.problems).toEqual([]);
+        return compileSpec({
+            spec: check.spec!,
+            fields: specFields(table.columns, settings),
+            table,
+            timeZone: 'UTC',
+            now: Date.UTC(2026, 1, 1),
+            me: 'u_ana',
+            dialect: DUCKDB,
+            kept: { rows, of },
+        }).sql;
+    };
+    // 10,001 rows are 0.7% of 1,428,715.
+    expect(sql(1_428_715)).toMatch(/ LIMIT \S+$/);
+    expect(sql(1_428_715)).not.toContain('count(*)');
+    const before = sql(1_428_714);
+    expect(before).toContain('count(*) OVER () AS c_n');
+    expect(before).not.toContain(' LIMIT ');
+    // Up to 5,000 at any size.
+    expect(sql(10, {}, 4_999)).toMatch(/ LIMIT \S+$/);
+    expect(sql(10, {}, 5_000)).not.toContain(' LIMIT ');
+    // DuckDB expects fewer rows than a filter or a window leaves.
+    for (const spec of [
+        { filter: { field: 'who', op: 'is_not_empty' } },
+        { window: { between: ['2026-01-01', '2026-01-31'] }, time: { field: 'day' } },
+    ]) {
+        expect(sql(50_000_000, spec)).not.toContain(' LIMIT ');
+    }
 });
 
 it('opens a dashboard table’s row to 500 of its rows and says how many there are, and to all of fewer', async () => {

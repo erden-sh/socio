@@ -502,7 +502,7 @@ export class SpecRunner {
             me: userId,
             people,
             ...(engine === 'duckdb' ? { dialect: DUCKDB } : {}),
-            ...(engine === 'duckdb' && rowCap !== undefined ? { kept: rowCap } : {}),
+            ...(engine === 'duckdb' && rowCap !== undefined ? { kept: { rows: rowCap, of: table.rowCount } } : {}),
         });
         if (compiled.steps) {
             patient?.onStatement?.(ranStatement(engine, compiled.steps, compiled.params));
