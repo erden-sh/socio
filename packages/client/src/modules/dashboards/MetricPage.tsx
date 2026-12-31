@@ -254,7 +254,8 @@ function Whole({
                         <LocalTime value={shown.publishedAt} format={dayOf} />
                     </p>
                 )}
-                {metric.newerParts && <NewerPartsLine ratio={metric} parts={metric.newerParts} />}
+                {/* Not of a version the draft below moves to already. */}
+                <NewerPartsLine ratio={metric} parts={metric.newerParts?.filter(({ drafted }) => !drafted)} />
                 {ownerId !== me && !metric.canTakeOver && owner && (
                     <p>{t('dashboards.metrics:owner.ask', { name: owner })}</p>
                 )}

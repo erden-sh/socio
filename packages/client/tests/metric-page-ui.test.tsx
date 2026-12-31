@@ -648,6 +648,13 @@ it('leads a ratio’s owner to its figures over newer parts, unless they keep th
     server['GET /api/metrics/net'] = () => whole({ ...mine, newerParts: [{ ...part, kept: true }] });
     await show('/metrics/net', 'Version 3, published');
     expect(text()).not.toContain('newer definition');
+    await act(async () => root.unmount());
+    // The draft right below moves to one of them already: only the other is named.
+    root = createRoot(host);
+    const sales = { metric: 'gross_sales', version: 1, label: 'Sales', newer: 3 };
+    server['GET /api/metrics/net'] = () => whole({ ...waiting, newerParts: [{ ...part, drafted: true }, sales] });
+    server['POST /api/metrics/net/draft/compare'] = () => comparing(waiting, 9_000, beside);
+    await show('/metrics/net', 'Net sales uses Sales, which has a newer definition.');
 });
 
 it('says whom to ask about someone else’s, with nothing to press', async () => {
