@@ -567,7 +567,10 @@ it('meets the conflict check when someone changed the cell before a busy dataset
     type(editor()!, 'Mine');
     key(editor()!, 'Enter');
     await until(() => vi.mocked(toast.error).mock.calls.length === 1, 'the refusal');
-    const [, options] = vi.mocked(toast.error).mock.calls[0]! as [string, { action: { onClick: () => void } }];
+    const [, options] = vi.mocked(toast.error).mock.calls[0]! as [
+        string,
+        { action: { label: string; onClick: () => void } },
+    ];
     act(() => options.action.onClick());
     await until(() => !!document.querySelector('[data-slot="cell-conflict"]'), 'the conflict');
     // It went with the value they had started from, and nothing is overwritten until they choose.

@@ -135,7 +135,7 @@ it('tells a socio, and a job that marks an item done', async () => {
         typeof dataTools
     >[1];
     const insert = dataTools(data, turn).find(({ name }) => name === 'data_insert')!;
-    const told = await insert.execute!({ table: 'orders', rows: [{ id: 'a' }] } as never, {} as never);
+    const told = await insert.execute!({ table: 'orders', rows: [{ id: 'a' }] });
     expect(told).toEqual({ error: BUSY.error, code: 'http_503' });
 
     const write = { op: 'upsert' as const, table: 'orders', rows: [{ id: 'a' }], key: ['id'] };
