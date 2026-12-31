@@ -456,6 +456,11 @@ it('leaves WAL when it is told to, whatever the setting', async () => {
     expect(await engine.wal.leave(path)).toBe('switched');
     expect(modeOf(path)).toBe('delete');
     expect(await engine.wal.leave(path)).toBe('single');
+    // While someone has the whole file it can't be told: another try, not an error.
+    const other = new DatabaseSync(path);
+    other.exec('BEGIN EXCLUSIVE');
+    expect(await engine.wal.leave(path)).toBe('inUse');
+    other.close();
 });
 
 it('refuses a read at once while another process has the whole file, with a rollback journal', () => {

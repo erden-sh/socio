@@ -293,11 +293,17 @@ export class WalKeeper {
             try {
                 db.exec(`PRAGMA busy_timeout=${LOCK_MS}`);
                 return journalModeOf(db) === 'wal';
+            } catch (error) {
+                // Someone has the whole file: not known, so not left.
+                if (busy(error)) {
+                    return undefined;
+                }
+                throw error;
             } finally {
                 db.close();
             }
         };
-        if (!inWal()) {
+        if (inWal() === false) {
             return 'single';
         }
         await this.shrink(path);
@@ -306,7 +312,7 @@ export class WalKeeper {
             if (!leave()) {
                 await this.doors.alone(path, leave);
             }
-            return inWal() ? 'inUse' : 'switched';
+            return inWal() === false ? 'switched' : 'inUse';
         });
     }
 }
