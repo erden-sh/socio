@@ -528,14 +528,17 @@ it('looks at each level once to know what is left, however many owners and datas
 /** Twelve levels with a split each, and an engine that takes `perMinute` reads in any 60 seconds. */
 async function busy(perMinute: number) {
     const f = await world();
-    for (let i = 0; i < 12; i++) {
-        await stored(
-            f,
-            f.level({ metric: `level_${i}`, dimensions: ['is_test'], value: { mul: ['open', i + 1] } }),
-            'alice',
-        );
-        await publishAsIs(f, `level_${i}`);
-    }
+    const publish = async (from: number, to: number) => {
+        for (let i = from; i < to; i++) {
+            await stored(
+                f,
+                f.level({ metric: `level_${i}`, dimensions: ['is_test'], value: { mul: ['open', i + 1] } }),
+                'alice',
+            );
+            await publishAsIs(f, `level_${i}`);
+        }
+    };
+    await publish(0, 12);
     const began: Array<{ at: number; split: boolean }> = [];
     f.specs.scheduledRoomIn = () => Math.max(0, (began.at(-perMinute)?.at ?? -Infinity) + MINUTE - f.clock.now);
     f.run.mockImplementation((...asked) => {
@@ -546,7 +549,7 @@ async function busy(perMinute: number) {
         f.clock.now += 300;
         return f.specs.run(...asked);
     });
-    return { ...f, began };
+    return { ...f, began, publish };
 }
 
 it('goes on as soon as the minute’s reads have room again, all in one tick', async () => {
@@ -579,13 +582,14 @@ it('starts before the last hour where there is more than fits in it: the last sp
     f.set.paceMs = 4 * MINUTE;
     const sampler = f.sampler();
     const end = at('2026-12-01T00:00:00Z');
-    const until = async (time: number) => {
+    const until = async (time: number, step = MINUTE) => {
         while (f.clock.now < time) {
             await sampler.tick();
-            f.clock.now += MINUTE;
+            f.clock.now += step;
         }
     };
     f.clock.now = end - 7 * 60 * MINUTE;
+    await until(end - 120 * MINUTE, 20 * MINUTE);
     await until(end - 97 * MINUTE);
     expect(f.began).toEqual([]);
     await until(end - 60 * MINUTE);
@@ -599,6 +603,24 @@ it('starts before the last hour where there is more than fits in it: the last sp
     expect(f.began.slice(early, early + 12).every(({ split }) => !split)).toBe(true);
     expect(await f.day()).toHaveLength(24);
     expect(f.log).toEqual([]);
+});
+
+it.each<[string, number, (f: Awaited<ReturnType<typeof busy>>) => unknown]>([
+    ['more levels are published', 110, (f) => f.publish(12, 16)],
+    ['the workspace moves to a zone where the day ends sooner', 150, (f) => (f.clock.zone = 'Etc/GMT-1')],
+])('starts at the next tick once there is too much for the time left, when %s', async (_, minutes, happens) => {
+    // Counted with four minutes a read, the first twelve levels take 96.
+    const f = await busy(100);
+    f.set.paceMs = 4 * MINUTE;
+    f.clock.now = at('2026-12-01T00:00:00Z') - minutes * MINUTE;
+    const sampler = f.sampler();
+    await sampler.tick();
+    expect(f.began).toEqual([]);
+    await happens(f);
+    f.clock.now += MINUTE;
+    await sampler.tick();
+    expect(f.began.length).toBeGreaterThan(0);
+    expect(f.began.every(({ split }) => split)).toBe(true);
 });
 
 it('goes over to the whole figures as the last hour begins, however many splits are left', async () => {

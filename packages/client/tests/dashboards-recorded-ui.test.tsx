@@ -445,11 +445,11 @@ it('says whose days they are only where the dashboard has another zone, and bind
     const november = early('2026-11-30', '2026-11-30T23:42:00Z');
     draw({ timeZone: now, recordedEarly: [november] });
     expect(lines().map((line) => line!.replace(/\s/g, ' '))).toEqual([
-        'The figures by group were recorded on November 30 at 6:42 PM, before the day ended and before the total, so they may not add up to it.',
+        'The figures by group were recorded on November 30 at 6:42 PM, before the day ended, so they may not add up to the total.',
     ]);
     draw({ timeZone: now, recordedEarly: [early('2026-10-31', '2026-10-31T23:05:00Z'), november] });
     expect(lines().map((line) => line!.replace(/\s/g, ' '))).toEqual([
-        'The figures by group were recorded before the day ended and before the total, so they may not add up to it: October 31 at 7:05 PM and November 30 at 6:42 PM.',
+        'The figures by group were recorded before the day ended, so they may not add up to the total: October 31 at 7:05 PM and November 30 at 6:42 PM.',
     ]);
     draw({ timeZone: now, recordedEarly: [{ ...november, ofPart: true }] });
     expect(lines().map((line) => line!.replace(/\s/g, ' '))).toEqual([

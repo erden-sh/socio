@@ -408,6 +408,19 @@ it('tells an agent when groups were read hours before the day ended', async () =
     });
 });
 
+it('says when groups were read early also where the total is another day’s', async () => {
+    const f = await world();
+    await f.keep('2026-11-29', 450);
+    await f.keep('2026-11-30', 'failed');
+    await f.keep('2026-11-30', [{ group: 'n', value: 400 }], f.sales, '2026-11-30T19:00:00Z');
+    const result = await f.result(await f.make({ ...open, window: NOVEMBER, groupBy: ['region'] }));
+    expect(result).toMatchObject({
+        totals: { open_orders: 450 },
+        totalsRecorded: { open_orders: { sampledOn: '2026-11-29' } },
+        recordedEarly: [{ day: '2026-11-30' }],
+    });
+});
+
 it('says nothing of rows it leaves out of a preview that is too large', async () => {
     const texts = ['a', 'b', 'c', 'd', 'e'];
     const row: SpecResult['rows'][number] = {
@@ -1156,6 +1169,20 @@ async function ratioWorld(more: Parameters<typeof world>[1] = {}) {
     };
     return { ...f, make, explained, rows };
 }
+
+it('tells an agent that a ratio only uses a figure read hours before the day ended', async () => {
+    const f = await ratioWorld();
+    await f.keep('2026-11-30', [{ group: 'n', value: 400 }], f.sales, '2026-11-30T19:00:00Z');
+    const id = await f.make({ metric: 'sold_rate', window: NOVEMBER, groupBy: ['region'] });
+    const reads = dataReads({ specs: f.specs, dashboards: f.dashboards } as never);
+    const preview = await reads.previewDashboard({ kind: 'user', userId: 'alice' }, { id });
+    const [block] = (preview as unknown as { blocks: Json[] }).blocks;
+    expect(block).toMatchObject({
+        ratiosUseFiguresRecordedEarly: [{ day: '2026-11-30', at: '2026-11-30T19:00:00.000Z', timeZone: 'UTC' }],
+        ratiosUseFiguresRecordedEarlyNote: expect.stringContaining('One of the two figures each ratio divides'),
+    });
+    expect(block).not.toHaveProperty('groupsRecordedEarly');
+});
 
 it('shows only the first groups of a ratio over a level as it is now, and the rest as its own ratio', async () => {
     const f = await ratioWorld();

@@ -253,7 +253,7 @@ it('lists the days of a chart’s points and the months without one, and says wh
     expect(
         read('line', answer([MONTH, OPEN], rows.slice(1, 2), early)).map((line) => line.replace(/\s/g, ' ')),
     ).toEqual([
-        'The figures by group were recorded on November 30 at 6:42 PM, before the day ended and before the total, so they may not add up to it.',
+        'The figures by group were recorded on November 30 at 6:42 PM, before the day ended, so they may not add up to the total.',
     ]);
     // The first few days are listed, as on the web: a tap says any point's.
     const year = Array.from({ length: 11 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`);

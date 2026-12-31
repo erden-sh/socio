@@ -26,7 +26,7 @@ import { setImmediate as othersTurn, setTimeout as pause } from 'node:timers/pro
 import { DataError } from '@socio/foundation/dataspace/data-error';
 import { addDays, todayIn, zoneStart } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecResult } from '@socio/shared/dataset-query/result';
-import type { MetricDefinition } from '@socio/shared/metrics/definition';
+import { METRIC_LIMITS, type MetricDefinition } from '@socio/shared/metrics/definition';
 import { figureMeasures, readFigure, rowCounts } from '@socio/shared/metrics/figure';
 import { metricQuery } from '@socio/shared/metrics/query';
 import { addedUp, METRIC_SAMPLE_LIMITS, SAMPLE_WINDOW_MS, type MetricSampleState } from '@socio/shared/metrics/samples';
@@ -142,8 +142,6 @@ export class MetricSampler {
     private complete = { day: '', versions: new Set<string>() };
     /** The leave to read each figure still to be read, by owner and dataset too: from the audit entry that counts it. */
     private leave = new Map<string, ScheduledReads>();
-    /** Before the last hour: when to look again whether to start. */
-    private lookAgainAt = 0;
     /** The day it was last said that some samples weren't taken. */
     private said = '';
     /** The day it was last said that analytical queries left no room for samples. */
@@ -191,7 +189,7 @@ export class MetricSampler {
         const day = todayIn(timeZone, now);
         const end = zoneStart(addDays(day, 1), timeZone);
         const lastHour = end - now <= SAMPLE_WINDOW_MS;
-        return end - now <= SAMPLE_EARLIEST_MS && (lastHour || now >= this.lookAgainAt)
+        return end - now <= SAMPLE_EARLIEST_MS
             ? { day, timeZone, end, lastHour, signal: this.stopping.signal }
             : undefined;
     }
@@ -282,11 +280,16 @@ export class MetricSampler {
 
     /** Before the last hour: reads from the end of what is left, until the rest fits in the time there is. */
     private async early(run: Run, settle: (target: Target, split: string) => Promise<Took>): Promise<boolean> {
+        const pace = this.ports.paceMs ?? SAMPLE_PACE_MS;
+        let count = run.targets.length * (1 + METRIC_LIMITS.dimensions);
+        const fits = () => count * pace <= run.end - this.now();
+        // Counted at every tick, since a level or another zone may come at any moment: each level is looked at only where there may be too many.
+        if (fits()) {
+            return false;
+        }
         const left = await this.left(run);
         const last = left.filter(({ split }) => split).reverse();
-        let count = left.length;
-        const pace = this.ports.paceMs ?? SAMPLE_PACE_MS;
-        const fits = () => count * pace <= run.end - this.now();
+        count = left.length;
         for (const { target, split } of last) {
             if (fits()) {
                 break;
@@ -302,11 +305,7 @@ export class MetricSampler {
             }
             count -= took === 'settled' ? 1 : 0;
         }
-        if (fits()) {
-            this.lookAgainAt = Math.min(this.now() + SAMPLE_RETRY_MS, run.end - count * pace);
-            return false;
-        }
-        return run.full.size > 0;
+        return !fits() && run.full.size > 0;
     }
 
     /** The published levels to sample, each once. */
