@@ -12,7 +12,7 @@ import { BUNDLED } from '../../src/i18n/bundled';
 import { createAppI18n } from '../../src/i18n/instance';
 import { say, type Line, type Translate } from '../../src/i18n/words';
 import { RangeButton, RangeSheet } from '../../src/screens/dashboard-range';
-import { dashboardBlocks, rangeView, runLine, staleNotice } from '../../src/shell/dashboards';
+import { dashboardBlocks, rangeShown, rangeView, runLine, staleNotice } from '../../src/shell/dashboards';
 
 // What a dashboard with a date range says on the phone, in the web's words:
 // the range on its button, the dates of blocks and checks that cover others,
@@ -69,6 +69,29 @@ const views = (def: ReadDefinition, shown = run) =>
     dashboardBlocks({ definition: def, run: shown, failed: null, open: {}, details: {}, now: NOW });
 const range = (more: object = {}) =>
     rangeView({ definition, run, params: run.params, asked: null, ...more } as never, NOW);
+
+/** What the tiles say under their figures, over the last 30 days, on a page that says `params`' or `asked`'s days. */
+const underTiles = (own: boolean, more: object = {}) => {
+    const kpisBlock = { ...kpis, query: { ...kpis.query, window: own ? days(30) : { $param: 'range' } } };
+    const def = { ...definition, blocks: { ...definition.blocks, kpis: kpisBlock } } as unknown as ReadDefinition;
+    const answer = salesRun.blocks.kpis as { result: object };
+    const window = { label: 'last_30_day', from: '2026-11-30', to: '2026-12-29', partial: true };
+    const result = { ...answer.result, window, windows: [], today: '2026-12-29' };
+    const shown = { ...run, blocks: { ...run.blocks, kpis: { ...answer, result } } } as unknown as ShownRun;
+    const state = { definition: def, run: shown, params: run.params, asked: null, ...more } as never;
+    const input = { definition: def, run: shown, failed: null, open: {}, details: {}, now: NOW };
+    const view = dashboardBlocks({ ...input, rangeDays: rangeShown(state, NOW) }).find(({ name }) => name === 'kpis');
+    return (view as unknown as { tiles: Array<{ partial: boolean; recorded: Line[] }> }).tiles[0]!;
+};
+
+it('says the days under a figure only where the page doesn’t say just those over it', () => {
+    const said = (...of: Parameters<typeof underTiles>) => underTiles(...of).recorded.map(en);
+    expect(said(false)).toEqual([]);
+    expect(said(true)).toEqual(['November 30 – December 29.']);
+    // Another range was asked for: the page says that one already.
+    expect(said(false, { asked: { range: days(90) } })).toEqual(['November 30 – December 29.']);
+    expect(underTiles(false).partial).toBe(false);
+});
 
 describe('its lines', () => {
     it('name the range and its days, by today in the dashboard’s time zone', () => {

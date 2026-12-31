@@ -8,7 +8,7 @@ import {
     type DashboardMetricInfo,
     type DashboardMetricsInfo,
 } from '@socio/shared/dashboards/api';
-import { formatDays, formatExact, formatFigure, formatMoment } from '@socio/shared/dashboards/blocks';
+import { formatDayOf, formatDays, formatExact, formatFigure, formatMoment } from '@socio/shared/dashboards/blocks';
 import type { DashboardExplainResponse, ExplainedFigure, ExplainedRead } from '@socio/shared/dashboards/explain';
 import { figureLines, unitColumn, type FigureLine } from '@socio/shared/dashboards/explain-lines';
 import {
@@ -253,6 +253,8 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
             again();
         }
     };
+    const recounted = response?.metric?.recounted;
+    const newer = known && 'newer' in known ? known.newer : undefined;
     const unit = words?.unit ?? { unit: 'number' as const };
     const basis = unit.unit === 'money' ? unit.basis : undefined;
     return (
@@ -357,10 +359,22 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     })}
                 </p>
             )}
-            {known && 'newer' in known && known.newer && 'dashboardId' in on && (
-                <p className="explain-quiet">
-                    {t('dashboards:newer.since', { version: known.newer.version })}{' '}
-                    <CompareLink dashboardId={on.dashboardId} />
+            {(recounted || newer) && 'dashboardId' in on && (
+                <p className={recounted ? undefined : 'explain-quiet'}>
+                    {recounted
+                        ? t('dashboards:newer.stays', {
+                              version: response!.metric!.version,
+                              newer: recounted.version,
+                              day: formatDayOf(recounted.publishedAt),
+                          })
+                        : t('dashboards:newer.since', { version: newer!.version })}
+                    {/* Only who may change the dashboard is told of one to change to. */}
+                    {newer && (
+                        <>
+                            {' '}
+                            <CompareLink dashboardId={on.dashboardId} />
+                        </>
+                    )}
                 </p>
             )}
             {known && 'newerParts' in known && (

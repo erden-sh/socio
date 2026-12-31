@@ -320,6 +320,29 @@ it('tells who may move the dashboard of newer versions in one line, and in the p
     expect(panel()!.querySelector(`a[href="${LINK}"]`)).not.toBeNull();
 });
 
+it('says which version the dashboard shows and that it stays, once a newer one counts otherwise', async () => {
+    const { explain } = server;
+    const publishedAt = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    server.explain = (metric) => {
+        const answer = explain(metric) as DashboardExplainResponse;
+        return { ...answer, metric: { ...answer.metric!, recounted: { version: 2, publishedAt } } };
+    };
+    const said =
+        'This dashboard shows version 1. It stays that way until one of its editors switches to version 2, ' +
+        'which came out on December 31 and counts differently.';
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes(said), 'what it shows');
+    // Whoever can't change the dashboard has nothing to compare.
+    expect(panel()!.querySelector('a[href="/dashboards/db1/compare"]')).toBeNull();
+    act(() => root.render(null));
+    server.dashboard.dashboard.metrics!.names.net = { ...info('Net sales'), newer: { version: 2 } } as never;
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes(`${said} Compare`), 'the way to the comparison');
+    expect(panel()!.textContent).not.toContain('has been published since');
+});
+
 it('tells a ratio’s owner that its parts have a newer version, on the page and in the panel, unless they keep theirs', async () => {
     const lines = () => [...document.querySelectorAll('[data-slot="newer-parts-line"]')].map((one) => one.textContent);
     const part = (label: string, more = {}) => ({ metric: label.toLowerCase(), version: 1, newer: 2, label, ...more });
@@ -763,6 +786,15 @@ it('says which day a level is from, that a period isn’t over, and which rows l
     vi.mocked(Date.now).mockReturnValue(Date.parse('2025-12-01T12:00:00Z'));
     await open();
     await until(() => panel()!.textContent!.includes('As of Dec 1, 2025'), 'the figure once more');
+    expect(panel()!.textContent).toContain(formatDays('2025-11-01', '2025-11-30'));
+    expect(panel()!.textContent).not.toContain('so far');
+    // Dates that end today on any day don't go on either.
+    await escape();
+    await until(() => !panel(), 'the panel closed');
+    vi.mocked(Date.now).mockReturnValue(Date.parse('2025-11-30T12:00:00Z'));
+    server.explain = () => explained(figure({ range: { ...range, rolling: true }, missing, asOf: '2025-12-01' }));
+    await open();
+    await until(() => panel()!.textContent!.includes('As of Dec 1, 2025'), 'the last 30 days');
     expect(panel()!.textContent).toContain(formatDays('2025-11-01', '2025-11-30'));
     expect(panel()!.textContent).not.toContain('so far');
     // Without arithmetic, under the reason there is none.

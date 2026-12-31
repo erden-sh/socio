@@ -19,13 +19,19 @@ The panel works the figure out again when you open it. If the data changed since
 
 In Socio Mobile, tap the figure. You see the same explanation without the rows and the query.
 
+If a block has a small **i** instead, choose it to read what its figures mean and who defined them.
+
 If you can't read the data behind a figure, neither the figure nor its formula is shown. The panel names who defined the metric, so you know whom to ask about access.
 
 ## Partial periods
 
 A month that isn't over yet has fewer days than the month before, so its bar is shorter for that reason alone. Such a period is marked **Partial**, and a note says how much of it counts: "* May 2026 is partial (12 of 31 days)".
 
+A figure for the last 90 days, or any other dates that always end today, isn't marked: no more days are to come.
+
 A period is also partial when the dashboard's dates start or end in the middle of it. If you look at January 15 to March 31 by month, January has only 17 of its 31 days.
+
+In a tooltip or a table, a week goes by its first and last day, such as "Dec 7 – 13, 2026". If it isn't whole, the mark says how many of its days count: "Partial, 4 of 7 days".
 
 Compare a partial period with the same days of an earlier one, not with a whole one.
 
@@ -33,12 +39,18 @@ Figures that say how much there is at one time, such as open orders, aren't mark
 
 ## Figures recorded each night
 
-Some metrics say how much there is at one time, such as open orders or stock. The data tells only how much there is now, so Socio records these figures once a night, in the last hour of the workspace's day. A period with today in it, such as this month, shows how much there is now. Past periods show what was recorded:
+Some metrics say how much there is at one time, such as open orders or stock. The data tells only how much there is now, so Socio records these figures once a night, in the last hour of the workspace's day.
 
-- **Records start when the metric is published.** Earlier dates stay empty. They can't be filled in later.
-- **A past period shows its last day.** For May, that is the figure recorded on May 31. If that night is missing, the last one recorded among the period's final seven days is used, with a small date that says which day it's from. With none of those, the period stays empty.
-- **Splits are recorded too,** for up to five fields that have a list of choices, one field at a time. A chart filtered to only some rows has no recorded figures.
-- **The rows aren't kept.** The panel says when a figure was recorded, but it can't list the rows behind it. For how much there is now, it can.
+A dashboard shows how much there is now, whatever dates it's set to, and says **Now** under the figure. If its dates don't include today, it says **Now, not for the dates above**. It can't show past values yet. For those, ask a socio, or an agent you connected:
+
+> How many open orders did we have at the end of each month this year?
+
+What to know about past values:
+
+- **Records start when the metric is published.** Earlier dates have no figure. They can't be filled in later. An older version, or an archived metric, is recorded only while a published dashboard or ratio uses it.
+- **A past period is as of its last day.** For May, that is the figure recorded on May 31. If that night is missing, the last one recorded among the period's final seven days is used, and the answer names the day. With none of those, the period has no figure.
+- **Splits are recorded too,** for up to five fields that have a list of choices, one field at a time. There are no past values for other selections of rows.
+- **The rows aren't kept,** so nobody can list the rows behind a past value.
 
 **Not recorded** means that there is no record for that time. It doesn't mean zero.
 

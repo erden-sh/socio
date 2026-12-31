@@ -1265,6 +1265,14 @@ describe('tiles', () => {
         expect(view.querySelector('.tile-line')!.textContent).toBe('Down2.1 pts');
         render(<StatTile label="December" result={salesThisMonth} measure="net" />);
         expect(host.querySelector('.tile-label')!.textContent).toBe('DecemberPartial');
+        // The last 90 days always end today: they have all the days they ever have, and only say which.
+        const window = { label: 'last_90_day', from: '2026-09-04', to: '2026-12-02', partial: true };
+        const rolling = { ...salesThisMonth, window, today: '2026-12-02' };
+        render(<StatTile label="Lately" result={rolling} measure="net" />);
+        expect(host.querySelector('.tile-label')!.textContent).toBe('Lately');
+        expect(host.querySelector('[data-slot="tile-recorded"]')!.textContent).toMatch(
+            /^September 4\s–\sDecember 2\.$/,
+        );
         render(<StatTile label="Payouts" result={payoutsTile} measure="payouts" unverified />);
         expect(host.querySelector('[data-unverified]')!.textContent).toBe(
             'PayoutsUnverified$188,950Left out of totals until checks pass',

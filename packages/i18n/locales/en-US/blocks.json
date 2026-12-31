@@ -24,7 +24,9 @@
     "meaning": {
         "title": "What it means",
         "name": "What it means: {{label}}",
-        "owner": "Defined by {{name}}"
+        "owner": "Defined by {{name}}",
+        "recounted": "On {{day}}, {{name}} published a new way to count this. This dashboard keeps counting it the way it did before, until one of its editors changes that.",
+        "recounted-unnamed": "On {{day}}, a new way to count this was published. This dashboard keeps counting it the way it did before, until one of its editors changes that."
     },
     "explain": {
         "title": "How it’s worked out",
@@ -52,6 +54,7 @@
     },
     "recorded": {
         "so-far": "{{days}}, so far.",
+        "dates": "{{days}}.",
         "on": "Recorded on {{day}}.",
         "on-list": "Recorded before the period’s last day: {{parts, list}}.",
         "on-part": "{{name}} ({{day}})",

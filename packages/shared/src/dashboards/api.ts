@@ -325,6 +325,11 @@ export interface DashboardMetricsInfo {
 export interface FigureMeaning {
     meaning: string;
     owner?: string;
+    /**
+     * The dashboard counts it as before: when another way to count it came out, and who published that, where the
+     * workspace still knows them. Only to who reads the data of that version. No version is named, nor what changed.
+     */
+    recounted?: { at: number; by?: string };
 }
 
 /**

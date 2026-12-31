@@ -1,4 +1,4 @@
-import { Navigate, type LoaderFunctionArgs } from 'react-router';
+import type { LoaderFunctionArgs } from 'react-router';
 
 import { routeI18n } from '../../i18n/page-i18n';
 import { revalidateOn } from '../../lib/page-loader';
@@ -6,6 +6,7 @@ import { useFlag } from '../../shell/flags';
 import type { RouteHandle } from '../../shell/shell-context';
 
 import { MetricsPage } from './MetricsPage';
+import { PageUnavailable } from './PageUnavailable';
 
 export const handle: RouteHandle = {
     crumb: ({ t }) => [
@@ -23,5 +24,5 @@ export async function loader({ context }: LoaderFunctionArgs) {
 export const shouldRevalidate = revalidateOn({ search: false });
 
 export default function MetricsRoute() {
-    return useFlag('metrics') ? <MetricsPage /> : <Navigate to="/dashboards" replace />;
+    return useFlag('metrics') ? <MetricsPage /> : <PageUnavailable />;
 }

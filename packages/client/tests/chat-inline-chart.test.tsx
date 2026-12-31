@@ -63,6 +63,22 @@ it('renders assistant chart data with native SVG, accessible labels, keyboard re
     expect(table.querySelectorAll('tbody tr')).toHaveLength(3);
 });
 
+it('says a tapped point until a tap elsewhere', () => {
+    const view = render(<Markdown reply>{markdown}</Markdown>);
+    const svg = view.querySelector('svg[data-chart]')!;
+    svg.getBoundingClientRect = () => new DOMRect(0, 0, 600, 240);
+    const touch = (type: string, on: Element) =>
+        act(() => {
+            const event = new MouseEvent(type, { bubbles: true, clientX: 0 });
+            Object.defineProperty(event, 'pointerType', { value: 'touch' });
+            on.dispatchEvent(event);
+        });
+    ['pointermove', 'pointerout', 'click'].forEach((type) => touch(type, svg));
+    expect(view.querySelector('[role="status"]')?.textContent).toContain('Monday');
+    touch('pointerdown', document.body);
+    expect(view.querySelector('[role="status"]')).toBeNull();
+});
+
 it('keeps malformed, oversized, unknown-field and still-streaming fences as ordinary readable code', () => {
     const closed = markdown.slice(0, markdown.indexOf('\n```', 3) + 4);
     for (const source of [

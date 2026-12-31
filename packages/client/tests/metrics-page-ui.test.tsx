@@ -219,7 +219,7 @@ it('shows the archived ones apart, at an address of their own', async () => {
 
 it('isn’t there without metrics, and says where it is', async () => {
     flags = ['dashboards'];
-    await show('/dashboards/metrics', 'The dashboards');
+    await show('/dashboards/metrics', 'This page isn’t available. The address may be wrong, or it isn’t open to you.');
     expect(sent).toEqual([]);
     expect(handle.crumb!({ t: getI18n().t } as unknown as CrumbContext)).toEqual([
         { label: 'Dashboards', to: '/dashboards' },

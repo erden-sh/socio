@@ -48,21 +48,27 @@ A new metric is a **draft** that only you can use. An agent can write a draft fo
 
 ## Publish a metric
 
-A metric is published together with a dashboard that uses it. Open your draft dashboard on the web and choose **Publish**. **Review and publish** then shows:
+Publish a metric on the metric's own page, or together with a dashboard that uses it. Both are done on the web.
 
-- **Metrics that go live with it,** each with its figure, its unit and how it's worked out
-- **Who will see it**
+**On the metric's own page,** you see the draft's figure and **How it's worked out**. Choose **Publish…**. To find the page, see [See all metrics](#see-all-metrics).
+
+**Together with a dashboard,** open your draft dashboard and choose **Publish**. **Review and publish** then shows:
+
+- **Metrics that go live with it,** each with what it means and its figure for the last 90 days, or how much there is now. If some rows have no amount, it says how many. **How it's worked out** explains the figure.
+- **Who will see it.** If the dashboard isn't in a Space yet, only you will. To change that, choose **Share to a Space…** right there. People in the Space see the dashboard only once you publish it. Workspace admins see every Space, also those they aren't in.
 - **Checks** and anything **To fix first**
 
 If something changes while you are looking, nothing is published. The page shows how it is now, with the changes marked.
 
-From then on, everyone who can read the metric's data can use it, on other dashboards too. That stays so if you return the dashboard to draft. People who see the dashboard can read what the metric means, but they see its figures only if they can read its data.
+A metric that says how much there is at one time, such as open orders, is recorded every night from the day you publish it. A dashboard shows how much there is now; for past values, see [Figures recorded each night](/docs/metric-figures#figures-recorded-each-night).
+
+Once a metric is published, everyone who can read its data can use it, on other dashboards too. That stays so if you return the dashboard to draft. People who see the dashboard see the metric's figures, and what they mean, only if they can read its data.
 
 ## When a definition changes
 
 A published definition isn't edited. A change makes a new **version**, which only the metric's owner can publish. Ask a socio or your agent for the change. The new version is a draft until you publish it on the metric's own page, or with a draft dashboard, as you would a new metric. Taking a newer version into a ratio needs neither: its owner does that on a page of its own, as described below.
 
-On the metric's page, its owner sees the draft beside the published version: both figures, and what changed. **Publish…** makes it the current version, and **Discard…** throws it away. There is no **Publish…** for a metric that was never published, or if you can't read the data behind the published version. The page can't show you then what you would publish, so publish it with a dashboard. To find the page, see [See all metrics](#see-all-metrics).
+On the metric's page, its owner sees the draft beside the published version: both figures, and what changed. **Publish…** makes it the current version, and **Discard…** throws it away. There is no **Publish…** if you can't read the data behind the published version. The page can't show you then what would change, so publish the draft with a dashboard.
 
 Dashboards stay on the version they use, so no figure changes without someone deciding it. If you can edit such a dashboard, a line at the top says that the metric has a newer definition. Choose **Compare** there to see:
 
@@ -74,7 +80,7 @@ Then decide for each metric:
 - **Move to version 3** uses the new one. Nothing changes until you choose **Update dashboard**, or **Update for everyone** if the dashboard is published.
 - **Keep version 2** stays with the old one. You aren't told again until there is a version after that.
 
-A ratio, such as refund rate, divides one metric by another and keeps the versions it was published with. When one of those has a newer version, the ratio's owner sees a line on dashboards that use the ratio, where its figure is explained and in the list of metrics: "Refund rate uses Sales, which has a newer definition." Choose **Compare** there to see the ratio's figures as it is and with the newer version. Tick **Use version 2**, then choose **Publish version 3 of Refund rate**. Dashboards keep the version they use until someone updates them. **Keep version 1** leaves the ratio as it is, and you aren't told again until there is a version after that.
+A ratio, such as refund rate, divides one metric by another and keeps the versions it was published with. When one of those has a newer version, the ratio's owner sees a line on the ratio's own page, on dashboards that use it and where its figure is explained: "Refund rate uses Sales, which has a newer definition." Choose **Compare** there to see the ratio's figures as it is and with the newer version. Tick **Use version 2**, then choose **Publish version 3 of Refund rate**. Dashboards keep the version they use until someone updates them. **Keep version 1** leaves the ratio as it is, and you aren't told again until there is a version after that.
 
 For everyone who can edit a dashboard, its **Compare** page also says which version a ratio still uses.
 
@@ -82,7 +88,9 @@ For everyone who can edit a dashboard, its **Compare** page also says which vers
 
 On the web, open **Dashboards** and choose **Metrics**. The list shows every metric whose data you can read, with its figure for the last 90 days. For a metric that says how much there is at one time, such as open orders, it shows how much there is now.
 
-Choose a metric to open its page: its figure, what it means, who owns it and which version is published.
+Choose a metric to open its page: its figure, what it means, who owns it, which version is published and which dashboards use it. **How it's worked out** shows what the figure counts and leaves out, the rows behind it and its query.
+
+Once you can read two published versions of a metric, its page lists them under **Versions**, with the day each came out and who published it. The newest one says what changed since the version before. For an older one, choose **What changed**.
 
 ## Archive a metric you no longer need
 
@@ -93,6 +101,10 @@ The metric's owner opens its page and chooses **Archive…**. From then on:
 - If its figure is recorded each night, that goes on only while a published dashboard or ratio uses it. Nights without a record stay empty.
 
 Archived metrics are in the list under **Archived**. To bring one back, its owner opens it and chooses **Restore**. If another metric counts the same by then, it can't be restored. The page names the other one if you have access to it.
+
+## When a metric's data was deleted
+
+Once the data behind all versions of a metric is deleted, it has no figure any more. Its owner finds it in the list under **Data deleted**. If it was ever published, workspace admins do too. To delete the metric for good, open it and choose **Remove…**. If it was published, archive it first. You can't undo this, and dashboards that still use the metric say that it is gone.
 
 ## When a metric's owner has left
 

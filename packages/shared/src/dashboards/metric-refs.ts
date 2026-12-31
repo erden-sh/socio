@@ -442,6 +442,12 @@ export function bothFilters(
         : { filter: { all: [own, block] }, tooLong: true };
 }
 
+/** A filter that keeps the rows any of `filters` keeps, in the same two levels; nothing when that takes more than it may have. */
+export function anyFilter(filters: readonly FilterNode[]): FilterNode | undefined {
+    const lists = clauses({ any: [...filters] });
+    return lists && { all: lists.map((list) => (list.length === 1 ? list[0]! : { any: list })) };
+}
+
 /** The windows that end today. A balance is known only as it is now, so nothing divides by it for any other. */
 export const endsToday = (window: unknown) =>
     window === 'ytd' ||

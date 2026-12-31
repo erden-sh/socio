@@ -422,6 +422,8 @@ export interface MetricDashboardUse extends MetricDashboard {
     /** The Space it is in; absent for one that is its owner's alone. */
     spaceId?: string;
     version: number;
+    /** When a version that counts otherwise came out, where the newest one the person reads does: the figures differ. */
+    countedUntil?: number;
 }
 
 /** `GET /metrics/:name/dashboards`, by title: never that there are others the person can't open. */
@@ -477,6 +479,8 @@ export interface MetricRange {
     from: string;
     to: string;
     partial?: true;
+    /** It ends today on any day, such as the last 90 days: with `partial`, no more days are to come. */
+    rolling?: true;
 }
 
 /** What a saved metric is asked for, as `TryMetricBody` asks it of a definition. */

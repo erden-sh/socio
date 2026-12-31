@@ -20,15 +20,16 @@ import {
 import { datedBy } from '@socio/shared/dashboards/explain-rows';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import { mergeMetricResults, type ReadResult } from '@socio/shared/dashboards/metric-merge';
-import { bothFilters, type MetricQueryForm } from '@socio/shared/dashboards/metric-refs';
+import { anyFilter, bothFilters, type MetricQueryForm } from '@socio/shared/dashboards/metric-refs';
 import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio/shared/dashboards/resolve';
-import type { ClosedRange } from '@socio/shared/dataset-query/dates';
+import { isRolling, type ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult } from '@socio/shared/dataset-query/result';
 import type { BaseMeasure, FilterNode } from '@socio/shared/dataset-query/spec';
 import type { FieldDisplay, ViewFile, ViewUser } from '@socio/shared/dataset-views/contract';
 import { cellItems, formatCell } from '@socio/shared/dataset-views/format';
 import { resolveTitleField, visibleFields } from '@socio/shared/dataset-views/presentation';
 import { DATASET_VIEWS_SCHEMA } from '@socio/shared/dataset-views/schema';
+import { exprMeasures, type MetricDefinition } from '@socio/shared/metrics/definition';
 import { fitsQuery, readFigure } from '@socio/shared/metrics/figure';
 import { keptRows } from '@socio/shared/metrics/query';
 import type { RowsBehind } from '@socio/shared/metrics/rows-behind';
@@ -116,6 +117,51 @@ function whole(read: MetricRead, measures: readonly BaseMeasure[], verified: Fil
 /** A source's own filter counts toward its queries' limits too. */
 const verifiedOf = (def: ReadDefinition, read: MetricRead) =>
     (def as DashboardDefinition).sources[read.query.source]?.verified as FilterNode | undefined;
+
+/** What a row's field has to be for a measure to read an amount in it: text that is no number is neither. */
+const isAmount = (field: string): FilterNode => ({
+    any: [
+        { field, op: 'lt', value: 0 },
+        { field, op: 'gte', value: 0 },
+    ],
+});
+
+/**
+ * What counts the rows of a metric's figure: those a measure it is worked out from takes, with a value where that
+ * measure reads one. Nothing when saying which takes more than a filter may have. `amounts`: only what a sum of
+ * the field would read (`FigureMeasures.amounts`). `mixed`: its measures read in different ways, and a field of a
+ * kind that can't be asked whether it is empty (a checkbox) fails the query.
+ */
+function countedRows({
+    measures = [],
+    value,
+}: MetricDefinition): { of: Pick<BaseMeasure, 'field' | 'where'>; amounts: boolean; mixed: boolean } | undefined {
+    const names = new Set(value === undefined ? [] : exprMeasures(value).map(({ name }) => name));
+    const used = measures
+        .filter(({ name }) => names.has(name))
+        .map(({ op, field, where, verified }) => ({
+            field,
+            amounts: field !== undefined && op !== 'count' && op !== 'count_distinct',
+            takes: [...(where ? [where] : []), ...(verified ? [verified] : [])],
+        }));
+    const [one] = used;
+    const mixed = used.some(({ field, amounts }) => field !== one!.field || amounts !== one!.amounts);
+    const each = used.map(({ field, amounts, takes }): FilterNode[] => [
+        ...takes,
+        ...(!mixed || field === undefined ? [] : [amounts ? isAmount(field) : { field, op: 'is_not_empty' as const }]),
+    ]);
+    const all = !each.length || each.some((takes) => !takes.length);
+    const where = all ? undefined : anyFilter(each.map((takes) => ({ all: takes })));
+    if (!all && !where) {
+        return undefined;
+    }
+    const field = mixed ? undefined : one?.field;
+    return {
+        of: { ...(field === undefined ? {} : { field }), ...(where ? { where } : {}) },
+        amounts: !mixed && !!one?.amounts,
+        mixed,
+    };
+}
 
 /** The reads a figure of a block is made of: its own, or the two a ratio divides, in that order. */
 export const readsBehind = ({ figures, reads }: MetricPlan, metric: string): MetricRead[] => {
@@ -307,7 +353,10 @@ export async function explainFigure(
         ];
     });
 
-    /** The rows each exclusion leaves out of what the block shows, without those that one before it did. */
+    /**
+     * The rows each exclusion leaves out of what the block shows, without those that one before it did, nor those the
+     * figure wouldn't count anyway: a payment left out as a test is none of the refunds that are missing.
+     */
     const leftOutOf = async (
         read: MetricRead,
         part: ResolvedPart,
@@ -315,6 +364,7 @@ export async function explainFigure(
     ): Promise<ExplainedLeftOut[] | NotRun> => {
         const out: ExplainedLeftOut[] = [];
         const exclude = part.definition.exclude ?? [];
+        const rows = countedRows(part.definition);
         for (const [i, { label, when }] of exclude.entries()) {
             const first = bothFilters(when, keptRows(exclude.slice(0, i)).filter);
             const both = first.tooLong ? first : bothFilters(first.filter, query.filter);
@@ -323,18 +373,29 @@ export async function explainFigure(
             while (measures.some((one) => one.name === name)) {
                 name += '_';
             }
-            const counting: BaseMeasure[] = [...measures, { name, op: 'count' }];
+            const counting: BaseMeasure[] = [...measures, { name, op: 'count', ...rows?.of }];
             // More than one query may ask for, or too many exclusions to count each.
             if (
                 both.tooLong ||
+                !rows ||
                 i >= EXPLAIN_LIMITS.leftOut ||
                 !fitsQuery(counting, [both.filter, verifiedOf(def, read)])
             ) {
                 out.push({ label, rows: null, value: null });
                 continue;
             }
-            const counted = { ...read, query: { ...read.query, measures: counting, filter: both.filter! } };
+            const counted = {
+                ...read,
+                query: { ...read.query, measures: counting, filter: both.filter! },
+                figure: rows.amounts
+                    ? { ...read.figure, amounts: [...(read.figure.amounts ?? []), name] }
+                    : read.figure,
+            };
             const answer = await ask(counted, place);
+            if (answer.status === 'error' && rows.mixed) {
+                out.push({ label, rows: null, value: null });
+                continue;
+            }
             if (answer.status !== 'ok') {
                 return answer;
             }
@@ -411,7 +472,9 @@ export async function explainFigure(
           )
         : undefined;
     const { totalsEmpty, totalsMissing } = merged;
-    const window = merged.window && row?.days ? daysIn(row.days, merged.today) : merged.window;
+    /** One of the block's periods has dates of its own, which end with the period. */
+    const ofPeriod = !!merged.window && !!row?.days;
+    const window = ofPeriod ? daysIn(row!.days!, merged.today) : merged.window;
     return {
         status: 'ok',
         value: merged.totals?.[metric] ?? null,
@@ -419,7 +482,12 @@ export async function explainFigure(
         ...(totalsMissing?.[metric] ? { missing: totalsMissing[metric] } : {}),
         ...(merged.amountsUnchecked?.includes(metric) ? { amountsUnchecked: true as const } : {}),
         range: window
-            ? { from: window.from, to: window.to, ...(window.partial ? { partial: true as const } : {}) }
+            ? {
+                  from: window.from,
+                  to: window.to,
+                  ...(window.partial ? { partial: true as const } : {}),
+                  ...(!ofPeriod && isRolling(merged.window!.label) ? { rolling: true as const } : {}),
+              }
             : null,
         ...(reads.some(({ kind, recorded }) => kind === 'balance' && !recorded) ? { asOf: merged.today } : {}),
         timeZone: merged.timeZone,

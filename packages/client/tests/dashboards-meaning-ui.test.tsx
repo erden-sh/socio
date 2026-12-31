@@ -126,6 +126,33 @@ it('has a button on each card whose figures it can say something of, and says it
     ]);
 });
 
+it('says why the figure may be another elsewhere, by day and by name, and no more', async () => {
+    const at = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    const earlier = new Date(2020, 0, 5, 12).getTime();
+    render({
+        meanings: {
+            tiles: { net: { ...NET, recounted: { at, by: 'Ada' } } },
+            chart: { net: NET, refunds: { ...BACK, recounted: { at: earlier } } },
+        },
+    });
+    const stays = 'This dashboard keeps counting it the way it did before, until one of its editors changes that.';
+    await act(async () => buttons()[0]!.click());
+    expect(box()).toEqual([
+        [
+            ...['Net sales', 'Payments received minus refunds.'],
+            ...[`On December 31, Ada published a new way to count this. ${stays}`, 'Defined by Ada'],
+        ],
+    ]);
+    await act(async () => buttons()[0]!.click());
+    await focusIsBackOn(buttons()[0]!);
+    // Only the figure it is true of; the year when it isn't this one.
+    await act(async () => buttons()[1]!.click());
+    expect(box()).toEqual([
+        ['Net', 'Payments received minus refunds.', 'Defined by Ada'],
+        ['Back', 'Money given back.', `On January 5, 2020, a new way to count this was published. ${stays}`],
+    ]);
+});
+
 it('is reached, opened, read and closed without a mouse', async () => {
     render();
     const [button] = buttons();
