@@ -24,6 +24,7 @@ import { askableSocios, openAsk } from '../ask/ask-context';
 import { usePeopleNames } from '../dataspace/views/people';
 
 import { FigureReads, useListedFigure } from './metric-figure';
+import { NewerPartsLine } from './NewerPartsLine';
 import './add-block.css';
 
 import { Badge } from '@/components/ui/badge';
@@ -286,6 +287,7 @@ function MetricRow({
                     {refused}
                 </p>
             )}
+            <NewerPartsLine ratio={metric} parts={listed.newerParts} className="add-block-note" />
         </li>
     );
 }
