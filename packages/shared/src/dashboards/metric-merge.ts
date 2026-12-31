@@ -29,6 +29,7 @@ import { bucketCuts, bucketStart, type ClosedRange } from '../dataset-query/date
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 import type { MeasureExpr, QuerySort } from '../dataset-query/spec.js';
 import type { BaseMeasure } from '../dataset-query/spec.js';
+import { exprMeasures } from '../metrics/definition.js';
 import { amountsUnchecked, dividedFigure, readFigure, type Figure } from '../metrics/figure.js';
 import { noteOfBoth, type SampleNote } from '../metrics/samples.js';
 import type { MetricUnit } from '../metrics/units.js';
@@ -100,6 +101,28 @@ export const addsUp = ({ kind, value, query }: MetricRead) =>
         ),
     );
 
+/** What may be said of several groups' figures of a balance together. */
+export interface Together {
+    /** They add up (`addsUp`). */
+    adds: boolean;
+    /**
+     * They can't be, whatever they are: a measure of its value is neither a sum nor a count. Not the opposite of
+     * `adds`: a sum times a number could be added up, though that isn't done for a past night.
+     */
+    apart?: boolean;
+    /** Its value has one measure: where no group has an amount of it, neither have they together. */
+    single?: boolean;
+}
+export function togetherOf(read: MetricRead): Together {
+    const used = new Set(exprMeasures(read.value).map(({ name }) => name));
+    const measures = (read.query.measures as readonly BaseMeasure[]).filter(({ name }) => used.has(name));
+    return {
+        adds: addsUp(read),
+        apart: measures.some(({ op }) => op !== 'sum' && op !== 'count'),
+        single: used.size === 1,
+    };
+}
+
 /** The figures of one row from each read's values there (`undefined` where a read has no row), and why the empty ones are. */
 function figuresOf(
     { reads, figures }: MetricPlan,
@@ -140,7 +163,7 @@ function cellsOf(
     results: readonly ReadResult[],
     rows: ReadonlyArray<ReadRow | undefined>,
     earlier: EarlierAnswers | undefined,
-): Pick<SpecRow, 'values' | 'empty' | 'missing' | 'recorded'> {
+): Pick<SpecRow, 'values' | 'empty' | 'missing' | 'recorded' | 'cannotAdd'> {
     const { compare, figures } = plan;
     const none: Figure = { value: null, why: 'no_dates' };
     const before = earlier
@@ -153,11 +176,13 @@ function cellsOf(
     const empty = all.flatMap(([metric, { why }]) => (why ? [[metric, why] as const] : []));
     const missing = all.flatMap(([metric, { missing }]) => (missing ? [[metric, missing] as const] : []));
     const recorded = all.flatMap(([metric, , note]) => (note ? [[metric, note] as const] : []));
+    const apart = all.flatMap(([metric, one]) => (one.cannotAdd ? [metric] : []));
     return {
         values: Object.fromEntries(all.map(([metric, { value }]) => [metric, value])),
         ...(recorded.length ? { recorded: Object.fromEntries(recorded) } : {}),
         ...(empty.length ? { empty: Object.fromEntries(empty) } : {}),
         ...(missing.length ? { missing: Object.fromEntries(missing) } : {}),
+        ...(apart.length ? { cannotAdd: apart } : {}),
     };
 }
 

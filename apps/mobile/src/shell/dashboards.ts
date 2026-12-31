@@ -71,6 +71,7 @@ import {
     tooManyLine,
 } from '@socio/shared/dashboards/range-lines';
 import {
+    isNotAddedUp,
     missingAmounts,
     recordedDay,
     recordedNotes,
@@ -1033,12 +1034,18 @@ function chartSummary(block: ChartBlock, result: SpecResult, model: ChartModel):
     // A period with only the figure it is compared with has a point too.
     const drawn = [...model.series, ...(model.comparison ? [model.comparison] : [])];
     const missing = [...model.titles.keys()].filter((i) => drawn.every(({ values }) => values[i] == null));
+    // Called by its month, a row doesn't show that it is of the other values, and the line under the chart says nothing.
+    const byGroup = columnOf(result, columnOrTime(result, block.x).name)?.role === 'group';
     // The reason of a figure it is compared with names the earlier period, not this one.
     const reasoned = (i: number) =>
         block.series.some(({ column }) => {
-            const { recorded, empty } = result.rows[i] ?? {};
-            const note = recorded?.[column];
-            return !!empty?.[column] || (note !== undefined && 'notSampled' in note);
+            const row = result.rows[i];
+            const note = row?.recorded?.[column];
+            return (
+                !!row?.empty?.[column] ||
+                (note !== undefined && 'notSampled' in note) ||
+                (row !== undefined && byGroup && isNotAddedUp(row, column))
+            );
         });
     const unsaid = missing.filter((i) => !reasoned(i)).map((i) => model.titles[i]!);
     const values = {
@@ -1184,8 +1191,12 @@ function limitedLine(result: Pick<SpecResult, 'limited' | 'rows'>, total: boolea
     const shown = shownOf(result);
     return shown && webBlocks(total ? 'state.limited-total' : 'state.limited', shown);
 }
-const truncatedLine = (result: Pick<SpecResult, 'truncated' | 'rows'>) =>
-    result.truncated ? dashboards('table.truncated', { count: result.rows.length }) : null;
+const truncatedLine = ({ truncated, rows, listedOf: of }: Pick<SpecResult, 'truncated' | 'rows' | 'listedOf'>) =>
+    !truncated
+        ? null
+        : of === undefined
+          ? dashboards('table.truncated', { count: rows.length })
+          : webBlocks('state.limited', { shown: rows.length, of });
 
 function rowsOf(
     result: SpecResult,

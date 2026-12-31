@@ -398,6 +398,11 @@ export interface EveryGroup {
     most: number;
 }
 
+/** Of a query that lists rows, the first `listed` in its order, which is the same each time, and how many there are. */
+export interface FirstRows {
+    listed: number;
+}
+
 /** A spec's segments as a list, whichever form it used. */
 export const specSegments = (spec: Pick<QuerySpec, 'segments'>): QuerySegment[] =>
     spec.segments === undefined ? [] : Array.isArray(spec.segments) ? spec.segments : [spec.segments];

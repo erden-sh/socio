@@ -15,6 +15,7 @@ import { useNativeBar } from '../navigation/native-bar';
 import { useFirstFrameWithData } from '../platform/cold-start';
 import {
     checkLine,
+    earlierLine,
     editHref,
     editsOnWeb,
     type LineRow,
@@ -346,7 +347,7 @@ function Unread({ copy, failed, testID }: { copy: Copy<unknown>; failed: string;
 /** Says that what follows isn't how the project is now, and leads back. */
 function EarlierSave({ save, back }: { save: ErdenProjectSave; back: () => void }) {
     const say = useSay();
-    const line = `${say(erden('earlier.line'))} ${savedLine(save)}`;
+    const line = earlierLine(save, say);
     // Said as the save opens: what it shows looks like the project itself.
     useAnnouncement(line, { onAppear: true, shown: false });
     return (

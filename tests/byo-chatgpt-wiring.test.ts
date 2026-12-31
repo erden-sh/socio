@@ -37,6 +37,7 @@ import { telegramServices } from './helpers/telegram-channel.js';
 import { testDatabase } from './helpers/test-database.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 import { takeEgressAttempts } from './setup/egress-guard.js';
+import { tokenIn } from './support/token-leaks.js';
 
 // The ChatGPT kind gets the real fetch: tests stub the global one for the
 // shared backend only.
@@ -236,9 +237,11 @@ it('connects a ChatGPT plan through the registry and runs Dot turns on it', asyn
     });
     // Nothing the browser sees names the account, the person or a token.
     const shown = JSON.stringify(state.body);
-    for (const secret of [FAKE_ACCOUNT, FAKE_EMAIL, FAKE_NAME, 'rt_']) {
+    for (const secret of [FAKE_ACCOUNT, FAKE_EMAIL, FAKE_NAME]) {
         expect(shown).not.toContain(secret);
     }
+    expect(fake.state.issued.length).toBeGreaterThan(0);
+    expect(tokenIn(shown, fake.state.issued)).toBeUndefined();
     const stored = (await f.platform.inference.store.connection('bob', CHATGPT_KIND))!;
     expect(readBlob(stored.credentials)?.credentials?.accountId).toBe(FAKE_ACCOUNT);
     expect(stored.meta).toEqual({ plan: 'Plus' });
@@ -642,9 +645,11 @@ it('keeps several ChatGPT connections per person, each with its own sign-in, lab
         expect.objectContaining({ connectionId: home.connectionId, label: 'Home', status: { state: 'disconnected' } }),
     ]);
     expect(views[0]).not.toHaveProperty('label');
-    for (const secret of [FAKE_ACCOUNT, FAKE_EMAIL, FAKE_NAME, 'rt_']) {
+    for (const secret of [FAKE_ACCOUNT, FAKE_EMAIL, FAKE_NAME]) {
         expect(JSON.stringify(views)).not.toContain(secret);
     }
+    expect(fake.state.issued.length).toBeGreaterThan(0);
+    expect(tokenIn(views, fake.state.issued)).toBeUndefined();
     // Account → Inference still shows the default connection.
     expect((await bob<UserInferenceState>('/me/inference')).body.kinds).toEqual([
         expect.objectContaining({ id: CHATGPT_KIND, state: 'connected' }),
