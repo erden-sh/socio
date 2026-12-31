@@ -14,7 +14,7 @@
     "invalid": "Dashboards: a saved dashboard definition has problems; each problem is listed beside it (in English, with where it is).",
     "no_detail": "Dashboards: an app asked for the detail of a row in a block that isn't a table with a detail, or whose rows are placed by a date bucket, a segment or a range of values rather than one value of a field, or whose detail reads days in another time zone.",
     "no_metric": "Dashboards: a person asked how a figure of a block is worked out, and the block no longer shows it (someone changed the dashboard since the page was opened).",
-    "not_found": "Dashboards: a person opened a dashboard that was deleted, or one they can't see (another person's own dashboard, or a draft that isn't theirs).",
+    "not_found": "Dashboards: a person opened a dashboard that was deleted, one they can't see (another person's own dashboard, a draft that isn't theirs, or one no longer shared with them), or a wrong link. It must not say which: that would tell them that it exists. A button back to the list of dashboards follows it.",
     "query_failed": "Dashboards: one block's query failed for a reason the person can't act on except by retrying; shown in place of the block.",
     "reload_to_edit": "Dashboards: a person saved from an editor page opened before a Socio update, which would remove settings that page doesn't know. Nothing was saved; reloading the page would lose what they typed, so they copy it first.",
     "row_not_found": "Dashboards: a person opened a table row's detail, but the row is no longer in the table (the data changed since the dashboard loaded).",
