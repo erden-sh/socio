@@ -13,13 +13,6 @@ export function openToWrite(path: string) {
     return new DatabaseSync(url, { allowExtension: false });
 }
 
-/** Opens a dataset to write to it. Never makes a file: a dataset that was deleted or moved stays gone. */
-export function openToWrite(path: string) {
-    const url = pathToFileURL(path);
-    url.searchParams.set('mode', 'rw');
-    return new DatabaseSync(url, { allowExtension: false });
-}
-
 /** Between two tries to bring a file in WAL mode into one. */
 const RETRY_MS = 20;
 
