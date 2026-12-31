@@ -109,11 +109,10 @@ import {
     type ResolveContext,
     type SourceQuery,
 } from '@socio/shared/dashboards/resolve';
-import { undatedGuards } from '@socio/shared/dashboards/undated-guards';
+import { undatedProblems } from '@socio/shared/dashboards/undated-guards';
 import { todayIn } from '@socio/shared/dataset-query/dates';
 import {
     NAMED_WINDOWS,
-    coded,
     specPath,
     type QuerySpec,
     type SpecProblem,
@@ -356,15 +355,12 @@ interface Savable {
 /** What a save replaces. */
 type SavedOver = SaveOver & { before?: unknown };
 
-/** The checks that need dates of their own, now that the blocks they mark follow the dashboard's range. */
-function datesToAsk({ definition, expanded }: Savable, before: unknown): SpecProblem[] {
-    const whole = expanded?.definition ?? (definition as DashboardDefinition);
-    return undatedGuards(whole, before as DashboardDefinition | undefined).map(({ at, check, block }) => {
-        const [kind] = ['compare', 'share', 'count'].filter((one) => Object.hasOwn(check, one));
-        const message = `"${check.name}" checks every date, and "${block}", which it marks, follows the date range. Give the check "time" and "window": { "$param": "range" }, or a window of its own.`;
-        return coded(specPath(['checks', at, kind!]), 'check_dates', message, { check: check.name, block });
-    });
-}
+/** What a save asks of its checks, once the blocks they mark follow the dashboard's range. */
+const datesToAsk = ({ definition, expanded }: Savable, before: unknown): SpecProblem[] =>
+    undatedProblems(
+        expanded?.definition ?? (definition as DashboardDefinition),
+        before as DashboardDefinition | undefined,
+    );
 
 /** JSON text the store answered, parsed; undefined for anything else. */
 function parsed(text: unknown): unknown {

@@ -2,6 +2,7 @@
  * What a save asks of a dashboard's checks once it has a date range: dates,
  * where a check of every date marks a block that shows only some.
  */
+import { coded, specPath, type SpecProblem } from '../dataset-query/spec.js';
 import { canonicalJson } from '../jcs.js';
 
 import type { DashboardCheck, DashboardDefinition, ReadDefinition } from './definition.js';
@@ -53,3 +54,11 @@ export function undatedGuards(def: DashboardDefinition, before?: DashboardDefini
         return block === undefined ? [] : [{ at, check, block }];
     });
 }
+
+/** Each as what is wrong with the definition, at the check's place. */
+export const undatedProblems = (def: DashboardDefinition, before?: DashboardDefinition): SpecProblem[] =>
+    undatedGuards(def, before).map(({ at, check, block }) => {
+        const kind = 'compare' in check ? 'compare' : 'share' in check ? 'share' : 'count';
+        const message = `"${check.name}" checks every date, and "${block}", which it marks, follows the date range. Give the check "time" and "window": { "$param": "range" }, or a window of its own.`;
+        return coded(specPath(['checks', at, kind]), 'check_dates', message, { check: check.name, block });
+    });
