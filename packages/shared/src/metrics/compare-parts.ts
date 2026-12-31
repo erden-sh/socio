@@ -37,6 +37,12 @@ export interface ComparedNewerPart extends NewerPart {
 }
 
 export interface PartsComparison {
+    /**
+     * What a decision by it goes back with: another one once anything but the figures
+     * is otherwise, such as a version, a unit, what the owner reads or the dates.
+     * Not for rows that came since, a draft, or what is kept: those leave the choice as it is.
+     */
+    of: string;
     metric: string;
     label: string;
     /** The version published now, whose parts these are. */

@@ -36,7 +36,7 @@ const CELL = 80;
 const PROBLEMS = 10;
 
 const DRAFT_NOTE =
-    'Saved as a draft only the person sees. It isn’t in use: only they can publish it, and Socio has no screen for that yet. Tell them what it counts, what it leaves out (for a ratio, what each part does) and this figure, and ask whether that is right. Until they publish it, don’t present it as the workspace’s figure.';
+    'Saved as a draft only the person sees. It isn’t in use: only they can publish it, on the “Review and publish” page of a dashboard that uses it. Tell them what it counts, what it leaves out (for a ratio, what each part does) and this figure, and ask whether that is right. Until they publish it, don’t present it as the workspace’s figure.';
 const TRIED_NOTE = 'Nothing is saved: this is a try, not a metric. Say so if you show the figure.';
 
 type Service = Pick<Metrics, 'read' | 'validate' | 'try' | 'create' | 'save'>;

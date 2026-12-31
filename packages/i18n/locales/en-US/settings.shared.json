@@ -82,7 +82,9 @@
             "pages-write": "Create, edit, append to and delete pages in Spaces you can read",
             "docs-read": "Read product help articles available to your role",
             "data-read": "Read the datasets and dashboards you can read, and preview their figures",
+            "data-read-metrics": "Read the datasets, dashboards and metrics you can read, and preview their figures",
             "dashboards-write": "Make draft dashboards and personal views for you, and change drafts; only you publish them or share them",
+            "dashboards-write-metrics": "Make draft dashboards, draft metrics and personal views for you, and change drafts; only you publish them or share them",
             "plugins-read": "Read data in the Social strategy extension, if you may use it (other extensions ask for their own permission)",
             "plugins-write": "Add and change data in the Social strategy extension, if you may use it (other extensions ask for their own permission)",
             "offline-access": "Stay connected until you disconnect it, without asking again"

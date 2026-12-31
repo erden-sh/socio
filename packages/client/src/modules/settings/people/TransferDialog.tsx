@@ -307,7 +307,7 @@ function TransferDialogBody({
                                             </span>
                                             <span className="text-xs text-muted-foreground">
                                                 {fixed ? `${t('settings.person-dialogs:transfer.withApps')} ` : ''}
-                                                {assetWhat(k.kind)}
+                                                {assetWhat(k)}
                                             </span>
                                         </label>
                                     </div>

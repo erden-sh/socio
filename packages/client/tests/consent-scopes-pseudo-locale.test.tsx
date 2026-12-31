@@ -15,7 +15,8 @@ import { AGENT_SCOPES } from '@socio/shared/agents/scopes';
 import type { PageI18n } from '@socio/shared/web/web';
 
 import { I18nRoot } from '../src/i18n/I18nRoot';
-import { SCOPE_KEYS } from '../src/lib/agent-scopes';
+import { METRIC_SCOPE_KEYS, SCOPE_KEYS } from '../src/lib/agent-scopes';
+import { ShellContext, type Shell } from '../src/shell/shell-context';
 import { ConnectAgent } from '../src/views/ConnectAgent';
 
 declare global {
@@ -110,14 +111,15 @@ it('has a translated string and a note for every scope a grant may hold', () => 
         string,
         string
     >;
-    for (const key of Object.values(SCOPE_KEYS)) {
+    for (const key of [...Object.values(SCOPE_KEYS), ...Object.values(METRIC_SCOPE_KEYS)]) {
         const name = key.slice('settings.shared:agents.scopes.'.length);
         expect(strings.agents.scopes[name], key).toBeTruthy();
         expect(notes[`agents.scopes.${name}`], key).toBeTruthy();
     }
 });
 
-async function show(page: PageI18n) {
+async function show(page: PageI18n, flags: string[] = []) {
+    const shell = { workspace: { flags: { on: flags } } } as unknown as Shell;
     const router = createMemoryRouter(
         [
             {
@@ -126,7 +128,9 @@ async function show(page: PageI18n) {
                 loader: () => ({ i18n: page }),
                 Component: () => (
                     <I18nRoot>
-                        <ConnectAgent />
+                        <ShellContext.Provider value={shell}>
+                            <ConnectAgent />
+                        </ShellContext.Provider>
                     </I18nRoot>
                 ),
             },
@@ -159,6 +163,16 @@ it('lists every built-in scope in en-XA, not English, and keeps a plugin scopeâ€
     }
     expect(listed.at(-1)).toBe('Change data in the Acme extension');
     expect(approve().disabled).toBe(false);
+});
+
+it('says that its data scopes reach metrics too, to who has metrics', async () => {
+    const { scopes } = (read('settings.shared') as unknown as { agents: { scopes: Record<string, string> } }).agents;
+    const words = (key: string) => pseudoDictionary({ v: scopes[key]! } as Dictionary).v;
+    await show(pageWith(['settings.shared']), ['dashboards', 'metrics']);
+    expect(items()).toHaveLength(SCOPES.length + 1);
+    expect(items()).toEqual(expect.arrayContaining([words('data-read-metrics'), words('dashboards-write-metrics')]));
+    expect(items()).not.toContain(words('data-read'));
+    expect(items()).not.toContain(words('dashboards-write'));
 });
 
 it('keeps Approve off, with a loading line, while the scopesâ€™ words are still loading, then lists them', async () => {
