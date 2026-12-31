@@ -2460,13 +2460,17 @@ export class Metrics implements MetricUsesShape {
     ): Promise<MetricVersionsCompared> {
         const access = this.access(userId);
         const metric = await this.readable(access, name);
-        const sides = [];
-        for (const asked of [from, to]) {
+        // Both have to be theirs to know of, before anything is said of either.
+        const both = [from, to].map((asked) => {
             const version = metric.versions.find((one) => one.version === asked);
             const definition = definitionOf(version);
             if (!version || !definition) {
                 throw notFound();
             }
+            return { asked, version, definition };
+        });
+        const sides = [];
+        for (const { asked, version, definition } of both) {
             // Its owner knows of a version whose data they can't read any more, but not what it counts.
             if (!(await this.sees(access, metric, version))) {
                 return { schema: METRICS_SCHEMA, from, to, hidden: asked };
