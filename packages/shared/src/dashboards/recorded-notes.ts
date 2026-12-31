@@ -450,10 +450,14 @@ export function tilePartial({ columns, window }: Pick<SpecResult, 'columns' | 'w
     return !!(column?.partial ?? window?.partial) && !(label !== undefined && isRolling(label));
 }
 
-/** The days up to today that a tile's figure is of, and whether more are to come (`tilePartial`). Nothing for a period that is over, or without its dates. */
+/**
+ * The days up to today that a tile's figure is of, and whether more are to come (`tilePartial`). Nothing for a
+ * period that is over, or without its dates; nor for just the days that the page says over it (`above`).
+ */
 export function tileSoFar(
     { columns, window, windows, today }: Pick<SpecResult, 'columns' | 'window' | 'windows'> & { today?: string },
     measure: string,
+    above?: ClosedRange,
 ): RecordedText | undefined {
     const column = columns.find(({ name }) => name === measure);
     const own = [window, ...(windows ?? [])].find((one) => one && (!column?.window || one.label === column.window));
@@ -461,9 +465,11 @@ export function tileSoFar(
         return undefined;
     }
     const to = own.to.slice(0, 10) > today ? today : own.to.slice(0, 10);
-    return text(isRolling(own.label) ? 'dates' : 'so-far', {
-        days: daysBetween({ from: own.from.slice(0, 10), to }, today).days,
-    });
+    const from = own.from.slice(0, 10);
+    if (above?.from === from && above.to === to) {
+        return undefined;
+    }
+    return text(isRolling(own.label) ? 'dates' : 'so-far', { days: daysBetween({ from, to }, today).days });
 }
 
 /** A tile's own note and that of what it is compared with, over the dates its figure is of; and why it has none. */

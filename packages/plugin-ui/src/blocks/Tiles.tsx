@@ -13,6 +13,7 @@ import {
     type Better,
 } from '@socio/shared/dashboards/blocks';
 import { type FigureReasons, tilePartial, tileRecorded, tileSoFar } from '@socio/shared/dashboards/recorded-notes';
+import type { ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
 
 import { BlockState, Mark, useBlockWords, type BlockStatus } from './Block';
@@ -44,6 +45,8 @@ export interface TileProps {
     checked?: boolean;
     /** Why the period is partial ("2 of 31 days"), shown on the sub-line. */
     partialLine?: string;
+    /** The days the page says over it: a figure of just those doesn't say them again. */
+    above?: ClosedRange;
     /** Which moment the figure is of, when it isn't its dates' ("Now"). */
     asOf?: string;
     /** Instead of the figure: loading, an error, no access, or nothing in the period. */
@@ -81,7 +84,7 @@ export function StatTile(props: TileProps) {
         !state && result?.today !== undefined
             ? tileRecorded({ ...result, today: result.today }, measure, props.comparison)
             : {};
-    const soFar = !state && result ? tileSoFar(result, measure) : undefined;
+    const soFar = !state && result ? tileSoFar(result, measure, props.above) : undefined;
     const marks: ReactNode[] = [];
     if (!state && partial) {
         marks.push(
