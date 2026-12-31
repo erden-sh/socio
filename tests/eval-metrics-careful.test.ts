@@ -34,7 +34,7 @@ async function behind(answer: RequestListener, limits: Record<string, unknown> =
         });
         return { status: response.status, text: await response.text().catch(() => 'cut off') };
     };
-    return { ask, onSlow, timings: careful.timings as unknown[] };
+    return { ask, onSlow, timings: careful.timings as unknown[], url: `${careful.baseUrl}/chat/completions` };
 }
 
 it('passes a request and its answer on unchanged, one at a time, with a pause between', async () => {
@@ -108,4 +108,52 @@ it('ends it all when answers start much later than they did', async () => {
     expect((await ask()).status).toBe(200);
     expect(onSlow.mock.calls[0]![0]).toContain('usually');
     expect((await ask()).status).toBe(503);
+});
+
+it('ends it all when an answer takes too long in all, though it never goes silent', async () => {
+    const { ask, onSlow } = await behind(
+        (_, response) => {
+            const more = setInterval(() => response.write(chunk({ content: 'Y' })), 20);
+            response.once('close', () => clearInterval(more));
+        },
+        { whole: 200 },
+    );
+    await ask();
+    expect(onSlow.mock.calls[0]![0]).toContain('an answer took more than');
+    expect((await ask()).status).toBe(503);
+});
+
+it('follows no redirect: nothing goes to a machine nobody named', async () => {
+    let elsewhere = 0;
+    const other = createServer((_, response) => (elsewhere++, response.end()));
+    await new Promise<void>((ready) => other.listen(0, '127.0.0.1', ready));
+    cleanup.push(() => new Promise((closed) => other.close(closed)));
+    const { ask, onSlow } = await behind((_, response) => {
+        response.writeHead(307, { Location: `http://127.0.0.1:${(other.address() as AddressInfo).port}/v1` });
+        response.end();
+    });
+    expect((await ask()).status).toBe(502);
+    expect(elsewhere).toBe(0);
+    expect(onSlow).not.toHaveBeenCalled();
+});
+
+it('sends nothing for a request nobody waits for any more', async () => {
+    let asked = 0;
+    let release = () => {};
+    const { ask, url } = await behind((_, response) => {
+        asked++;
+        release = () => response.end(chunk({ content: 'Yes.' }));
+    });
+    const first = ask();
+    await vi.waitFor(() => expect(asked).toBe(1));
+    const left = new AbortController();
+    const second = fetch(url, { method: 'POST', body: '{}', signal: left.signal }).catch(() => 'left');
+    await wait(50);
+    left.abort();
+    expect(await second).toBe('left');
+    await wait(50);
+    release();
+    expect((await first).status).toBe(200);
+    await wait(50);
+    expect(asked).toBe(1);
 });
