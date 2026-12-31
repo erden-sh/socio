@@ -582,15 +582,18 @@ it('starts before the last hour where there is more than fits in it: the last sp
     f.set.paceMs = 4 * MINUTE;
     const sampler = f.sampler();
     const end = at('2026-12-01T00:00:00Z');
-    const until = async (time: number, step = MINUTE) => {
+    /** A tick for each read there may be: the ones between them find no room, and each looks at all there is. */
+    const until = async (time: number, step = 3.5 * MINUTE) => {
         while (f.clock.now < time) {
             await sampler.tick();
             f.clock.now += step;
         }
     };
     f.clock.now = end - 7 * 60 * MINUTE;
-    await until(end - 120 * MINUTE, 20 * MINUTE);
-    await until(end - 97 * MINUTE);
+    await until(end - 120 * MINUTE, 100 * MINUTE);
+    f.clock.now = end - 98 * MINUTE;
+    await sampler.tick();
+    f.clock.now = end - 97 * MINUTE;
     expect(f.began).toEqual([]);
     await until(end - 60 * MINUTE);
     const early = f.began.length;
