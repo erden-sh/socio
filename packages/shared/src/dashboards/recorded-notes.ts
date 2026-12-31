@@ -312,6 +312,8 @@ export interface Lacking {
     part: 0 | 1;
     /** Which rows they are, where the server says so (`MissingAmounts.question`): the same text is the same rows. */
     question?: string;
+    /** Every one of its measures lacks its amount in the very same rows: how many there are is one number. */
+    alike?: true;
 }
 
 /** The rows without an amount that some figures leave out, the same ones all of them, and the figures that is said of. */
@@ -335,11 +337,17 @@ export function lackingIn(
         }
         return [...parts.values()].map((lacks): Lacking => {
             const { metric, part = 0 } = lacks[0]!;
-            const questions = lacks.map(({ question }) => question);
+            // Once each: two measures over one column are asked the same, as the highest and the lowest amount are.
+            const questions = [...new Set(lacks.map(({ question }) => question))];
             return {
                 ...{ column, label, metric, part },
                 rows: new Map(lacks.map(({ measure, rows }) => [measure, rows])),
-                ...(questions.includes(undefined) ? {} : { question: JSON.stringify(questions.sort()) }),
+                ...(questions.includes(undefined)
+                    ? {}
+                    : {
+                          question: JSON.stringify(questions.sort()),
+                          ...(questions.length === 1 ? { alike: true } : {}),
+                      }),
             };
         });
     });
@@ -367,7 +375,8 @@ export function lackOf(same: readonly Lacking[]): Lack {
     for (const { column, label } of namedBy(same)) {
         of.set(column, of.get(column) ?? label);
     }
-    return { of, rows: same[0]!.rows };
+    const [{ rows, alike }] = same as readonly [Lacking, ...Lacking[]];
+    return { of, rows: alike ? new Map([...rows].slice(0, 1)) : rows };
 }
 
 /** That the rows of one metric without an amount aren't counted; `named`: of which figures. */
