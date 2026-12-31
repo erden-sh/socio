@@ -24,6 +24,7 @@ import type { DataSpace } from '../src/server/dataspace/space.js';
 
 import { boardOf } from './helpers/board.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
+import { fixedDay } from './support/fixed-day.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -474,6 +475,7 @@ it('tells which preview figures aren’t verified, and what verification left ou
 });
 
 it('marks the buckets that are still filling', async () => {
+    fixedDay();
     const f = await fixture();
     const today = new Date().toISOString().slice(0, 10);
     const days = await f.dataset(
@@ -542,6 +544,7 @@ it('says how many days count of a bucket the dates cut, at either end', async ()
 });
 
 it('keeps a dashboard comparison’s windows and which of them is still filling', async () => {
+    fixedDay();
     const f = await fixture();
     const today = new Date().toISOString().slice(0, 10);
     const lastYear = `${Number(today.slice(0, 4)) - 1}-01-15`;

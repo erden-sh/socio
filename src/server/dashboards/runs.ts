@@ -1581,7 +1581,7 @@ export class DashboardRuns {
         // Neither the figure of a side they do read: beside its check it says something of the other.
         if (sides.some(({ answer }) => answer.status === 'no_access')) {
             return evaluateCheck(check, {}, at, {
-                reason: 'You don’t have access to the data this check reads.',
+                reason: 'The data this check reads is no longer available, or you don’t have access to it.',
                 reasonCode: 'no_access',
                 // For clients from before, whose words need a name: the check's own, never the source's.
                 reasonParams: { source: check.label },

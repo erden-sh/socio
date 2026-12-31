@@ -672,10 +672,11 @@ it('tells who can’t read the data what it means and whom to ask', async () => 
     });
     await page();
     await open();
-    await until(() => panel()!.textContent!.includes('ask them about access'), 'whom to ask');
+    await until(() => panel()!.textContent!.includes('Bob defined it'), 'whom to ask');
     const text = panel()!.textContent!;
-    const refused = 'You don’t have access to the data behind this figure, so the figure and its formula aren’t shown.';
-    expect(text).toContain(`${refused} Bob defined it; ask them about access.What Net sales means.`);
+    const refused =
+        'The data behind this figure is no longer available, or you don’t have access to it, so the figure and its formula aren’t shown.';
+    expect(text).toContain(`${refused} Bob defined it.What Net sales means.`);
     // Neither the tabs nor what is in them: no rows are asked for, and no definition is there.
     expect(panel()!.querySelectorAll('[role="tablist"], [role="tab"], table, pre')).toHaveLength(0);
     expect(asked.filter(({ path }) => path.endsWith('/explain/rows'))).toEqual([]);

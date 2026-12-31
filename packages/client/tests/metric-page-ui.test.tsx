@@ -337,7 +337,10 @@ it('reads the metric again when its figure is refused, as they may not read its 
     await show('/metrics/net', 'Couldn’t work out its figure.');
     server['GET /api/metrics/net'] = () => ({ schema: 1, outline });
     await click('Try again');
-    await until(() => text().includes('You don’t have access to its data'), 'what they may still see');
+    await until(
+        () => text().includes('Its data is no longer available, or you don’t have access to it'),
+        'what they may still see',
+    );
     expect(button('Archive…')).toBeUndefined();
 });
 
@@ -442,7 +445,10 @@ it('says what stays of one whose published version its owner can’t read', asyn
     server['GET /api/metrics/net'] = () => whole(hidden);
     server['POST /api/metrics/net/draft/compare'] = () => comparing(hidden, 9_000);
     await show('/metrics/net', 'Version 4 is a draft');
-    await until(() => text().includes('the data behind version 3'), 'why it doesn’t say what changed');
+    await until(
+        () => text().includes('The data behind version 3 is no longer available'),
+        'why it doesn’t say what changed',
+    );
     // They haven't seen what publishing it would change.
     expect(button('Publish…')).toBeUndefined();
     expect(text()).toContain('It’s published together with a dashboard that uses it.');
@@ -640,7 +646,7 @@ it('says whom to ask about someone else’s, with nothing to press', async () =>
 
 it('tells who can’t read its data only what it means and whose it is', async () => {
     server['GET /api/metrics/net'] = () => ({ schema: 1, outline });
-    await show('/metrics/net', 'You don’t have access to its data');
+    await show('/metrics/net', 'Its data is no longer available, or you don’t have access to it');
     await until(() => text().includes('Owned by Bob'), 'its owner');
     expect(text()).toContain('Payments minus refunds.');
     expect(posted('POST /api/metrics/net/query')).toEqual([]);

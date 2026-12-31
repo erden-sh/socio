@@ -223,7 +223,7 @@ const WORKED_OUT = [
 ];
 const NO_ACCESS = [
     ...['Net sales'],
-    'You don’t have access to the data behind this figure, so the figure and its formula aren’t shown. Ada defined it; ask them about access.',
+    'The data behind this figure is no longer available, or you don’t have access to it, so the figure and its formula aren’t shown. Ada defined it.',
     ...['What Net sales means.', 'Defined by', 'Ada', 'Version', '2'],
 ];
 

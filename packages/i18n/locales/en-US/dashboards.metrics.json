@@ -9,7 +9,7 @@
     "dates": "For {{dates}}, {{days}}",
     "version": "Version {{version, number}}, published",
     "draft-waiting": "Version {{version, number}} is a draft only you can see.",
-    "no-data": "You don’t have access to its data, so there’s no figure here. Its owner can tell you more.",
+    "no-data": "Its data is no longer available, or you don’t have access to it, so there’s no figure here. Its owner can tell you more.",
     "list": {
         "subtitle": "The numbers your team defined once, such as net sales.",
         "which": "Which metrics",

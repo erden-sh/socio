@@ -20,6 +20,7 @@ import {
     refundsMetric,
     stored,
 } from './helpers/metrics-world.js';
+import { fixedDay } from './support/fixed-day.js';
 
 const cleanup: Array<() => unknown> = [];
 afterEach(async () => {
@@ -94,6 +95,7 @@ it('answers a figure in dollars with its version, dates and what it leaves out',
 });
 
 it('says when it chose the dates, when they aren’t over, and when there is nothing to count', async () => {
+    fixedDay();
     const f = await world();
     await published(f, flowMetric(f.sales));
     expect(await f.query(ALICE, 'gross_sales')).toMatchObject({
@@ -217,6 +219,7 @@ it('never rounds a figure, small or large, whole or by steps', async () => {
 });
 
 it('gives a draft’s level only as it is now, never as it was', async () => {
+    fixedDay();
     const f = await world();
     await stored(f, openMetric(f.sales));
     await published(f, flowMetric(f.sales));
