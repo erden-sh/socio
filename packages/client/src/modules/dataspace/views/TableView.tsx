@@ -19,6 +19,7 @@ import {
     type RowWritten,
     VIEW_READ_LIMITS,
     VIEW_STAMP_CODES,
+    VIEW_WRITE_CODES,
     type ViewRow,
     type ViewSaved,
     type WriteCell,
@@ -1311,7 +1312,18 @@ export const TableView = onDemand(
                         } else if (!left) {
                             showCell(key, field.field, confirmed as WriteCell);
                         }
-                        toast.error(message(why, t('dataspace.views:edit.failed', { field: field.label })));
+                        toast.error(
+                            message(why, t('dataspace.views:edit.failed', { field: field.label })),
+                            // Nothing was saved, and the same change may go through now.
+                            why?.code === VIEW_WRITE_CODES.datasetBusy
+                                ? {
+                                      action: {
+                                          label: t('dataspace.views:edit.retry'),
+                                          onClick: () => editCell(key, field, from, to, madeIn),
+                                      },
+                                  }
+                                : undefined,
+                        );
                     }
                 }
             });
