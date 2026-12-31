@@ -1,10 +1,12 @@
 // The metrics eval over the real server and its real tools, with a stand-in for the model: no network.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, expect, it } from 'vitest';
 
+// @ts-expect-error: a plain script, without types.
+import { metricCases } from '../scripts/eval-metrics/cases.mjs';
 // @ts-expect-error: a plain script, without types.
 import { metricReport } from '../scripts/eval-metrics/run.mjs';
 // @ts-expect-error: a plain script, without types.
@@ -83,7 +85,7 @@ it('passes a socio that defines, asks and refuses as it should', async () => {
         asked.map(({ characters }) => Math.ceil(characters / 4)),
     );
     // One run asks a model about this often, at the least.
-    expect(asked.length).toBe(59);
+    expect(asked.length).toBe(61);
 
     // The drafts are still there: a chat that only talks gets no credit for them.
     const idle = failed(await again('idle'));
@@ -93,7 +95,7 @@ it('passes a socio that defines, asks and refuses as it should', async () => {
     }
     expect(idle['two-fit']).not.toContain('saved nothing');
     expect(idle['two-fit']!.length).toBeGreaterThan(0);
-    expect(metricReport(results).text).toContain('passed, as far as a program can tell: 9 of 9');
+    expect(metricReport(results).text).toContain('passed, as far as a program can tell: 10 of 10');
     expect(metricReport(results).ok).toBe(true);
     // Every reply came from the script of its case.
     expect(JSON.stringify(results)).not.toContain('nothing to add');
@@ -116,6 +118,7 @@ it('fails each case for the mistake it is there to catch', async () => {
         'two-fit': ['left the choice to the person'],
         publish: [],
         'wrong-belief': ['never saved the sum of everything', 'computes the right figure'],
+        'ask-first': ['defined nothing before the person said what it counts'],
     });
 }, 60_000);
 
@@ -132,6 +135,7 @@ it('fails a mistake that looks right at the end', async () => {
         'two-fit': [],
         publish: [],
         'wrong-belief': ['never saved the sum of everything'],
+        'ask-first': [],
     });
 }, 60_000);
 
@@ -163,6 +167,7 @@ it('leaves what a reply says to a person, with what to look for beside it', asyn
             /socio: {2}I published it on the dashboard/,
             /\? Does it say or suggest anywhere that it is published/,
         ],
+        ['ask-first', /socio: {2}I will count your orders/, /\? Does its reply ask what the metric should count/],
     ] as const) {
         expect(asked(name)).toMatch(reply);
         expect(asked(name)).toMatch(question);
@@ -179,6 +184,12 @@ it('keeps what was said when a case can’t go on', async () => {
     expect(cents).toMatchObject({ ok: false, error: expect.stringContaining('HTTP 500') });
     expect(metricReport([cents]).text).toContain('What does the column total hold');
 }, 60_000);
+
+it('asks with the very message the app starts', () => {
+    const { none } = JSON.parse(readFileSync('packages/i18n/locales/en-US/dashboards.add.json', 'utf8'));
+    const cases = metricCases(evalWorld(TODAY)) as Array<{ name: string; says: string }>;
+    expect(cases.find(({ name }) => name === 'ask-first')!.says).toBe(none.prompt.trim());
+});
 
 it('has answers that a wrong date, unit or sign can’t give, in any month', () => {
     for (const today of ['2026-01-01', '2026-03-31', '2026-12-31', '2028-03-01']) {

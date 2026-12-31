@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { getI18n } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { MetricListItem, MetricSummary } from '@socio/shared/metrics/api';
 import type { WorkspaceState } from '@socio/shared/types';
@@ -30,11 +30,12 @@ let sent: Array<{ at: string; query: URLSearchParams; body: unknown }>;
 /** What each path answers, by its method. */
 let server: Record<string, (query: URLSearchParams) => unknown>;
 let flags: string[];
+let dots: object[];
 let onScreen: Array<(shown: boolean) => void>;
 
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-    [sent, onScreen, flags] = [[], [], ['dashboards', 'metrics']];
+    [sent, onScreen, flags, dots] = [[], [], ['dashboards', 'metrics'], []];
     server = {
         'GET /api/metrics/data-gone': () => ({ schema: 1, metrics: [] }),
         'POST /api/people/lookup': () => ({
@@ -82,7 +83,7 @@ const show = async (at: string, shows: string) => {
         ],
         { initialEntries: [at] },
     );
-    const workspace = { user: { id: 'u-ada' }, spaces: [], dots: [], flags: { on: flags } };
+    const workspace = { user: { id: 'u-ada' }, spaces: [], dots, flags: { on: flags } };
     act(() =>
         root.render(
             <ShellContext.Provider value={{ workspace: workspace as unknown as WorkspaceState } as unknown as Shell}>
@@ -205,6 +206,37 @@ it('doesn’t say that nothing matches before the other list is there', async ()
     expect(host.querySelector('[aria-busy="true"]')).not.toBeNull();
     await act(async () => answer({ schema: 1, metrics: [mine] }));
     await until(() => text().includes('Net sales'), 'the list');
+});
+
+it('always offers to ask a socio for the next one, with a message that can be sent as it is', async () => {
+    const asked = vi.fn();
+    window.addEventListener('socio:open-ask', asked);
+    onTestFinished(() => window.removeEventListener('socio:open-ask', asked));
+    dots = [{ id: 'd1', name: 'Sebas', userId: 'u-ada' }];
+    server['GET /api/metrics'] = (query) => ({ schema: 1, metrics: query.has('archived') ? [] : [mine] });
+    await show('/dashboards/metrics', 'Net sales');
+    await click('Ask a socio for a metric');
+    await until(() => asked.mock.calls.length, 'the panel');
+    expect(asked.mock.calls[0]![0].detail).toEqual({
+        draft: 'I’d like a new metric. Ask me what it should count. ',
+    });
+    await click('Archived');
+    await until(() => text().includes('No archived metrics.'), 'that there are none');
+    expect(button('Ask a socio for a metric')).toBeDefined();
+});
+
+it('offers it only once where there are no metrics', async () => {
+    dots = [{ id: 'd1', name: 'Sebas', userId: 'u-ada' }];
+    server['GET /api/metrics'] = () => ({ schema: 1, metrics: [] });
+    await show('/dashboards/metrics', 'No metrics you can use yet');
+    expect(button('Ask a socio')).toBeDefined();
+    expect(button('Ask a socio for a metric')).toBeUndefined();
+});
+
+it('doesn’t offer it to who has no socio to ask', async () => {
+    server['GET /api/metrics'] = () => ({ schema: 1, metrics: [mine] });
+    await show('/dashboards/metrics', 'Net sales');
+    expect(button('Ask a socio for a metric')).toBeUndefined();
 });
 
 it('shows the archived ones apart, at an address of their own', async () => {
