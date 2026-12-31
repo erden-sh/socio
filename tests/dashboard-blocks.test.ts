@@ -5,7 +5,9 @@ import {
     axisLabels,
     besideLimit,
     chartCell,
+    type Bucket,
     bucketLabel,
+    stepIn,
     cellText,
     change,
     chartModel,
@@ -228,6 +230,14 @@ describe('figures', () => {
         expect(bucketLabel('2026-11-01', 'month', 'full')).toBe('Nov 2026');
         expect(bucketLabel('2026-11-15', 'week', 'full')).toBe('Nov 15, 2026');
         expect(bucketLabel('West', undefined, 'full')).toBe('West');
+        // Named alone, a week's first day would read as that day.
+        const alone = (value: string, bucket: Bucket) => bucketLabel(value, bucket, 'period').replaceAll(/\s/g, ' ');
+        expect(alone('2026-12-07', 'week')).toBe('Dec 7 – 13, 2026');
+        expect(alone('2026-11-30', 'week')).toBe('Nov 30 – Dec 6, 2026');
+        expect(alone('2026-12-28', 'week')).toBe('Dec 28, 2026 – Jan 3, 2027');
+        expect(alone('2026-10-01', 'quarter')).toBe('Oct – Dec 2026');
+        expect(alone('2026-12-01', 'month')).toBe('Dec 2026');
+        expect(alone('2026-12-07', 'day')).toBe('Dec 7, 2026');
     });
 
     it('names a quarter by its months, not by the first of them', () => {
@@ -474,4 +484,23 @@ it('sums up checks by their worst state', () => {
     expect(worstStatus([{ status: 'pass' }, { status: 'unknown' }])).toBe('unknown');
     expect(worstStatus([{ status: 'unknown' }, { status: 'fail' }])).toBe('fail');
     expect(worstStatus([])).toBeNull();
+});
+
+it('gives each column of dates its own step, and none another’s', () => {
+    const query = {
+        time: { field: 'day', bucket: 'week' },
+        groupBy: [{ field: 'shipped', bucket: 'month' }, { field: 'paid' }, { field: 'amount', bucket: { step: 10 } }],
+    };
+    const of = (name: string, role: SpecColumn['role'], asked: object = query) => stepIn(asked, { name, role });
+    expect([of('time', 'time'), of('shipped', 'group'), of('paid', 'group')]).toEqual(['week', 'month', undefined]);
+    expect([of('amount', 'group'), of('n', 'measure'), of('shipped', 'field')]).toEqual([
+        undefined,
+        undefined,
+        undefined,
+    ]);
+    // A list of rows, by two steps of one field.
+    const twice = { groupBy: ['year', 'month'].map((bucket) => ({ field: 'day', bucket })) };
+    expect([of('day:year', 'group', twice), of('day:month', 'group', twice)]).toEqual(['year', 'month']);
+    // Not said yet, as an "auto" step isn't, and nothing at all.
+    expect([of('time', 'time', { time: { bucket: 'auto' } }), of('time', 'time', {})]).toEqual([undefined, undefined]);
 });

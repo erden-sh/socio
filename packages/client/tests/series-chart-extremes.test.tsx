@@ -37,6 +37,7 @@ function model(...series: (number | null)[][]): ChartModel {
     return {
         labels,
         titles: labels,
+        periods: labels,
         series: series.map((values, i) => ({ label: `S${i + 1}`, values })),
         partial: labels.map(() => false),
         unverified: labels.map(() => false),

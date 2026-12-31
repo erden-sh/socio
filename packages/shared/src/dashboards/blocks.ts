@@ -1,3 +1,4 @@
+import { addDays } from '../dataset-query/dates.js';
 import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../dataset-query/result.js';
 /**
  * The headless half of dashboard blocks (CB-452): what a block draws,
@@ -5,6 +6,7 @@ import type { BucketCut, SpecCell, SpecColumn, SpecResult, SpecRow } from '../da
  * the web's blocks (`@socio/plugin-ui`) and Socio Mobile read figures,
  * changes, chart series and check states the same way.
  */
+import { DATE_BUCKETS } from '../dataset-query/spec.js';
 import { isChecked } from '../dataset-views/format.js';
 import { dateTimeFormat, daysText, numberFormat, quarterText } from '../locale.js';
 
@@ -97,6 +99,25 @@ export function stepOf(
     own: Bucket | undefined,
 ): Bucket | undefined {
     return own ?? (columnOf(result, column)?.role === 'time' ? result.step : undefined);
+}
+
+/**
+ * The step of the dates in `column` of what `query` answers, where it has one: the query's own for its time
+ * column, and a grouping's own for that. None of another column's. `query` has its parameters' values (`filled`):
+ * a `$switch` may choose the field.
+ */
+export function stepIn(query: object, column: Pick<SpecColumn, 'name' | 'role' | 'field'>): Bucket | undefined {
+    const { time, groupBy = [] } = query as { time?: { bucket?: unknown }; groupBy?: readonly unknown[] };
+    const steps =
+        column.role === 'time'
+            ? [time?.bucket]
+            : column.role === 'group'
+              ? (groupBy as Array<{ field?: string; bucket?: unknown }>)
+                    // A list of rows names each step of one field apart ("shipped:month").
+                    .filter(({ field, bucket }) => [field, `${field}:${String(bucket)}`].includes(column.name))
+                    .map(({ bucket }) => bucket)
+              : [];
+    return DATE_BUCKETS.find((bucket) => steps.includes(bucket));
 }
 
 /**
@@ -335,8 +356,15 @@ const day = (iso: string) => Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
 
 const isDay = (value: SpecCell): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value);
 
-/** A bucket's first day as an axis label (`short`: "Jan", "Apr – Jun") or a tooltip title ("Jan 2026"). */
-export function bucketLabel(value: SpecCell, bucket: Bucket | undefined, size: 'short' | 'full'): string {
+/**
+ * How long a bucket's name is: on an axis (`short`: "Jan", "Dec 7"), beside others with its year (`full`:
+ * "Jan 2026", "Dec 7, 2026"), or on its own (`period`), where a week's first day would read as that day alone:
+ * "Dec 7 – 13, 2026".
+ */
+export type LabelSize = 'short' | 'full' | 'period';
+
+/** A bucket's name, from its first day. */
+export function bucketLabel(value: SpecCell, bucket: Bucket | undefined, size: LabelSize): string {
     if (!isDay(value) || !bucket) {
         return value === null ? '' : String(value);
     }
@@ -346,12 +374,15 @@ export function bucketLabel(value: SpecCell, bucket: Bucket | undefined, size: '
         case 'year':
             return dateTimeFormat({ ...utc, year: 'numeric' }).format(at);
         case 'quarter':
-            return quarterText(value, size === 'full');
+            return quarterText(value, size !== 'short');
         case 'month':
             return dateTimeFormat(
                 size === 'short' ? { ...utc, month: 'short' } : { ...utc, month: 'short', year: 'numeric' },
             ).format(at);
         default:
+            if (bucket === 'week' && size === 'period') {
+                return daysText(value, addDays(value.slice(0, 10), 6));
+            }
             return dateTimeFormat(
                 size === 'short' ? { ...utc, month: 'short', day: 'numeric' } : { ...utc, dateStyle: 'medium' },
             ).format(at);
@@ -409,7 +440,7 @@ export function rowLabel(
     result: Pick<SpecResult, 'columns' | 'users'>,
     row: Pick<SpecRow, 'values' | 'other'>,
     label: { column: string; bucket?: Bucket },
-    size: 'short' | 'full',
+    size: LabelSize,
     words: Pick<ValueWords, 'none' | 'other' | 'checked' | 'unchecked'>,
 ): string {
     const value = row.values[label.column] ?? null;
@@ -459,12 +490,16 @@ export interface ChartModel {
     /** Axis labels ("Jan") and tooltip titles ("Jan 2026"), one per column. */
     labels: string[];
     titles: string[];
+    /** Its columns by the whole time each covers ("Dec 7 – 13, 2026"), for where one is named alone. */
+    periods: string[];
     /** Each column's year, where they are of more than one and `labels` don't say it (`axisLabels`). */
     years?: string[];
     series: ChartSeries[];
     comparison?: ChartSeries;
     /** Columns over a period that the range or today cuts short (drawn hatched, labeled with *). */
     partial: boolean[];
+    /** How many days count of each, where that is known. */
+    cuts?: (BucketCut | undefined)[];
     /** Columns that hold unverified rows. */
     unverified: boolean[];
     /** Columns of several values together (`SpecRow.other`), drawn in a neutral color; absent when none is. */
@@ -508,6 +543,11 @@ export const hasPoints = ({ series, comparison }: ChartModel) =>
 /** The days that count of a row's period: the display window's, or `window`'s. */
 const rowCut = (row: SpecRow, window: string | undefined) => row.cut?.find((cut) => cut.window === window);
 const isShort = (cut: BucketCut | undefined) => cut !== undefined && cut.days < cut.of;
+/** How many of its days count of a row's period, where not all do; undefined too from a server that doesn't say. */
+export const shortCut = (row: SpecRow, window?: string): BucketCut | undefined => {
+    const cut = rowCut(row, window);
+    return isShort(cut) ? cut : undefined;
+};
 
 /** Whether a row's period contains today, for the window `window` (or any). */
 const runsNow = ({ partial }: SpecRow, window: string | undefined) =>
@@ -534,8 +574,7 @@ export function chartModel(
 ): ChartModel {
     const rows = result.rows;
     const x = { column: input.x, bucket: input.bucket };
-    const labels = (size: 'short' | 'full') =>
-        rows.map((row) => rowLabel(result, row, x, size, input.words ?? NO_WORDS));
+    const labels = (size: LabelSize) => rows.map((row) => rowLabel(result, row, x, size, input.words ?? NO_WORDS));
     const column = columnOf(result, input.series[0]?.column ?? '');
     const seriesOf = ({ column: name, label }: SeriesInput): ChartSeries => {
         const days = rows.map(({ recorded }) => {
@@ -561,11 +600,13 @@ export function chartModel(
     return {
         labels: labels('short'),
         titles: labels('full'),
+        periods: labels('period'),
         ...(dated && new Set(years.filter(Boolean)).size > 1 ? { years } : {}),
         series: input.series.map(seriesOf),
         ...(input.comparison ? { comparison: seriesOf(input.comparison) } : {}),
         // A bar is its own window's: one whose comparison alone is cut is whole.
         partial: rows.map((row) => isShort(rowCut(row, column?.window)) || runsNow(row, column?.window)),
+        cuts: rows.map((row) => shortCut(row, column?.window)),
         unverified: rows.map((row) => row.unverified === true),
         ...(rows.some((row) => row.other) ? { others: rows.map((row) => row.other === true) } : {}),
         column,

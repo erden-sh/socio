@@ -6,6 +6,7 @@ import { getI18n } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+    DashboardBlocks,
     BarChart,
     Callout,
     ChecksCard,
@@ -17,6 +18,8 @@ import {
     TextBlock,
     Tiles,
 } from '@socio/plugin-ui/blocks';
+import { tableRowKey } from '@socio/shared/dashboards/blocks';
+import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import {
     bookingsBySpace,
     bookingsChecks,
@@ -35,7 +38,7 @@ import {
     truncatedTable,
     westByCategory,
 } from '@socio/shared/dashboards/fixtures';
-import type { SpecCell } from '@socio/shared/dataset-query/result';
+import type { SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { activeLocale, setActiveLocale } from '@socio/shared/locale';
 
 // Dashboard blocks (CB-452): every block in each of its states passes axe
@@ -235,6 +238,33 @@ describe.each(['light', 'dark'])('in %s', (scheme) => {
 });
 
 describe('charts', () => {
+    it('names the whole week a bar stands for, where it is named alone', () => {
+        const result = {
+            ...payoutsByWeek,
+            rows: payoutsByWeek.rows
+                .slice(-2)
+                .map((row) => (row.partial ? { ...row, cut: [{ days: 4, of: 7 }] } : row)),
+        };
+        const view = render(
+            <BarChart
+                title="Payouts by week"
+                result={result}
+                x="week"
+                xLabel="Week"
+                bucket="week"
+                series={[{ column: 'payout', label: 'Payout' }]}
+            />,
+        );
+        key(view.querySelector<SVGElement>('svg[data-chart="bar"]')!, 'End');
+        const said = (text: string | null | undefined) => text?.replaceAll(/\s/g, ' ');
+        expect(said(view.querySelector('.tip-title')!.textContent)).toBe('Nov 30 – Dec 6, 2026Partial, 4 of 7 days');
+        expect(said(view.querySelector('[aria-live="polite"]')!.textContent)).toMatch(
+            /^Nov 30 – Dec 6, 2026, Partial, 4 of 7 days\./,
+        );
+        // The axis has room for its first day.
+        expect(said(view.querySelector('svg[data-chart="bar"]')!.textContent)).toContain('Nov 30*');
+    });
+
     it('moves a tooltip by keyboard that lists every figure of the column, reads it out, and closes on Escape', () => {
         const view = render(
             <BarChart
@@ -267,7 +297,7 @@ describe('charts', () => {
             'Nov 2026. Wholesale $29,100. In store $49,700. Online $63,800. Last year $134,200. Total $142,600. +6.3% vs Last year',
         );
         key(svg, 'ArrowRight');
-        expect(view.querySelector('.tip-title')!.textContent).toBe('Dec 2026Partial');
+        expect(view.querySelector('.tip-title')!.textContent).toBe('Dec 2026Partial, 2 of 31 days');
         key(svg, 'Escape');
         expect(view.querySelector('.series-chart-tip')).toBeNull();
         key(svg, 'Home');
@@ -777,6 +807,144 @@ describe('charts', () => {
         ]);
     });
 
+    it.each([
+        ['days', 'day', '2026-12-08', undefined, 'Dec 8, 2026'],
+        ['weeks', 'week', '2026-12-07', undefined, 'Dec 7 – 13, 2026'],
+        ['weeks, one of them not whole', 'week', '2026-11-30', 5, 'Nov 30 – Dec 6, 2026Partial, 5 of 7 days'],
+        ['months', 'month', '2026-12-01', undefined, 'Dec 2026'],
+        // Of a query that reads the year before, as the figure beside this one does.
+        ['weeks of the earlier period', 'week', '2025-12-08', undefined, 'Dec 8 – 14, 2025'],
+        // From a page that doesn't say which: never as a longer period than the day it names.
+        ['steps nobody said', undefined, '2026-12-08', undefined, 'Dec 8, 2026'],
+    ] as const)(
+        'names a week’s opened rows by their own steps, not by its: %s',
+        async (_name, step, day, cut, said) => {
+            const measure = { name: 'net', measure: 'net', kind: 'number', role: 'measure' } as const;
+            const before = { ...measure, name: 'net:previous_year', window: 'previous_year' } as const;
+            const time = { name: 'time', kind: 'date', role: 'time' } as const;
+            const row = { time: '2026-12-07', net: 3, 'net:previous_year': 2 };
+            const opened = result(
+                [time, measure],
+                [{ values: { time: day, net: 3 }, ...(cut ? { partial: true, cut: [{ days: cut, of: 7 }] } : {}) }],
+            );
+            const view = render(
+                <DataTable
+                    title="Net"
+                    result={result([time, measure, before], [{ values: row }])}
+                    label={{ column: 'time', label: 'Week', bucket: 'week' }}
+                    columns={[
+                        { column: 'net', label: 'Net' },
+                        { column: 'net', label: 'Change', show: 'change', comparison: 'net:previous_year' },
+                    ]}
+                    {...(step ? { detailBucket: () => step } : {})}
+                    loadDetail={async () => opened}
+                />,
+            );
+            await act(async () => view.querySelector<HTMLButtonElement>('.block-fold')!.click());
+            const names = [...view.querySelectorAll('tbody th')].map((cell) =>
+                cell.textContent!.replaceAll(/\s/g, ' '),
+            );
+            expect(names).toEqual(['Dec 7 – 13, 2026', said]);
+        },
+    );
+
+    it.each(['week', 'month', 'quarter', 'year'] as const)(
+        'never names an opened row by the %s its table is by, whatever the rows are of',
+        async (parent) => {
+            const measure = { name: 'n', measure: 'n', kind: 'number', role: 'measure' } as const;
+            const time = { name: 'time', kind: 'date', role: 'time' } as const;
+            const shipped = { name: 'shipped', field: 'shipped', kind: 'date', role: 'group' } as const;
+            const choices = ['placed', 'shipped'].map((value) => ({ value, label: value }));
+            const opened = async (
+                query: object,
+                columns: SpecResult['columns'],
+                values: SpecRow['values'],
+                label?: string,
+                { params = {}, step }: { params?: Record<string, string>; step?: SpecResult['step'] } = {},
+            ) => {
+                const definition = {
+                    ...{ schema: 1, title: 'T', sources: { s: { dataset: 'd', table: 't' } } },
+                    layout: { rows: [{ blocks: ['t'] }] },
+                    parameters: [{ name: 'basis', label: 'Basis', kind: 'choice', default: 'placed', choices }],
+                    blocks: {
+                        t: {
+                            ...{ type: 'table', title: 'T', columns: [{ column: 'n', label: 'N' }] },
+                            query: {
+                                ...{ source: 's', measures: [{ name: 'n', op: 'count' }] },
+                                time: { field: 'day', bucket: parent },
+                            },
+                            label: { column: 'time', label: 'When', bucket: parent },
+                            detail: {
+                                query: { source: 's', measures: [{ name: 'n', op: 'count' }], ...query },
+                                ...(label ? { label: { column: label, label: 'Day' } } : {}),
+                            },
+                        },
+                    },
+                };
+                const whole = result([time, measure], [{ values: { time: '2026-10-01', n: 3 } }]);
+                const run = {
+                    params,
+                    timeZone: 'UTC',
+                    at: 1,
+                    checks: [],
+                    blocks: { t: { status: 'ok', result: whole } },
+                };
+                const view = render(
+                    <DashboardBlocks
+                        key={JSON.stringify([query, label, params])}
+                        def={readDashboardDefinition(definition)!}
+                        run={run as never}
+                        open={{ t: [tableRowKey(whole, whole.rows[0]!, 'time')] }}
+                        onOpen={() => undefined}
+                        loadDetail={async () => ({
+                            ...result([...columns, measure], [{ values }]),
+                            ...(step ? { step } : {}),
+                        })}
+                    />,
+                );
+                await act(async () => undefined);
+                return view.querySelector('tr[data-detail] th')!.textContent!.replaceAll(/\s/g, ' ');
+            };
+            const [byDay, byWeek] = ['day', 'week'].map((bucket) => ({ time: { field: 'day', bucket } }));
+            const on = { time: '2026-12-07', shipped: '2026-12-08', n: 1 };
+            expect(await opened(byDay!, [time], on)).toBe('Dec 7, 2026');
+            expect(await opened(byWeek!, [time], on)).toBe('Dec 7 – 13, 2026');
+            // By another date beside its weeks: each column by its own.
+            const both = { ...byWeek, groupBy: [{ field: 'shipped' }] };
+            expect(await opened(both, [shipped, time], on, 'shipped')).toBe('Dec 8, 2026');
+            expect(await opened(both, [shipped, time], on, 'time')).toBe('Dec 7 – 13, 2026');
+            expect(await opened(both, [shipped, time], on)).toBe('Dec 8, 2026');
+            // And by that date's own step.
+            const months = { groupBy: [{ field: 'shipped', bucket: 'month' }] };
+            expect(await opened(months, [shipped], { shipped: '2026-12-01', n: 1 })).toBe('Dec 2026');
+            // The one a choice on the page picks: the default, and another.
+            const cases = { placed: 'placed_on', shipped: 'shipped_on' };
+            const chosen = { groupBy: [{ field: { $switch: 'basis', cases }, bucket: 'month' }] };
+            const month = { placed_on: '2026-12-01', shipped_on: '2026-12-01', n: 1 };
+            for (const [name, params] of [
+                ['placed_on', {}],
+                ['shipped_on', { basis: 'shipped' }],
+            ] as const) {
+                const column = { ...shipped, name, field: name };
+                expect(await opened(chosen, [column], month, undefined, { params })).toBe('Dec 2026');
+            }
+            // The step the server chose.
+            const auto = { time: { field: 'day', bucket: 'auto' } };
+            expect(await opened(auto, [time], on, undefined, { step: 'week' })).toBe('Dec 7 – 13, 2026');
+            // Only a date is named as one: not a text that begins like it, nor a time.
+            for (const [kind, value] of [
+                ['text', '2026-12-08-001'],
+                ['datetime', '2026-12-08T10:30:00Z'],
+            ] as const) {
+                const ref = { name: 'ref', field: 'ref', kind, role: 'group' } as const;
+                expect(await opened({ groupBy: [{ field: 'ref' }] }, [ref], { ref: value, n: 1 })).toBe(value);
+            }
+            // A list of rows has no step.
+            const field = { ...shipped, role: 'field' } as const;
+            expect(await opened({ measures: undefined }, [field], on)).toBe('Dec 8, 2026');
+        },
+    );
+
     it('says a choice’s label, a person’s name and "No value", in tables, their details and charts', async () => {
         const net = { name: 'net', measure: 'net', kind: 'number', role: 'measure' } as const;
         const options = [{ id: 'north', label: 'North' }];
@@ -972,7 +1140,7 @@ describe('charts', () => {
             [...row.children].map((cell) => cell.textContent),
         );
         expect(rows[0]).toEqual(['Jul 2026', '42', '18', '60']);
-        expect(rows[5]).toEqual(['Dec 2026Partial', '4', '2', '6']);
+        expect(rows[5]).toEqual(['Dec 2026Partial, 2 of 31 days', '4', '2', '6']);
         expect(rows.at(-1)).toEqual(['Total', '251', '122', '373']);
         const region = view.querySelector('.block-scroll[role="group"]')!;
         expect(region.getAttribute('aria-label')).toBe('New members');
@@ -1390,7 +1558,7 @@ describe('tables', () => {
             />,
         );
         const rows = [...view.querySelectorAll('tbody tr')].map((row) => row.textContent);
-        expect(rows[4]).toBe('Nov 30, 2026Partial$3,026');
+        expect(rows[4]!.replaceAll(/\s/g, ' ')).toBe('Nov 30 – Dec 6, 2026Partial$3,026');
         expect(rows.slice(-2)).toEqual(['Total$71,414', 'Unverified, not in total$2,310']);
         render(
             <DataTable

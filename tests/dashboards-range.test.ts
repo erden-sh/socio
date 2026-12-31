@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { readDashboardDefinition, type DashboardCheck, type ReadDefinition } from '@socio/shared/dashboards/definition';
+import type { DashboardFigures } from '@socio/shared/dashboards/evaluate';
 import { expandMetricDashboard } from '@socio/shared/dashboards/metric-expand';
 import { checkMetricDashboard } from '@socio/shared/dashboards/metric-refs';
 import {
@@ -15,6 +16,7 @@ import {
     rangeParam,
     sameDates,
 } from '@socio/shared/dashboards/range';
+import { blockDatesLine } from '@socio/shared/dashboards/range-lines';
 
 import { netSales, passing } from './helpers/metric-fixtures.js';
 
@@ -148,9 +150,33 @@ describe('what follows it', () => {
         expect(quoted('tile.month.net', 'tile.all.net')).toBe('mixed');
         // Dates without a name are the same only within one query.
         expect(quoted('tile.filtered.net', 'tile.filtered.orders')).toBe('own');
-        // Nothing to say: no figures, how new the data is, a figure without dates.
+        // Nothing to say: no figures, how new the data is.
         expect(quoted()).toBeUndefined();
-        expect(quoted('check.newest.newest', 'tile.unguarded.net')).toBeUndefined();
+        expect(quoted('check.newest.newest')).toBeUndefined();
+        // A level is as it is now, which isn't the range's dates.
+        expect(quoted('tile.unguarded.net', 'check.newest.newest')).toBe('now');
+        expect(quoted('tile.unguarded.net', 'tile.follows.net')).toBe('mixed');
+    });
+
+    it.each([
+        ['ytd', 'dates.now'],
+        [{ last_n: { count: 7, unit: 'day' } }, 'dates.now'],
+        [{ between: ['2026-12-01', '2026-12-31'] }, 'dates.now'],
+        [{ between: ['2026-12-01', '2026-12-30'] }, 'dates.now-not-range'],
+        [{ between: ['2027-01-01', '2027-01-31'] }, 'dates.now-not-range'],
+        ['previous_month', 'dates.now-not-range'],
+        ['previous_year', 'dates.now-not-range'],
+    ])('says that a level is as it is now, and more where %j leaves today out: %s', (range, key) => {
+        const level = { results: { all: { rows: [] } as never }, checks: [] };
+        const said = (at = def, today: string | undefined = '2026-12-31', figures: DashboardFigures = level) =>
+            blockDatesLine(at, 'all', { range } as never, figures, ['all'], false, today)?.key;
+        expect(said()).toBe(`dashboards:${key}`);
+        // Without a range there is nothing it could be taken for.
+        expect(said({ ...def, parameters: [] })).toBe('dashboards:dates.now');
+        // Nothing where there is no figure.
+        expect(said(def, '2026-12-31', { results: {}, checks: [] })).toBeUndefined();
+        // A client that doesn't say what day it is gets no line, as before.
+        expect(blockDatesLine(def, 'all', {}, level, ['all'])).toBeUndefined();
     });
 
     describe('with more than a window to go by', () => {

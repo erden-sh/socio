@@ -967,7 +967,10 @@ describe('an unsaved dashboard, tried', () => {
             expect(reads).toBeGreaterThan(0);
             return error;
         };
-        const gone = { status: 404, message: 'There is no such dashboard.' };
+        const gone = {
+            status: 404,
+            message: 'This dashboard isn’t available. It may have been deleted, or it isn’t shared with you.',
+        };
         // The dashboard itself is drawn as before.
         expect(await during(() => f.dashboards.run('alice', id, {}))).toMatchObject({
             blocks: { one: { status: 'ok' } },
