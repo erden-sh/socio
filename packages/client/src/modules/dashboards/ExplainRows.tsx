@@ -33,17 +33,35 @@ export function ExplainRows({
     read,
     at,
     ofTwo = false,
+    lacking,
+    onListed,
 }: {
     asked: FigureAsked;
     read: ExplainedRead;
     at: 0 | 1;
     ofTwo?: boolean;
+    /** Only those without an amount for one of these measures. */
+    lacking?: string[] | undefined;
+    /** They are on the page. */
+    onListed?: () => void;
 }) {
     const { t } = useTranslation(['dashboards', 'dataspace.views']);
     const ready = useInlinedOrOnDemand(['dataspace.views']);
     const errorText = useErrorText(['dashboards', 'dataspace']);
     const readerWords = useReaderWords();
-    const { answer, again } = useExplained<DashboardExplainRowsResponse>(asked, 'rows', at);
+    const { answer, again } = useExplained<DashboardExplainRowsResponse>(
+        lacking ? { ...asked, body: { ...asked.body, lacking } } : asked,
+        'rows',
+        at,
+    );
+    const there = ready && !!answer;
+    const listed = useRef(onListed);
+    listed.current = onListed;
+    useEffect(() => {
+        if (there) {
+            listed.current?.();
+        }
+    }, [there]);
     if (!answer || !ready) {
         return (
             <div className="explain-waiting" aria-busy="true">
@@ -54,7 +72,7 @@ export function ExplainRows({
         );
     }
     if ('status' in answer && answer.status === 'ok') {
-        return <List read={read} answer={answer} first={ofTwo ? FIRST_OF_TWO : STEP} />;
+        return <List read={read} answer={answer} first={ofTwo ? FIRST_OF_TWO : STEP} lacking={!!lacking} />;
     }
     if ('status' in answer && answer.status === 'recorded') {
         return <p className="explain-quiet">{t('dashboards:explain.recorded.no-rows')}</p>;
@@ -80,7 +98,17 @@ export function ExplainRows({
     );
 }
 
-function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedRows; first: number }) {
+function List({
+    read,
+    answer,
+    first,
+    lacking,
+}: {
+    read: ExplainedRead;
+    answer: ExplainedRows;
+    first: number;
+    lacking: boolean;
+}) {
     const { t } = useTranslation(['dashboards']);
     const [shown, setShown] = useState(first);
     const body = useRef<HTMLTableSectionElement>(null);
@@ -102,6 +130,7 @@ function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedR
     // Of all there are: the rows without an amount come last, so a list that is cut may show none.
     const without = !amounts ? 0 : truncated ? (total ? total.rows - total.counted : 0) : rows.length - counted;
     const more = t('dashboards:explain.rows.more-without', { count: without });
+    const none = t('dashboards:explain.rows.without', { count: lacking ? rows.length : without });
     const summed = !truncated && amounts && addsUp(read, answer);
     const says = truncated
         ? total
@@ -115,8 +144,8 @@ function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedR
     return (
         <div className="explain-rows">
             <p className="explain-quiet">
-                {says}
-                {without > 0 && !summed && ` ${t('dashboards:explain.rows.without', { count: without })}`}
+                {lacking && !truncated ? none : says}
+                {!lacking && without > 0 && !summed && ` ${none}`}
             </p>
             <table>
                 <thead className="sr-only">
@@ -131,7 +160,7 @@ function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedR
                         // oxlint-disable-next-line react/no-array-index-key -- a row is its place
                         <tr key={i} tabIndex={-1}>
                             <Name row={row} answer={answer} />
-                            {amounts && <Amounts row={row} read={read} />}
+                            {amounts && <Amounts row={row} read={read} apart={lacking} />}
                         </tr>
                     ))}
                 </tbody>
@@ -181,21 +210,24 @@ function Name({ row, answer }: { row: ExplainedRow; answer: ExplainedRows }) {
     );
 }
 
-function Amounts({ row, read }: { row: ExplainedRow; read: ExplainedRead }) {
+function Amounts({ row, read, apart }: { row: ExplainedRow; read: ExplainedRead; apart: boolean }) {
     const { t } = useTranslation(['dashboards']);
     return (
         <td>
-            {rowAmounts(read, row).map(({ label, value, unit }) => {
-                const amount =
-                    value === null ? (
-                        <span className="explain-key">{t('dashboards:explain.rows.no-amount')}</span>
-                    ) : (
-                        formatExact(value, unitColumn(unit))
+            {rowAmounts(read, row, apart).map(({ label, value, unit }) => {
+                if (value === null) {
+                    return (
+                        <div key={label ?? ''} className="explain-key">
+                            {label
+                                ? t('dashboards:explain.rows.no-amount-of', { label })
+                                : t('dashboards:explain.rows.no-amount')}
+                        </div>
                     );
+                }
                 return (
                     <div key={label ?? ''}>
                         {label && <span className="explain-key">{label} </span>}
-                        {amount}
+                        {formatExact(value, unitColumn(unit))}
                     </div>
                 );
             })}

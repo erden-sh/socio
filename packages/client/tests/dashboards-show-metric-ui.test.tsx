@@ -111,7 +111,12 @@ it('previews each choice alone over the page’s dates, once, and gives the one 
     vi.useFakeTimers({ toFake: ['Date'], now: Date.UTC(2026, 11, 15, 15) });
     onTestFinished(() => void vi.useRealTimers());
     await show();
-    expect(labels()).toEqual(['One figure', 'Over time', 'Split by Region']);
+    expect(labels()).toEqual([
+        'One figure',
+        'One figure, compared with the period before',
+        'Over time',
+        'Split by Region',
+    ]);
     expect(Object.keys(previews[0]!.definition.blocks)).toEqual(['net']);
     expect(previews[0]!.params).toEqual({ range: 'previous_month' });
     choose('Over time');
@@ -192,7 +197,7 @@ it('starts anew for another metric: nothing chosen for one is added of another',
     expect(button('Add to dashboard')).toBeUndefined();
     await act(async () => answer({ ...choices, metric: 'orders', label: 'Orders', splits: [] }));
     await until(() => text().includes('Preview ready.'), 'its preview');
-    expect(labels()).toEqual(['One figure', 'Over time']);
+    expect(labels()).toEqual(['One figure', 'One figure, compared with the period before', 'Over time']);
     expect(host.querySelector<HTMLInputElement>('input:checked')!.closest('label')!.textContent).toBe('One figure');
     act(() => button('Add to dashboard')!.click());
     expect(added.map((one) => one.ok && one.block)).toEqual(['orders']);

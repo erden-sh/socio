@@ -240,6 +240,9 @@ it('writes a metric’s block for a dashboard, and says what it can’t be shown
         parameters: [{ name: 'range', default: { last_n: { count: 7, unit: 'day' } } }],
         blocks: { gross_sales: { type: 'bar', query: { window: { $param: 'range' }, bucket: 'day' } } },
     });
+    expect((await block({ block: 'compared' })).dashboardBlock).toMatchObject({
+        blocks: { gross_sales: { type: 'tiles', query: { compare: 'previous' } } },
+    });
     expect((await block({ block: 'split', splitBy: 'region' }, f.socioFor('alice'))).dashboardBlock).toMatchObject({
         blocks: { gross_sales: { type: 'table', query: { groupBy: ['region'] } } },
     });
@@ -251,7 +254,9 @@ it('writes a metric’s block for a dashboard, and says what it can’t be shown
     ] as const) {
         const refused = await block(input);
         expect(refused).not.toHaveProperty('dashboardBlock');
-        expect(refused.blockRefused).toContain('Use block "figure" or "time", or "split" with splitBy one of: region.');
+        expect(refused.blockRefused).toContain(
+            'Use block "figure" or "compared" or "time", or "split" with splitBy one of: region.',
+        );
     }
     expect(await block({ block: 'time', opensOn: 'someday' })).toMatchObject({ outcome: 'error' });
     expect(await f.read(ALICE, 'gross_sales')).not.toHaveProperty('dashboardBlock');

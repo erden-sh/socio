@@ -203,7 +203,12 @@ function ShowOne({
 
     const options: Array<{ show: MetricShow; label: string }> = [
         { show: 'figure', label: t('dashboards.add:show.figure') },
-        ...(choices.overTime ? [{ show: 'time' as const, label: t('dashboards.add:show.time') }] : []),
+        ...(choices.overTime
+            ? [
+                  { show: 'compared' as const, label: t('dashboards.add:show.compared') },
+                  { show: 'time' as const, label: t('dashboards.add:show.time') },
+              ]
+            : []),
         ...choices.splits.map(({ field, label }) => ({
             show: { split: field },
             label: t('dashboards.add:show.split', { field: label }),

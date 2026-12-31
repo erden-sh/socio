@@ -31,9 +31,15 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Changed
 
+- **New dashboard starts with a message you can send as it is:** "I'd like a new dashboard. Ask me what it should show." Your socio then asks. It used to start a sentence that you had to finish. If you know what you want, go on typing after it.
+
 - **Dashboards: a tile says which days it is compared with.** "↑ 8.7% vs Jul 5 – Oct 2" instead of "vs previous" or "vs previous month", so it shows when a month so far stands beside a whole one. Words that a dashboard's author wrote stay, and no figure changes. Where metrics are on, "How it's worked out" names those days too, with their figure.
 
-- **New dashboard starts with a message you can send as it is:** "I'd like a new dashboard. Ask me what it should show." Your socio then asks. It used to start a sentence that you had to finish. If you know what you want, go on typing after it.
+- **A dashboard over a table can be saved with "compare".** `"compare": "previous"` in a block's query puts each figure beside the one before: for a month so far, as many days of the month before; for the last 90 days, the 90 days before those. `"previous_year"` takes the same dates a year earlier. Until now such a block could only be previewed. Dashboards that name their comparison windows stay as they are.
+
+### Upgrading
+
+- Once someone has saved a dashboard with "compare" over a table, don't go back further than v0.81.0. That release opens and runs such a dashboard, but refuses to save or publish it until "compare" is taken out. No migration, and no settings to add or change.
 
 ## v0.81.3 (2026-12-31)
 

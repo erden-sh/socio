@@ -580,7 +580,7 @@ const INNER_FIELD_HELP: Record<string, string> = {
     widths: 'Relative widths, one per block; equal without it.',
     query: 'The figures to read: a query on one of the sources, or { "block": … } to share another block’s.',
     unverifiedWhen: 'Checks that, when not passing, mark the block’s figures unverified.',
-    better: 'Which direction of change is good.',
+    better: 'Which direction of change is good. Without it, up.',
     x: 'The column along the x axis. Without it, the query’s time column.',
     warnWhen: 'When the tile shows a warning.',
     visibleWhen: 'When the callout shows; always, without it.',
@@ -634,7 +634,7 @@ function describeFields(node: unknown, help: Record<string, string>, inner: Reco
  * `dashboardDefinition` so it can't drift. It carries the shape, the
  * limits and the closed enums; the rules between parts and the live
  * fields are the server's (`checkDashboardDefinition`). Of another `definition`
- * that extends it, with the words of the fields it adds.
+ * that extends it, with the words of the fields it adds, or that mean more there.
  */
 export function dashboardDefinitionJsonSchema(
     definition: z.ZodType = dashboardDefinition,
@@ -657,7 +657,7 @@ export function dashboardDefinitionJsonSchema(
     }) as {
         properties: Record<string, unknown>;
     };
-    describeFields(json, { ...help, ...FIELD_HELP }, { ...help, ...INNER_FIELD_HELP });
+    describeFields(json, { ...FIELD_HELP, ...help }, { ...INNER_FIELD_HELP, ...help });
     json.properties.$schema = {
         type: 'string',
         description: 'Where this schema is served. Optional: a saved dashboard leaves it out.',
@@ -739,7 +739,7 @@ const NOT_SAVED: readonly unknown[] = NAMED_WINDOWS.filter(
 );
 
 /**
- * The windows, steps and comparisons of a valid definition that are run but not saved yet: the release before, which a
+ * The windows, steps and limits of a valid definition that are run but not saved yet: the release before, which a
  * rollback brings back, couldn't read the dashboard. They can be saved once every release we can
  * go back to reads them.
  */
@@ -767,9 +767,6 @@ export function notSavedYet({
             } else if (key === 'bucket' && value === AUTO_STEP) {
                 const message = 'A dashboard can\'t be saved with "auto" steps yet: name a step, such as "month".';
                 problems.push(coded(specPath(at), 'auto_step_not_saved', message));
-            } else if (key === 'compare' && typeof value === 'string' && Object.hasOwn(node, 'source')) {
-                const message = 'A dashboard can\'t be saved with "compare" over a table yet: use a comparison window.';
-                problems.push(coded(specPath(at), 'compare_not_saved', message));
             } else if (key === 'limit' && ['source', 'metric', 'metrics'].some((one) => Object.hasOwn(node, one))) {
                 // Also waits for the phone app. On a dashboard without metrics, 0.2.23 and older write the row of all
                 // the others as "—", as they do a group without a value; and until an app says "20 of 137 shown", a

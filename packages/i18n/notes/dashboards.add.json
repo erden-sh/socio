@@ -29,6 +29,7 @@
     "changed": "Over the button that adds a block, when someone else changed the dashboard in a way that changes what the sheet says.",
     "show.label": "Heading of the choices of how a block shows a metric.",
     "show.figure": "Choice: the block shows the metric as one number.",
+    "show.compared": "Choice: the block shows the metric as one number, and beside it how much more or less that is than in the period just before, such as the 90 days before the last 90.",
     "show.time": "Choice: the block shows the metric as a chart by day, week or month.",
     "show.split": "Choice: the block shows the metric as a table with a row for each value of a field. {{field}} is the field's name as people wrote it: \"Split by Region\".",
     "dates.none": "Under the choices, for a metric that is a level, such as open orders.",

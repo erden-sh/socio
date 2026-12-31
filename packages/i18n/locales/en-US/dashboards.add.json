@@ -34,6 +34,7 @@
     "show": {
         "label": "Show it as",
         "figure": "One figure",
+        "compared": "One figure, compared with the period before",
         "time": "Over time",
         "split": "Split by {{field}}"
     },

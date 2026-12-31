@@ -11,6 +11,10 @@
 .dashboard-row:empty {
     display: none;
 }
+/* Said once for several blocks, close under the first of them. */
+.dashboard-missing {
+    margin-top: -8px;
+}
 .dashboard-block {
     display: grid;
     /* In a taller row the block takes the height, not the note under it. */
