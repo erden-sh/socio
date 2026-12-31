@@ -19,6 +19,7 @@ import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboar
 import { Dashboards } from '../src/server/dashboards/service.js';
 
 import { flowMetric, metricsWorld, publishAsIs, published, ratioMetric } from './helpers/metrics-world.js';
+import { namesOnlyInTotals } from './helpers/missing-names.js';
 
 type Json = Record<string, unknown>;
 const cleanup: Array<() => unknown> = [];
@@ -163,7 +164,7 @@ async function world(
     const result = async (id: string, dated = true, who = 'alice') => {
         const answer = await run(id, dated, who);
         expect(answer).toMatchObject({ status: 'ok' });
-        return (answer as { result: SpecResult }).result;
+        return namesOnlyInTotals((answer as { result: SpecResult }).result);
     };
     return { ...f, dashboards, keep, make, run, result, runs };
 }
@@ -1826,4 +1827,34 @@ it('says a ratio has nothing to divide by, or lacks a part’s amounts, before t
     expect([divided(apart!, other!), divided(other!, apart!)]).toEqual([apart, apart]);
     // Too large to tell: nothing says why.
     expect(divided({ value: null }, other!)).toEqual({ value: null });
+});
+
+it('says which rows lack an amount of what a level is now, and not of a past night, whose rows weren’t kept', async () => {
+    const f = await world('UTC', { amounts: [500, null, 40] });
+    const versionId = await f.service.versionId('alice', { metric: 'open_orders', version: 1 });
+    const missing = [{ metric: 'open_orders', measure: 'open', rows: 1 }];
+    f.samples.record({
+        ...{ versionId, day: '2026-11-30', split: '', datasetId: f.sales, timeZone: 'UTC' },
+        ...{
+            takenAt: Date.parse('2026-11-30T23:30:00Z'),
+            state: 'taken',
+            figure: { value: 540, missing },
+            groups: null,
+        },
+    });
+    const past = await f.result(await f.make({ ...open, window: NOVEMBER }));
+    expect(past.totalsMissing).toEqual({ open_orders: missing });
+    // Alone, and by steps whose last has today in it.
+    const alone = await f.result(await f.make({ ...open, window: OCTOBER_ON }));
+    const stepped = await f.result(await f.make({ ...open, window: OCTOBER_ON, bucket: 'month' }));
+    const question = expect.stringMatching(/^[0-9a-f]{32}$/);
+    expect(alone.totalsMissing).toEqual({ open_orders: [{ ...missing[0], question }] });
+    expect(stepped.totalsMissing).toEqual(alone.totalsMissing);
+    // Its last step is what it is today, too: that row says how many, and not which.
+    expect(stepped.rows.at(-1)!.missing).toEqual({ open_orders: missing });
+    const split = { ...open, window: OCTOBER_ON, bucket: 'month', groupBy: ['kind'] };
+    const each = await f.result(await f.make(split));
+    expect(each.subtotals![each.columns.find(({ role }) => role === 'time')!.name]!.at(-1)!.missing).toEqual({
+        open_orders: missing,
+    });
 });
