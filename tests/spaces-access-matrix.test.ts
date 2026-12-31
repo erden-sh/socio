@@ -36,6 +36,15 @@ type Person = (typeof PEOPLE)[number];
 const READERS: readonly Person[] = ['mo', 'ada', 'alice'];
 const WORD = 'zebracorn';
 
+it('says who reads a Space only as an admin: of a private one, those who aren’t in it', async () => {
+    const f = await fixture();
+    const asAdmin = (space: string) => PEOPLE.filter((one) => f.workspace.readsSpaceAsAdmin(one, space));
+    expect(asAdmin(f.closed.id)).toEqual(['alice']);
+    expect(asAdmin(f.open)).toEqual([]);
+    await f.workspace.spaceAccess.setRole(f.closed.id, 'ada', 'alice', 'member');
+    expect(asAdmin(f.closed.id)).toEqual([]);
+});
+
 async function fixture() {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const f = await roomsFixture(cleanup);

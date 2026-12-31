@@ -104,7 +104,7 @@ export function DashboardMenu({
                             dashboard={dashboard}
                             spaces={edited}
                             onClose={() => setAsking(undefined)}
-                            onChanged={onChanged}
+                            onChanged={() => onChanged()}
                             onFailing={onFailing}
                         />
                     ) : (
