@@ -7,12 +7,13 @@
  * own (`move-worker.ts`), never on the server's thread.
  */
 import { closeSync, existsSync, fsyncSync, openSync, rmSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 
 import { sqliteFailureOf } from '@socio/data/sqlite-errors';
 
 import { OLAP_TABLES } from './analytics/declare.js';
 import { copyDataset } from './dataset-copy.js';
+import { openToWrite } from './one-file.js';
 import { HISTORY_PREFIX, hiddenTable, OLAP_PREFIX, quoted, STAMP_BUMP } from './sql.js';
 import { dropStamps, raiseFloorToNow, restartGeneration, stampState } from './stamps.js';
 
@@ -72,7 +73,7 @@ function writeMark(db: DatabaseSync): string | undefined {
 
 /** Tables leave as they are, whatever refers to them from the ones that stay: no foreign key may refuse that. */
 function open(path: string) {
-    const db = new DatabaseSync(path, { allowExtension: false, enableForeignKeyConstraints: false });
+    const db = openToWrite(path, { enableForeignKeyConstraints: false });
     db.exec(`PRAGMA busy_timeout=${BUSY_MS}; PRAGMA trusted_schema=OFF;`);
     return db;
 }

@@ -38,8 +38,9 @@ export class SqliteDatasets extends SqliteRepository implements DatasetRepositor
         return Number(changes) > 0;
     }
 
-    updateNow(id: string, settings: DatasetSettings) {
-        this.db.update(d).set(settings).where(eq(d.id, id)).run();
+    updateNow(id: string, settings: DatasetSettings, inSpace?: string) {
+        const where = and(eq(d.id, id), inSpace === undefined ? undefined : eq(d.sharedSpaceId, inSpace));
+        return this.db.update(d).set(settings).where(where).returning({ id: d.id }).all().length > 0;
     }
 
     recordAnalyticalBytesNow(id: string, bytes: number, at: number) {

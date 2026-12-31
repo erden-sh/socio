@@ -9,6 +9,7 @@ import type { SpecCell, SpecColumn } from '@socio/shared/dataset-query/result';
 import type {
     MetricDashboard,
     MetricDashboardUse,
+    MetricListItem,
     MetricPin,
     MetricProblem,
     NewerPart,
@@ -109,6 +110,8 @@ export interface MetricUsesShape {
         through: 'data' | 'dashboard',
         unread?: 'told',
     ): Promise<Array<UsedMetric | undefined>>;
+    /** Every metric the reader sees that reads a dataset, by label, archived ones too: never that there are others. */
+    over(reader: DataReader, dataset: string): Promise<Array<Pick<MetricListItem, 'metric' | 'label'>>>;
     /**
      * Which levels among `versions` aren't recorded each night any more, of those
      * the person owns, or of all of them for an admin. One that nothing keeps

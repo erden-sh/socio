@@ -8,7 +8,7 @@
 import { rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { sqliteData } from '@socio/data/open';
 import dashboardWords from '@socio/i18n/locales/en-US/dashboards.json' with { type: 'json' };
@@ -21,6 +21,7 @@ import {
 } from '@socio/shared/dashboards/definition';
 import { usesMetrics } from '@socio/shared/dashboards/metric-refs';
 import type { SpecResult } from '@socio/shared/dataset-query/result';
+import { METRIC_API_LIMITS } from '@socio/shared/metrics/api';
 
 import { dataReads } from '../src/server/dashboards/agent-read.js';
 import { SqliteDashboards } from '../src/server/dashboards/infra/sqlite/dashboards.js';
@@ -71,6 +72,7 @@ async function fixture(rows: Json[] = []) {
         metrics: {
             on: (userId) => flag.on && !flag.without.includes(userId),
             used: (...asked) => f.service.used(...asked),
+            over: (...asked) => f.service.over(...asked),
             unrecorded: (...asked) => f.service.unrecorded(...asked),
             newerParts: (...asked) => f.service.newerParts(...asked),
             kept: (...asked) => f.service.kept(...asked),
@@ -2336,6 +2338,108 @@ it('knows which dashboards read a column through a metric, for who sees them', a
     const all = await using('alice', 'amount_cents');
     f.flag.on = false;
     expect(await using('alice', 'amount_cents')).toEqual(all);
+});
+
+it('tells who can delete a dataset what they see that takes figures from it, and never that there is more', async () => {
+    const f = await fixture();
+    const named = (metric: string, title: string, version = 1) => ({
+        ...dashboard({ one: tiles({ metric, window: 'this_month' }, metric) }, { metrics: { [metric]: { version } } }),
+        title,
+    });
+    const over = async (dataset = f.sales) => {
+        const { dashboards, metrics } = await f.dashboards.over('alice', dataset);
+        return [dashboards.map(({ title }) => title), metrics?.map(({ label }) => label)];
+    };
+    expect(await over()).toEqual([[], []]);
+    await published(f, { ...flow(f.sales), label: 'Gross sales' });
+    await published(f, { ...refunds(f.ledger), label: 'Refunds' });
+    await published(f, rate(1, { label: 'Refund rate' }));
+    await create(f, { ...plain(f.sales), title: 'Its own' });
+    await create(f, named('gross_sales', 'By a metric'));
+    await create(f, named('refund_rate', 'By a ratio’s part'));
+    await create(f, named('refunds', 'Of another dataset'));
+    const seen = [
+        ['By a metric', 'By a ratio’s part', 'Its own'],
+        ['Gross sales', 'Refund rate'],
+    ];
+    expect(await over()).toEqual(seen);
+    expect(await over(f.ledger)).toEqual([
+        ['By a ratio’s part', 'Of another dataset'],
+        ['Refund rate', 'Refunds'],
+    ]);
+
+    // Bob's own, which Alice can't see: her answer is the same to the letter.
+    const before = JSON.stringify(await f.dashboards.over('alice', f.sales));
+    await create(f, { ...plain(f.sales), title: 'Bob’s' }, 'bob');
+    await stored(f, { ...flow(f.sales), metric: 'bobs_sales', label: 'Bob’s sales' }, 'bob');
+    expect(JSON.stringify(await f.dashboards.over('alice', f.sales))).toBe(before);
+    expect(before).not.toContain('Bob');
+
+    // Who only reads it is told what someone is told of one that isn't there.
+    const refusal = async (who: string, dataset: string) =>
+        f.dashboards.over(who, dataset).then(
+            () => 'told',
+            ({ status, code, message }) => ({ status, code, message }),
+        );
+    expect(await refusal('bob', f.sales)).toEqual(await refusal('bob', 'none'));
+    expect(await refusal('bob', f.sales)).toMatchObject({ status: 404 });
+
+    // An archived metric loses its figures too. Without the flag no metric is named, and the dashboards still are.
+    await f.service.archive('alice', 'refund_rate', { baseRevision: 2 });
+    expect(await over()).toEqual(seen);
+    f.flag.on = false;
+    expect(await over()).toEqual([seen[0], undefined]);
+});
+
+it('checks again who sees a dashboard after reading it', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await create(f, sales());
+    const give = (owner: string) => f.db.prepare('UPDATE dashboards SET ownerUserId = ?').run(owner);
+    const asked = [
+        async () => (await f.dashboards.over('alice', f.sales)).dashboards.map(({ title }) => title),
+        () => f.dashboards.using('alice', { dataset: f.sales, table: 'payments', column: 'kind' }),
+    ];
+    const { all } = SqliteDashboards.prototype;
+    onTestFinished(() => void vi.restoreAllMocks());
+    for (const titles of asked) {
+        give('alice');
+        expect(await titles()).toEqual(['Acme']);
+        const read = vi.spyOn(SqliteDashboards.prototype, 'all').mockImplementation(function (
+            this: SqliteDashboards,
+            ids,
+        ) {
+            give('bob');
+            return all.call(this, ids);
+        });
+        expect(await titles()).toEqual([]);
+        expect(read).toHaveBeenCalledTimes(1);
+        read.mockRestore();
+    }
+});
+
+it('names no dashboard for a dataset that only another version of its metric reads', async () => {
+    const f = await fixture();
+    await published(f, flow(f.sales));
+    await create(f, sales());
+    const { revision } = (await f.repo.get('gross_sales'))!;
+    await f.service.save('alice', 'gross_sales', {
+        version: 1,
+        baseRevision: revision,
+        definition: flow(f.ledger),
+    } as never);
+    expect((await f.dashboards.over('alice', f.sales)).dashboards).toHaveLength(1);
+    expect((await f.dashboards.over('alice', f.ledger)).dashboards).toEqual([]);
+});
+
+it('names every metric over a dataset, however many answers of the list they take', async () => {
+    const f = await fixture();
+    const many = METRIC_API_LIMITS.listed + 2;
+    for (let n = 0; n < many; n++) {
+        await stored(f, { ...flow(f.sales), metric: `sales_${n}`, label: `Sales ${n}` });
+    }
+    const { metrics } = await f.dashboards.over('alice', f.sales);
+    expect(new Set(metrics!.map(({ metric }) => metric)).size).toBe(many);
 });
 
 it('keeps every period of what a row opens to when one of its metrics counts on another date', async () => {
