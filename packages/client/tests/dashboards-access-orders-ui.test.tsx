@@ -180,15 +180,28 @@ const says =
     (one: HTMLButtonElement) =>
         words.some((word) => one.textContent!.trim() === word || one.getAttribute('aria-label')?.startsWith(word));
 
-/** Lets an answer in, and holds what shows against all that was told. */
-async function deliver(one: Asked, at: string, fails = false) {
+/** Lets answers in, all of them before the page is drawn, and holds what shows then against all that was told. */
+async function deliver(ones: Asked[], at: string, fails: () => boolean = () => false) {
+    const names: string[] = [];
+    await act(async () => {
+        for (const one of ones) {
+            // An earlier one of them may have canceled it.
+            if (waiting.includes(one)) {
+                names.push(`${one.kind} ${one.n}`);
+                one.resolve(toldBy(one, fails()));
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            }
+        }
+    });
+    await settle();
+    hold(`${at}, after ${names.join(' and ')}${names.length > 1 ? ' at once' : ''}`);
+}
+/** What the server says to one request, and what the page knows by it. */
+function toldBy(one: Asked, fails: boolean) {
     waiting = waiting.filter((other) => other !== one);
     if (fails) {
         story.push(`${one.kind} ${one.n} fails`);
-        await act(async () => one.resolve(new Response('no', { status: 500 })));
-        await settle();
-        hold(`${at}, after ${one.kind} ${one.n} failed`);
-        return;
+        return new Response('no', { status: 500 });
     }
     const response = one.answer();
     const isMay = response.status !== 404;
@@ -199,9 +212,7 @@ async function deliver(one: Asked, at: string, fails = false) {
     }
     const not = isMay ? parts.filter((part) => !may[part]) : ['all'];
     story.push(`${one.kind} ${one.n} says ${not.length ? `not ${not.join(', ')}` : 'yes'}`);
-    await act(async () => one.resolve(response));
-    await settle();
-    hold(`${at}, after ${one.kind} ${one.n}`);
+    return response;
 }
 function hold(at: string) {
     const newest = told.reduce((a, b) => (b.n > a.n ? b : a), { n: 0, may: true });
@@ -233,7 +244,7 @@ const PAGES: Record<string, { page: ReactNode; of: Part[]; does: Array<() => Pro
                 // Who will see it is said first.
                 const looks = waiting.find(({ kind }) => kind === 'review');
                 if (looks) {
-                    await deliver(looks, 'who will see it');
+                    await deliver([looks], 'who will see it');
                 }
                 await press((one) => !!one.closest('[data-slot="dashboard-publish"]') && says('Publish')(one));
             },
@@ -273,7 +284,7 @@ it.each(Object.keys(PAGES))(
             const all = async (at: string) => {
                 for (let i = 0; waiting.length; i++) {
                     expect(i, `${at}: asks without end\n${story.join('\n')}`).toBeLessThan(60);
-                    await deliver(waiting[0]!, at);
+                    await deliver([waiting[0]!], at);
                 }
             };
             await all(`${seed} opens`);
@@ -294,7 +305,12 @@ it.each(Object.keys(PAGES))(
                 } else if (what < 0.65) {
                     await pick(does)();
                 } else if (waiting.length) {
-                    await deliver(pick(waiting), at, roll() < 0.08);
+                    // Several at once, now and then, one of them after what it is about was taken back.
+                    const ones = [pick(waiting)];
+                    while (ones.length < waiting.length && roll() < 0.4) {
+                        ones.push(pick(waiting.filter((one) => !ones.includes(one))));
+                    }
+                    await deliver(ones, at, () => roll() < 0.08);
                 }
                 await settle();
                 hold(at);

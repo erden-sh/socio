@@ -842,3 +842,75 @@ it('brings nothing back after reading the review again found the dashboard gone'
     await saysGone();
     expect(reviewed()).not.toMatch(/88,321|77,123/);
 });
+
+/** Lets both in before the page is drawn. */
+const together = (first: () => void, second: () => void) =>
+    act(async () => {
+        first();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        second();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+it.each([
+    [
+        'a run',
+        async () => {
+            // It couldn't be read when the page was opened.
+            run = without;
+            render(<DashboardPage id="db1" />);
+            await until(() => figureOf('by_region').includes('no longer available'), 'the page without them');
+            let answer!: (value: unknown) => void;
+            run = () => new Promise((resolve) => (answer = resolve));
+            clickOn('Refresh');
+            await until(() => runs === 2, 'the run');
+            run = without;
+            return () => answer(salesRun);
+        },
+        () => taken(['by_region']),
+        () => figures(),
+    ],
+    [
+        'a publish that was stopped',
+        async () => {
+            dashboard = () => draft();
+            review = () => looked();
+            run = () => ({ ...salesRun, checks: [] });
+            await open();
+            let answer!: (value: Response) => void;
+            send = () => new Promise((resolve) => (answer = resolve));
+            await publishIt();
+            await until(() => !!answer, 'the publish');
+            return () => answer(stops());
+        },
+        () => draft({ unread: ['check.payouts_match'] }),
+        () => listed() || document.body.textContent!.includes('77,123'),
+    ],
+])(
+    'holds what it shows at once, also when another answer comes before it is drawn: %s',
+    async (_what, opens, says, shows) => {
+        const answer = await opens();
+        let ask!: (value: Response) => void;
+        dashboard = () => new Promise((resolve) => (ask = resolve));
+        await act(async () => tick!());
+        dashboard = says;
+        await together(answer, () => ask(says()));
+        expect(shows()).toBe(false);
+        await until(() => /\d/.test(figureOf('kpis')), 'the others');
+        expect(shows()).toBe(false);
+    },
+);
+
+it('counts what a question says about data, though a run asked for after it came first', async () => {
+    await open();
+    const late: Array<(value: Response) => void> = [];
+    dashboard = () => new Promise((resolve) => late.push(resolve));
+    await act(async () => tick!());
+    // Someone saved it in between: the run brings no figures, and the page loads the new version.
+    run = () => ({ ...without(), version: 4 });
+    clickOn('Refresh');
+    await until(() => late.length === 2, 'the load');
+    expect(figures()).toBe(true);
+    dashboard = () => taken();
+    await act(async () => late[0]!(taken()));
+    expect(figures()).toBe(false);
+});

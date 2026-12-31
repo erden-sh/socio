@@ -158,21 +158,25 @@ function OpenDashboard({ id }: { id: string }) {
     const [figures, setShown] = useState<Shown>({});
     const { run: lastRun, rangeFailed, asked, failing } = figures;
     const showing = useRef(figures);
-    showing.current = figures;
+    /**
+     * The one way anything with figures comes on the page or leaves it. `showing` has it at once: an answer about
+     * access may come before the page is drawn, and is held against what will show then too.
+     */
+    const put = useCallback((change: (now: Shown) => Shown) => {
+        showing.current = change(showing.current);
+        setShown(showing.current);
+    }, []);
     const setRun = useCallback(
         (next: Shown['run'] | ((last: Shown['run']) => Shown['run'])) =>
-            setShown((current) => ({ ...current, run: typeof next === 'function' ? next(current.run) : next })),
-        [],
+            put((now) => ({ ...now, run: typeof next === 'function' ? next(now.run) : next })),
+        [put],
     );
     const setRangeFailed = useCallback(
-        (next: Shown['rangeFailed']) => setShown((current) => ({ ...current, rangeFailed: next })),
-        [],
+        (next: Shown['rangeFailed']) => put((now) => ({ ...now, rangeFailed: next })),
+        [put],
     );
-    const setAsked = useCallback((next: Shown['asked']) => setShown((current) => ({ ...current, asked: next })), []);
-    const setFailing = useCallback(
-        (next: Shown['failing']) => setShown((current) => ({ ...current, failing: next })),
-        [],
-    );
+    const setAsked = useCallback((next: Shown['asked']) => put((now) => ({ ...now, asked: next })), [put]);
+    const setFailing = useCallback((next: Shown['failing']) => put((now) => ({ ...now, failing: next })), [put]);
     const [runError, setRunError] = useState<unknown>();
     const [running, setRunning] = useState(false);
     const [open, setOpen] = useState<Record<string, string[]>>({});
@@ -225,10 +229,10 @@ function OpenDashboard({ id }: { id: string }) {
         asking.current?.abort();
         answeredBy.current.clear();
         openedIn.current.clear();
-        setShown({});
+        put(() => ({}));
         setRunError(undefined);
         setCleared((latestCleared.current += 1));
-    }, [access]);
+    }, [access, put]);
 
     /** Figures never outlive the person's access: the page is as if opened without it. */
     const lose = useCallback(
@@ -386,8 +390,6 @@ function OpenDashboard({ id }: { id: string }) {
         }
     }, [addedBlock, def, run, runError]);
 
-    const lastShown = useRef(lastRun);
-    lastShown.current = lastRun;
     /** Until the page is left: what its rows' details are read for. */
     const here = useRef<AbortController>(undefined);
     useEffect(() => {
@@ -416,7 +418,7 @@ function OpenDashboard({ id }: { id: string }) {
         );
     /** The last run, when `key` asks for the same figures over another date range. */
     const beforeRange = (key: string) => {
-        const shown = lastShown.current;
+        const shown = showing.current.run;
         return range &&
             shown &&
             shown.answer.version === shownVersion.current &&
@@ -519,7 +521,7 @@ function OpenDashboard({ id }: { id: string }) {
                         lose(error);
                         return;
                     }
-                    const shown = lastShown.current;
+                    const shown = showing.current.run;
                     const before = latestRange.current.beforeRange(paramsKey);
                     if (before) {
                         latestRange.current.goBack(before.asked, {
@@ -556,7 +558,7 @@ function OpenDashboard({ id }: { id: string }) {
             return;
         }
         answeredKey.current = undefined;
-        const shown = lastShown.current;
+        const shown = showing.current.run;
         const back =
             awaitingRange.current && shown?.asked === paramsKey && shown.answer.version === shownVersion.current;
         if (!back && !latestRange.current.beforeRange(paramsKey)) {
