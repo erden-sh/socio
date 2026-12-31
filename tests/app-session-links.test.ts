@@ -20,6 +20,7 @@ import { createSessionValue, SESSION_MAX_AGE_SECONDS } from '../src/server/auth/
 import { authFromEnv } from '../src/server/composition/auth.js';
 import { schemas } from '../src/server/modules/index.js';
 
+import { expectSessionNamed } from './helpers/session-cookies.js';
 import { makeTestRuntime } from './helpers/test-runtime.js';
 
 // A session on the apps host belongs to the Socio session it was opened
@@ -35,7 +36,10 @@ const INSTALL_ID = 'A'.repeat(43);
 /** One browser's cookies for one site. */
 class Jar {
     private cookies = new Map<string, string>();
-    store(response: Response) {
+    store(response: Response, browser = true) {
+        if (browser) {
+            expectSessionNamed(response);
+        }
         for (const header of response.headers.getSetCookie()) {
             const [pair] = header.split(';');
             const at = pair!.indexOf('=');
@@ -137,6 +141,8 @@ async function world(kind: 'betterauth' | 'mock' = 'betterauth', origin = ORIGIN
                 },
                 ...(body === undefined ? {} : { body: JSON.stringify(body) }),
             }),
+            // The phone app's session has no such cookie.
+            !(INSTALL_HEADER in headers),
         );
     const account = async (name: string) => {
         const email = `${name.toLowerCase()}@example.com`;

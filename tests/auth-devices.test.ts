@@ -228,6 +228,8 @@ describe('device sessions', () => {
         const ada = await b.account('ada@example.com', 'Ada');
         const installId = newInstallId();
         const { jar } = await b.signIn('ada@example.com', installId);
+        // Only a browser's session is named beside its cookie.
+        expect(jar.header).not.toContain('session_here');
         // Fresh: nothing to renew.
         expect((await b.resolve(jar, installId)).cookies).toEqual([]);
         // Two days later.

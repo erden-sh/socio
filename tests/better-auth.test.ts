@@ -540,6 +540,7 @@ it('lets admins invite with a one-time password link, linking an existing user',
         body: { token, newPassword: PASSWORD },
     });
     expect(set.status).toBe(200);
+    expect(set.headers.getSetCookie()).toEqual([]);
     const reused = await b.call(new Jar(), '/api/auth/reset-password', {
         body: { token, newPassword: 'another-password-1' },
     });
