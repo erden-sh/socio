@@ -26,6 +26,7 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 import { AboutMetric } from './AboutMetric';
 import { metricPath } from './DashboardsNav';
 import { useDifference } from './difference';
+import { isNoMetric, PageUnavailable } from './PageUnavailable';
 import { isOver, Problems, usePublishParts } from './publish-parts';
 import { VersionChanges } from './VersionChanges';
 import './compare.css';
@@ -129,6 +130,10 @@ export function NewerParts({ name }: { name: string }) {
             {t('dashboards.newer:parts.changed')}
         </p>
     );
+    // Where they were at something, they read what became of it instead.
+    if (!changed && found && 'failure' in found && isNoMetric(found.failure)) {
+        return <PageUnavailable />;
+    }
     if (!comparison) {
         return (
             <WorkspacePage {...page}>

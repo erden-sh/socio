@@ -157,6 +157,7 @@ import type {
     MetricUse,
     MetricUsesShape,
     PublishPin,
+    Recounted,
     UsedMetric,
 } from './contract.js';
 import {
@@ -933,12 +934,27 @@ export class Metrics implements MetricUsesShape {
         const seen = (await this.dataGone(access, name)) ?? (await this.visible(access, name));
         // Over any version: one the reader doesn't see otherwise is no secret on a dashboard they open. By their ids:
         // what used another metric of the name, since removed, isn't over this one.
-        const stored = (await access.find(seen.name))!.versions;
+        const metric = (await access.find(seen.name))!;
+        const stored = metric.versions;
         const versions = new Map(stored.flatMap(({ id, version }) => (id === null ? [] : [[id, version]])));
         const using = (await this.ports.dashboardsUsing?.(access.reader, [...versions.keys()])) ?? [];
+        const until = new Map<number, number>();
+        for (const number of new Set(using.map(({ versionId }) => versions.get(versionId)!))) {
+            const version = stored.find((one) => one.version === number)!;
+            // Whoever can't read the one it shows sees no figure there to wonder about.
+            const told =
+                (await this.sees(access, metric, version)) && (await this.recounted(access, { metric, version }));
+            if (told && told.until !== undefined) {
+                until.set(number, told.until);
+            }
+        }
         return {
             schema: METRICS_SCHEMA,
-            dashboards: using.map(({ versionId, ...use }) => ({ ...use, version: versions.get(versionId)! })),
+            dashboards: using.map(({ versionId, ...use }) => {
+                const version = versions.get(versionId)!;
+                const countedUntil = until.get(version);
+                return { ...use, version, ...(countedUntil === undefined ? {} : { countedUntil }) };
+            }),
         };
     }
 
@@ -1896,6 +1912,7 @@ export class Metrics implements MetricUsesShape {
                             : {}),
                     })),
                 );
+                const { recounted } = await this.recounted(access, found);
                 // Who reads a ratio reads both.
                 const readsParts = await Promise.all(
                     parts.map((part) => reads || this.sees(access, part.metric, part.version)),
@@ -1916,6 +1933,7 @@ export class Metrics implements MetricUsesShape {
                     ...said,
                     // By its own data: the version meant may be over some they don't read.
                     ...(await this.newerThan(access, found)),
+                    ...(recounted ? { recounted } : {}),
                     madeAt: found.metric.createdAt,
                 };
             }),
@@ -1959,6 +1977,57 @@ export class Metrics implements MetricUsesShape {
             }
         }
         return {};
+    }
+
+    /** What a version counts, as a key: a ratio's by what its two parts count, whichever versions of them it names. */
+    private async countKey(access: Access, version: StoredMetricVersion): Promise<string> {
+        const data = dataOf(version);
+        if (!data || !('parts' in data)) {
+            return version.formula;
+        }
+        const parts = await Promise.all(data.parts.map((pin) => this.usable(access, pin, pin.id)));
+        return parts.every((part) => !!part) ? parts.map((part) => part!.version.formula).join(' ') : version.formula;
+    }
+
+    /** `UsedMetric.recounted`, and when the first version after this one that counts otherwise came out. */
+    private async recounted(
+        access: Access,
+        { metric, version }: { metric: StoredMetricWithVersions; version: StoredMetricVersion },
+    ): Promise<{ recounted?: Recounted; until?: number }> {
+        const { newer } = await this.newerThan(access, { metric, version });
+        const newest = metric.versions.find((one) => one.version === newer);
+        if (!newest) {
+            return {};
+        }
+        const [mine, theirs] = [await this.countKey(access, version), await this.countKey(access, newest)];
+        if (mine === theirs) {
+            return {};
+        }
+        let changed = newest;
+        let until = newest;
+        let same = true;
+        const between = metric.versions
+            .filter((one) => isPublished(one) && one.version > version.version && one.version < newest.version)
+            .sort((a, b) => b.version - a.version);
+        for (const one of between) {
+            // Nothing is told of one whose data they don't read, not even that there is one.
+            if (!(await this.sees(access, metric, one))) {
+                continue;
+            }
+            const key = await this.countKey(access, one);
+            same &&= key === theirs;
+            changed = same ? one : changed;
+            until = key === mine ? until : one;
+        }
+        return {
+            recounted: {
+                version: newest.version,
+                publishedAt: newest.publishedAt!,
+                changedAt: changed.publishedAt!,
+                changedBy: changed.publishedBy,
+            },
+            until: until.publishedAt!,
+        };
     }
 
     /**
