@@ -6,6 +6,7 @@ import { crumbTitleFor } from '../../shell/crumb-title';
 import { useFlag } from '../../shell/flags';
 import type { RouteHandle } from '../../shell/shell-context';
 
+import { METRICS_PATH } from './DashboardsNav';
 import { MetricPage } from './MetricPage';
 
 export const handle: RouteHandle = {
@@ -15,6 +16,8 @@ export const handle: RouteHandle = {
         return [
             // oxlint-disable-next-line socio/translate-in-components -- the header's t, passed at each render (CrumbContext)
             { label: t('dashboards:title'), to: '/dashboards' },
+            // oxlint-disable-next-line socio/translate-in-components -- as above
+            { label: t('dashboards:nav.metrics'), to: METRICS_PATH },
             ...(name ? [{ label: name }] : []),
         ];
     },

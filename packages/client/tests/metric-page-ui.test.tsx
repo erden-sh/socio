@@ -312,6 +312,7 @@ it('isn’t there without metrics, and says where it is', async () => {
     const context = { params: { id: 'net' }, t: getI18n().t, title: { key: 'net', title: 'Net sales' } };
     expect(metricHandle.crumb!(context as unknown as CrumbContext)).toEqual([
         { label: 'Dashboards', to: '/dashboards' },
+        { label: 'Metrics', to: '/dashboards/metrics' },
         { label: 'Net sales' },
     ]);
 });

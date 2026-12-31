@@ -221,7 +221,7 @@
     },
     "dashboards.metrics": {
         "label": "Dashboards · Metrics",
-        "where": "A metric's own page: its figure, what it means, whose it is, and archiving, restoring or taking it over."
+        "where": "The list of metrics beside the dashboards, and a metric's own page: its figure, what it means, whose it is, and archiving, restoring or taking it over."
     },
     "dashboards.newer": {
         "label": "Dashboards · Newer versions",
