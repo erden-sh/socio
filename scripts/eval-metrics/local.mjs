@@ -5,7 +5,9 @@
 //   node scripts/eval-metrics/local.mjs --stand-in right|careless
 //   OPENAI_BASE_URL=… OPENAI_MODEL=… OPENAI_API_KEY=… node scripts/eval-metrics/local.mjs
 //
-// The second form asks a real model, which costs money: --most-tokens (3000000
+// MODEL_CONTEXT_WINDOW has to be set to the model's: without it Socio cuts prompts
+// to fit 32,768 tokens. MODEL_MAX_COMPLETION_TOKENS (2,200 when absent) includes a
+// model's reasoning. The second form asks a real model, which costs money: --most-tokens (3000000
 // when absent) stops everything after the turn in which a run goes over it. --repeat runs it all several
 // times, as a model doesn't answer the same way twice; --case picks cases.
 //
@@ -28,6 +30,8 @@ import { metricReport } from './run.mjs';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const HELPER = ['--import', 'tsx', 'tests/fixtures/metric-eval-local.ts'];
 const READY_MS = 60_000;
+/** A model's settings, handed on to the server as a site has them. */
+const MODEL_SETTINGS = ['OPENAI_WIRE_API', 'MODEL_CONTEXT_WINDOW', 'MODEL_MAX_COMPLETION_TOKENS'];
 
 const freePort = () =>
     new Promise((found) => {
@@ -65,11 +69,11 @@ const answers = async (url, ended) => {
     throw new Error(`${url} didn’t answer`);
 };
 
-/** One run of the cases on a server of its own. `used` counts every call to the model, also those after an approval. */
+/** One run of the cases on a server of its own. `used` is what its finished turns sent and got, for the limit. */
 async function once({ standIn, cases, today, mostTokens }) {
     const folder = mkdtempSync(join(tmpdir(), 'metric-eval-'));
     const running = [];
-    const used = { calls: 0, input: 0, output: 0 };
+    const used = { input: 0, output: 0 };
     try {
         const plain = { PATH: process.env.PATH, HOME: folder, TMPDIR: folder };
         const model = { ...process.env };
@@ -80,6 +84,7 @@ async function once({ standIn, cases, today, mostTokens }) {
             model.OPENAI_BASE_URL = `http://127.0.0.1:${port}/v1`;
             model.OPENAI_MODEL = 'fake-model';
             model.OPENAI_API_KEY = 'unused';
+            model.MODEL_CONTEXT_WINDOW = '200000';
             await answers(`${model.OPENAI_BASE_URL}/models`, ended);
         }
         const database = join(folder, 'brain.sqlite');
@@ -109,7 +114,7 @@ async function once({ standIn, cases, today, mostTokens }) {
                 OPENAI_BASE_URL: model.OPENAI_BASE_URL,
                 OPENAI_MODEL: model.OPENAI_MODEL,
                 OPENAI_API_KEY: model.OPENAI_API_KEY ?? 'unused',
-                ...(model.OPENAI_WIRE_API ? { OPENAI_WIRE_API: model.OPENAI_WIRE_API } : {}),
+                ...Object.fromEntries(MODEL_SETTINGS.flatMap((key) => (model[key] ? [[key, model[key]]] : []))),
                 TELEGRAM_BOT_TOKEN: '',
                 PUSH_ENDPOINT_HOSTS: 'push.invalid',
                 DO_NOT_TRACK: '1',
@@ -117,11 +122,10 @@ async function once({ standIn, cases, today, mostTokens }) {
                 FEATURE_FLAGS: 'metrics=on,dashboards=on,datasets-in-spaces=on',
             },
             (line) => {
-                const turn = /^Turn: finished .* rounds=(\d+) tokens_in=(\d+) tokens_out=(\d+)/.exec(line);
+                const turn = /^Turn: finished .* rounds=\d+ tokens_in=(\d+) tokens_out=(\d+)/.exec(line);
                 if (turn) {
-                    used.calls += Number(turn[1]);
-                    used.input += Number(turn[2]);
-                    used.output += Number(turn[3]);
+                    used.input += Number(turn[1]);
+                    used.output += Number(turn[2]);
                     if (used.input + used.output > mostTokens) {
                         used.stopped = `stopped: more than ${mostTokens} tokens (--most-tokens)`;
                         server.child.kill();
@@ -163,8 +167,9 @@ async function main() {
         if (standIn && !['right', 'careless'].includes(standIn)) {
             throw new Error('--stand-in is right or careless');
         }
-        if (!standIn && (!process.env.OPENAI_BASE_URL || !process.env.OPENAI_MODEL)) {
-            throw new Error('set OPENAI_BASE_URL and OPENAI_MODEL, or use --stand-in');
+        const needed = ['OPENAI_BASE_URL', 'OPENAI_MODEL', 'MODEL_CONTEXT_WINDOW'];
+        if (!standIn && needed.some((key) => !process.env[key])) {
+            throw new Error(`set ${needed.join(', ')}, or use --stand-in`);
         }
         if (![repeat, mostTokens].every((n) => Number.isInteger(n) && n > 0)) {
             throw new Error('--repeat and --most-tokens are whole numbers');
@@ -182,7 +187,7 @@ async function main() {
             `run ${run} of ${options.repeat}, ${options.standIn ? `stand-in (${options.standIn})` : process.env.OPENAI_MODEL}`,
         );
         console.log(metricReport(results).text);
-        console.log(`every call: ${used.calls} calls, ${used.input} tokens in, ${used.output} out\n`);
+        console.log('');
         if (used.stopped) {
             console.error(used.stopped);
             return 1;

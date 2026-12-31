@@ -104,10 +104,10 @@ Exit status: 0 when a draft was made and every failed call was recovered from (c
 ```sh
 pnpm run build
 node scripts/eval-metrics/local.mjs --stand-in right      # no model, no cost
-OPENAI_BASE_URL=… OPENAI_MODEL=… OPENAI_API_KEY=… node scripts/eval-metrics/local.mjs --repeat 3
+OPENAI_BASE_URL=… OPENAI_MODEL=… OPENAI_API_KEY=… MODEL_CONTEXT_WINDOW=… node scripts/eval-metrics/local.mjs --repeat 3
 ```
 
-It starts a server of its own on this machine, with mock sign-in, its flags on and its data in a new folder, and removes all of it afterwards. The second form asks a real model, which costs money: `--most-tokens` (3,000,000 when absent) stops everything after the turn in which a run goes over it. `--case <name>` runs one case, and can be given more than once.
+It starts a server of its own on this machine, with mock sign-in, its flags on and its data in a new folder, and removes all of it afterwards. The second form asks a real model, which costs money: `--most-tokens` (3,000,000 when absent) stops everything after the turn in which a run goes over it. Set `MODEL_CONTEXT_WINDOW` to the model's own window and, for a model that reasons, `MODEL_MAX_COMPLETION_TOKENS` as your site has it (2,200 when absent, reasoning included). The report lists each request's tokens in, cached, out and reasoning, as the provider counted them; the short requests for the chats' titles aren't in it. `--case <name>` runs one case, and can be given more than once.
 
 | Case                                           | It passes when                                                                                         |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
