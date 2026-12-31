@@ -2,7 +2,7 @@ import { LockKeyhole } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import { BlockState, type ExplainAsked } from '@socio/plugin-ui/blocks';
+import { BlockState, KindOfMoney, type ExplainAsked } from '@socio/plugin-ui/blocks';
 import {
     DASHBOARD_DATED_LEVELS,
     type DashboardMetricInfo,
@@ -264,7 +264,6 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     {asked.row
                         ? t('dashboards:explain.title-of', { label: words?.label ?? metric, row: asked.row.title })
                         : (words?.label ?? metric)}
-                    {basis && <Badge variant="secondary">{t(`dashboards:explain.basis.${basis}`)}</Badge>}
                     {/* A metric's page opens it for two of its versions. */}
                     {'version' in on && (
                         <Badge variant="outline">
@@ -350,6 +349,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 )}
             </div>
             {words?.meaning && <p>{words.meaning}</p>}
+            {basis && <KindOfMoney basis={basis} />}
             {words && 'dashboardId' in on && <AboutMetric metric={metric} label={words.label} />}
             {response?.metric?.since && (
                 <p className="explain-quiet">

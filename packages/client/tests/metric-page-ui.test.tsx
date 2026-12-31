@@ -382,7 +382,10 @@ it('puts a draft beside what is published, and publishes it by what was looked a
     expect(panel()).not.toContain('$100');
     expect(panel()).not.toContain('For the last 90 days');
     const above = host.querySelector('[data-slot="metric-figure"]')!.textContent;
-    expect(above).toContain('$100Collected');
+    expect(above).toContain('$100');
+    // The kind of money stands once, with what the metric means.
+    expect(text().split('Collected')).toHaveLength(2);
+    expect(text()).toContain('Collected: what was actually paid, not just ordered or invoiced.');
     expect(above).toMatch(/For the last 90 days, Oct 2\s–\sDec 30, 2026/);
     expect(posted('POST /api/metrics/net/query')).toEqual([]);
     const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
@@ -506,6 +509,8 @@ it('leaves the page of one never published once it is discarded', async () => {
     await until(() => text().includes('$90'), 'its figure');
     // One figure, the one they decide by.
     expect(posted('POST /api/metrics/net/query')).toEqual([]);
+    // Its kind of money stands with what it means, and not beside the figure too.
+    expect(text().split('Collected')).toHaveLength(2);
     expect(text()).not.toContain('What changed');
     // Nobody else can use it, and it is thrown away rather than archived.
     expect(text()).not.toContain('Dashboards you can’t see');
@@ -593,7 +598,7 @@ it('says how its figure is worked out in the panel dashboards have, and how a dr
     await click('How it’s worked out');
     await until(() => !!panel()?.textContent.includes('Shop data, table transactions'), 'where it reads');
     expect(panel()!.textContent).toContain('Test orders');
-    expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesCollectedVersion 3');
+    expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesVersion 3');
     // The figure on the page, as of when both were read, so nothing says that it changed.
     expect(posted(at)).toEqual([{ version: 3, at: 88 }]);
     expect(panel()!.textContent).not.toContain('This is now');
@@ -607,7 +612,7 @@ it('says how its figure is worked out in the panel dashboards have, and how a dr
     // As of when the comparison was read: at another time the last 90 days are others.
     expect(posted(at).at(-1)).toEqual({ version: 4, at: 88 });
     // Both open from this page: it says which one it is.
-    expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesCollectedVersion 4, draft');
+    expect(panel()!.querySelector('h2')!.textContent).toBe('Net salesVersion 4, draft');
 });
 
 it('reads the page again when a draft is in another unit than the page says', async () => {
