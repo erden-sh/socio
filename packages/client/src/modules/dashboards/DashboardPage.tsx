@@ -55,6 +55,7 @@ import { FailingChecks } from './FailingChecks';
 import { ago } from './format';
 import { KeptLine } from './KeptLine';
 import { listPrefsSession, noteOpened } from './list-prefs';
+import { NewerPartsLine } from './NewerPartsLine';
 import { NewerVersions } from './NewerVersions';
 import { ParamBar } from './ParamBar';
 import { PublishDialog } from './PublishDialog';
@@ -829,6 +830,17 @@ function OpenDashboard({ id }: { id: string }) {
                 <UnrecordedMetrics unrecorded={unrecorded} run={runError || older ? undefined : run} />
             )}
             {dashboard.metrics && <NewerVersions dashboardId={id} info={dashboard.metrics} />}
+            {Object.entries(dashboard.metrics?.names ?? {}).map(
+                ([metric, one]) =>
+                    'newerParts' in one && (
+                        <NewerPartsLine
+                            key={metric}
+                            ratio={{ metric, label: one.label }}
+                            parts={one.newerParts}
+                            className="mb-4 text-sm text-muted-foreground"
+                        />
+                    ),
+            )}
             {failing && <FailingChecks {...failing} />}
             {range && (
                 <DateRange
