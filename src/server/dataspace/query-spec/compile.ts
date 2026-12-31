@@ -724,11 +724,9 @@ class Compiler {
             case 'person': {
                 const people = this.input.people ?? [];
                 const text = `(${dl.textOf(raw, type)})`;
-                // Names bound as parameters; past 2,000 people, by id.
+                // Past 2,000 people, by id.
                 const name =
-                    people.length && people.length <= 2_000
-                        ? `(CASE ${text} ${people.map((p) => `WHEN ${this.b.bind(p.id)} THEN ${this.b.bind(p.name)}`).join(' ')} ELSE ${text} END)`
-                        : text;
+                    people.length && people.length <= 2_000 ? dl.nameOf(text, people, (v) => this.b.bind(v)) : text;
                 const keyed = (key: string) => `(CASE WHEN ${blank} THEN NULL ELSE ${key} END)${d}`;
                 return [emptyLast(blank), keyed(dl.lowerOnce(name)), keyed(dl.binary(name))];
             }

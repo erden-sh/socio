@@ -1099,23 +1099,64 @@ it('folds the letters A to Z alone, as SQLite does, in every character there is'
     }
 }, 60_000);
 
-it('writes the people a sort goes by no more often than their two sort keys need', async () => {
-    const people = Array.from({ length: 200 }, (_, i) => ({ id: `u_${i}`, name: `Example ${i}` }));
-    const f = await specFixture([TABLE([{ payer: 'u_1' }])], { now: () => NOW }, {}, { engine: 'duckdb' });
-    let statement = '';
-    const runner = new SpecRunner({
-        ...f.sources,
-        specPeople: () => people,
-        specAnalyticsQuery: (who, id, sql, params) => {
-            statement = sql;
-            return f.space.specAnalyticsQuery(who, id, sql, params);
-        },
-    });
-    try {
-        const source = { dataset: f.dataset.id, table: 'payments' };
-        await runner.run('u_ana', { spec: { source, sort: [{ field: 'payer', dir: 'asc' }] } });
-        expect(statement.split('WHEN $').length - 1).toBe(2 * people.length);
-    } finally {
-        f.close();
+it('sorts by people’s names as SQLite does, looked up in one table however many there are', async () => {
+    const people = [
+        // Alike but for case, letters past ASCII, a quote, no name, and one half of a pair.
+        ...['bea', 'Bea', 'Émile', 'emile', "O'Hara", '', '\ud800', '李'].map((name, i) => ({ id: `x_${i}`, name })),
+        ...Array.from({ length: 1_990 }, (_, i) => ({ id: `u_${i}`, name: `Example ${(i * 7919) % 1_990}` })),
+        // A second one with an id: the first counts.
+        { id: 'u_1', name: 'Zed' },
+    ];
+    const payers = [
+        'u_1',
+        'u_2',
+        'u_500',
+        'x_0',
+        'x_1',
+        'x_2',
+        'x_3',
+        'x_4',
+        'x_5',
+        'x_7',
+        'gone',
+        'Gone',
+        '',
+        null,
+        'u_1',
+    ];
+    const answers = [];
+    for (const engine of ['sqlite', 'duckdb'] as const) {
+        const f = await specFixture([TABLE(payers.map((payer) => ({ payer })))], { now: () => NOW }, {}, { engine });
+        let statement = '';
+        let bound = 0;
+        const runner = new SpecRunner({
+            ...f.sources,
+            specPeople: () => people,
+            specAnalyticsQuery: (who, id, sql, params) => {
+                [statement, bound] = [sql, params.length];
+                return f.space.specAnalyticsQuery(who, id, sql, params);
+            },
+        });
+        try {
+            const source = { dataset: f.dataset.id, table: 'payments' };
+            const orders = [];
+            for (const sort of [
+                { field: 'payer', dir: 'asc' },
+                { field: 'payer', dir: 'desc' },
+                { field: 'payer', dir: 'asc', empty: 'first' },
+            ]) {
+                const { rows } = (await runner.run('u_ana', { spec: { source, sort: [sort] } })) as SpecResult;
+                orders.push(rows.map(({ values }) => values.payer));
+            }
+            answers.push(orders);
+            if (engine === 'duckdb') {
+                expect(statement).not.toContain('WHEN $');
+                expect(bound).toBeLessThan(20);
+            }
+        } finally {
+            f.close();
+        }
     }
+    expect(answers[0]![0]!.slice(-2)).toEqual(expect.arrayContaining(['', null]));
+    expect(answers[1]).toEqual(answers[0]);
 }, 60_000);
