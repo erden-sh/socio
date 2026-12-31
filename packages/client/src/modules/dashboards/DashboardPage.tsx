@@ -867,21 +867,20 @@ function OpenDashboard({ id }: { id: string }) {
                 {...(dashboard.metrics ? { explain: { metrics: dashboard.metrics, open: setAsked } } : {})}
             />
             {dashboard.canEdit && metrics && (
-                <DialogReturnFocus value={addButton.current}>
-                    <AddBlock
-                        dashboardId={id}
-                        open={adding}
-                        chosenRange={linkedRange}
-                        timeZone={run?.timeZone}
-                        onClose={() => setAdding(false)}
-                        onAdded={(block) => {
-                            setAdding(false);
-                            setAddedBlock(block);
-                            toast.success(t('dashboards:page.added'));
-                            load();
-                        }}
-                    />
-                </DialogReturnFocus>
+                <AddBlock
+                    dashboardId={id}
+                    open={adding}
+                    opener={addButton.current}
+                    chosenRange={linkedRange}
+                    timeZone={run?.timeZone}
+                    onClose={() => setAdding(false)}
+                    onAdded={(block) => {
+                        setAdding(false);
+                        setAddedBlock(block);
+                        toast.success(t('dashboards:page.added'));
+                        load();
+                    }}
+                />
             )}
             {dashboard.metrics && (
                 <ExplainPanel

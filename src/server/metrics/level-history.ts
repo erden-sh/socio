@@ -7,7 +7,7 @@ import { addDays, bucketsOf, containsDay, type ClosedRange } from '@socio/shared
 import type { DateBucket } from '@socio/shared/dataset-query/spec';
 import type { MetricRecording } from '@socio/shared/metrics/api';
 import type { Figure } from '@socio/shared/metrics/figure';
-import { sampleAtEnd, type SampleNote } from '@socio/shared/metrics/samples';
+import { sampleAtEnd, type SampleNote, type UntriedLevel } from '@socio/shared/metrics/samples';
 
 import type { SampleRepository } from './domain/samples.js';
 
@@ -34,11 +34,14 @@ export async function levelHistory(
     { versionId, datasetId }: LevelVersion,
     { range, bucket, today }: { range: ClosedRange; bucket?: DateBucket | undefined; today: string },
     now: () => Promise<Figure>,
+    /** Asked where no night of it was tried: whether one will be. */
+    untriedNow: () => Promise<UntriedLevel | undefined>,
 ): Promise<{ whole: NotedFigure; steps?: Array<NotedFigure & { from: string }> }> {
     const of = { versionId, split: '' };
     // One of another dataset would be another version's: nothing is ever shown of data nobody checked.
     const kept = (await samples.between(of, range.from, range.to)).filter((s) => s.datasetId === datasetId);
-    const { first } = await samples.span(of);
+    const { first, latest } = await samples.span(of);
+    const untried = latest ? undefined : await untriedNow();
     let live: Promise<Figure> | undefined;
     const at = async (period: ClosedRange): Promise<NotedFigure> => {
         if (containsDay(period, today)) {
@@ -47,7 +50,7 @@ export async function levelHistory(
         if (period.from > today) {
             return { figure: { value: null, why: 'no_dates' } };
         }
-        const { sample, note } = sampleAtEnd(kept, period, first);
+        const { sample, note } = sampleAtEnd(kept, period, first, untried);
         return { figure: sample?.figure ?? { value: null, why: 'not_sampled' }, note };
     };
     const whole = await at(range);

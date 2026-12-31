@@ -27,6 +27,7 @@ A chart on any dashboard
 - Scroll the page with your thumb on the chart: no figures show.
 - Where a balance's past figure was recorded before its month's last day, a tap says which day: "412 (Nov 28)". Where it wasn't recorded, a tap says why. Under the chart, only the first few of those days are listed.
 - Try it at the largest text size and in dark mode.
+- Find a line chart by week or month whose last one isn't over: the line's last step is dashed, for each line in it. A chart of whole months has no such step.
 - Find a chart by names, such as regions or customers, with long ones: no name under it is cut off at the chart's edge, and no two run into each other. A name over 14 letters is shortened with "…", and where there isn't room for all of them, some are left out, and a tap on the bar says its whole name.
 - Find a chart that runs over New Year: the first name under it for each year says the year, for example "Nov 2025", "Dec", "Jan 2026". No two names read the same.
 - Find a chart or a table by quarter: each is named by its months, for example "Apr – Jun 2026", not only "Apr 2026".

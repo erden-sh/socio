@@ -1295,6 +1295,8 @@ describe('the automatic link by verified email', () => {
         const stated = { email: 'ada@example.com', emailVerified: true };
         const codeOf = (mail: { text: string } | undefined) =>
             (/(\d{3}) (\d{3})/.exec(mail?.text ?? '') ?? []).slice(1).join('');
+        /** The six digits on their own, so a timestamp that holds them by chance doesn't match. */
+        const asCode = (code: string) => new RegExp(`(?<![0-9])${code}(?![0-9])`);
         type Auto = Awaited<ReturnType<typeof auto>>;
         /** A redeem from an app that takes a code. */
         const redeemWithCode = async (b: Auto, provider: 'google' | 'apple' = 'google', sub = 'google-sub-ada') => {
@@ -1378,7 +1380,7 @@ describe('the automatic link by verified email', () => {
                 `Auth: account=${ada.id} linked ${provider} sign-in automatically (its email, by a code).`,
             );
             expect(logs.join('\n')).not.toMatch(/ada@|sub-ada/i);
-            expect(logs.join('\n')).not.toContain(code);
+            expect(logs.join('\n')).not.toMatch(asCode(code));
             // Used up.
             const again = await verify(b, { challenge: redeemed.body.challenge, code, installId: redeemed.installId });
             expect(await again.json()).toMatchObject({ code: 'code_expired' });

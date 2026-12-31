@@ -327,6 +327,7 @@ export function mergeRows(
             ...said,
             ...(present[0]!.row.other ? { other: true as const } : {}),
             ...(present.some(({ row }) => row.partial) ? { partial: true as const } : {}),
+            ...(present.some(({ row }) => row.now) ? { now: true as const } : {}),
             ...(present.some(({ row }) => row.unverified) ? { unverified: true as const } : {}),
         };
     });
@@ -381,7 +382,7 @@ export function mergeMetricResults(
     const running = plan.bucket && bucketStart(first.today, plan.bucket);
     /** Earlier rows, each at the step it is compared with: it is that step which may still be running. */
     const earlierParts = (rows: readonly ReadRow[], names: readonly string[], stepped: boolean) =>
-        partsOf(rows, names).flatMap(({ at, row: { partial: _, ...row } }): Part[] => {
+        partsOf(rows, names).flatMap(({ at, row: { partial: _, now: _now, ...row } }): Part[] => {
             if (!stepped) {
                 return [{ at, row }];
             }
@@ -393,12 +394,13 @@ export function mergeMetricResults(
     const { compare, bucket } = plan;
     // The words a client has for a query's own comparison of the same kind.
     const label = compare && comparedLabel(compare);
-    const window = results.find((result) => result.window)?.window;
+    const dated = results.find((result) => result.window)?.window;
     /**
      * Whether any figure is of all the days of its step. A level is of one of them: it says
      * itself which, where that isn't the last (`SpecRow.recorded`), and no days of it are missing.
      */
     const ofDays = plan.reads.some(({ kind }) => kind !== 'balance');
+    const window = dated && !ofDays ? { ...dated, partial: false } : dated;
     /** A step's row with how much of it counts, and of the earlier step it is compared with. */
     const withCuts = (row: SpecRow): SpecRow => {
         const start = String(row.values[METRIC_TIME_COLUMN]);
@@ -410,6 +412,9 @@ export function mergeMetricResults(
         const cut = bucket && bucketCuts(buckets, bucket, first.today);
         return cut ? { ...row, cut } : row;
     };
+    /** A step's row of levels alone isn't a part of anything; beside other figures it isn't only of now. */
+    const ofItsKind = ({ partial, now, ...row }: SpecRow): SpecRow =>
+        ofDays ? withCuts({ ...row, ...(partial ? { partial } : {}) }) : { ...row, ...(now ? { now } : {}) };
     /** A step's row that says something of the earlier level beside it, with which step that is. */
     const withEarlier = (row: SpecRow): SpecRow => {
         const then = earlier?.steps.get(String(row.values[METRIC_TIME_COLUMN]));
@@ -450,9 +455,7 @@ export function mergeMetricResults(
             !!plan.limit,
         );
         return stepped
-            ? rows.map((row) =>
-                  row.values[METRIC_TIME_COLUMN] === null ? row : withEarlier(ofDays ? withCuts(row) : row),
-              )
+            ? rows.map((row) => (row.values[METRIC_TIME_COLUMN] === null ? row : withEarlier(ofItsKind(row))))
             : rows;
     };
 

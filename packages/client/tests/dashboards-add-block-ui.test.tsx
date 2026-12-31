@@ -142,17 +142,22 @@ const choose = (label: string) =>
             .click(),
     );
 function page(on: string[] = ['dashboards', 'metrics'], link = '') {
+    const router = createMemoryRouter([{ path: '/dashboards/:id', element: <DashboardPage id="db1" /> }], {
+        initialEntries: [`/dashboards/db1${link}`],
+    });
+    draw(router, on);
+    return (person: string) => draw(router, on, person);
+}
+/** The page in the shell of the person signed in. */
+function draw(router: ReturnType<typeof createMemoryRouter>, on: string[], person = 'u-ada') {
     const shell = {
         workspace: {
-            user: { id: 'u-ada', name: 'Ada', role: 'member' },
+            user: { id: person, name: 'Ada', role: 'member' },
             flags: { on },
             spaces: [],
             dots: [],
         } as unknown as WorkspaceState,
     } as unknown as Shell;
-    const router = createMemoryRouter([{ path: '/dashboards/:id', element: <DashboardPage id="db1" /> }], {
-        initialEntries: [`/dashboards/db1${link}`],
-    });
     act(() =>
         root.render(
             <ShellContext.Provider value={shell}>
@@ -399,4 +404,22 @@ it('keeps the newer dashboard when the first check answers after it', async () =
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(button('Add and publish', sheet()!)).toBeDefined();
     expect(text()).not.toContain('You can’t read all the data');
+});
+
+it('gives the focus back to its button when it is closed', async () => {
+    page();
+    await pick();
+    act(() => button('Close', sheet()!)!.click());
+    await until(() => document.activeElement === button('Add a block'), 'the focus');
+});
+
+it('starts over when the account changes', async () => {
+    const signIn = page();
+    await pick();
+    signIn('u-bob');
+    expect(sheet()).toBeNull();
+    await until(() => button('Add a block'), 'the page');
+    act(() => button('Add a block')!.click());
+    await until(() => text().includes('Find a metric'), 'the list');
+    expect(text()).not.toContain('Preview');
 });
