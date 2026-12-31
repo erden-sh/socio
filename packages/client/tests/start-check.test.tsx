@@ -242,24 +242,62 @@ it('fetches the lost files again before it reloads, and says so when that fails 
     expect(bad.reload).toHaveBeenCalledTimes(1);
 });
 
-it.each([404, 503])('takes a lost file that answers %i as still lost, until it is there', async (status) => {
-    let there = false;
-    const file = () => Promise.resolve({ ok: there, status, blob: () => Promise.resolve() });
-    const page = load({ health: (url) => (url === '/healthz' ? HEALTHY() : file()) });
+/** A healthy server whose answer for a file is this status, as it is when asked. */
+const answering = (status: () => number) => (url?: string) =>
+    url === '/healthz'
+        ? HEALTHY()
+        : Promise.resolve({ ok: status() === 200, status: status(), blob: () => Promise.resolve() });
+
+it.each([404, 503])('waits for a lost file that answers %i, and reloads once it is there', async (status) => {
+    let now = status;
+    const page = load({ health: answering(() => now) });
     page.loseFile('/assets/a.js');
     page.lose();
     await vi.advanceTimersByTimeAsync(2_500);
     expect([page.reload.mock.calls.length, notice()]).toEqual([0, null]);
-    there = true;
-    await vi.advanceTimersByTimeAsync(500);
+    now = 200;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(page.reload).toHaveBeenCalledTimes(1);
+});
+
+it('says so when a lost file answers 503 for good', async () => {
+    const page = load({ health: answering(() => 503) });
+    page.loseFile('/assets/a.js');
+    page.lose();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect([page.reload.mock.calls.length, !!notice()]).toEqual([0, true]);
+});
+
+it('reloads an old page whose file is gone, after 5 seconds and only once', async () => {
+    const lost = (options: Parameters<typeof load>[0]) => {
+        const page = load({ health: answering(() => 404), ...options });
+        page.loseFile('/assets/old.js');
+        page.lose();
+        return page;
+    };
+    const page = lost({});
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(page.reload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
     expect([page.reload.mock.calls.length, notice()]).toEqual([1, null]);
     page.start();
-    there = false;
-    const gone = load({ health: (url) => (url === '/healthz' ? HEALTHY() : file()) });
-    gone.loseFile('/assets/a.js');
-    gone.lose();
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect([gone.reload.mock.calls.length, !!notice()]).toEqual([0, true]);
+    // Gone in the new page too: the sentence, no second reload.
+    const second = lost({ storage: page.storage });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([second.reload.mock.calls.length, !!notice()]).toEqual([0, true]);
+    second.start();
+    const typed = lost({});
+    typed.type();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([typed.reload.mock.calls.length, !!notice()]).toEqual([0, true]);
+    typed.start();
+    // The server went away after it: a reload would find nothing.
+    let status = 404;
+    const away = lost({ health: answering(() => status) });
+    await vi.advanceTimersByTimeAsync(1_500);
+    status = 503;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([away.reload.mock.calls.length, !!notice()]).toEqual([0, true]);
 });
 
 it('counts a page as failed that lost a file and hasn’t started 3 seconds after it loaded', async () => {

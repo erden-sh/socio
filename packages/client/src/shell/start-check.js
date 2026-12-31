@@ -3,6 +3,8 @@
     var over = false;
     var typed = false;
     var tried = false;
+    var reloading = false;
+    var gone = false;
     var lost = [];
     var notice;
     var warning;
@@ -57,33 +59,55 @@
             document.documentElement.append(notice);
         }
     }
+    // Fetches the lost files again: whether one of them is gone (404); fails while one is still lost.
     function fetchLost() {
         return Promise.all(
             lost.map(function (url) {
                 return fetch(url, { cache: 'reload' }).then(function (answer) {
-                    return answer.ok ? answer.blob() : Promise.reject();
+                    if (answer.status === 404) {
+                        return true;
+                    }
+                    return answer.ok
+                        ? answer.blob().then(function () {
+                              return false;
+                          })
+                        : Promise.reject();
                 });
             }),
-        );
+        ).then(function (answers) {
+            return answers.indexOf(true) >= 0;
+        });
     }
     function reload() {
         location.reload();
+    }
+    function again() {
+        if (typed) {
+            show();
+        } else if (!over && !notice && !reloading) {
+            reloading = true;
+            console.warn('[start-check] a file of the page was lost; reloading once');
+            reload();
+        }
     }
     function ask() {
         fetch('/healthz', { cache: 'no-store' })
             .then(function (answer) {
                 return answer.ok ? fetchLost() : Promise.reject();
             })
-            .then(function () {
-                if (typed) {
-                    show();
-                } else if (!over && !notice) {
-                    console.warn('[start-check] a file of the page was lost; reloading once');
-                    reload();
-                }
-            })
-            .catch(function () {
-                if (!over && !notice) {
+            .then(
+                function (missing) {
+                    gone = missing;
+                    return !missing;
+                },
+                function () {
+                    return (gone = false);
+                },
+            )
+            .then(function (there) {
+                if (there) {
+                    again();
+                } else if (!over && !notice && !reloading) {
                     setTimeout(ask, 1000);
                 }
             });
@@ -105,7 +129,15 @@
         } catch {
             return show();
         }
-        setTimeout(show, 5000);
+        setTimeout(function () {
+            // A file that is gone: the page is older than the server, and a new page helps.
+            // Not sooner, because the answer can come from the older of two servers.
+            if (gone) {
+                again();
+            } else {
+                show();
+            }
+        }, 5000);
         ask();
     }
     addEventListener(
