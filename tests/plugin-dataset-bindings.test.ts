@@ -889,8 +889,15 @@ describe('moving a dataset’s file under its write lock (CB-451)', () => {
         expect(await rows('alice')).toEqual([['newest'], ['old']]);
 
         end();
+        // Another runtime is in the file for a moment: the move waits for it.
+        const db2 = new DatabaseSync(path);
+        db2.exec('PRAGMA journal_mode=WAL');
+        db2.close();
+        const writer = otherRuntimeWriter(path, "INSERT INTO t VALUES ('during')", 400);
+        await writer.locked;
         await transfer();
-        expect(await rows('bob')).toEqual([['newest'], ['old']]);
+        await writer.done;
+        expect(await rows('bob')).toEqual([['during'], ['newest'], ['old']]);
         expect(['', '-wal', '-shm'].filter((suffix) => existsSync(`${path}${suffix}`))).toEqual([]);
     });
 
