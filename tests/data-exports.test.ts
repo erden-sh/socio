@@ -17,6 +17,7 @@ import { text } from 'node:stream/consumers';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { AskedExports } from '../src/server/dataspace/asked-exports.js';
 import { copyDataset } from '../src/server/dataspace/dataset-copy.js';
 import { DatasetExports, type ExportsOptions } from '../src/server/dataspace/exports.js';
 
@@ -214,5 +215,36 @@ describe('exports, one after another', () => {
             utimesSync(join(f.made, name), at, at);
         }
         await vi.waitFor(() => expect(readdirSync(f.made)).toEqual(['another-servers']), 5_000);
+    });
+
+    it('says how one that was asked for goes, and ends it once nobody asks', async () => {
+        const f = slow();
+        const asked = new AskedExports(f.exports, 400);
+        const ask = (table: string) => asked.begin('ada', { datasetId: 'd1', path: f.path, format: 'csv', table });
+        const { id: first } = ask('first');
+        const { id: second } = ask('second');
+        const { id: third } = ask('third');
+        expect(() => asked.state('bob', first)).toThrow(
+            expect.objectContaining({ status: 404, ...code('export_gone') }),
+        );
+        const asking = setInterval(() => asked.state('ada', third), 50);
+        cleanup.push(() => clearInterval(asking));
+        expect([asked.state('ada', first).state, asked.state('ada', second).state]).toEqual(['making', 'waiting']);
+        asked.cancel('ada', first);
+        // The second's page is closed: the third's turn comes.
+        await vi.waitFor(() => expect(asked.state('ada', third).state).toBe('making'), 10_000);
+        expect(() => asked.state('ada', second)).toThrow(expect.objectContaining(code('export_gone')));
+        f.go();
+        await vi.waitFor(() => expect(asked.state('ada', third).state).toBe('ready'), 10_000);
+        // What fails without a refusal can be tried again; a file nobody fetches goes.
+        expect(() =>
+            asked.give('ada', third, () => {
+                throw new Error('busy');
+            }),
+        ).toThrow('busy');
+        expect(asked.state('ada', third).state).toBe('ready');
+        clearInterval(asking);
+        await vi.waitFor(() => expect(f.files()).toEqual([]), 10_000);
+        expect(() => asked.give('ada', third, () => undefined)).toThrow(expect.objectContaining(code('export_gone')));
     });
 });

@@ -131,6 +131,7 @@
     "expect_changes_invalid": "expectChanges is a whole number of changes, 0 or more.",
     "export_busy": "Too many exports are waiting already. Try again in a few minutes.",
     "export_failed": "The export failed. Try again.",
+    "export_gone": "This export isn’t there any more. Export it again.",
     "export_no_space": "There isn’t enough free disk space on the server to export this. Ask an admin.",
     "export_timeout": "The export took too long and was stopped. Export one table at a time, or ask an admin.",
     "field_settings_too_large": "Send smaller field settings.",

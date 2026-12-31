@@ -40,6 +40,7 @@ import { type AgentActor, type DataActor, type DataCountersShape, type DataQuery
 import { dataView } from './data-views.js';
 import type { ExportFormat } from './dataset-copy.js';
 import { contentDisposition, servedDatasetFile } from './dataset-files.js';
+import type { ExportAsk, ExportFile } from './exports.js';
 import { APPROVAL_HEADER, DataAuthority, OBO_HEADER } from './obo.js';
 import { BatchExpectationError } from './query-runner.js';
 import { sharedSpecRunner } from './query-spec/run.js';
@@ -239,6 +240,9 @@ const readBatchBody = z
             .max(1000),
         maxRows: z.number().int().min(1).optional(),
     })
+    .strict();
+const exportBody = z
+    .object({ format: z.enum(['csv', 'sqlite']), table: z.string().min(1).max(63).optional() })
     .strict();
 const budgetBody = z.object({ statementsPerMinute: z.number().nullable() }).strict();
 const fileBody = z
@@ -1146,34 +1150,73 @@ export function dataRoutes(
         }),
     );
     // Exports, each made in a process of its own (exports.ts), then streamed.
+    const exportHeaders = (format: ExportFormat) => ({
+        'Content-Type': format === 'csv' ? 'text/csv; charset=utf-8' : 'application/vnd.sqlite3',
+        'Cache-Control': 'no-store',
+    });
+    const handed = (userId: string, ask: ExportAsk, file: ExportFile) => {
+        const { body: bytes, size, name } = space.handExport(userId, ask, file);
+        return new Response(Readable.toWeb(bytes) as ReadableStream<Uint8Array>, {
+            headers: {
+                ...exportHeaders(ask.format),
+                'Content-Length': String(size),
+                'Content-Disposition': attachment(name, ask.format),
+            },
+        });
+    };
+    // The app asks for one, asks how it goes, and fetches its file, once.
+    app.post(
+        '/data/datasets/:id/exports',
+        userOnly,
+        handle(async (c) => {
+            const { format, table } = await body(c, exportBody);
+            const userId = c.get('user').id;
+            const ask = space.exportAsk(userId, param(c, 'id'), format, table);
+            return c.json(space.askedExports.begin(userId, ask), 202);
+        }),
+    );
+    app.get(
+        '/data/exports/:exportId',
+        userOnly,
+        handle((c) => {
+            c.header('Cache-Control', 'no-store');
+            return space.askedExports.state(c.get('user').id, param(c, 'exportId'));
+        }),
+    );
+    app.delete(
+        '/data/exports/:exportId',
+        userOnly,
+        handle((c) => {
+            space.askedExports.cancel(c.get('user').id, param(c, 'exportId'));
+            return { ok: true };
+        }),
+    );
+    app.get(
+        '/data/exports/:exportId/file',
+        userOnly,
+        handle((c) => {
+            const userId = c.get('user').id;
+            const id = param(c, 'exportId');
+            // A HEAD comes here too, and doesn't use the file up.
+            if (c.req.method === 'HEAD') {
+                space.askedExports.state(userId, id);
+                return new Response(null, { headers: { 'Cache-Control': 'no-store' } });
+            }
+            return space.askedExports.give(userId, id, (ask, file) => handed(userId, ask, file));
+        }),
+    );
+    // The same in one request, which waits: links of a page opened before the above.
     const exported = async (c: Context<AppEnv>, format: ExportFormat, table?: string) => {
         const userId = c.get('user').id;
         const ask = space.exportAsk(userId, param(c, 'id'), format, table);
-        const headers = {
-            'Content-Type': format === 'csv' ? 'text/csv; charset=utf-8' : 'application/vnd.sqlite3',
-            'Cache-Control': 'no-store',
-        };
         // A HEAD comes here too: nothing is made for it.
         if (c.req.method === 'HEAD') {
-            return new Response(null, { headers });
+            return new Response(null, { headers: exportHeaders(format) });
         }
         const file = await space.makeExport(ask, c.req.raw.signal);
         try {
             // Tried again by itself when the app's database is busy: the file is there already.
-            return await run(
-                c,
-                () => {
-                    const { body: bytes, size, name } = space.handExport(userId, ask, file);
-                    return new Response(Readable.toWeb(bytes) as ReadableStream<Uint8Array>, {
-                        headers: {
-                            ...headers,
-                            'Content-Length': String(size),
-                            'Content-Disposition': attachment(name, format),
-                        },
-                    });
-                },
-                true,
-            );
+            return await run(c, () => handed(userId, ask, file), true);
         } finally {
             await file.discard();
         }

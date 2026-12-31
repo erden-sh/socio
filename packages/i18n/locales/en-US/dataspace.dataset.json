@@ -11,6 +11,11 @@
     "new-dashboard": "New dashboard",
     "dashboard-prompt": "Build me a dashboard of {{dataset}}: ",
     "export-sqlite": "Export SQLite",
+    "exporting": {
+        "waiting": "Waiting for other exports…",
+        "making": "Preparing the file…",
+        "failed": "Couldn’t export it."
+    },
     "delete": "Delete",
     "no-description": "No description.",
     "updated": "{{size, bytes}} · updated <time/>",

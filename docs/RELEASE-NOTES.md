@@ -31,7 +31,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ### Fixed
 
-- Exporting a large dataset as CSV or SQLite no longer holds up everyone else on the server until the file is ready.
+- Exporting a large dataset as CSV or SQLite no longer holds up everyone else on the server until the file is ready. The button on the dataset's page says when the export waits for others and when its file is being prepared, and the download then starts by itself.
 
 ## v0.81.1 (2026-12-30)
 
