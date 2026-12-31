@@ -45,7 +45,7 @@ A dashboard shows how much there is now, whatever dates it's set to, and says **
 
 What to know about past values:
 
-- **Records start once a published dashboard or ratio uses the metric.** Earlier dates have no figure. They can't be filled in later.
+- **Records start when the metric is published.** Earlier dates have no figure. They can't be filled in later. An older version, or an archived metric, is recorded only while a published dashboard or ratio uses it.
 - **A past period is as of its last day.** For May, that is the figure recorded on May 31. If that night is missing, the last one recorded among the period's final seven days is used, and the answer names the day. With none of those, the period has no figure.
 - **Splits are recorded too,** for up to five fields that have a list of choices, one field at a time. There are no past values for other selections of rows.
 - **The rows aren't kept,** so nobody can list the rows behind a past value.

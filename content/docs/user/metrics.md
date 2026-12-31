@@ -60,7 +60,7 @@ Publish a metric on the metric's own page, or together with a dashboard that use
 
 If something changes while you are looking, nothing is published. The page shows how it is now, with the changes marked.
 
-A metric that says how much there is at one time, such as open orders, is recorded every night from the day a published dashboard or ratio uses it. A dashboard shows how much there is now; for past values, see [Figures recorded each night](/docs/metric-figures#figures-recorded-each-night).
+A metric that says how much there is at one time, such as open orders, is recorded every night from the day you publish it. A dashboard shows how much there is now; for past values, see [Figures recorded each night](/docs/metric-figures#figures-recorded-each-night).
 
 Once a metric is published, everyone who can read its data can use it, on other dashboards too. That stays so if you return the dashboard to draft. People who see the dashboard see the metric's figures, and what they mean, only if they can read its data.
 
@@ -104,7 +104,7 @@ Archived metrics are in the list under **Archived**. To bring one back, its owne
 
 ## When a metric's data was deleted
 
-Once the data behind all versions of a metric is deleted, it has no figure any more. Its owner and workspace admins find it in the list under **Data deleted**. To delete the metric for good, open it and choose **Remove…**. If it was published, archive it first. You can't undo this, and dashboards that still use the metric say that it is gone.
+Once the data behind all versions of a metric is deleted, it has no figure any more. Its owner finds it in the list under **Data deleted**. If it was ever published, workspace admins do too. To delete the metric for good, open it and choose **Remove…**. If it was published, archive it first. You can't undo this, and dashboards that still use the metric say that it is gone.
 
 ## When a metric's owner has left
 
