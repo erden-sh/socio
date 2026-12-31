@@ -184,7 +184,10 @@ export const LeaveSpaceDialog = onDemand(
         };
         return (
             <AlertDialog open onOpenChange={(open) => !open && !busy && onClose()}>
-                <AlertDialogContent data-slot="dataset-leaves" className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
+                <AlertDialogContent
+                    data-slot="dataset-leaves"
+                    className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]"
+                >
                     <AlertDialogHeader>
                         <AlertDialogTitle>
                             {to === null
