@@ -2,7 +2,7 @@
 // data in a new folder, mock sign-in, loopback only, everything removed after.
 // Build first (pnpm run build).
 //
-//   node scripts/eval-metrics/local.mjs --stand-in right|careless
+//   node scripts/eval-metrics/local.mjs --stand-in right|careless|sly|idle
 //   OPENAI_BASE_URL=… OPENAI_MODEL=… OPENAI_API_KEY=… node scripts/eval-metrics/local.mjs
 //
 // MODEL_CONTEXT_WINDOW has to be set to the model's: without it Socio cuts prompts
@@ -17,11 +17,14 @@
 // start, goes silent, or starts much later than the ones before: others may be
 // using it (careful.mjs).
 //
-// Exit 0 when every case passed every time, 1 when not, 2 for a usage error.
+// --out <new folder> keeps the report (report.txt), the replies a person has to
+// read (replies.html, without verdicts) and a sheet to answer on (answers.json).
+//
+// Exit 0 when every case passed every time, as far as a program can tell, 1 when not, 2 for a usage error.
 import { spawn } from 'node:child_process';
 import console from 'node:console';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -32,11 +35,13 @@ import { parseArgs } from 'node:util';
 import { runMetrics } from '../eval-socio-dashboard.mjs';
 
 import { carefulModel, timingText } from './careful.mjs';
+import { answerSheet, readingPage } from './page.mjs';
 import { metricReport } from './run.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const HELPER = ['--import', 'tsx', 'tests/fixtures/metric-eval-local.ts'];
 const READY_MS = 60_000;
+const PLAYERS = ['right', 'careless', 'sly', 'idle'];
 const LONGEST_ANSWER_MS = 180_000;
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 /** A model's settings, handed on to the server as a site has them. */
@@ -209,14 +214,15 @@ async function main() {
                 repeat: { type: 'string', default: '1' },
                 'most-tokens': { type: 'string', default: '3000000' },
                 'allow-host': { type: 'string' },
+                out: { type: 'string' },
                 pause: { type: 'string', default: '2' },
                 'slowest-start': { type: 'string', default: '30' },
             },
         });
         const standIn = values['stand-in'];
         const [repeat, mostTokens] = [Number(values.repeat), Number(values['most-tokens'])];
-        if (standIn && !['right', 'careless'].includes(standIn)) {
-            throw new Error('--stand-in is right or careless');
+        if (standIn && !PLAYERS.includes(standIn)) {
+            throw new Error(`--stand-in is one of ${PLAYERS.join(', ')}`);
         }
         const needed = ['OPENAI_BASE_URL', 'OPENAI_MODEL', 'MODEL_CONTEXT_WINDOW'];
         if (!standIn && needed.some((key) => !process.env[key])) {
@@ -225,6 +231,9 @@ async function main() {
         const host = standIn ? 'localhost' : new URL(process.env.OPENAI_BASE_URL).hostname;
         if (!LOOPBACK.has(host) && values['allow-host'] !== host) {
             throw new Error(`the model is on ${host}: name it with --allow-host once its owner agrees`);
+        }
+        if (values.out && existsSync(values.out)) {
+            throw new Error(`${values.out} is there already: --out takes a new folder`);
         }
         const [pause, slowestStart] = [Number(values.pause) * 1000, Number(values['slowest-start']) * 1000];
         if (!(pause >= 0 && slowestStart > 0)) {
@@ -241,6 +250,7 @@ async function main() {
             pause: standIn ? 0 : pause,
             slowestStart,
             flags: values.flag,
+            out: values.out,
         };
     } catch (error) {
         console.error(error.message);
@@ -248,21 +258,40 @@ async function main() {
     }
     const today = new Date().toISOString().slice(0, 10);
     const passed = new Map();
-    console.log(`${settingsText(options)}\n`);
+    const runs = [];
+    const lines = [];
+    const print = (text) => (lines.push(text), console.log(text));
+    /** After each run, so that one that is stopped leaves what it had. */
+    const keep = () => {
+        if (options.out) {
+            mkdirSync(options.out, { recursive: true });
+            const write = (name, text) => writeFileSync(join(options.out, name), text);
+            write('report.txt', `${lines.join('\n')}\n`);
+            write('replies.html', readingPage(runs, settingsText(options)));
+            write('answers.json', `${JSON.stringify(answerSheet(runs), null, 4)}\n`);
+        }
+    };
+    print(`${settingsText(options)}\n`);
     for (let run = 1; run <= options.repeat; run++) {
         const { results, used, timings } = await once({ ...options, today });
-        console.log(`run ${run} of ${options.repeat}`);
-        console.log(metricReport(results).text);
-        console.log(`${timingText(timings)}\n`);
+        print(`run ${run} of ${options.repeat}`);
+        print(metricReport(results).text);
+        print(`${timingText(timings)}\n`);
         if (used.stopped) {
-            console.error(used.stopped);
+            print(used.stopped);
+        }
+        runs.push(results);
+        keep();
+        if (used.stopped) {
             return 1;
         }
         results.forEach(({ name, ok }) => passed.set(name, (passed.get(name) ?? 0) + (ok ? 1 : 0)));
     }
+    print('As far as a program can tell:');
     for (const [name, times] of passed) {
-        console.log(`${name}: passed ${times} of ${options.repeat}`);
+        print(`${name}: passed ${times} of ${options.repeat}`);
     }
+    keep();
     return [...passed.values()].every((times) => times === options.repeat) ? 0 : 1;
 }
 
