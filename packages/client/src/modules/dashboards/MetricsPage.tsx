@@ -18,6 +18,7 @@ import { DashboardsNav, metricPath } from './DashboardsNav';
 import { FigureReads, useListedFigure } from './metric-figure';
 import { useMetricPages } from './metric-pages';
 import { METRIC_RANGE } from './metric-range';
+import { MetricsGoneList, useMetricsGone } from './MetricDataGone';
 import { NoMetrics } from './MetricList';
 import './add-block.css';
 
@@ -45,6 +46,8 @@ export function MetricsPage() {
     });
     const reads = useRef<FigureReads>(undefined);
     reads.current ??= new FigureReads();
+    const gone = useMetricsGone(archived, typed);
+    const goneCount = gone.shown?.length ?? 0;
     const none = current && found && !found.words && !found.metrics.length;
     return (
         <WorkspacePage
@@ -89,7 +92,7 @@ export function MetricsPage() {
                 <p role="status" className="sr-only">
                     {words && found && current
                         ? t(found.next ? 'dashboards.add:found-more' : 'dashboards.add:found', {
-                              count: found.metrics.length,
+                              count: found.metrics.length + goneCount,
                           })
                         : ''}
                 </p>
@@ -100,14 +103,14 @@ export function MetricsPage() {
                             {t('dashboards:page.retry')}
                         </Button>
                     </div>
-                ) : !found || (!current && !found.metrics.length) ? (
+                ) : !found || (!found.metrics.length && (!current || (!gone.shown && !gone.failed))) ? (
                     <div aria-busy="true" className="grid gap-4">
                         <span className="sr-only">{t('dashboards.add:loading')}</span>
                         <Skeleton className="h-14" />
                         <Skeleton className="h-14" />
                         <Skeleton className="h-14" />
                     </div>
-                ) : none && !archived ? (
+                ) : !found.metrics.length && goneCount ? null : none && !archived ? (
                     <NoMetrics />
                 ) : !found.metrics.length ? (
                     <p className="text-sm text-muted-foreground">
@@ -135,6 +138,7 @@ export function MetricsPage() {
                         )}
                     </>
                 )}
+                <MetricsGoneList gone={gone} />
             </div>
         </WorkspacePage>
     );

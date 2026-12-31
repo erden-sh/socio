@@ -334,7 +334,7 @@ export async function sendRowCreate(
 }
 
 /** The file name an answer's `Content-Disposition` gives, else `fallback`. */
-function attachmentName(header: string | null, fallback: string): string {
+export function attachmentName(header: string | null, fallback: string): string {
     if (header) {
         const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header);
         if (encoded) {

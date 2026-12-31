@@ -297,7 +297,11 @@ export interface PlatformGraph {
   readonly staticEdges: ReadonlyMap<string, ReadonlyArray<string>>;
 }
 
-export function buildPlatformGraph(sourceRoot: string, platform: Platform): PlatformGraph {
+export function buildPlatformGraph(
+  sourceRoot: string,
+  platform: Platform,
+  importsOf = (file: string): ReadonlyArray<ParsedImport> => parseImports(NodeFS.readFileSync(file, "utf8"), file),
+): PlatformGraph {
   const extensionOrder = PLATFORM_EXTENSION_ORDER[platform];
   const files = collectSourceFiles(sourceRoot)
     .filter((file) => isRelevantForPlatform(file, platform))
@@ -305,7 +309,7 @@ export function buildPlatformGraph(sourceRoot: string, platform: Platform): Plat
   const staticEdges = new Map<string, string[]>();
   for (const file of files) {
     const targets = new Set<string>();
-    for (const { specifier, isDynamic } of parseImports(NodeFS.readFileSync(file, "utf8"), file)) {
+    for (const { specifier, isDynamic } of importsOf(file)) {
       const resolved = resolveRelative(sourceRoot, file, specifier, extensionOrder);
       if (resolved === null || resolved === file) {
         continue;

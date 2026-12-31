@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { getI18n } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { toast } from 'sonner';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { describe, afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { MetricSummary } from '@socio/shared/metrics/api';
 import type { WorkspaceState } from '@socio/shared/types';
@@ -337,7 +337,10 @@ it('reads the metric again when its figure is refused, as they may not read its 
     await show('/metrics/net', 'Couldn’t work out its figure.');
     server['GET /api/metrics/net'] = () => ({ schema: 1, outline });
     await click('Try again');
-    await until(() => text().includes('You don’t have access to its data'), 'what they may still see');
+    await until(
+        () => text().includes('Its data is no longer available, or you don’t have access to it'),
+        'what they may still see',
+    );
     expect(button('Archive…')).toBeUndefined();
 });
 
@@ -442,7 +445,10 @@ it('says what stays of one whose published version its owner can’t read', asyn
     server['GET /api/metrics/net'] = () => whole(hidden);
     server['POST /api/metrics/net/draft/compare'] = () => comparing(hidden, 9_000);
     await show('/metrics/net', 'Version 4 is a draft');
-    await until(() => text().includes('the data behind version 3'), 'why it doesn’t say what changed');
+    await until(
+        () => text().includes('The data behind version 3 is no longer available'),
+        'why it doesn’t say what changed',
+    );
     // They haven't seen what publishing it would change.
     expect(button('Publish…')).toBeUndefined();
     expect(text()).toContain('It’s published together with a dashboard that uses it.');
@@ -554,7 +560,7 @@ it('says whom to ask about someone else’s, with nothing to press', async () =>
 
 it('tells who can’t read its data only what it means and whose it is', async () => {
     server['GET /api/metrics/net'] = () => ({ schema: 1, outline });
-    await show('/metrics/net', 'You don’t have access to its data');
+    await show('/metrics/net', 'Its data is no longer available, or you don’t have access to it');
     await until(() => text().includes('Owned by Bob'), 'its owner');
     expect(text()).toContain('Payments minus refunds.');
     expect(posted('POST /api/metrics/net/query')).toEqual([]);
@@ -585,9 +591,103 @@ it('isn’t there without metrics, and says where it is', async () => {
     ]);
 });
 
-it('is as absent as it was while its data is deleted, though its owner is told more', async () => {
-    const dataGone = { metric: 'net', ownerUserId: 'u-ada', revision: 6, version: 3, status: 'published' };
-    server['GET /api/metrics/net'] = () => ({ schema: 1, dataGone });
-    await show('/metrics/net', 'Couldn’t load this metric.');
-    expect(button('Archive')).toBeUndefined();
+describe('once its data was deleted', () => {
+    const gone = { metric: 'net', ownerUserId: 'u-ada', revision: 6, id: 'm-1', version: 3, status: 'published' };
+    const answers = (more: object) => ({ schema: 1, dataGone: { ...gone, ...more } });
+    const inUse = { canArchive: true, onDashboards: true };
+    const old = { archivedAt: 1, revision: 7, canRemove: true, onDashboards: true };
+
+    it('can be archived and then removed for good, each by what is shown', async () => {
+        server['GET /api/metrics/net'] = () => answers({ ...inUse, definition: { label: 'Net sales' } });
+        server['POST /api/metrics/net/archive'] = () => answers({ ...old, definition: { label: 'Net sales' } });
+        server['POST /api/metrics/net/remove'] = () => ({ schema: 1, removed: 'net' });
+        const router = await show('/metrics/net', 'This metric has no data any more');
+        expect(text()).toContain('Net sales');
+        expect(text()).toContain('Published dashboards use this metric.');
+        // What is known for sure isn't said again as a guess.
+        expect(text()).not.toContain('Dashboards you can’t see');
+        // Nobody asks for a figure there can't be.
+        expect(posted('POST /api/metrics/net/query')).toEqual([]);
+        const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
+        expect(violations.map(({ id }) => id)).toEqual([]);
+        await click('Archive…');
+        await until(() => text().includes('You can’t restore it later'), 'the question');
+        await click('Archive');
+        await until(() => !!button('Remove…'), 'what is left to do');
+        expect(posted('POST /api/metrics/net/archive')).toEqual([{ baseRevision: 6, id: 'm-1' }]);
+        await click('Remove…');
+        await until(() => text().includes('They’ll say that the metric is gone.'), 'what it does to dashboards');
+        expect(posted('POST /api/metrics/net/remove')).toEqual([]);
+        await click('Remove for good');
+        await until(() => router.state.location.pathname === '/dashboards/metrics', 'the list');
+        expect(posted('POST /api/metrics/net/remove')).toEqual([{ baseRevision: 7, id: 'm-1' }]);
+    });
+
+    it('is removed only as the metric that is shown', async () => {
+        server['GET /api/metrics/net'] = () => answers({ ...old, ownerUserId: 'u-bob', canTakeOver: true });
+        server['POST /api/metrics/net/remove'] = () => {
+            // Removed by someone else meanwhile, and the name is another metric's.
+            server['GET /api/metrics/net'] = () => answers({ ...old, id: 'm-2', revision: 9, onDashboards: undefined });
+            return refuse(409, 'metrics.conflict');
+        };
+        await show('/metrics/net', 'This metric has no data any more');
+        // An admin isn't told what it was called. Taking it over would lead nowhere yet.
+        expect(host.querySelector('h1')!.textContent).toBe('net');
+        expect(button('Take over')).toBeUndefined();
+        await click('Remove…');
+        await click('Remove for good');
+        await until(() => !!host.querySelector('[role="alert"]'), 'that it wasn’t');
+        expect(document.querySelector('[data-slot="metric-remove"]')).toBeNull();
+        expect(text()).toContain('No published dashboard uses it.');
+        await click('Remove…');
+        expect(text()).not.toContain('They’ll say that the metric is gone.');
+        await click('Remove for good');
+        expect(posted('POST /api/metrics/net/remove')).toEqual([
+            { baseRevision: 7, id: 'm-1' },
+            { baseRevision: 9, id: 'm-2' },
+        ]);
+    });
+
+    it('shows that by itself when a figure or a draft’s comparison finds it, and doesn’t ask for ever', async () => {
+        const reads = () => sent.filter((one) => one.at === 'GET /api/metrics/net').length;
+        const notFound = () => refuse(404, 'metrics.not_found');
+        const deleted = (metric: MetricSummary) => () => {
+            server['GET /api/metrics/net'] = () => answers(metric.archivedAt ? old : inUse);
+            return notFound();
+        };
+        // Archived, the usual page would promise that it can be restored.
+        server['GET /api/metrics/net'] = () => whole(archived);
+        server['POST /api/metrics/net/query'] = deleted(archived);
+        await show('/metrics/net', 'This metric has no data any more');
+        expect(button('Restore')).toBeUndefined();
+        expect(reads()).toBe(2);
+        await act(async () => root.unmount());
+        // A metric never published has no other figure than its draft's.
+        const draft: MetricSummary = { ...mine, status: 'draft', version: 1, draftVersion: 1 };
+        root = createRoot(host);
+        server['GET /api/metrics/net'] = () => whole(draft);
+        server['POST /api/metrics/net/draft/compare'] = deleted(draft);
+        await show('/metrics/net', 'This metric has no data any more');
+        expect(reads()).toBe(4);
+        await act(async () => root.unmount());
+        // Refused each time while the metric itself is answered: said, with a way to try again.
+        root = createRoot(host);
+        server['GET /api/metrics/net'] = () => whole(waiting);
+        server['POST /api/metrics/net/query'] = notFound;
+        server['POST /api/metrics/net/draft/compare'] = notFound;
+        await show('/metrics/net', 'Couldn’t load the draft.');
+        await until(() => text().includes('Couldn’t work out its figure.'), 'that there is no figure');
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+        expect(reads()).toBe(6);
+    });
+
+    it('is removed at once when it was never published', async () => {
+        server['GET /api/metrics/net'] = () =>
+            answers({ status: 'draft', id: undefined, version: 1, canArchive: true, canRemove: true });
+        await show('/metrics/net', 'It was never published.');
+        expect(text()).not.toContain('No published dashboard');
+        expect(button('Archive…')).toBeUndefined();
+        expect(button('Remove…')).toBeDefined();
+        expect(text()).not.toContain('Dashboards you can’t see');
+    });
 });

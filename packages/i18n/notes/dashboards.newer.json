@@ -26,7 +26,7 @@
     "more_one": "Under the figures, when the dashboard shows more of them than the page compares.",
     "more_other": "As more_one.",
     "changes": "Heading over what the newer definition says differently.",
-    "changes-hidden": "In place of what changed.",
+    "changes-hidden": "In place of what changed: the data was deleted, or the person isn't allowed to read it. It must not say which.",
     "ratio": "Under a metric: another metric on the dashboard is one number divided by another, uses this one for it, and isn't moved with it. {{ratio}} and {{label}} are metric names.",
     "move": "Checkbox: the dashboard uses this version once the person saves.",
     "move-of": "The same checkbox, for screen readers. {{label}} is the metric's name.",

@@ -9,7 +9,7 @@
     "dates": "For {{dates}}, {{days}}",
     "version": "Version {{version, number}}, published",
     "draft-waiting": "Version {{version, number}} is a draft only you can see.",
-    "no-data": "You don’t have access to its data, so there’s no figure here. Its owner can tell you more.",
+    "no-data": "Its data is no longer available, or you don’t have access to it, so there’s no figure here. Its owner can tell you more.",
     "list": {
         "subtitle": "The numbers your team defined once, such as net sales.",
         "which": "Which metrics",
@@ -74,6 +74,25 @@
         "line": "Nobody can add it to a dashboard or a ratio. Dashboards that use it still show it.",
         "restore": "Restore"
     },
+    "gone": {
+        "title": "This metric has no data any more",
+        "list": "Data deleted",
+        "line": "The data this metric counts was deleted, so there’s no figure any more.",
+        "used": "Published dashboards use this metric.",
+        "unused": "No published dashboard uses it.",
+        "in-use": "Archive it first. Then you can remove it for good.",
+        "archived": "It’s archived. If nobody needs it any more, remove it for good.",
+        "draft": "It was never published. If you don’t need it any more, remove it for good.",
+        "archive": "You can’t restore it later, as its data was deleted. Once it’s archived, you can remove it for good.",
+        "error": "Couldn’t load the metrics whose data was deleted."
+    },
+    "remove": {
+        "open": "Remove…",
+        "title": "Remove {{label}} for good?",
+        "line": "All of its versions and recorded values are deleted, and its name is free for another metric. You can’t undo this.",
+        "dashboards": "Published dashboards use it. They’ll say that the metric is gone.",
+        "action": "Remove for good"
+    },
     "take-over": {
         "title": "Nobody can change this metric",
         "line": "Its owner has left or can’t read its data any more. If you take it over, it’s yours: you can change, publish and archive it. Its figures and dashboards stay as they are. If its owner left a draft, you get that too.",
@@ -85,13 +104,15 @@
         "restore": "{{label}} is restored. It can be added to dashboards again.",
         "take-over": "{{label}} is yours now.",
         "publish": "{{label}} is published.",
-        "discard": "The draft of {{label}} is discarded."
+        "discard": "The draft of {{label}} is discarded.",
+        "remove": "{{label}} is removed."
     },
     "failed": {
         "archive": "Couldn’t archive {{label}}.",
         "restore": "Couldn’t restore {{label}}.",
         "take-over": "Couldn’t take over {{label}}.",
         "publish": "Couldn’t publish {{label}}.",
-        "discard": "Couldn’t discard the draft of {{label}}."
+        "discard": "Couldn’t discard the draft of {{label}}.",
+        "remove": "Couldn’t remove {{label}}."
     }
 }

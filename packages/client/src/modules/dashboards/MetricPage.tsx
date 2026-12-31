@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { toast } from 'sonner';
 
 import { useTranslation } from '@socio/i18n/react';
 import { useRangeWords } from '@socio/plugin-ui/blocks';
 import { formatFigure } from '@socio/shared/dashboards/blocks';
 import { unitColumn } from '@socio/shared/dashboards/explain-lines';
 import { datesText } from '@socio/shared/dashboards/range-lines';
-import type { SpecProblem } from '@socio/shared/dataset-query/spec';
 import { dateTimeFormat, daysText } from '@socio/shared/locale';
 import {
     METRIC_ROUTE_CODES,
     type MetricFigure,
-    type MetricDiscarded,
     type MetricGone,
     type MetricOutline,
     type MetricResponse,
@@ -29,11 +26,11 @@ import { WorkspacePage } from '../../views/WorkspacePage';
 import { usePeopleNames } from '../dataspace/views/people';
 
 import { METRICS_PATH } from './DashboardsNav';
+import { Refused, useMetricChange } from './metric-change';
 import { METRIC_RANGE } from './metric-range';
-import { MetricDraft, type DraftChange } from './MetricDraft';
+import { goneLabel, MetricDataGone } from './MetricDataGone';
+import { MetricDraft, type DraftChange, type OnRefused } from './MetricDraft';
 import { MetricUsesList, MetricUsesNamed, useMetricUses, type MetricUses } from './MetricUses';
-import { send } from './send';
-import { Problems } from './ShowMetric';
 
 import { ConfirmDelete } from '@/components/confirm-delete';
 import { Badge } from '@/components/ui/badge';
@@ -41,7 +38,6 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
 type Metric = MetricResponse['metric'];
-type Refusal = { error: unknown; problems?: readonly SpecProblem[] };
 
 const day = dateTimeFormat({ month: 'short', day: 'numeric', year: 'numeric' });
 const dayOf = (at: number) => day.format(at);
@@ -55,7 +51,7 @@ export function MetricPage({ name }: { name: string }) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards']);
     const errorText = useErrorText(['metrics']);
     const at = `/metrics/${encodeURIComponent(name)}`;
-    const [found, setFound] = useState<MetricResponse | MetricOutline>();
+    const [found, setFound] = useState<MetricResponse | MetricOutline | MetricGone>();
     const [failure, setFailure] = useState<unknown>();
     const reading = useRef<AbortController>(undefined);
     const load = useCallback(() => {
@@ -66,14 +62,8 @@ export function MetricPage({ name }: { name: string }) {
                 if (ended.signal.aborted) {
                     return;
                 }
-                if ('dataGone' in answer) {
-                    // Its data was deleted. What its owner and admins may do then isn't on this page yet.
-                    setFound(undefined);
-                    setFailure(new ApiError('', 404, METRIC_ROUTE_CODES.notFound));
-                } else {
-                    setFailure(undefined);
-                    setFound(answer);
-                }
+                setFailure(undefined);
+                setFound(answer);
             },
             (error: unknown) => {
                 if (!ended.signal.aborted) {
@@ -87,16 +77,43 @@ export function MetricPage({ name }: { name: string }) {
         load();
         return () => reading.current?.abort();
     }, [load]);
+    /** The metric it was read again for after a refusal: once, until the person or a change asks anew. */
+    const again = useRef<string>(undefined);
+    const onStale = useCallback(() => {
+        again.current = undefined;
+        load();
+    }, [load]);
+    const onRefused = useCallback(
+        (failure: unknown) => {
+            const lost = failure instanceof ApiError && [403, 404].includes(failure.status);
+            if (!lost || again.current === at) {
+                return false;
+            }
+            again.current = at;
+            load();
+            return true;
+        },
+        [at, load],
+    );
 
-    const words = found && ('outline' in found ? found.outline : found.metric);
-    useCrumbTitle(name, words?.label ?? '');
+    const gone = found && 'dataGone' in found ? found.dataGone : undefined;
+    const words = found && !('dataGone' in found) ? ('outline' in found ? found.outline : found.metric) : undefined;
+    const title = gone ? goneLabel(gone) : words?.label;
+    const owned = gone ?? words;
+    /** What a change answered. */
+    const changed = (answer: MetricResponse | MetricGone) => {
+        // What a read before it still brings is older.
+        reading.current?.abort();
+        setFound(answer);
+    };
+    useCrumbTitle(name, title ?? '');
     const uses = useMetricUses(name, found);
     return (
         <WorkspacePage
             slot="metric-page"
             module={MODULE_IDS.dashboards}
-            title={words?.label ?? t('dashboards.metrics:title')}
-            description={words && <Owner metric={words} />}
+            title={title ?? t('dashboards.metrics:title')}
+            description={owned && <Owner metric={owned} />}
             measure="reading"
         >
             {failure ? (
@@ -112,6 +129,8 @@ export function MetricPage({ name }: { name: string }) {
                     <Skeleton className="h-10 w-40" />
                     <Skeleton className="h-5 w-72 max-w-full" />
                 </div>
+            ) : 'dataGone' in found ? (
+                <MetricDataGone gone={found.dataGone} uses={uses} onChanged={changed} onStale={onStale} />
             ) : 'outline' in found ? (
                 <div className="grid gap-4 [overflow-wrap:anywhere]">
                     <p className="rounded-xl border bg-muted/50 px-4 py-3 text-sm">{t('dashboards.metrics:no-data')}</p>
@@ -123,12 +142,9 @@ export function MetricPage({ name }: { name: string }) {
                     metric={found.metric}
                     versions={found.versions}
                     uses={uses}
-                    onChanged={(answer) => {
-                        // What a read before it still brings is older.
-                        reading.current?.abort();
-                        setFound(answer);
-                    }}
-                    onStale={load}
+                    onChanged={changed}
+                    onStale={onStale}
+                    onRefused={onRefused}
                 />
             )}
         </WorkspacePage>
@@ -153,6 +169,7 @@ function Whole({
     uses,
     onChanged,
     onStale,
+    onRefused,
 }: {
     metric: Metric;
     versions: MetricResponse['versions'];
@@ -160,9 +177,9 @@ function Whole({
     onChanged: (answer: MetricResponse) => void;
     /** It isn't any more what the page shows. */
     onStale: () => void;
+    onRefused: OnRefused;
 }) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards']);
-    const errorText = useErrorText(['metrics']);
     const me = useShell().workspace.user.id;
     const ownerId = metric.ownerUserId;
     const owner = usePeopleNames(ownerId === me ? [] : [ownerId], {})[ownerId]?.name;
@@ -170,60 +187,25 @@ function Whole({
     /** Never published: a draft may also be all that its owner can read of it. */
     const unpublished = metric.status === 'draft' && metric.unseenVersion === undefined;
     const [asking, setAsking] = useState(false);
-    const [busy, setBusy] = useState(false);
-    const [refused, setRefused] = useState<Refusal>();
+    const { busy, refused, change: changed } = useMetricChange(metric.metric, metric.label, onStale);
     const basis = metric.unit.unit === 'money' ? metric.unit.basis : undefined;
     const shown = versions.find(({ version }) => version === metric.version);
-    /** Whether the page is still open: who left it meanwhile is told in a message instead. */
-    const here = useRef(true);
-    useEffect(() => {
-        here.current = true;
-        return () => {
-            here.current = false;
-        };
-    }, []);
-
     /** `body`: what the person decided by. */
     const change = async (
         what: 'archive' | 'restore' | 'take-over' | DraftChange,
         body: object | undefined = what === 'take-over' ? undefined : { baseRevision: metric.revision },
     ) => {
-        setBusy(true);
-        setRefused(undefined);
-        const path = `/metrics/${encodeURIComponent(metric.metric)}/${what}`;
-        const answer = await send<MetricResponse | MetricGone | MetricDiscarded>(path, 'POST', body);
-        const { label } = metric;
-        if (answer.ok) {
-            toast.success(t(`dashboards.metrics:done.${what}`, { label }));
-            if ('discarded' in answer.data && answer.data.usedBy.length) {
-                toast.message(t('dashboards.metrics:discard.metrics', { names: answer.data.usedBy }));
-            }
-        } else if (!here.current) {
-            toast.error(t(`dashboards.metrics:failed.${what}`, { label }));
-        }
-        if (!here.current) {
-            return;
-        }
-        setBusy(false);
-        setAsking(false);
-        if (answer.ok) {
-            if ('discarded' in answer.data && answer.data.freed) {
+        await changed(what, body, (answer) => {
+            if ('discarded' in answer && answer.freed) {
                 // Nothing is left of it to show.
                 void navigate(METRICS_PATH);
-            } else if ('dataGone' in answer.data || 'discarded' in answer.data) {
-                onStale();
+            } else if ('metric' in answer && 'versions' in answer) {
+                onChanged(answer);
             } else {
-                onChanged(answer.data);
+                onStale();
             }
-            return;
-        }
-        const { error, problems } = answer;
-        // The server names the other metric a problem is with; this one is the page's to name.
-        const named = problems?.map((problem) => ({ ...problem, params: { label, ...problem.params } }));
-        setRefused({ error, ...(named ? { problems: named } : {}) });
-        if (error instanceof ApiError && [409, 404, 403].includes(error.status)) {
-            onStale();
-        }
+        });
+        setAsking(false);
     };
 
     return (
@@ -234,16 +216,7 @@ function Whole({
                     {basis && <Badge variant="secondary">{t(`dashboards:explain.basis.${basis}`)}</Badge>}
                 </p>
             )}
-            {refused && (
-                <div role="alert" className="grid gap-1 text-sm text-destructive">
-                    <p>
-                        {refused.problems?.length
-                            ? t('dashboards.metrics:not-changed')
-                            : errorText(refused.error, t('dashboards.metrics:error'))}
-                    </p>
-                    {!!refused.problems?.length && <Problems problems={refused.problems} />}
-                </div>
-            )}
+            <Refused refused={refused} />
             {metric.canTakeOver && (
                 <Notice title={t('dashboards.metrics:take-over.title')}>
                     <p>
@@ -267,7 +240,9 @@ function Whole({
                 </Notice>
             )}
             {/* A draft's own figure is the one its owner decides by, below. */}
-            {metric.status === 'published' && <Figure metric={metric} mine={ownerId === me} onStale={onStale} />}
+            {metric.status === 'published' && (
+                <Figure metric={metric} mine={ownerId === me} onStale={onStale} onRefused={onRefused} />
+            )}
             <p>{metric.meaning}</p>
             <div className="grid gap-1 text-sm text-muted-foreground empty:hidden">
                 {shown?.publishedAt !== undefined && (
@@ -285,6 +260,7 @@ function Whole({
                     metric={metric}
                     busy={busy}
                     onStale={onStale}
+                    onRefused={onRefused}
                     onChange={(what, { of, revision, draft }) =>
                         change(what, {
                             ...{ version: draft.version, baseRevision: revision },
@@ -293,7 +269,7 @@ function Whole({
                     }
                 />
             )}
-            <MetricUsesList uses={uses} version={metric.version} own={unpublished} />
+            <MetricUsesList uses={uses} version={metric.version} noHidden={unpublished} />
             {/* One never published is discarded instead. */}
             {metric.canArchive && !unpublished && (
                 <div className="border-t pt-4">
@@ -335,7 +311,17 @@ function Notice({ title, children }: { title: string; children: React.ReactNode 
  * figure. A figure belongs to one answer about the metric: a draft's formula or
  * unit may change within its version, so another answer asks for its own.
  */
-function Figure({ metric, mine, onStale }: { metric: Metric; mine: boolean; onStale: () => void }) {
+function Figure({
+    metric,
+    mine,
+    onStale,
+    onRefused,
+}: {
+    metric: Metric;
+    mine: boolean;
+    onStale: () => void;
+    onRefused: OnRefused;
+}) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards.add', 'dashboards']);
     const said = useRangeWords();
     const [read, setRead] = useState<{ of: Metric; figure: MetricFigure | { failure: unknown } }>();
@@ -350,10 +336,14 @@ function Figure({ metric, mine, onStale }: { metric: Metric; mine: boolean; onSt
         const body = { version: metric.version, ...(level ? {} : { range: METRIC_RANGE }) };
         api<MetricFigure>(`/metrics/${encodeURIComponent(metric.metric)}/query`, 'POST', body, ended.signal).then(
             (answer) => !ended.signal.aborted && setRead({ of: metric, figure: answer }),
-            (failure: unknown) => !ended.signal.aborted && setRead({ of: metric, figure: { failure } }),
+            (failure: unknown) => {
+                if (!ended.signal.aborted && !onRefused(failure)) {
+                    setRead({ of: metric, figure: { failure } });
+                }
+            },
         );
         return () => ended.abort();
-    }, [metric, level, known]);
+    }, [metric, level, known, onRefused]);
     // Saved again since the page was read: that is read again before a figure is shown. Only its owner has
     // a revision, and only they see a draft; what others see stays as it was published.
     const counted = figure && 'metric' in figure ? figure.metric.revision : undefined;

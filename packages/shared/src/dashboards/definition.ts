@@ -716,6 +716,11 @@ export function checkDashboardDefinition(input: unknown): DefinitionCheck {
     if (unreadable) {
         return { ok: false, problems: [unreadable] };
     }
+    return checkFilledInDefinition(input);
+}
+
+/** The same of a definition whose metrics the server filled in: what they add to its size is no matter of its author's. */
+export function checkFilledInDefinition(input: unknown): DefinitionCheck {
     const parsed = dashboardDefinition.safeParse(input);
     if (!parsed.success) {
         return {

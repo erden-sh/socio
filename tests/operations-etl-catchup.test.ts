@@ -45,9 +45,11 @@ afterEach(runCleanup);
 // Each builds DuckDB files from a seeded database: slow on a loaded host.
 describe('the ETL', { timeout: 120_000 }, () => {
     it('catches up after downtime, re-reads running turns, and is idempotent', async () => {
+        // What it keeps has the hour it was last read in, so all of this happens at one moment.
+        const now = Date.now();
         const s = scratch();
         const seeded = seed(s, { turns: 300 });
-        const first = engine(s);
+        const first = engine(s, {}, 'UTC', () => now);
         await first.e.start();
         await caughtUp(first.e, seeded.db);
         const running = seeded.turns.filter((t) => t.status === 'running');
@@ -55,14 +57,13 @@ describe('the ETL', { timeout: 120_000 }, () => {
         await first.e.stop();
         // Down: turns finish and new ones arrive, more than one batch of them.
         for (const turn of running) {
-            seeded.finish(turn.runId, Date.now() - 1000);
+            seeded.finish(turn.runId, now - 1000);
         }
-        seeded.more(1200, { from: Date.now() - 20 * HOUR, spanMs: 19 * HOUR });
-        const second = engine(s);
+        seeded.more(1200, { from: now - 20 * HOUR, spanMs: 19 * HOUR });
+        const second = engine(s, {}, 'UTC', () => now);
         await second.e.start();
         await caughtUp(second.e, seeded.db);
         const memory = memoryOf(seeded);
-        const now = Date.now();
         await sameAnswers(
             second.e,
             memory,
@@ -98,7 +99,7 @@ describe('the ETL', { timeout: 120_000 }, () => {
         await c.run(`UPDATE etl_state SET watermark = NULL WHERE source IN ('agent_runs', 'dimensions')`);
         c.closeSync();
         again.closeSync();
-        const third = engine(s);
+        const third = engine(s, {}, 'UTC', () => now);
         await third.e.start();
         await caughtUp(third.e, seeded.db);
         await until(async () => {
@@ -115,7 +116,7 @@ describe('the ETL', { timeout: 120_000 }, () => {
 
         // A rebuild from scratch gives the same store.
         rmSync(s.analytics, { recursive: true, force: true });
-        const fourth = engine(s);
+        const fourth = engine(s, {}, 'UTC', () => now);
         await fourth.e.start();
         await caughtUp(fourth.e, seeded.db);
         await fourth.e.stop();

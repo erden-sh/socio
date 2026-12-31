@@ -57,6 +57,8 @@ export interface UsedMetric {
     reads: boolean;
     /** Its columns no longer say the unit it was saved with, so its figures aren't to be shown. Told only to who reads its data. */
     unitChanged?: true;
+    /** Its data couldn't be read just now, so whether its unit changed isn't known (`used` with `unread: 'told'`). */
+    unread?: true;
     /** The newest version published since this one whose data the reader reads, whether or not they read this one's. */
     newer?: number;
     /** When the metric was made: what named one of its name before meant another. */
@@ -94,12 +96,14 @@ export interface MetricUsesShape {
      * - `through: 'dashboard'`: also what they don't, for its definition. The
      *   caller vouches that they can open a dashboard that uses it.
      *
-     * Someone else's draft is nothing either way.
+     * Someone else's draft is nothing either way. `unread: 'told'`: one whose data can't be read just
+     * now is answered as such; without it, that is an error for all of them.
      */
     used(
         who: string | DataReader,
         uses: readonly MetricUse[],
         through: 'data' | 'dashboard',
+        unread?: 'told',
     ): Promise<Array<UsedMetric | undefined>>;
     /**
      * Which levels among `versions` aren't recorded each night any more, of those

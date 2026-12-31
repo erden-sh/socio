@@ -199,7 +199,7 @@ export async function readMetrics(
     }
     const def = form.data;
     const saved = savedMetrics(d);
-    const uses = await used(reader, saved, 'dashboard');
+    const uses = await used(reader, saved, 'dashboard', 'told');
     const found = saved.flatMap(({ metric }, i) => (uses[i] ? [[metric, uses[i]] as const] : []));
     const metrics = new Map(found);
     const shown = Object.keys(def.blocks).map((name): [string, string[]] => {
@@ -227,6 +227,9 @@ export async function readMetrics(
                 status: 'no_access' as const,
                 source: uses.find((use) => !use.reads)!.metric.definition.label,
             };
+        }
+        if (uses.some((use) => use.unread)) {
+            return failed(DASHBOARD_RUN_CODES.queryFailed);
         }
         if (uses.some((use) => use.unitChanged)) {
             return failed(
