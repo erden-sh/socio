@@ -8,7 +8,7 @@
     "view.loading": "Shown in a dataset view block on a page (a live table or chart of a dataset) while its rows are loading.",
     "view.offline": "Shown in a dataset view block on a page when the phone has no copy of its rows and can't reach the workspace.",
     "view.empty": "Shown in a dataset view block on a page when its query found no rows.",
-    "view.no-access": "Shown in a dataset view block on a page when you may not read its dataset: its owner has to share it with the page's Space.",
+    "view.no-access": "In a dataset view block on a page, in place of its rows: the dataset was deleted, or isn't shared with the viewer. It must not say which.",
     "view.binary": "Shown in a table cell of a dataset view block for a value that is a file's bytes rather than text or a number.",
     "view.rows-shown": "Under a dataset view block's table when it lists only its first rows: {{shown}} is how many it lists, {{count}} how many the query returned.",
     "view.rows-capped": "Under a dataset view block's table when the query returned more rows than a view keeps: {{shown}} is how many it lists, {{count}} how many it kept, {{max}} the most a view keeps. KB is kilobytes.",
