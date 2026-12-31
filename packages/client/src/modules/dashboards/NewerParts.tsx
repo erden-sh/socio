@@ -30,7 +30,9 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 
 const CARD = 'grid gap-4 rounded-2xl border bg-card p-5 [overflow-wrap:anywhere]';
-const versionsOf = (parts: readonly NewerPart[]) => parts.map(({ metric, newer }) => `${metric} ${newer}`).join();
+/** Which versions are compared: of each part, the one in use and the newer one. */
+const versionsOf = (parts: readonly NewerPart[]) =>
+    parts.map(({ metric, version, newer }) => `${metric} ${version} ${newer}`).join();
 
 /**
  * A ratio whose parts have newer versions, for its owner: its figures as it is
@@ -43,8 +45,8 @@ export function NewerParts({ name }: { name: string }) {
     const path = `/metrics/${encodeURIComponent(name)}/newer-parts`;
     const [found, setFound] = useState<Pick<ComparePartsResponse, 'comparison'> | { failure: unknown }>();
     const showing = useRef<AbortController>(undefined);
-    /** The last time each part's Keep or Undo was pressed: an answer to one before it says what was. */
-    const pressed = useRef(new Map<string, symbol>());
+    /** The parts whose Keep or Undo isn't answered yet: until then theirs can't be pressed again, so no two cross. */
+    const [waiting, setWaiting] = useState<ReadonlySet<string>>(new Set());
     const load = useCallback(async () => {
         showing.current?.abort();
         const { signal } = (showing.current = new AbortController());
@@ -88,16 +90,16 @@ export function NewerParts({ name }: { name: string }) {
     const { label, parts, ways, unsteady } = comparison;
     const keep = async ({ metric, newer }: NewerPart, kept: boolean) => {
         const { signal } = showing.current!;
-        const press = Symbol(metric);
-        pressed.current.set(metric, press);
+        setWaiting((now) => new Set([...now, metric]));
         const answer = await api<MetricNewerParts>(path, 'PUT', { keep: { [metric]: kept ? newer : null } }).catch(
             (failure: unknown) => ({ failure }),
         );
-        if ('failure' in answer) {
-            toast.error(errorText(answer.failure, t('dashboards.newer:keep-error')));
+        setWaiting((now) => new Set([...now].filter((one) => one !== metric)));
+        if (signal.aborted) {
             return;
         }
-        if (signal.aborted || pressed.current.get(metric) !== press) {
+        if ('failure' in answer) {
+            toast.error(errorText(answer.failure, t('dashboards.newer:keep-error')));
             return;
         }
         if (versionsOf(answer.newerParts) !== versionsOf(parts)) {
@@ -141,6 +143,7 @@ export function NewerParts({ name }: { name: string }) {
                         key={part.metric}
                         {...{ part, comparison }}
                         way={ways[i + 1]!}
+                        waiting={waiting.has(part.metric)}
                         onKeep={(kept) => void keep(part, kept)}
                     />
                 ))}
@@ -166,11 +169,13 @@ function Part({
     part,
     comparison,
     way,
+    waiting,
     onKeep,
 }: {
     part: ComparedNewerPart;
     comparison: PartsComparison;
     way: PartsWay;
+    waiting: boolean;
     onKeep: (keep: boolean) => void;
 }) {
     const { t } = useTranslation(['dashboards.newer']);
@@ -209,6 +214,7 @@ function Part({
                             ? t('dashboards.newer:undo-of', { label })
                             : t('dashboards.newer:keep-of', { version, label })
                     }
+                    disabled={waiting}
                     onClick={() => onKeep(!kept)}
                 >
                     {kept ? t('dashboards.newer:undo') : t('dashboards.newer:keep', { version })}
