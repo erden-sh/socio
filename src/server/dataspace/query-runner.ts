@@ -345,7 +345,10 @@ const checkpoint = (job) => {
     } else {
       for (;;) {
         try {
-          if (bring('PASSIVE', 0)) single = db.prepare('PRAGMA journal_mode=DELETE').get().journal_mode === 'delete';
+          if (bring('PASSIVE', 0)) {
+            db.exec('PRAGMA journal_mode=DELETE');
+            single = db.prepare('PRAGMA journal_mode').get().journal_mode === 'delete';
+          }
         } catch (error) {
           if (!busy(error)) throw error;
         }
