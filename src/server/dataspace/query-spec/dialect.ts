@@ -128,6 +128,11 @@ export interface Dialect {
      * 1e16 + 1 - 1e16 is 1, not 0.
      */
     total(op: 'sum' | 'avg', int: boolean): string;
+    /**
+     * Over how many of the rows behind a figure it decides what is asked of them all (`BehindAsked`), when that takes
+     * long: past it, it decides nothing. While SQLite reads, what is written to the same dataset waits.
+     */
+    mostDecided?: number;
     /** One ORDER BY term with SQLite's null order (nulls first ascending, last descending). */
     orderTerm(term: string): string;
 }

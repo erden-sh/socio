@@ -3,6 +3,7 @@
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
@@ -11,9 +12,10 @@ import type { WorkspaceState } from '@socio/shared/types';
 import { refreshShown } from '../src/lib/change-channel';
 import { CompareVersions } from '../src/modules/dashboards/CompareVersions';
 import { DashboardEditor } from '../src/modules/dashboards/DashboardEditor';
-import { DashboardPage, STILL_SHARED_MS } from '../src/modules/dashboards/DashboardPage';
+import { DashboardPage } from '../src/modules/dashboards/DashboardPage';
 import { forgetListPrefs } from '../src/modules/dashboards/list-prefs';
 import { PublishReview } from '../src/modules/dashboards/PublishReview';
+import { STILL_SHARED_MS } from '../src/modules/dashboards/still-shared';
 import { ShellContext, type Shell } from '../src/shell/shell-context';
 
 declare global {
@@ -67,7 +69,7 @@ let detail: () => unknown;
 /** What publishing or sharing answers. */
 let send: () => Response | Promise<Response>;
 /** What there is to look at before publishing; else as the dashboard answers. */
-let review: (() => Response) | undefined;
+let review: (() => Response | Promise<Response>) | undefined;
 let asked: number;
 /** The page's own question, as its timer asks it. */
 let tick: (() => void) | undefined;
@@ -538,4 +540,377 @@ it('drops the checks that stopped a publish with the rest, and lists none that c
     expect(listed()).toBe(false);
     expect(document.body.textContent).not.toContain('77,123');
     expect(figures()).toBe(true);
+});
+
+const net = { metric: 'net', version: 1, label: 'Net sales', meaning: 'After refunds.', ownerUserId: 'u-bob' };
+const usd = { unit: 'money', currency: 'USD', basis: 'collected' };
+const RANGE = { from: '2026-10-01', to: '2026-10-31' };
+/** A review with a metric's figure and a check's. */
+const REVIEW = {
+    ...{ schema: 1, version: 3, spaceId: 'team', review: 'seen', mustPass: [] },
+    audience: { schema: 1, people: 12, withoutData: 0 },
+    checks: [failed],
+    metrics: [{ ...net, revision: 'r1', unit: usd, figure: { value: 88_321, range: RANGE, at: 1 } }],
+};
+/** The same as far as its data may be read. */
+const looked = ({ figure = true, check = true } = {}) =>
+    Response.json({
+        ...REVIEW,
+        ...(check
+            ? {}
+            : {
+                  checks: [
+                      { name: failed.name, label: failed.label, status: 'unknown', reasonCode: 'no_access', at: 1 },
+                  ],
+              }),
+        ...(figure ? {} : { metrics: [{ ...net, revision: 'r1' }] }),
+    });
+const readable = (reads = true, unread: string[] = []) =>
+    draft({
+        metrics: { names: { net: { ...net, reads } }, blocks: { kpis: ['net'] } },
+        ...(unread.length ? { unread } : {}),
+    });
+const reviewed = () => document.body.textContent ?? '';
+const openReview = async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    dashboard = () => readable();
+    review = () => looked();
+    render(<PublishReview id="db1" />);
+    await until(() => /88,321/.test(reviewed()) && /77,123/.test(reviewed()), 'the review');
+};
+
+it('takes the review off the page too once the dashboard is taken back, and has it again when it is there', async () => {
+    await openReview();
+    dashboard = withdrawn;
+    await act(async () => tick!());
+    await saysGone();
+    expect(reviewed()).not.toMatch(/88,321|77,123/);
+    dashboard = () => readable();
+    await act(() => refreshShown());
+    await until(() => /88,321/.test(reviewed()), 'the review again');
+    // A session that ended: the shell goes to the sign-in page.
+    shellReads.mockClear();
+    dashboard = () => Response.json({ error: 'Sign in first.', code: 'auth.required' }, { status: 401 });
+    await act(() => refreshShown());
+    await until(() => !/88,321/.test(reviewed()), 'the figures gone');
+    expect(shellReads).toHaveBeenCalledOnce();
+});
+
+it.each([
+    ['a metric', { figure: false }, () => readable(false), /88,321/, /77,123/],
+    ['a check', { check: false }, () => readable(true, ['check.payouts_match']), /77,123/, /88,321/],
+])(
+    'takes a review’s figures off once the data of %s is taken back, and reads it anew',
+    async (_what, left, now, gone, stays) => {
+        await openReview();
+        let answer!: () => void;
+        const waits = new Promise<void>((resolve) => (answer = resolve));
+        review = () => looked(left);
+        // The question alone is answered at first: nothing of the new review is there yet.
+        const before = asked;
+        dashboard = () => (asked === before + 1 ? now() : waits.then(now));
+        await act(async () => tick!());
+        expect(reviewed()).not.toMatch(/88,321|77,123/);
+        await act(async () => answer());
+        await until(() => stays.test(reviewed()), 'what is left');
+        expect(reviewed()).not.toMatch(gone);
+        // Known by now: nothing is read but the question itself.
+        const since = asked;
+        await act(async () => tick!());
+        expect([asked, stays.test(reviewed())]).toEqual([since + 1, true]);
+    },
+);
+
+it('takes the review off when publishing finds no dashboard, and shows no checks that come after the data went', async () => {
+    await openReview();
+    let answer!: (value: Response) => void;
+    send = () => new Promise((resolve) => (answer = resolve));
+    clickOn('Publish');
+    await until(() => !!answer, 'the publish');
+    dashboard = () => readable(true, ['check.payouts_match']);
+    review = () => looked({ check: false });
+    await act(async () => tick!());
+    await until(() => /88,321/.test(reviewed()), 'the review anew');
+    await act(async () => answer(stops()));
+    expect(reviewed()).not.toMatch(/77,123/);
+    send = withdrawn;
+    clickOn('Publish');
+    await saysGone();
+    expect(reviewed()).not.toMatch(/88,321|77,123/);
+});
+
+it('keeps the review when its question fails, and when publishing alone isn’t allowed any more', async () => {
+    await openReview();
+    for (const fails of [
+        () => new Response('no', { status: 500 }),
+        () => Promise.reject(new TypeError('Failed to fetch')),
+        () => Response.json({ error: 'Later.', code: 'http.rate_limited' }, { status: 429 }),
+    ]) {
+        dashboard = fails;
+        await act(async () => tick!());
+        await act(() => refreshShown());
+    }
+    expect(reviewed()).toMatch(/88,321/);
+    dashboard = () => readable();
+    const words = vi.spyOn(toast, 'error');
+    send = () => Response.json({ error: 'You can’t publish this.', code: 'dashboards.not_allowed' }, { status: 403 });
+    clickOn('Publish');
+    await until(() => words.mock.calls.length === 1, 'why not');
+    expect(reviewed()).toMatch(/88,321/);
+    expect([...document.querySelectorAll('button')].find((one) => one.textContent === 'Publish')!.disabled).toBe(false);
+});
+
+/** Every answer about access is held until it is let go: the questions, in the order they were asked. */
+const slowly = () => {
+    const out: Array<(value: Response) => void> = [];
+    dashboard = () => new Promise((resolve) => out.push(resolve));
+    return out;
+};
+
+it.each([
+    ['the dashboard’s page', () => open(), () => figures(), () => taken()],
+    ['the review', () => openReview(), () => /88,321/.test(reviewed()), () => readable(false)],
+])('goes by an answer that took longer than the next question to come: %s', async (_page, opens, shows, unread) => {
+    await opens();
+    // On a slow connection one is always out: were each made old by the next, none would ever count.
+    let out = slowly();
+    await act(async () => tick!());
+    await act(async () => tick!());
+    await act(async () => tick!());
+    review = () => looked({ figure: false });
+    run = without;
+    await act(async () => out[0]!(unread()));
+    expect(shows()).toBe(false);
+    // The dashboard itself taken back, the same.
+    dashboard = () => (_page === 'the review' ? readable() : stored());
+    review = () => looked();
+    run = () => salesRun;
+    act(() => root.render(null));
+    await opens();
+    out = slowly();
+    await act(async () => tick!());
+    await act(async () => tick!());
+    await act(async () => out[0]!(withdrawn()));
+    await saysGone();
+});
+
+it('takes the figure of a metric off the review when its draft was discarded', async () => {
+    await openReview();
+    dashboard = () => draft({ metrics: { names: { net: { version: 1, gone: true } }, blocks: { kpis: ['net'] } } });
+    review = () => {
+        const { metrics: _, ...rest } = JSON.parse(JSON.stringify(REVIEW)) as Record<string, unknown>;
+        return Response.json(rest);
+    };
+    await act(async () => tick!());
+    await until(() => /77,123/.test(reviewed()), 'the review anew');
+    expect(reviewed()).not.toMatch(/88,321/);
+    const since = asked;
+    await act(async () => tick!());
+    expect(asked).toBe(since + 1);
+});
+
+it('puts no figure in a review that its own dashboard, read after it, says can’t be read any more', async () => {
+    dashboard = () => readable(false);
+    let reviews = 0;
+    // The first review was made just before the data went.
+    review = () => (reviews++ ? looked({ figure: false }) : looked());
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => seen.push(reviewed()));
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    render(<PublishReview id="db1" />);
+    await until(() => /77,123/.test(reviewed()), 'the review');
+    watch.disconnect();
+    expect(reviews).toBe(2);
+    expect(seen.join()).not.toMatch(/88,321/);
+});
+
+it('lists no figures of a check from an earlier publish, though the page knew already that they are gone', async () => {
+    await openReview();
+    // The figure of a metric couldn't be worked out: that alone is asked for again.
+    const [one] = REVIEW.metrics;
+    const failing = (more: object = {}) =>
+        Response.json({ ...REVIEW, metrics: [{ ...one!, figure: { failed: true } }], ...more });
+    act(() => root.render(null));
+    review = () => failing();
+    render(<PublishReview id="db1" />);
+    await until(() => /77,123/.test(reviewed()), 'the review');
+    let answer!: (value: Response) => void;
+    send = () => new Promise((resolve) => (answer = resolve));
+    clickOn('Publish');
+    await until(() => !!answer, 'the publish');
+    const gone = { name: failed.name, label: failed.label, status: 'unknown', reasonCode: 'no_access', at: 1 };
+    review = () => failing({ checks: [gone] });
+    dashboard = () => readable(true, ['check.payouts_match']);
+    clickOn('Try again');
+    await until(() => !/77,123/.test(reviewed()) && /Net sales/.test(reviewed()), 'the review anew');
+    // Told once more, with nothing of it on the page: there is nothing to clear.
+    await act(async () => tick!());
+    await act(async () => answer(stops()));
+    expect(reviewed()).not.toMatch(/77,123/);
+    expect(reviewed()).toMatch(/Net sales/);
+});
+
+it('keeps a review that is there again when an older publish says there is no dashboard', async () => {
+    await openReview();
+    let answer!: (value: Response) => void;
+    send = () => new Promise((resolve) => (answer = resolve));
+    clickOn('Publish');
+    await until(() => !!answer, 'the publish');
+    dashboard = withdrawn;
+    await act(async () => tick!());
+    await saysGone();
+    dashboard = () => readable();
+    await act(() => refreshShown());
+    await until(() => /88,321/.test(reviewed()), 'the review again');
+    const words = vi.spyOn(toast, 'error');
+    await act(async () => answer(withdrawn()));
+    expect(reviewed()).toMatch(/88,321/);
+    expect(words).toHaveBeenCalledOnce();
+    // Without having been cleared, a refusal older than a "yes" is asked about once more.
+    send = () => new Promise((resolve) => (answer = resolve));
+    clickOn('Publish');
+    await act(async () => tick!());
+    const since = asked;
+    await act(async () => answer(withdrawn()));
+    expect([asked, /88,321/.test(reviewed())]).toEqual([since + 1, true]);
+});
+
+/** Its review with a second metric whose figure couldn't be worked out, which "Try again" reads anew. */
+const retried = (more: Parameters<typeof looked>[0] = {}) =>
+    looked(more)
+        .json()
+        .then((one: typeof REVIEW) =>
+            Response.json({
+                ...one,
+                metrics: [
+                    ...one.metrics,
+                    { ...net, metric: 'fees', label: 'Fees', revision: 'r1', unit: usd, figure: { failed: true } },
+                ],
+            }),
+        );
+const publishing = async () => {
+    let answer!: (value: Response) => void;
+    send = () => new Promise((resolve) => (answer = resolve));
+    clickOn('Publish');
+    await until(() => !!answer, 'the publish');
+    return (value: Response) => act(async () => answer(value));
+};
+const openRetried = async () => {
+    await openReview();
+    review = () => retried();
+    act(() => root.render(null));
+    render(<PublishReview id="db1" />);
+    await until(() => /Try again/.test(reviewed()), 'the review with one that failed');
+};
+
+it('doesn’t bring back the review a publish was asked from when that is stopped', async () => {
+    await openRetried();
+    const answer = await publishing();
+    review = () => retried({ figure: false });
+    dashboard = () => readable(false);
+    clickOn('Try again');
+    await until(() => !/88,321/.test(reviewed()) && /77,123/.test(reviewed()), 'the review without the figure');
+    await act(async () => tick!());
+    const words = vi.spyOn(toast, 'error');
+    await answer(stops());
+    expect(reviewed()).not.toMatch(/88,321/);
+    // The rest stays, and that nothing was published is said.
+    expect(reviewed()).toMatch(/77,123/);
+    expect(words).toHaveBeenCalledOnce();
+});
+
+it('takes figures off as soon as reading the review again hears that they are gone, not when it is done', async () => {
+    await openRetried();
+    dashboard = () => readable(false);
+    let reviews = 0;
+    // The first is from just before; the next takes its time.
+    review = () => (reviews++ ? new Promise<Response>(() => undefined) : retried());
+    clickOn('Try again');
+    await until(() => reviews === 2, 'the next one');
+    expect(reviewed()).not.toMatch(/88,321/);
+});
+
+it('brings nothing back after reading the review again found the dashboard gone', async () => {
+    await openRetried();
+    const answer = await publishing();
+    review = withdrawn;
+    dashboard = withdrawn;
+    clickOn('Try again');
+    await saysGone();
+    await answer(stops());
+    await saysGone();
+    expect(reviewed()).not.toMatch(/88,321|77,123/);
+});
+
+/** Lets both in before the page is drawn. */
+const together = (first: () => void, second: () => void) =>
+    act(async () => {
+        first();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        second();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+it.each([
+    [
+        'a run',
+        async () => {
+            // It couldn't be read when the page was opened.
+            run = without;
+            render(<DashboardPage id="db1" />);
+            await until(() => figureOf('by_region').includes('no longer available'), 'the page without them');
+            let answer!: (value: unknown) => void;
+            run = () => new Promise((resolve) => (answer = resolve));
+            clickOn('Refresh');
+            await until(() => runs === 2, 'the run');
+            run = without;
+            return () => answer(salesRun);
+        },
+        () => taken(['by_region']),
+        () => figures(),
+    ],
+    [
+        'a publish that was stopped',
+        async () => {
+            dashboard = () => draft();
+            review = () => looked();
+            run = () => ({ ...salesRun, checks: [] });
+            await open();
+            let answer!: (value: Response) => void;
+            send = () => new Promise((resolve) => (answer = resolve));
+            await publishIt();
+            await until(() => !!answer, 'the publish');
+            return () => answer(stops());
+        },
+        () => draft({ unread: ['check.payouts_match'] }),
+        () => listed() || document.body.textContent!.includes('77,123'),
+    ],
+])(
+    'holds what it shows at once, also when another answer comes before it is drawn: %s',
+    async (_what, opens, says, shows) => {
+        const answer = await opens();
+        let ask!: (value: Response) => void;
+        dashboard = () => new Promise((resolve) => (ask = resolve));
+        await act(async () => tick!());
+        dashboard = says;
+        await together(answer, () => ask(says()));
+        expect(shows()).toBe(false);
+        await until(() => /\d/.test(figureOf('kpis')), 'the others');
+        expect(shows()).toBe(false);
+    },
+);
+
+it('counts what a question says about data, though a run asked for after it came first', async () => {
+    await open();
+    const late: Array<(value: Response) => void> = [];
+    dashboard = () => new Promise((resolve) => late.push(resolve));
+    await act(async () => tick!());
+    // Someone saved it in between: the run brings no figures, and the page loads the new version.
+    run = () => ({ ...without(), version: 4 });
+    clickOn('Refresh');
+    await until(() => late.length === 2, 'the load');
+    expect(figures()).toBe(true);
+    dashboard = () => taken();
+    await act(async () => late[0]!(taken()));
+    expect(figures()).toBe(false);
 });

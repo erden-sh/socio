@@ -33,7 +33,10 @@
             "run_rate": "Run rate: recurring income as it is now, per month or year."
         },
         "recounted": "On {{day}}, {{name}} published a new way to count this. This dashboard keeps counting it the way it did before, until one of its editors changes that.",
-        "recounted-unnamed": "On {{day}}, a new way to count this was published. This dashboard keeps counting it the way it did before, until one of its editors changes that."
+        "recounted-unnamed": "On {{day}}, a new way to count this was published. This dashboard keeps counting it the way it did before, until one of its editors changes that.",
+        "recounted-how": "On {{day}}, {{name}} published a new way to count this: it {{changes}}.",
+        "recounted-how-unnamed": "On {{day}}, a new way to count this was published: it {{changes}}.",
+        "recounted-stays": "This dashboard keeps counting it the way it did before, until one of its editors changes that."
     },
     "explain": {
         "title": "How it’s worked out",
@@ -159,6 +162,7 @@
         "why-no-dates": "no such dates",
         "no-amount_one": "{{count, number}} row has no amount, so it isn’t counted.",
         "no-amount_other": "{{count, number}} rows have no amount, so they aren’t counted.",
+        "open-rows": "Show these rows",
         "no-amount-some": "Some rows have no amount, so they aren’t counted.",
         "no-amount-for_one": "{{count, number}} row has no amount for {{others, list}}, so it isn’t counted.",
         "no-amount-for_other": "{{count, number}} rows have no amount for {{others, list}}, so they aren’t counted.",
@@ -250,5 +254,48 @@
     },
     "notes": {
         "summary": "How these numbers are built"
+    },
+    "recount": {
+        "quoted": "“{{name}}”",
+        "now": {
+            "leaves-out": {
+                "added": "also leaves out {{names, list}}",
+                "removed": "no longer leaves out {{names, list}}",
+                "changed": "leaves out other rows as {{names, list}}"
+            },
+            "date": "goes by {{to}} instead of {{from}}",
+            "date-unnamed": "goes by another date",
+            "verified": {
+                "only": "counts only verified rows",
+                "all": "also counts rows that aren’t verified",
+                "other": "takes other rows as verified"
+            },
+            "table": "reads other data",
+            "currency": "is in {{to}} instead of {{from}}",
+            "part": "counts {{names, list}} in a new way",
+            "other": "counts differently",
+            "more_one": "makes {{count, number}} more change",
+            "more_other": "makes {{count, number}} more changes"
+        },
+        "still": {
+            "leaves-out": {
+                "added": "still counts {{names, list}}",
+                "removed": "still leaves out {{names, list}}",
+                "changed": "still leaves out the earlier rows as {{names, list}}"
+            },
+            "date": "still goes by {{from}}",
+            "date-unnamed": "still goes by the earlier date",
+            "verified": {
+                "only": "still counts all rows",
+                "all": "still counts only verified rows",
+                "other": "still takes the earlier rows as verified"
+            },
+            "table": "still reads the earlier data",
+            "currency": "is still in {{from}}",
+            "part": "still counts {{names, list}} the earlier way",
+            "other": "still counts it the earlier way",
+            "more_one": "differs in {{count, number}} more way",
+            "more_other": "differs in {{count, number}} more ways"
+        }
     }
 }

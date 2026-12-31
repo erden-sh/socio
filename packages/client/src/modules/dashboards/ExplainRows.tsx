@@ -11,7 +11,7 @@ import type {
     ExplainedRow,
     ExplainedRows,
 } from '@socio/shared/dashboards/explain';
-import { unitColumn } from '@socio/shared/dashboards/explain-lines';
+import { measureLabel, unitColumn } from '@socio/shared/dashboards/explain-lines';
 import { addsUp, rowAmounts, rowDay } from '@socio/shared/dashboards/explain-rows';
 import type { FieldDisplay, ViewFile, ViewUser } from '@socio/shared/dataset-views/contract';
 
@@ -33,17 +33,35 @@ export function ExplainRows({
     read,
     at,
     ofTwo = false,
+    lacking,
+    onListed,
 }: {
     asked: FigureAsked;
     read: ExplainedRead;
     at: 0 | 1;
     ofTwo?: boolean;
+    /** Only those without an amount for one of these measures. */
+    lacking?: string[] | undefined;
+    /** They are on the page. */
+    onListed?: () => void;
 }) {
     const { t } = useTranslation(['dashboards', 'dataspace.views']);
     const ready = useInlinedOrOnDemand(['dataspace.views']);
     const errorText = useErrorText(['dashboards', 'dataspace']);
     const readerWords = useReaderWords();
-    const { answer, again } = useExplained<DashboardExplainRowsResponse>(asked, 'rows', at);
+    const { answer, again } = useExplained<DashboardExplainRowsResponse>(
+        lacking ? { ...asked, body: { ...asked.body, lacking } } : asked,
+        'rows',
+        at,
+    );
+    const there = ready && !!answer;
+    const listed = useRef(onListed);
+    listed.current = onListed;
+    useEffect(() => {
+        if (there) {
+            listed.current?.();
+        }
+    }, [there]);
     if (!answer || !ready) {
         return (
             <div className="explain-waiting" aria-busy="true">
@@ -54,7 +72,7 @@ export function ExplainRows({
         );
     }
     if ('status' in answer && answer.status === 'ok') {
-        return <List read={read} answer={answer} first={ofTwo ? FIRST_OF_TWO : STEP} />;
+        return <List read={read} answer={answer} first={ofTwo ? FIRST_OF_TWO : STEP} lacking={!!lacking} />;
     }
     if ('status' in answer && answer.status === 'recorded') {
         return <p className="explain-quiet">{t('dashboards:explain.recorded.no-rows')}</p>;
@@ -80,7 +98,20 @@ export function ExplainRows({
     );
 }
 
-function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedRows; first: number }) {
+/** A column's own name, or what it is called in the table, written as words. */
+const headingOf = ({ field, label }: ExplainedField) => (label === field ? measureLabel(field) : label);
+
+function List({
+    read,
+    answer,
+    first,
+    lacking,
+}: {
+    read: ExplainedRead;
+    answer: ExplainedRows;
+    first: number;
+    lacking: boolean;
+}) {
     const { t } = useTranslation(['dashboards']);
     const [shown, setShown] = useState(first);
     const body = useRef<HTMLTableSectionElement>(null);
@@ -100,28 +131,56 @@ function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedR
     const counted = rows.filter((row) => row.counted).length;
     const value = formatExact(read.value, unitColumn(read.unit));
     // Of all there are: the rows without an amount come last, so a list that is cut may show none.
-    const without = !amounts ? 0 : truncated ? (total ? total.rows - total.counted : 0) : rows.length - counted;
+    const headings = [
+        answer.title ? [answer.title] : answer.key,
+        [answer.also, answer.about, answer.dates.length === 1 ? answer.dates[0] : undefined],
+    ].map((some) => some.flatMap((one) => (one ? headingOf(one) : [])));
+    if (answer.dates.length > 1) {
+        headings[1]!.push(t('dashboards:explain.rows.date'));
+    }
+    /** How many of a list lack an amount; of one that has only such rows, that says nothing of its order. */
+    const without =
+        lacking || !amounts ? 0 : truncated ? (total ? total.rows - total.counted : 0) : rows.length - counted;
     const more = t('dashboards:explain.rows.more-without', { count: without });
     const summed = !truncated && amounts && addsUp(read, answer);
-    const says = truncated
-        ? total
-            ? t('dashboards:explain.rows.first-of', { count: rows.length, total: total.rows })
-            : t('dashboards:explain.rows.first', { count: rows.length })
-        : !summed
-          ? t('dashboards:explain.rows.all', { count: rows.length })
-          : counted < rows.length
-            ? t('dashboards:explain.rows.with-amount-add-up', { count: counted, value, more })
-            : t('dashboards:explain.rows.add-up', { count: rows.length, value });
+    /** What a level's rows are sorted by, the oldest first; said of more than one. */
+    const by = answer.oldestFirst && rows.length > 1 && answer.dates[0] ? headingOf(answer.dates[0]) : undefined;
+    // Those without an amount come after the others, however old they are.
+    const end = by && without > 0 && t('dashboards:explain.rows.at-end', { count: without });
+    const count = rows.length;
+    const lacks = without > 0 && t('dashboards:explain.rows.without', { count: without });
+    const cut = () =>
+        !total
+            ? [t('dashboards:explain.rows.first', { count })]
+            : by && !without
+              ? [t('dashboards:explain.rows.oldest-of', { count, total: total.rows, by })]
+              : by && count <= total.counted
+                ? [t('dashboards:explain.rows.oldest-of-amounts', { count, total: total.counted, by })]
+                : [t('dashboards:explain.rows.first-of', { count, total: total.rows }), lacks];
+    const oldest = by && t('dashboards:explain.rows.oldest-first', { by });
+    const whole = () =>
+        lacking
+            ? [t('dashboards:explain.rows.without', { count }), oldest]
+            : by
+              ? [t('dashboards:explain.rows.all-oldest', { count, by }), end]
+              : [t('dashboards:explain.rows.all', { count }), lacks];
+    const sum = () =>
+        counted === count
+            ? [t('dashboards:explain.rows.add-up', { count, value }), oldest]
+            : by
+              ? [t('dashboards:explain.rows.with-amount-add-up-oldest', { count: counted, value, by }), end]
+              : [t('dashboards:explain.rows.with-amount-add-up', { count: counted, value, more })];
+    const says = truncated ? cut() : summed && !lacking ? sum() : whole();
     return (
         <div className="explain-rows">
-            <p className="explain-quiet">
-                {says}
-                {without > 0 && !summed && ` ${t('dashboards:explain.rows.without', { count: without })}`}
-            </p>
+            <p className="explain-quiet">{says.filter(Boolean).join(' ')}</p>
             <table>
-                <thead className="sr-only">
+                <thead>
                     <tr>
-                        <th scope="col">{t('dashboards:explain.rows.row')}</th>
+                        <th scope="col">
+                            {headings[0]!.join(', ') || t('dashboards:explain.rows.row')}
+                            {headings[1]!.length > 0 && <span className="explain-day">{headings[1]!.join(' · ')}</span>}
+                        </th>
                         {amounts && <th scope="col">{t('dashboards:explain.rows.amount')}</th>}
                     </tr>
                 </thead>
@@ -131,7 +190,7 @@ function List({ read, answer, first }: { read: ExplainedRead; answer: ExplainedR
                         // oxlint-disable-next-line react/no-array-index-key -- a row is its place
                         <tr key={i} tabIndex={-1}>
                             <Name row={row} answer={answer} />
-                            {amounts && <Amounts row={row} read={read} />}
+                            {amounts && <Amounts row={row} read={read} apart={lacking} />}
                         </tr>
                     ))}
                 </tbody>
@@ -163,39 +222,42 @@ function Name({ row, answer }: { row: ExplainedRow; answer: ExplainedRows }) {
     const { title } = answer;
     const { also } = answer;
     const named = title && has(title) ? text(row.values[title.field], title as FieldDisplay) : '';
-    // A number that tells rows apart names them, as "Order 1042": it isn't an amount.
-    const titled =
-        named && also && title?.kind === 'number' ? `${title.label} ${String(row.values[title.field])}` : named;
+    const titled = named && title && answer.numbered ? `${title.label} ${String(row.values[title.field])}` : named;
     const key = answer.key
         .filter(has)
         .map((field) => text(row.values[field.field], field as FieldDisplay))
         .join(', ');
     const beside = also && has(also) ? text(row.values[also.field], also as FieldDisplay) : '';
+    const { about } = answer;
+    const who = about && has(about) ? text(row.values[about.field], about as FieldDisplay) : '';
     const day = rowDay(row, answer);
+    const under = [beside, who, day].filter(Boolean).join(' · ');
     return (
         <th scope="row">
             {titled || <span className="explain-key">{key || t('dashboards:explain.rows.unnamed')}</span>}
-            {beside && <span className="explain-day">{beside}</span>}
-            {day && <span className="explain-day">{day}</span>}
+            {under && <span className="explain-day">{under}</span>}
         </th>
     );
 }
 
-function Amounts({ row, read }: { row: ExplainedRow; read: ExplainedRead }) {
+function Amounts({ row, read, apart }: { row: ExplainedRow; read: ExplainedRead; apart: boolean }) {
     const { t } = useTranslation(['dashboards']);
     return (
         <td>
-            {rowAmounts(read, row).map(({ label, value, unit }) => {
-                const amount =
-                    value === null ? (
-                        <span className="explain-key">{t('dashboards:explain.rows.no-amount')}</span>
-                    ) : (
-                        formatExact(value, unitColumn(unit))
+            {rowAmounts(read, row, apart).map(({ label, value, unit }) => {
+                if (value === null) {
+                    return (
+                        <div key={label ?? ''} className="explain-key">
+                            {label
+                                ? t('dashboards:explain.rows.no-amount-of', { label })
+                                : t('dashboards:explain.rows.no-amount')}
+                        </div>
                     );
+                }
                 return (
                     <div key={label ?? ''}>
                         {label && <span className="explain-key">{label} </span>}
-                        {amount}
+                        {formatExact(value, unitColumn(unit))}
                     </div>
                 );
             })}

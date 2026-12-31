@@ -344,6 +344,23 @@ it('says which version the dashboard shows and that it stays, once a newer one c
     expect(panel()!.textContent).not.toContain('has been published since');
 });
 
+it('says what the newer version counts otherwise, where there are words for it', async () => {
+    const { explain } = server;
+    const publishedAt = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    const changes = { changes: [{ what: 'leaves_out', how: 'added', names: ['Gift cards'] }] };
+    server.explain = (metric) => {
+        const answer = explain(metric) as DashboardExplainResponse;
+        return { ...answer, metric: { ...answer.metric!, recounted: { version: 2, publishedAt, changes } } } as never;
+    };
+    await page();
+    await open();
+    const said =
+        'This dashboard shows version 1. It stays that way until one of its editors switches to version 2, ' +
+        'which came out on December 31. Version 2 also leaves out “Gift cards”.';
+    await until(() => panel()!.textContent!.includes(said), 'what it changes');
+    expect(panel()!.textContent).not.toContain('counts differently');
+});
+
 it('tells a ratio’s owner that its parts have a newer version, on the page and in the panel, unless they keep theirs', async () => {
     const lines = () => [...document.querySelectorAll('[data-slot="newer-parts-line"]')].map((one) => one.textContent);
     const part = (label: string, more = {}) => ({ metric: label.toLowerCase(), version: 1, newer: 2, label, ...more });
@@ -1222,6 +1239,83 @@ it('shows the arithmetic of a figure that is 0 beside another metric, and no cou
     );
 });
 
+it('opens the rows without an amount from the page’s line, goes to them, and shows all of them when asked', async () => {
+    const missing = [{ metric: 'net', measure: 'charges', rows: 1 }];
+    const { total, regions } = server.run.blocks as Record<string, { result: object }>;
+    for (const block of [total!, regions!]) {
+        Object.assign(block.result, { totalsMissing: { net: [{ ...missing[0], question: 'q' }] } });
+    }
+    const [read] = figure().reads;
+    server.explain = () => explained(figure({ missing, reads: [{ ...read!, missing }] }));
+    const row = { values: { id: 'p9' }, brings: { charges: null }, counted: false };
+    server.rows = () => rowsOf({ ...noRows, rows: [row], total: { rows: 1, counted: 0 } }, explainedAt);
+    const into = vi.fn();
+    Element.prototype.scrollIntoView = into;
+    try {
+        await page();
+        const line = host.querySelector<HTMLElement>('[data-slot="block-recorded"]')!;
+        const button = line.querySelector('button')!;
+        button.focus();
+        await act(async () => button.click());
+        await until(() => !!panel()?.querySelector('.explain-rows'), 'the rows');
+        expect(lists().map(({ body }) => body.lacking)).toEqual([['charges']]);
+        expect(panel()!.querySelector('.explain-rows > p')!.textContent).toBe('1 row has no amount.');
+        // Only once they are there: before, there is nothing to go to.
+        expect(into.mock.calls).toEqual([[{ block: 'start' }]]);
+        const other = (words: string) => [...panel()!.querySelectorAll('button')].find((b) => b.textContent === words);
+        await act(async () => other('Show all rows')!.click());
+        await until(() => lists().length === 2, 'all of them');
+        expect(lists()[1]!.body).not.toHaveProperty('lacking');
+        await until(() => !!other('Show only rows without an amount'), 'the way back');
+        expect(into).toHaveBeenCalledTimes(1);
+        await escape();
+        await until(() => !panel(), 'the panel closed');
+        await until(() => document.activeElement === button, 'the focus back on the line’s button');
+        // Asked how it is worked out, the panel starts at the top, with all rows.
+        await open();
+        await until(() => lists().length === 3, 'its rows');
+        expect(lists()[2]!.body).not.toHaveProperty('lacking');
+        expect(into).toHaveBeenCalledTimes(1);
+    } finally {
+        Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    }
+});
+
+it('opens the rows of the one part of a ratio its line is of, and of both parts when asked for all', async () => {
+    const lacks = [
+        { metric: 'refunds', measure: 'charges', rows: 1, question: 'top', part: 0 },
+        { metric: 'sales', measure: 'charges', rows: 2, question: 'bottom', part: 1 },
+    ];
+    const { total } = server.run.blocks as Record<string, { result: object }>;
+    Object.assign(total!.result, { totalsMissing: { net: lacks } });
+    const [read] = figure().reads;
+    const missing = lacks.map(({ metric, measure, rows }) => ({ metric, measure, rows }));
+    const reads = missing.map((one, i) => ({ ...read!, label: ['Refunds', 'Sales'][i]!, missing: [one] }));
+    server.explain = () =>
+        explained(figure({ value: 1, reads, missing, definition: { ...definition, kind: 'ratio' } as never }));
+    const row = { values: { id: 'p9' }, brings: { charges: null }, counted: false };
+    server.rows = () => rowsOf({ ...noRows, rows: [row], total: { rows: 1, counted: 0 } }, explainedAt);
+    await page();
+    const buttons = host.querySelectorAll<HTMLButtonElement>(
+        '[data-block="total"] [data-slot="block-recorded"] button',
+    );
+    expect(buttons).toHaveLength(2);
+    await act(async () => buttons[1]!.click());
+    await until(() => !!panel()?.querySelector('.explain-rows'), 'the rows');
+    expect(lists().map(({ body }) => [body.read, body.lacking])).toEqual([[1, ['charges']]]);
+    const all = [...panel()!.querySelectorAll('button')].find((one) => one.textContent === 'Show all rows')!;
+    await act(async () => all.click());
+    await until(() => lists().length === 3, 'both lists');
+    expect(
+        lists()
+            .slice(1)
+            .map(({ body }) => [body.read, body.lacking]),
+    ).toEqual([
+        [0, undefined],
+        [1, undefined],
+    ]);
+});
+
 it('names a row by the number that tells it apart, with the title several have beside it', async () => {
     const field = (name: string, label: string, kind: string) => ({
         ...{ field: name, label, kind, fallback: kind, settings: {} },
@@ -1229,7 +1323,11 @@ it('names a row by the number that tells it apart, with the title several have b
     const rows = [1042, 1043].map((no) => ({
         ...{ values: { order_no: no, status: 'placed' }, brings: { net: '5' }, counted: true },
     }));
-    const named = { title: field('order_no', 'Order', 'number'), also: field('status', 'Status', 'text') };
+    const named = {
+        numbered: true,
+        title: field('order_no', 'Order', 'number'),
+        also: field('status', 'Status', 'text'),
+    };
     server.rows = () => rowsOf({ ...noRows, ...named, rows, total: { rows: 2, counted: 2 } }, explainedAt);
     await page();
     await openRow(0);

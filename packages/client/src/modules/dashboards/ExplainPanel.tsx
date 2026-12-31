@@ -2,7 +2,7 @@ import { LockKeyhole } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import { BlockState, KindOfMoney, type ExplainAsked } from '@socio/plugin-ui/blocks';
+import { BlockState, KindOfMoney, type ExplainAsked, useRecountWords } from '@socio/plugin-ui/blocks';
 import {
     DASHBOARD_DATED_LEVELS,
     type DashboardMetricInfo,
@@ -22,6 +22,7 @@ import {
     noFigureText,
     sameFigure,
 } from '@socio/shared/dashboards/explain-words';
+import type { LackingParts } from '@socio/shared/dashboards/missing-lines';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
@@ -127,7 +128,12 @@ export function ExplainPanel(props: ExplainPanelProps) {
                 {last.current && (
                     <Explained
                         // Another figure starts afresh, even while the last one slides away.
-                        key={JSON.stringify([last.current.block, last.current.metric, last.current.row?.key])}
+                        key={JSON.stringify([
+                            last.current.block,
+                            last.current.metric,
+                            last.current.row?.key,
+                            last.current.lacking,
+                        ])}
                         {...props}
                         asked={last.current}
                         open={!!asked}
@@ -261,6 +267,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
         }
     };
     const recounted = response?.metric?.recounted;
+    const what = useRecountWords()(recounted?.changes, 'now');
     const newer = known && 'newer' in known ? known.newer : undefined;
     const unit = words?.unit ?? { unit: 'number' as const };
     const basis = unit.unit === 'money' ? unit.basis : undefined;
@@ -375,11 +382,16 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
             {(recounted || newer) && 'dashboardId' in on && (
                 <p className={recounted ? undefined : 'explain-quiet'}>
                     {recounted
-                        ? t('dashboards:newer.stays', {
-                              version: response!.metric!.version,
-                              newer: recounted.version,
-                              day: formatDayOf(recounted.publishedAt),
-                          })
+                        ? [
+                              t(what === undefined ? 'dashboards:newer.stays' : 'dashboards:newer.stays-until', {
+                                  version: response!.metric!.version,
+                                  newer: recounted.version,
+                                  day: formatDayOf(recounted.publishedAt),
+                              }),
+                              ...(what === undefined
+                                  ? []
+                                  : [t('dashboards:newer.what', { newer: recounted.version, changes: what })]),
+                          ].join(' ')
                         : t('dashboards:newer.since', { version: newer!.version })}
                     {/* Only who may change the dashboard is told of one to change to. */}
                     {newer && (
@@ -408,6 +420,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                     label={words.label}
                     unit={unit}
                     split={asked.row?.split}
+                    lacking={asked.lacking?.[metric]}
                     owner={ownerName}
                     ownerUserId={words.ownerUserId}
                     asked={{
@@ -526,6 +539,7 @@ function Details({
     label,
     unit,
     split,
+    lacking,
     owner,
     ownerUserId,
     asked,
@@ -534,6 +548,8 @@ function Details({
     label: string;
     unit: MetricUnit;
     split: string | undefined;
+    /** It was opened for the rows that lack these amounts, by its part. */
+    lacking: LackingParts[string] | undefined;
     owner: string | undefined;
     ownerUserId: string;
     asked: FigureAsked;
@@ -547,6 +563,22 @@ function Details({
         ...(definition ? [{ label, definition }] : []),
         ...reads.map((read) => ({ label: read.label, definition: read.definition })),
     ];
+    /** Whether any of its rows has no amount: they can be shown by themselves. */
+    const lacks = reads.some((read) => !read.recorded && !!read.missing?.length);
+    const [chosen, setOnly] = useState(!!lacking);
+    const only = chosen && lacks;
+    /** The amounts to list the rows without: those it was opened for alone, since the page said how many rows that is; else any. */
+    const without = (read: ExplainedRead, i: number) =>
+        (lacking ? lacking[i ? 1 : 0] : read.missing?.map(({ measure }) => measure)) ?? [];
+    const list = useRef<HTMLDivElement>(null);
+    /** Opened for them, the panel goes to those rows once they are there: before, it has no room to scroll. */
+    const sought = useRef(!!lacking);
+    const onListed = () => {
+        if (sought.current) {
+            sought.current = false;
+            list.current?.scrollIntoView?.({ block: 'start' });
+        }
+    };
     const people = usePeopleNames(ratio ? [...new Set(reads.map((read) => read.ownerUserId))] : [], {});
     const rest = (
         <>
@@ -597,30 +629,46 @@ function Details({
                 </section>
             ))}
             {ratio && (figure.filter || owner) && <dl>{rest}</dl>}
-            <Tabs defaultValue="rows">
+            <Tabs defaultValue="rows" ref={list}>
                 <TabsList aria-label={t('dashboards:explain.tabs')}>
                     <TabsTrigger value="rows">{t('dashboards:explain.rows.tab')}</TabsTrigger>
                     <TabsTrigger value="definition">{t('dashboards:explain.definition')}</TabsTrigger>
                     <TabsTrigger value="query">{t('dashboards:explain.query.tab')}</TabsTrigger>
                 </TabsList>
                 <TabsContent value="rows" className="explain-tab">
-                    {reads.map((read, i) => (
-                        // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
-                        <section key={i}>
-                            {ratio && <h3>{t('dashboards:explain.rows.of', { label: read.label })}</h3>}
-                            {read.recorded ? (
-                                <p className="explain-quiet">
-                                    {t(
-                                        hasRecorded(read)
-                                            ? 'dashboards:explain.recorded.no-rows'
-                                            : 'dashboards:explain.recorded.no-figure',
-                                    )}
-                                </p>
-                            ) : (
-                                <ExplainRows asked={asked} read={read} at={i ? 1 : 0} ofTwo={ratio} />
-                            )}
-                        </section>
-                    ))}
+                    {lacks && (
+                        <button type="button" className="explain-more" onClick={() => setOnly(!only)}>
+                            {t(only ? 'dashboards:explain.rows.show-all' : 'dashboards:explain.rows.only-without')}
+                        </button>
+                    )}
+                    {reads.map((read, i) =>
+                        only && !without(read, i).length ? null : (
+                            // oxlint-disable-next-line react/no-array-index-key -- a part is its place: both may be one metric
+                            <section key={i}>
+                                {ratio && <h3>{t('dashboards:explain.rows.of', { label: read.label })}</h3>}
+                                {read.recorded ? (
+                                    <p className="explain-quiet">
+                                        {t(
+                                            hasRecorded(read)
+                                                ? 'dashboards:explain.recorded.no-rows'
+                                                : 'dashboards:explain.recorded.no-figure',
+                                        )}
+                                    </p>
+                                ) : (
+                                    <ExplainRows
+                                        // The other list starts afresh.
+                                        key={String(only)}
+                                        asked={asked}
+                                        read={read}
+                                        at={i ? 1 : 0}
+                                        ofTwo={ratio}
+                                        lacking={only ? without(read, i) : undefined}
+                                        onListed={onListed}
+                                    />
+                                )}
+                            </section>
+                        ),
+                    )}
                 </TabsContent>
                 <TabsContent value="definition" className="explain-tab">
                     {definitions.map((one, i) => (
