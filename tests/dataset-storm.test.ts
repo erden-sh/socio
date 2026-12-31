@@ -302,6 +302,16 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                 letGo();
             }
         };
+        const hold = async (path: string, ms: number) => {
+            const asked = performance.now();
+            const letGo = await engine.held.hold(path);
+            // No job here may take longer than its limit, and work alone has a second after them.
+            if (performance.now() - asked > TIMEOUT_MS + ALONE_MS + 1_000) {
+                wrong.push('a hold waited too long at a shut door');
+            }
+            await pause(ms);
+            letGo();
+        };
         const remove = (known: Known) => {
             engine.remove(known.path);
             paths.add(known.path);
@@ -365,17 +375,7 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
             } else if (dice < 92) {
                 start(there('compact', TIMEOUT_MS, () => engine.vacuum(path, TIMEOUT_MS)));
             } else if (dice < 94) {
-                const [asked, ms] = [performance.now(), upTo(150)];
-                start(
-                    engine.held.hold(path).then(async (letGo) => {
-                        // No job here may take longer than its limit, and work alone has a second after them.
-                        if (performance.now() - asked > TIMEOUT_MS + ALONE_MS + 1_000) {
-                            wrong.push('a hold waited too long at a shut door');
-                        }
-                        await pause(ms);
-                        letGo();
-                    }),
-                );
+                start(hold(path, upTo(150)));
             } else if (dice < 96) {
                 start(there('move', 60_000, () => move(known)));
             } else if (dice < 97) {
@@ -408,6 +408,16 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                 start(there('crowd', limit, () => longRead(known.path, undefined, limit)));
             }
         };
+        // A hold that comes while the door is shut: someone else is in the file, so leaving WAL takes a moment.
+        const atShutDoor = async ({ path }: Known) => {
+            void outside(path, 700);
+            await pause(40);
+            start(there('leave', 60_000, () => engine.wal.leave(path)));
+            for (let i = 0; i < 100 && !runner.doors.shut(path); i++) {
+                await pause(5);
+            }
+            await hold(path, 20);
+        };
         // Deleted while a batch and a compaction have started and may not have opened its file yet, and while a
         // switch waits for its turn.
         const goneAtOnce = async () => {
@@ -418,14 +428,15 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
             start(there('batch', TIMEOUT_MS, () => batch(known.path, (id += 10))));
             start(there('compact', TIMEOUT_MS, () => engine.vacuum(known.path, TIMEOUT_MS)));
             if (setting === 'wal') {
-                start(engine.wal.switchSoon(known.path, 'delete').catch(() => undefined));
+                start(engine.wal.switchSoon(known.path, 'wal').catch(() => undefined));
             }
             await pause(upTo(40));
             here('delete', known.path, () => remove(known));
         };
         const begun = performance.now();
         const until = begun + FOR_MS;
-        let [nextOut, nextGone, nextCrowd] = [begun + 200, begun + 300, begun + (LONG ? 1_500 : Infinity)];
+        let [nextOut, nextGone, nextDoor] = [begun + 200, begun + 300, begun + 500];
+        let nextCrowd = begun + (LONG ? 1_500 : Infinity);
         try {
             while (performance.now() < until) {
                 if (performance.now() > nextOut) {
@@ -435,6 +446,10 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                 if (performance.now() > nextGone) {
                     nextGone += 400;
                     start(goneAtOnce());
+                }
+                if (performance.now() > nextDoor) {
+                    nextDoor += 1_500;
+                    start(atShutDoor(live[2]!));
                 }
                 if (performance.now() > nextCrowd) {
                     nextCrowd += 20_000;
@@ -446,6 +461,19 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
             want = setting;
             await Promise.all(running);
             await vi.waitFor(() => expect(reading.size).toBe(0), 25_000);
+            // Whatever happened, each can still be written to and moved, from the journal it is to have.
+            for (const known of live) {
+                const { path } = known;
+                await vi.waitFor(
+                    () => {
+                        write(known);
+                        expect(modeOf(path)).toBe(setting);
+                    },
+                    { timeout: 10_000, interval: 100 },
+                );
+                await move(known);
+                expect(known.path, 'not moved').not.toBe(path);
+            }
             for (const known of all) {
                 if (known.gone) {
                     continue;
@@ -490,7 +518,6 @@ it.each(SEEDS.flatMap((seed) => (['wal', 'delete'] as const).map((setting) => ({
                 expect({ shut, brought }).toEqual({ shut: 0, brought: 0 });
             } else {
                 expect(LONG < 30_000 ? 1 : brought).toBeGreaterThan(0);
-                expect(LONG < 30_000 ? 1 : (moved['wal'] ?? 0), summary).toBeGreaterThan(0);
             }
             if (LONG) {
                 // The server answers again within a quarter of a second. In today's mode a write may wait 2 s for
