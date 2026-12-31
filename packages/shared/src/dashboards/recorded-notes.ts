@@ -314,6 +314,8 @@ export interface Lacking {
     question?: string;
     /** Every one of its measures lacks its amount in the very same rows: how many there are is one number. */
     alike?: true;
+    /** The table they are in, where the server says so and it is one. */
+    table?: string;
 }
 
 /** The rows without an amount that some figures leave out, the same ones all of them, and the figures that is said of. */
@@ -321,7 +323,14 @@ export interface Lack {
     /** Their columns, with their labels: not of a ratio beside the figure it is a part of. */
     of: Map<string, string>;
     rows: Map<string, number>;
+    table?: string;
 }
+
+/** The one table all of them are in; nothing where it isn't said of each, or there are several. */
+export const inTable = (all: ReadonlyArray<{ table?: string }>): { table?: string } => {
+    const [table, ...others] = new Set(all.map((one) => one.table));
+    return table === undefined || others.length ? {} : { table };
+};
 
 /** What each figure of these `columns` lacks. Only of those that are `shown`: a figure that isn't there leaves nothing out. */
 export function lackingIn(
@@ -342,6 +351,7 @@ export function lackingIn(
             return {
                 ...{ column, label, metric, part },
                 rows: new Map(lacks.map(({ measure, rows }) => [measure, rows])),
+                ...inTable(lacks),
                 ...(questions.includes(undefined)
                     ? {}
                     : {
@@ -376,20 +386,22 @@ export function lackOf(same: readonly Lacking[]): Lack {
         of.set(column, of.get(column) ?? label);
     }
     const [{ rows, alike }] = same as readonly [Lacking, ...Lacking[]];
-    return { of, rows: alike ? new Map([...rows].slice(0, 1)) : rows };
+    return { of, rows: alike ? new Map([...rows].slice(0, 1)) : rows, ...inTable(same) };
 }
 
 /** That the rows of one metric without an amount aren't counted; `named`: of which figures. */
-export function lackText({ of, rows }: Lack, named: boolean): RecordedText {
+export function lackText({ of, rows, table }: Lack, named: boolean): RecordedText {
     const [count = 0] = rows.values();
     // One row may lack the amounts of several measures, so their counts don't add up.
     const key = rows.size === 1 ? 'no-amount' : 'no-amount-some';
-    const values: RecordedText['values'] = rows.size === 1 ? { count } : {};
-    return named ? text(`${key}-for`, { ...values, others: [...new Set(of.values())] }) : text(key, values);
+    const values: RecordedText['values'] = { ...(rows.size === 1 ? { count } : {}), ...(table ? { table } : {}) };
+    const sentence = table ? `${key}-in` : key;
+    return named ? text(`${sentence}-for`, { ...values, others: [...new Set(of.values())] }) : text(sentence, values);
 }
 
 /** The same of several metrics together, which it doesn't name. */
-export const someLackText = (): RecordedText => text('no-amount-some');
+export const someLackText = ({ table }: { table?: string } = {}): RecordedText =>
+    table ? text('no-amount-some-in', { table }) : text('no-amount-some');
 
 /**
  * That rows without an amount aren't in the figures of these `columns`, each with its label. Beside other
@@ -401,7 +413,7 @@ export function missingAmounts(
     isShown: (column: string) => boolean,
 ): RecordedText[] {
     const lacks = sameRows(lackingIn(result, columns, isShown)).map(lackOf);
-    return lacks.length > 2 ? [someLackText()] : lacks.map((lack) => lackText(lack, columns.size > 1));
+    return lacks.length > 2 ? [someLackText(inTable(lacks))] : lacks.map((lack) => lackText(lack, columns.size > 1));
 }
 
 /** Why the empty figures of these `columns` are, each reason once and with the figures it is of where it isn't all of them. */

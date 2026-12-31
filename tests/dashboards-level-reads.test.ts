@@ -1848,7 +1848,7 @@ it('says which rows lack an amount of what a level is now, and not of a past nig
     const alone = await f.result(await f.make({ ...open, window: OCTOBER_ON }));
     const stepped = await f.result(await f.make({ ...open, window: OCTOBER_ON, bucket: 'month' }));
     const question = expect.stringMatching(/^[0-9a-f]{32}$/);
-    expect(alone.totalsMissing).toEqual({ open_orders: [{ ...missing[0], question }] });
+    expect(alone.totalsMissing).toEqual({ open_orders: [{ ...missing[0], question, table: 'payments' }] });
     expect(stepped.totalsMissing).toEqual(alone.totalsMissing);
     // Its last step is what it is today, too: that row says how many, and not which.
     expect(stepped.rows.at(-1)!.missing).toEqual({ open_orders: missing });

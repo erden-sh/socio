@@ -80,6 +80,8 @@ export interface MissingAmounts {
      * whatever their number; another says nothing. Without one they can't be listed: a past night's weren't kept.
      */
     question?: string;
+    /** Beside it: the table these rows are in, by its name. Whoever has the figure may read that table. */
+    table?: string;
     /** Beside it, of a ratio's figure: whether the one it divides lacks them, or the one it divides by. */
     part?: 0 | 1;
 }

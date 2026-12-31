@@ -118,6 +118,16 @@ it('says it once for the blocks that leave out the same rows, after the first of
     expect(said()).toEqual([['a', ALONE]]);
 });
 
+it('says what the rows are, by their table, where the server says it', () => {
+    const net = (rows: number) => ({ net: [lacks('net', rows, 'q', { table: 'payments' })] });
+    show({ a: tiles(['net']) }, { a: answer(net(9)) });
+    expect(said()).toEqual([['a', '9 rows in payments have no amount, so they aren’t counted.']]);
+    show({ a: tiles(['net']) }, { a: answer(net(1)) });
+    expect(said()).toEqual([['a', '1 row in payments has no amount, so it isn’t counted.']]);
+    show({ a: tiles(['net']), b: bar() }, { a: answer(net(9)), b: answer(net(9)) });
+    expect(said()).toEqual([['page', '9 rows in payments have no amount for Net sales, so they aren’t counted.']]);
+});
+
 it('has each block say its own where the server doesn’t say that the rows are the same, however many there are', () => {
     const own = (answered: object) => {
         show({ a: tiles(['net']), b: bar() }, { a: answer(NET), b: answered });

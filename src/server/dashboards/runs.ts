@@ -1250,7 +1250,9 @@ export class DashboardRuns {
         const today = todayIn((spec.timeZone && ianaTimeZone(spec.timeZone)) || 'UTC', at);
         const state = before === version() ? before : undefined;
         const questions = missingQuestions(read, spec, { today, me: readerOf(who).userId, state });
-        return { ...answer, result: { ...answer.result, questions } as ReadResult };
+        // Only of an answer they got: whoever may not read the table has none, nor its name.
+        const of = 'table' in spec.source ? { table: spec.source.table } : {};
+        return { ...answer, result: { ...answer.result, questions, ...of } as ReadResult };
     }
 
     /**
