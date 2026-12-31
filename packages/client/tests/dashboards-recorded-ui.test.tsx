@@ -440,6 +440,21 @@ it('says whose days they are only where the dashboard has another zone, and bind
     expect(lines()).toEqual(['Recorded in Pacific Time.']);
     draw({ recordedZone: now, recordedIn: [before, now] });
     expect(lines()).toEqual(['Days are in the workspace’s time zone, Eastern Time.', was]);
+    // When its groups were read, where the day still had hours to go.
+    const early = (day: string, at: string) => ({ day, takenAt: Date.parse(at), timeZone: now });
+    const november = early('2026-11-30', '2026-11-30T23:42:00Z');
+    draw({ timeZone: now, recordedEarly: [november] });
+    expect(lines().map((line) => line!.replace(/\s/g, ' '))).toEqual([
+        'The figures by group were recorded on November 30 at 6:42 PM, before the day ended, so they may not add up to the total.',
+    ]);
+    draw({ timeZone: now, recordedEarly: [early('2026-10-31', '2026-10-31T23:05:00Z'), november] });
+    expect(lines().map((line) => line!.replace(/\s/g, ' '))).toEqual([
+        'The figures by group were recorded before the day ended, so they may not add up to the total: October 31 at 7:05 PM and November 30 at 6:42 PM.',
+    ]);
+    draw({ timeZone: now, recordedEarly: [{ ...november, ofPart: true }] });
+    expect(lines().map((line) => line!.replace(/\s/g, ' '))).toEqual([
+        'Uses figures recorded on November 30 at 6:42 PM, before the day ended.',
+    ]);
     // It may have changed more than once: all are named.
     const twice = [before, 'America/Chicago'];
     draw({ timeZone: now, recordedIn: twice });

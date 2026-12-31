@@ -17,9 +17,9 @@ import type { FieldDisplay, ViewFile, ViewUser } from '@socio/shared/dataset-vie
 
 import { useErrorText } from '../../i18n/error-text';
 import { useInlinedOrOnDemand } from '../../i18n/on-demand';
-import { ApiError } from '../../lib/api';
 import { useCellText } from '../dataspace/views/ViewTable';
 
+import { useReaderWords } from './block-error';
 import { useExplained, type FigureAsked } from './explain-asked';
 
 /** The rows shown at first, and with each "Show more": they are all read at once. */
@@ -42,6 +42,7 @@ export function ExplainRows({
     const { t } = useTranslation(['dashboards', 'dataspace.views']);
     const ready = useInlinedOrOnDemand(['dataspace.views']);
     const errorText = useErrorText(['dashboards', 'dataspace']);
+    const readerWords = useReaderWords();
     const { answer, again } = useExplained<DashboardExplainRowsResponse>(asked, 'rows', at);
     if (!answer || !ready) {
         return (
@@ -63,14 +64,16 @@ export function ExplainRows({
         // Asking again would take as long.
         return <p className="explain-quiet">{t('dashboards:explain.rows.too-many')}</p>;
     }
-    const failure =
-        'failure' in answer ? answer.failure : new ApiError(('message' in answer && answer.message) || '', 200, code);
+    const said =
+        'failure' in answer
+            ? errorText(answer.failure, '')
+            : readerWords(code, 'message' in answer ? answer.message : undefined);
     return (
         <BlockState
             compact
             state={{
                 status: 'error',
-                message: errorText(failure, t('dashboards:explain.rows.error')),
+                message: said || t('dashboards:explain.rows.error'),
                 onRetry: again,
             }}
         />

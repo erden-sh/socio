@@ -246,6 +246,15 @@ it('lists the days of a chart’s points and the months without one, and says wh
     expect(read('line', answer([MONTH, OPEN], rows.slice(1, 2), { window, ...zones }))).toEqual([
         'Some figures were recorded in Pacific Time, the workspace’s time zone at the time.',
     ]);
+    const recordedEarly = [
+        { day: '2026-11-30', takenAt: Date.parse('2026-11-30T23:42:00Z'), timeZone: 'America/New_York' },
+    ];
+    const early = { window, timeZone: 'America/New_York', recordedEarly };
+    expect(
+        read('line', answer([MONTH, OPEN], rows.slice(1, 2), early)).map((line) => line.replace(/\s/g, ' ')),
+    ).toEqual([
+        'The figures by group were recorded on November 30 at 6:42 PM, before the day ended, so they may not add up to the total.',
+    ]);
     // The first few days are listed, as on the web: a tap says any point's.
     const year = Array.from({ length: 11 }, (_, i) => `2026-${String(i + 1).padStart(2, '0')}`);
     const all = year.map((one) => month(`${one}-01`, 9, { open: on(`${one}-${10 + Number(one.slice(5))}`) }));

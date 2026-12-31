@@ -514,9 +514,19 @@ it('says a refusal in words: a deleted row leaves, a read-only field comes back 
     expect(vi.mocked(toast.error).mock.calls.at(-1)![0]).toBe('"Title" can’t be changed in a view.');
 });
 
-it('puts an unsent edit back, and tries the same edit again, which a landed one answers as written', async () => {
+const BUSY = {
+    status: 503,
+    body: {
+        error: 'This data is in use right now, so that didn’t go through. Try again in a moment.',
+        code: 'dataspace.dataset_busy',
+    },
+};
+it.each([
+    ['an unsent edit', 'offline' as const, 'Could not save Title: the server could not be reached.'],
+    ['an edit of a busy dataset', BUSY, BUSY.body.error],
+])('puts %s back, and tries the same edit again, which a landed one answers as written', async (_what, reply, why) => {
     await openView();
-    replies[`PATCH ${rowPath(1)}`] = ['offline', { status: 200, body: written(row(1, { title: 'Again' })) }];
+    replies[`PATCH ${rowPath(1)}`] = [reply, { status: 200, body: written(row(1, { title: 'Again' })) }];
     act(() => cellAt('0:0').focus());
     key(cellAt('0:0'), 'Enter');
     type(editor()!, 'Again');
@@ -527,12 +537,49 @@ it('puts an unsent edit back, and tries the same edit again, which a landed one 
         string,
         { action: { label: string; onClick: () => void } },
     ];
-    expect(words).toBe('Could not save Title: the server could not be reached.');
+    expect(words).toBe(why);
     expect(options.action.label).toBe('Try again');
     act(() => options.action.onClick());
     await until(() => patches().length === 2, 'the retry');
     expect(patches()[1]!.body).toEqual(patches()[0]!.body);
     await until(() => cellAt('0:0').textContent === 'Again', 'saved');
+});
+
+it('meets the conflict check when someone changed the cell before a busy dataset’s edit is tried again', async () => {
+    await openView();
+    replies[`PATCH ${rowPath(1)}`] = [
+        BUSY,
+        {
+            status: 409,
+            body: {
+                error: 'Someone else changed this cell since you opened it.',
+                code: 'cell_conflict',
+                field: 'title',
+                current: 'Theirs',
+                row: row(1, { title: 'Theirs' }),
+                users: {},
+                files: {},
+            } satisfies CellConflict,
+        },
+    ];
+    act(() => cellAt('0:0').focus());
+    key(cellAt('0:0'), 'Enter');
+    type(editor()!, 'Mine');
+    key(editor()!, 'Enter');
+    await until(() => vi.mocked(toast.error).mock.calls.length === 1, 'the refusal');
+    const [, options] = vi.mocked(toast.error).mock.calls[0]! as [
+        string,
+        { action: { label: string; onClick: () => void } },
+    ];
+    act(() => options.action.onClick());
+    await until(() => !!document.querySelector('[data-slot="cell-conflict"]'), 'the conflict');
+    // It went with the value they had started from, and nothing is overwritten until they choose.
+    expect(patches()[1]!.body).toMatchObject({ from: 'Deal 1', to: 'Mine' });
+    const dialog = document.querySelector('[data-slot="cell-conflict"]')!;
+    expect(dialog.querySelector('[data-part="mine"]')!.textContent).toBe('Mine');
+    expect(dialog.querySelector('[data-part="theirs"]')!.textContent).toBe('Theirs');
+    expect(cellAt('0:0').textContent).toBe('Theirs');
+    expect(patches()).toHaveLength(2);
 });
 
 it('adds a row with its required fields and one create id, sent again unchanged when the answer was lost', async () => {

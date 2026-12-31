@@ -32,6 +32,7 @@ import {
     flowMetric as flow,
     make,
     metricsWorld,
+    publishAsIs,
     published,
     ratioMetric as rate,
     refundsMetric as refunds,
@@ -54,8 +55,9 @@ async function fixture(rows: Json[] = []) {
     const flag = { on: true, without: [] as string[] };
     /** What happens once a dashboard's checks passed, before it goes live. */
     const meanwhile: { run?: () => Promise<unknown> } = {};
+    const store = new SqliteDashboards(sqliteData(f.db));
     const service: Dashboards = new Dashboards({
-        repo: new SqliteDashboards(sqliteData(f.db)),
+        repo: store,
         spaces: { spaces: () => [], readsSpace: () => true, editsSpace: (userId) => editors.has(userId) },
         specs: f.specs,
         metrics: {
@@ -75,7 +77,7 @@ async function fixture(rows: Json[] = []) {
     f.draftDashboards.of = (...asked) => service.draftsOver(...asked);
     /** What the server keeps beside a dashboard. */
     const ids = () => f.db.prepare('SELECT metric, version, versionId FROM dashboard_metrics ORDER BY metric').all();
-    return { ...f, dashboards: service, flag, editors, ids, meanwhile };
+    return { ...f, dashboards: service, store, flag, editors, ids, meanwhile };
 }
 type World = Awaited<ReturnType<typeof fixture>>;
 
@@ -2534,5 +2536,76 @@ describe('who sees one', () => {
         f.flag.without = ['bob'];
         await f.dashboards.read('bob', metrics.dashboard.id);
         expect([await ask(metrics), await ask(without)]).toEqual([counted(2, 0), counted(2, 0)]);
+    });
+});
+
+describe('the rows left open in a table', () => {
+    const table = (query: Json) => ({
+        type: 'table',
+        title: 'By region',
+        query: { window: 'this_month', groupBy: ['region'], ...query },
+        label: { column: 'region', label: 'Region' },
+        columns: [{ column: 'gross_sales' }],
+        detail: { query: { metric: 'gross_sales', window: 'this_month', bucket: 'day' } },
+    });
+    const byRegion = (version: number, query: Json = { metric: 'gross_sales' }, more: Json = {}) =>
+        dashboard({ regions: table(query) }, { metrics: { gross_sales: { version }, ...more } });
+    const open = { regions: ['["West"]'] };
+    const rows = async (f: World, id: string) => (await f.store.state(id, 'alice'))?.open;
+    /** A next version of the metric, published through the store as the first was. */
+    const next = async (f: World, definition: Json) => {
+        const { revision, versions } = (await f.repo.get('gross_sales'))!;
+        await f.service.save('alice', 'gross_sales', {
+            version: versions[0]!.version,
+            baseRevision: revision,
+            definition,
+        });
+        await publishAsIs(f, 'gross_sales');
+    };
+
+    it('stay with another figure or version of the same table, and go with a version that reads another', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        await published(f, refunds(f.sales));
+        await next(f, flow(f.sales, 'gross_sales', { exclude: [] }));
+        const verified = { field: 'kind', op: 'is', value: 'charge' };
+        await next(f, flow(f.sales, 'gross_sales', { source: { dataset: f.sales, table: 'payments', verified } }));
+        await next(f, flow(f.ledger));
+        let saved = await create(f, byRegion(1));
+        const { id } = saved.dashboard;
+        await f.dashboards.saveState('alice', id, { open }, 1);
+        saved = await update(f, saved, byRegion(2));
+        expect(await rows(f, id)).toEqual(open);
+        const both = byRegion(2, { metrics: ['gross_sales', 'refunds'] }, { refunds: { version: 1 } });
+        saved = await update(f, saved, both);
+        expect(await rows(f, id)).toEqual(open);
+        // Other rows are verified: other figures, in the same rows.
+        saved = await update(f, saved, byRegion(3));
+        expect(await rows(f, id)).toEqual(open);
+        saved = await update(f, saved, byRegion(4));
+        expect(await rows(f, id)).toEqual({});
+    });
+
+    it('aren’t brought back by a request that a save of the dashboard overtakes', async () => {
+        const f = await fixture();
+        await published(f, flow(f.sales));
+        await next(f, flow(f.ledger));
+        const saved = await create(f, byRegion(1));
+        const { id } = saved.dashboard;
+        await f.dashboards.saveState('alice', id, { open }, 1);
+        // The request has read version 1 when version 2 is written; then its own write runs.
+        const write = f.store.updateState.bind(f.store);
+        for (const version of [1, undefined]) {
+            const now = (await f.store.get(id))!;
+            const other = now.version % 2 ? byRegion(2) : byRegion(1);
+            f.store.updateState = async (...asked) => {
+                await f.dashboards.update('alice', id, { baseVersion: now.version, definition: other });
+                return write(...asked);
+            };
+            await f.dashboards.saveState('alice', id, { open }, version && now.version);
+            f.store.updateState = write;
+            expect((await f.store.get(id))!.version).toBe(now.version + 1);
+            expect(await rows(f, id)).toEqual({});
+        }
     });
 });

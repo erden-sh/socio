@@ -192,10 +192,20 @@ const recordedIn = (figures: RecordedFigures) =>
  * row's position. `otherValuesRows`: the rows of the values that aren't on the
  * field's list, whose empty cell would read as "no value". `recordedInZones`: the
  * zones the days are of, where the workspace has changed its own since.
+ * `groupsRecordedEarly`: when the groups were read, for days that weren't about to end;
+ * `ratiosUseFiguresRecordedEarly`: the same of a figure that ratios divide by, or into.
  */
-function recordedOf({ rows, totalsRecorded, ungrouped, recordedZone, recordedIn: zones }: SpecResult, shown: number) {
+function recordedOf(
+    { rows, totalsRecorded, ungrouped, recordedZone, recordedIn: zones, recordedEarly }: SpecResult,
+    shown: number,
+) {
     const some = rows.slice(0, shown);
     const inRows = some.flatMap(({ recorded }, i) => (recorded ? [[i, recordedIn(recorded)] as const] : []));
+    /** Those of the figures shown, or of one that a ratio uses. */
+    const early = (ofPart: boolean) =>
+        (recordedEarly ?? [])
+            .filter((one) => !!one.ofPart === ofPart)
+            .map(({ day, takenAt, timeZone }) => ({ day, at: new Date(takenAt).toISOString(), timeZone }));
     const others = some.flatMap(({ other }, i) => (other ? [i] : []));
     return {
         ...(totalsRecorded ? { totalsRecorded: recordedIn(totalsRecorded) } : {}),
@@ -203,6 +213,20 @@ function recordedOf({ rows, totalsRecorded, ungrouped, recordedZone, recordedIn:
         ...(ungrouped ? { groupsNotRecorded: recordedIn(ungrouped) } : {}),
         ...(recordedZone ? { recordedByDaysIn: recordedZone } : {}),
         ...(zones ? { recordedInZones: zones } : {}),
+        ...(early(false).length
+            ? {
+                  groupsRecordedEarly: early(false),
+                  groupsRecordedEarlyNote:
+                      'The groups of these days were read before the day ended, so they aren’t its closing figures and may not add up to the total. Say so if you give one.',
+              }
+            : {}),
+        ...(early(true).length
+            ? {
+                  ratiosUseFiguresRecordedEarly: early(true),
+                  ratiosUseFiguresRecordedEarlyNote:
+                      'One of the two figures each ratio divides was read then, before the day ended, so it isn’t the day’s closing figure. Say so if you give one.',
+              }
+            : {}),
         ...(others.length ? { otherValuesRows: others } : {}),
     };
 }

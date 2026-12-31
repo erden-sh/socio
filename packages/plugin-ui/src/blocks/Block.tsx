@@ -44,7 +44,8 @@ export function useValueWords(ready: boolean): ValueWords {
  */
 export type BlockStatus =
     | { status: 'loading' }
-    | { status: 'error'; message?: string; onRetry?: () => void }
+    /** `hint`: more about it, for who can change what is asked. */
+    | { status: 'error'; message?: string; hint?: string; onRetry?: () => void }
     /** `source`: what they can't read, where the title above doesn't say it. */
     | { status: 'no-access'; source?: string; hint?: string }
     | { status: 'empty'; message?: string };
@@ -153,6 +154,11 @@ export function BlockState({ state, compact = false }: { state: BlockStatus; com
                         {state.onRetry && state.message ? ' · ' : ''}
                         {state.message}
                     </p>
+                    {state.hint && (
+                        <p className="block-state-detail" data-slot="block-error-hint">
+                            {state.hint}
+                        </p>
+                    )}
                 </div>
             );
         case 'no-access':
