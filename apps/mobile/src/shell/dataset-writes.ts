@@ -65,6 +65,7 @@ export const REFUSAL_COPY: Readonly<Record<ViewWriteCode | LocalWriteCode, Words
     [VIEW_WRITE_CODES.unsupportedFile]: datasets('writes.unsupported-file'),
     [VIEW_WRITE_CODES.quotaFull]: datasets('writes.quota-full'),
     [VIEW_WRITE_CODES.databaseError]: datasets('writes.database-error'),
+    [VIEW_WRITE_CODES.datasetBusy]: datasets('writes.dataset-busy'),
     [LOCAL_WRITE_CODES.network]: datasets('writes.network'),
     [LOCAL_WRITE_CODES.rateLimited]: datasets('writes.rate-limited'),
     [LOCAL_WRITE_CODES.notServed]: datasets('writes.not-served'),
@@ -131,9 +132,13 @@ export function newRowRefusalCopy(
     return refusalCopy(refused);
 }
 
-/** Whether a Save got no clear answer, so the server may have added the row: the next Save is a replay. */
+/**
+ * Whether a Save got no clear answer, so the server may have added the row:
+ * the next Save is a replay. A busy dataset's 503 is clear: nothing was saved.
+ */
 export const mayHaveSaved = (refused: Pick<Refused, 'status' | 'code'>) =>
-    refused.status === null || refused.status >= 500 || refused.code === LOCAL_WRITE_CODES.unreadable;
+    refused.code !== VIEW_WRITE_CODES.datasetBusy &&
+    (refused.status === null || refused.status >= 500 || refused.code === LOCAL_WRITE_CODES.unreadable);
 
 /** `options_in_use`'s question: which options, and how many rows hold each. */
 export function optionsInUseCopy(inUse: readonly { label: string; rows: number }[]): {

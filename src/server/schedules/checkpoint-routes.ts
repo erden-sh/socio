@@ -2,6 +2,7 @@ import { Hono, type Context, type Handler } from 'hono';
 import { z } from 'zod';
 
 import { DataError } from '@socio/foundation/dataspace/data-error';
+import { dataErrorHeaders } from '@socio/foundation/dataspace/dataset-busy';
 import type { AppEnv } from '@socio/foundation/http/app-env';
 
 import type { ModuleServicesAccess } from '../modules/contract.js';
@@ -81,7 +82,7 @@ export function jobCheckpointRoutes(platform: { readonly longRuns: LongRunServic
                 return c.json((await work(c)) ?? { ok: true });
             } catch (error) {
                 if (error instanceof JobError || error instanceof DataError) {
-                    return c.json(refusalBody(error), error.status);
+                    return c.json(refusalBody(error), error.status, dataErrorHeaders(error));
                 }
                 throw error;
             }
