@@ -114,7 +114,8 @@ export function App() {
     const [methods, setMethods] = useState<SignInMethods>();
     const userId = workspace?.user.id;
     const signedOut = gate === 'sign-in';
-    // Nothing is asked for a shell that isn't there: signed out, or loading again for another account.
+    // Nothing is asked for a shell that isn't there: signed out, or loading again for another account
+    // (which only waits for the server to be up, `reloadWhenUp`).
     const quiet = gate !== undefined;
     useWorkspaceTheme(state, workspace, signedOut);
     // Counts sessions that ended here, so a poll that was in flight when
@@ -350,9 +351,10 @@ export function App() {
         }
     }, []);
     // Signed in: another tab signed out. Show sign-in at once, then ask the
-    // server (if the session is still good, the shell comes back).
+    // server (if the session is still good, the shell comes back). Not while
+    // the tab is loading again: the load finds out who is signed in.
     useEffect(() => {
-        if (signedOut) {
+        if (quiet) {
             return;
         }
         return onAuthEvent((event) => {
@@ -362,7 +364,7 @@ export function App() {
             dropSession();
             void revalidate();
         });
-    }, [signedOut, dropSession, revalidate]);
+    }, [quiet, dropSession, revalidate]);
     // Signed out: ask the server again when another tab signs in, and when
     // this tab comes back into view or gains focus (a sign-in in another
     // window). One question at a time; an event during one asks once more.

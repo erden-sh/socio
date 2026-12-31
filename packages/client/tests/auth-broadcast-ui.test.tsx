@@ -8,6 +8,7 @@ import type { Role, State, WorkspaceState } from '@socio/shared/types';
 
 import { ACCOUNT_LOADS, loadForAccount, STEADY_MS } from '../src/shell/account-change';
 import { AUTH_CHANNEL, closeAuthChannel } from '../src/shell/auth-channel';
+import { HEALTH_PATH, waitForServer } from '../src/shell/reconnect';
 
 import { createTestRouter, fetchServices } from './helpers/app-router';
 import { FakeBroadcastChannel } from './helpers/fake-broadcast-channel';
@@ -18,11 +19,15 @@ vi.mock('@copilotkit/react-core/v2', () => ({
     CopilotKitProvider: ({ children }: { children: unknown }) => children,
 }));
 
-/** Each time the tab loaded its address again: what was on screen by then. */
+/**
+ * Each time the tab loaded its address again: what was on screen by then.
+ * jsdom can't load a page, so only that last step is noted instead; the wait
+ * for the server before it is the real one.
+ */
 const loads: string[] = [];
 vi.mock('../src/shell/chunk-reload', async (original) => ({
     ...(await original<object>()),
-    reloadWhenUp: () => void loads.push(document.body.textContent ?? ''),
+    reloadWhenUp: () => void waitForServer().then(() => loads.push(document.body.textContent ?? '')),
 }));
 
 declare global {
@@ -81,6 +86,8 @@ const workspace = (role: Role): WorkspaceState => ({
 
 let role: Role = 'admin';
 let signedIn = true;
+/** Whether the server says it is up. */
+let up = true;
 let requests: string[] = [];
 const respond = (path: string): [number, unknown] => {
     if (path === '/api/auth/session') {
@@ -139,10 +146,14 @@ beforeEach(() => {
     loads.length = 0;
     sessionStorage.clear();
     signedIn = true;
+    up = true;
     role = 'admin';
     vi.stubGlobal('fetch', async (input: string) => {
         const path = new URL(input, 'http://app.test').pathname;
         requests.push(path);
+        if (path === HEALTH_PATH) {
+            return Response.json({ ok: up, draining: !up });
+        }
         const [status, body] = respond(path);
         return new Response(JSON.stringify(body), {
             status,
@@ -373,19 +384,32 @@ function loadPage(path: string) {
     return open(path);
 }
 
-it('stays down until the load, whatever arrives before it', async () => {
+it('stays down until the load, whatever arrives before it, and only asks whether the server is up', async () => {
     const router = open('/runs');
     await until(() => /Recent turns across the team/.test(text()), 'Runs');
+    // The server is restarting, so the load waits.
+    up = false;
     role = 'member';
     await wait(3000);
-    await until(() => loads.length === 1, 'the load');
+    await until(() => requests.includes(HEALTH_PATH), 'the wait for the server');
     requests = [];
+    // The other tab signs out and in while accounts change; the timer and the focus go on too.
+    other.postMessage('signed-out');
+    other.postMessage('signed-in');
+    act(() => {
+        window.dispatchEvent(new Event('focus'));
+    });
     await wait(9000);
-    expect(requests).toEqual([]);
+    expect(requests.filter((path) => path !== HEALTH_PATH)).toEqual([]);
+    // Data that was already on its way.
     await act(async () => router.revalidate());
     await settle();
     expect(shellShown()).toBe(false);
-    expect(loads).toHaveLength(1);
+    expect(signInShown()).toBe(false);
+    expect(loads).toEqual([]);
+    up = true;
+    await until(() => loads.length === 1, 'the load');
+    expect(shellShown()).toBe(false);
 });
 
 it('loads again for a second change soon after: what the tab kept in memory must not outlive it', async () => {
