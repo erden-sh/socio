@@ -29,6 +29,10 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+### Changed
+
+- **Dashboards: a tile says which days it is compared with.** "↑ 8.7% vs Jul 5 – Oct 2" instead of "vs previous" or "vs previous month", so it shows when a month so far stands beside a whole one. Words that a dashboard's author wrote stay, and no figure changes. Where metrics are on, "How it's worked out" names those days too, with their figure.
+
 ### Fixed
 
 - **Leaving a page while it's still loading no longer brings you back to it.** In Safari and Firefox, someone who opened a page and went to another address right away often landed on the old page again.

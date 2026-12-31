@@ -35,6 +35,7 @@ import type { SpecResult } from '../dataset-query/result.js';
 import type { DateBucket, SpecProblem } from '../dataset-query/spec.js';
 import type { WriteVia } from '../dataspace/write-via.js';
 import type { NewerPart, UnrecordedMetric } from '../metrics/api.js';
+import type { MoneyBasis } from '../metrics/definition.js';
 import type { MetricUnit } from '../metrics/units.js';
 
 import { dashboardName, DASHBOARD_LIMITS, DASHBOARDS_SCHEMA } from './definition.js';
@@ -324,6 +325,8 @@ export interface DashboardMetricsInfo {
 /** What a figure is, in its owner's sentence, and the owner's name where the workspace still knows them. */
 export interface FigureMeaning {
     meaning: string;
+    /** The kind of money it is, for an amount of money. */
+    basis?: MoneyBasis;
     owner?: string;
     /**
      * The dashboard counts it as before: when another way to count it came out, and who published that, where the
@@ -363,6 +366,12 @@ export interface DashboardResponse {
          */
         locked?: string[];
         /**
+         * What shows figures of data the person can't read as of this answer, also to who may change the
+         * dashboard: blocks and rows as `locked` names them, and checks as `check.<name>`. What a client shows of
+         * one is from before, or from a time in between when they could (`showsUnread`).
+         */
+        unread?: string[];
+        /**
          * To who edits it (`DASHBOARD_EDIT_FORM`): `POST /dashboards/validate` takes this dashboard's id from
          * them, and then checks as a save over it does. An older server refuses the key.
          */
@@ -376,6 +385,30 @@ export const unlockedSince = (
     { locked = [] }: Pick<DashboardResponse['dashboard'], 'locked'>,
     blocks: Readonly<Record<string, BlockAnswer>>,
 ): boolean => locked.some((name) => Object.hasOwn(blocks, name) && blocks[name]!.status === 'ok');
+
+/** What a client shows figures of: a run's blocks and checks, the tables with rows opened, and a figure explained. */
+export interface FiguresShown {
+    blocks?: Readonly<Record<string, BlockAnswer>> | undefined;
+    checks?: ReadonlyArray<Pick<DashboardCheckResult, 'name' | 'reasonCode'>> | undefined;
+    rows?: ReadonlySet<string> | undefined;
+    /** Of which block, or of what its rows open to: it is there though the block may show nothing just then. */
+    explained?: { block: string; detail?: boolean | undefined } | undefined;
+}
+/**
+ * Whether any of it is of data the person can't read (`unread`; a server from before it names the blocks in
+ * `locked`). By what shows, not by what was said before: data may be taken back, shared and taken back again.
+ */
+export const showsUnread = (
+    { unread, locked = [] }: Pick<DashboardResponse['dashboard'], 'locked' | 'unread'>,
+    { blocks = {}, checks = [], rows, explained }: FiguresShown,
+): boolean =>
+    (unread ?? locked).some(
+        (name) =>
+            (Object.hasOwn(blocks, name) && blocks[name]!.status === 'ok') ||
+            checks.some((check) => `check.${check.name}` === name && check.reasonCode !== 'no_access') ||
+            !!rows?.has(name.replace(/\.detail$/, '')) ||
+            (!!explained && name === (explained.detail ? `${explained.block}.detail` : explained.block)),
+    );
 
 export const createDashboardBody = z
     .object({

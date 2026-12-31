@@ -2072,20 +2072,24 @@ it('says what its figures mean and who defined them, to whoever reads them and t
     f.editors.delete('bob');
     const told = async (who: string) =>
         (await shown(f, (await f.dashboards.read(who, saved.dashboard.id)).answer, who)).notes!.meanings;
-    const sale = { gross_sales: { meaning: 'Payments received.', owner: 'Alice' } };
+    const sale = { gross_sales: { meaning: 'Payments received.', basis: 'collected', owner: 'Alice' } };
     const bobs = { sales: sale, same: sale, opens: sale };
     f.flag.without.push('bob');
     // Neither of the others, nor that they are there, nor of a plain count that has a metric's name.
     expect(await told('bob')).toEqual(bobs);
     f.flag.without.pop();
     expect(await told('bob')).toEqual(bobs);
+    // A ratio is no kind of money.
+    expect((await told('alice'))!.rate).toEqual({
+        refund_rate: expect.not.objectContaining({ basis: expect.anything() }),
+    });
     expect(Object.keys((await told('alice'))!).sort()).toEqual(['both', 'opens', 'rate', 'sales', 'same']);
     // Once he may read none of it, nothing is said of it; and someone the workspace doesn't know isn't named.
     await f.share(f.sales, false);
     expect(await told('bob')).toBeUndefined();
     await f.share(f.sales);
     f.db.prepare("UPDATE metrics SET ownerUserId = 'carol' WHERE name = 'gross_sales'").run();
-    expect((await told('bob'))!.sales).toEqual({ gross_sales: { meaning: 'Payments received.' } });
+    expect((await told('bob'))!.sales).toEqual({ gross_sales: { meaning: 'Payments received.', basis: 'collected' } });
 });
 
 describe('a dashboard that stays with a version while a newer one counts otherwise', () => {
@@ -2158,7 +2162,12 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
         const { answer } = await f.dashboards.read('bob', saved.dashboard.id);
         const bobs = await shown(f, answer, 'bob');
         expect(bobs.notes!.meanings!.sales!.gross_sales).toEqual({
-            ...{ meaning: 'Payments received.', owner: 'Alice', recounted: { at: 300, by: 'Alice' } },
+            ...{
+                meaning: 'Payments received.',
+                basis: 'collected',
+                owner: 'Alice',
+                recounted: { at: 300, by: 'Alice' },
+            },
         });
         expect(JSON.stringify(bobs)).not.toMatch(/metric/i);
         f.flag.without.pop();
@@ -2762,6 +2771,7 @@ describe('someone who can open it but not read its metrics’ data', () => {
         expect(JSON.stringify(told)).not.toMatch(/internal_west_code|region/);
         const seen = told[0] as DashboardResponse['dashboard'];
         expect(seen.locked).toEqual(['refunds', 'rate', 'later', 'nested']);
+        expect(seen.unread).toEqual(seen.locked);
         expect(Object.values(readDashboardDefinition(seen.definition)!.blocks).map(({ title }) => title)).toEqual([
             ...['Sales', 'Sales', 'Later', 'Nested'],
         ]);

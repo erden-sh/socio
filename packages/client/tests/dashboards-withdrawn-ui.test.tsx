@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { salesDashboard, salesRun } from '@socio/shared/dashboards/definition-fixtures';
+import { salesDashboard, salesDetail, salesRun } from '@socio/shared/dashboards/definition-fixtures';
 import type { WorkspaceState } from '@socio/shared/types';
 
 import { refreshShown } from '../src/lib/change-channel';
@@ -63,6 +63,11 @@ let root: Root;
 let dashboard: () => Response | Promise<Response>;
 let run: () => unknown;
 let runs: number;
+let detail: () => unknown;
+/** What publishing or sharing answers. */
+let send: () => Response | Promise<Response>;
+/** What there is to look at before publishing; else as the dashboard answers. */
+let review: (() => Response) | undefined;
 let asked: number;
 /** The page's own question, as its timer asks it. */
 let tick: (() => void) | undefined;
@@ -70,9 +75,11 @@ let tick: (() => void) | undefined;
 beforeEach(() => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     dashboard = () => stored();
+    review = undefined;
     run = () => salesRun;
     asked = 0;
     runs = 0;
+    detail = () => salesDetail;
     tick = undefined;
     const real = globalThis.setInterval;
     vi.stubGlobal('setInterval', ((run: () => void, ms: number) => {
@@ -85,14 +92,20 @@ beforeEach(() => {
         const { pathname } = new URL(input, 'http://app.test');
         if (/\/dashboards\/db1(\/review)?$/.test(pathname)) {
             asked += 1;
-            return dashboard();
+            return pathname.endsWith('/review') && review ? review() : dashboard();
         }
         if (pathname.endsWith('/run')) {
             runs += 1;
             const answer = await run();
             return answer instanceof Response ? answer : Response.json(answer);
         }
-        return Response.json({});
+        if (/\/(publish|share)$/.test(pathname)) {
+            return send();
+        }
+        if (pathname.endsWith('/audience')) {
+            return Response.json({ schema: 1, people: 12, withoutData: 0 });
+        }
+        return Response.json(pathname.endsWith('/detail') ? await detail() : {});
     });
     const host = document.createElement('div');
     document.body.append(host);
@@ -309,4 +322,220 @@ it('offers to try again when loading it failed', async () => {
     expect(document.body.textContent).not.toContain('Back to Dashboards');
     act(() => [...document.querySelectorAll('button')].find((one) => one.textContent!.includes('Try again'))!.click());
     await until(figures, 'the figures');
+});
+
+/** As the server answers once some of its data is taken back: the page's own questions, then its runs. */
+const taken = (unread = ['by_region', 'check.payouts_match']) => stored({ unread, locked: ['by_region'] });
+const without = () => ({
+    ...salesRun,
+    blocks: { ...salesRun.blocks, by_region: { status: 'no_access', source: 'Acme' } },
+    checks: [],
+});
+const figureOf = (name: string) => document.querySelector(`[data-block="${name}"]`)?.textContent ?? '';
+
+it('drops figures of data that was taken back at once, and has what is left worked out one time', async () => {
+    await open();
+    const kpis = figureOf('kpis');
+    dashboard = () => taken();
+    let answer!: (value: unknown) => void;
+    run = () => new Promise((resolve) => (answer = resolve));
+    await act(async () => tick!());
+    // Before anything new is worked out.
+    await until(() => runs === 2, 'the run');
+    expect(figures()).toBe(false);
+    expect(document.body.textContent).not.toMatch(/431,060|1,418,240/);
+    await act(async () => answer(without()));
+    await until(() => figureOf('kpis') === kpis, 'the others');
+    expect(figureOf('by_region')).toContain('This data is no longer available, or you don’t have access to it.');
+    // Known by now: asked again, nothing more is run.
+    await act(async () => tick!());
+    await act(() => refreshShown());
+    expect(runs).toBe(2);
+    expect(figureOf('kpis')).toBe(kpis);
+});
+
+it('drops them too when the page can’t have the rest just now, and when a run from before answers late', async () => {
+    await open();
+    let late!: (value: unknown) => void;
+    run = () => new Promise((resolve) => (late = resolve));
+    clickOn('Refresh');
+    await until(() => runs === 2, 'the run from before');
+    dashboard = () => taken();
+    run = () => Response.json({ error: 'Too much is asked for.', code: 'http.rate_limited' }, { status: 429 });
+    await act(async () => tick!());
+    await until(() => runs === 3, 'the run after');
+    await act(async () => late(salesRun));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.body.textContent).not.toMatch(/431,060|1,418,240/);
+    // Its Refresh has the rest.
+    run = without;
+    clickOn('Refresh');
+    await until(() => /\d/.test(figureOf('kpis')), 'the others');
+    expect(figureOf('by_region')).not.toMatch(/431,060/);
+});
+
+it('has the figures again once the data is shared again', async () => {
+    dashboard = () => taken();
+    run = without;
+    render(<DashboardPage id="db1" />);
+    await until(() => figureOf('by_region').includes('no longer available'), 'the page without them');
+    dashboard = () => stored();
+    run = () => salesRun;
+    clickOn('Refresh');
+    await until(figures, 'the figures');
+});
+
+it('goes by the names of the locked blocks with a server from before', async () => {
+    await open();
+    dashboard = () => stored({ locked: ['by_region'] });
+    run = without;
+    await act(async () => tick!());
+    await until(() => figureOf('by_region').includes('no longer available'), 'the figures gone');
+    expect(runs).toBe(2);
+});
+
+it('drops what a row had opened to when only that was taken back, and asks for it anew', async () => {
+    await open();
+    const rows = () => document.querySelectorAll('[data-block="by_region"] tr[data-detail]');
+    act(() => document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click());
+    await until(() => rows().length > 1, 'the opened rows');
+    dashboard = () =>
+        stored({
+            unread: ['by_region.detail'],
+            locked: ['by_region.detail'],
+        });
+    detail = () => ({ ...salesDetail, answer: { status: 'no_access', source: 'Acme' } });
+    await act(async () => tick!());
+    await until(() => runs === 2 && figures(), 'the table again');
+    expect([...rows()].map((row) => row.querySelectorAll('td[data-numeric]').length).filter(Boolean)).toEqual([]);
+});
+
+/** The page's figures, with one that a check alone shows. */
+const whole = () => ({
+    ...salesRun,
+    checks: salesRun.checks.map((one) => (one.name === 'every_region' ? { ...one, rows: 33_333 } : one)),
+});
+/** Only a check reads the data: its block is there, and says nothing of it any more. */
+const checkless = () => ({
+    ...salesRun,
+    checks: salesRun.checks.map((one) =>
+        one.name === 'every_region'
+            ? { name: one.name, label: one.label, status: 'unknown', reasonCode: 'no_access', at: 1 }
+            : one,
+    ),
+});
+it.each([
+    ['a reader', { unread: ['by_region'], locked: ['by_region'] }, without, () => figures()],
+    // Someone who may change it has the whole definition: nothing is named as locked.
+    ['an editor', { unread: ['by_region'], canEdit: true }, without, () => figures()],
+    [
+        'a reader, of a check’s data alone',
+        { unread: ['check.every_region'] },
+        checkless,
+        () => figureOf('checks').includes('33,333'),
+    ],
+])(
+    'drops them each time they are taken back, however often they were shared again in between: %s',
+    async (_who, gone, left, shows) => {
+        const back = () => stored('canEdit' in gone ? { canEdit: true } : {});
+        dashboard = back;
+        run = whole;
+        render(<DashboardPage id="db1" />);
+        await until(shows, 'the figures');
+        // Seen by the page's own question each time, or only by a refresh in between.
+        for (const asksBetween of [false, true, false]) {
+            dashboard = () => stored(gone);
+            run = left;
+            await act(async () => tick!());
+            await until(() => !shows() && /\d/.test(figureOf('kpis')), 'only the others');
+            dashboard = back;
+            run = whole;
+            if (asksBetween) {
+                await act(async () => tick!());
+            }
+            clickOn('Refresh');
+            await until(shows, 'the figures again');
+        }
+        const before = runs;
+        await act(async () => tick!());
+        expect([runs, shows()]).toEqual([before, true]);
+    },
+);
+
+it('takes nothing asked for before it was told they are gone, though nothing of them showed by then', async () => {
+    const late: Array<(value: unknown) => void> = [];
+    run = () => new Promise((resolve) => late.push(resolve));
+    render(<DashboardPage id="db1" />);
+    await until(() => runs === 1 && !!tick, 'the first run');
+    dashboard = () => taken();
+    await act(async () => tick!());
+    run = without;
+    await act(async () => late[0]!(salesRun));
+    await until(() => runs === 2 && /\d/.test(figureOf('kpis')), 'a run of its own');
+    expect(figures()).toBe(false);
+    expect(figureOf('by_region')).toContain('no longer available');
+});
+
+it('takes no late rows of a table whose rows were taken back since', async () => {
+    await open();
+    let late!: (value: unknown) => void;
+    detail = () => new Promise((resolve) => (late = resolve));
+    act(() => document.querySelector<HTMLButtonElement>('[data-block="by_region"] button.block-fold')!.click());
+    await until(() => !!late, 'the rows asked for');
+    dashboard = () => stored({ unread: ['by_region.detail'], locked: ['by_region.detail'] });
+    await act(async () => tick!());
+    await act(async () => late(salesDetail));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    const opened = [...document.querySelectorAll('[data-block="by_region"] tr[data-detail] td[data-numeric]')];
+    expect(opened).toEqual([]);
+    expect(figures()).toBe(true);
+});
+
+const failed = { name: 'payouts_match', label: 'Payouts match orders', status: 'fail', left: 77_123, right: 5, at: 1 };
+const stops = () =>
+    Response.json({ error: 'Checks.', code: 'dashboards.checks_failing', checks: [failed] }, { status: 409 });
+const draft = (more: object = {}) => {
+    const { checks: _, ...definition } = salesDashboard;
+    return stored({ ...{ status: 'draft', canEdit: true, canPublish: true, definition }, ...more });
+};
+const listed = () => !!document.querySelector('[data-slot="dashboard-failing-checks"]');
+const publishIt = async () => {
+    const dialog = () => document.querySelector('[data-slot="dashboard-publish"]');
+    const press = (within: ParentNode) =>
+        act(async () => [...within.querySelectorAll('button')].find((one) => one.textContent === 'Publish')!.click());
+    await press(document);
+    await until(() => dialog()?.textContent?.includes('will see') === true, 'who will see it');
+    await press(dialog()!);
+};
+
+it('drops the checks that stopped a publish with the rest, and lists none that come after', async () => {
+    dashboard = () => draft();
+    const audience = { schema: 1, people: 12, withoutData: 0 };
+    const seen = { ...{ schema: 1, version: 3, spaceId: 'team', review: 'seen' }, checks: [], mustPass: [], audience };
+    review = () => Response.json(seen);
+    send = stops;
+    await open();
+    await publishIt();
+    await until(listed, 'the checks');
+    expect(document.body.textContent).toContain('77,123');
+    // Only their data is taken back: nothing else on the page shows any of it.
+    dashboard = () => draft({ unread: ['check.payouts_match'] });
+    run = () => ({ ...salesRun, checks: [] });
+    await act(async () => tick!());
+    await until(() => !listed() && figures(), 'the page without them');
+    expect(document.body.textContent).not.toContain('77,123');
+    // Shared again, and taken back while another publish is out.
+    dashboard = () => draft();
+    await act(async () => tick!());
+    let answer!: (value: Response) => void;
+    send = () => new Promise((resolve) => (answer = resolve));
+    await publishIt();
+    await until(() => !!answer, 'the publish');
+    dashboard = () => draft({ unread: ['check.payouts_match'] });
+    await act(async () => tick!());
+    await act(async () => answer(stops()));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(listed()).toBe(false);
+    expect(document.body.textContent).not.toContain('77,123');
+    expect(figures()).toBe(true);
 });
