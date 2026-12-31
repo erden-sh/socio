@@ -54,16 +54,7 @@ export function useMetricUses(metric: string, answer: object | undefined): Metri
 }
 
 /** "Dashboards that use it", by title: each with where it is, and which version it shows where that isn't `version`. */
-export function MetricUsesList({
-    uses,
-    version,
-    noHidden = false,
-}: {
-    uses: MetricUses;
-    version: number;
-    /** Leaves out that others may use it: nobody can, or the page says what is known of that. */
-    noHidden?: boolean;
-}) {
+export function MetricUsesList({ uses, version }: { uses: MetricUses; version: number }) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards']);
     const { spaces } = useShell().workspace;
     const [all, setAll] = useState(false);
@@ -110,8 +101,6 @@ export function MetricUsesList({
                     {t('dashboards.metrics:uses.all', { count: dashboards.length })}
                 </Button>
             )}
-            {/* Whether or not there are any, so it doesn't tell. */}
-            {!noHidden && <p className="text-sm text-muted-foreground">{t('dashboards.metrics:uses.hidden')}</p>}
         </section>
     );
 }
@@ -149,6 +138,7 @@ export function MetricUsesNamed({ uses: { dashboards, failed, retry } }: { uses:
                 </ul>
             )}
             {others > 0 && <p>{t('dashboards.metrics:archive.more', { count: others })}</p>}
+            {/* Whether or not there are any, so it doesn't tell. */}
             <p className="text-muted-foreground">{t('dashboards.metrics:uses.hidden')}</p>
         </div>
     );
