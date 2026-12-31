@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { getI18n } from 'react-i18next';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { toast } from 'sonner';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { describe, afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { MetricSummary } from '@socio/shared/metrics/api';
 import type { WorkspaceState } from '@socio/shared/types';
@@ -585,9 +585,65 @@ it('isn’t there without metrics, and says where it is', async () => {
     ]);
 });
 
-it('is as absent as it was while its data is deleted, though its owner is told more', async () => {
-    const dataGone = { metric: 'net', ownerUserId: 'u-ada', revision: 6, version: 3, status: 'published' };
-    server['GET /api/metrics/net'] = () => ({ schema: 1, dataGone });
-    await show('/metrics/net', 'Couldn’t load this metric.');
-    expect(button('Archive')).toBeUndefined();
+describe('once its data was deleted', () => {
+    const gone = { metric: 'net', ownerUserId: 'u-ada', revision: 6, id: 'm-1', version: 3, status: 'published' };
+    const answers = (more: object) => ({ schema: 1, dataGone: { ...gone, ...more } });
+    const inUse = { canArchive: true, onDashboards: true };
+    const old = { archivedAt: 1, revision: 7, canRemove: true, onDashboards: true };
+
+    it('can be archived and then removed for good, each by what is shown', async () => {
+        server['GET /api/metrics/net'] = () => answers({ ...inUse, definition: { label: 'Net sales' } });
+        server['POST /api/metrics/net/archive'] = () => answers({ ...old, definition: { label: 'Net sales' } });
+        server['POST /api/metrics/net/remove'] = () => ({ schema: 1, removed: 'net' });
+        const router = await show('/metrics/net', 'This metric has no data any more');
+        expect(text()).toContain('Net sales');
+        expect(text()).toContain('Published dashboards use this metric.');
+        // Nobody asks for a figure there can't be.
+        expect(posted('POST /api/metrics/net/query')).toEqual([]);
+        const { violations } = await axe.run(host, { rules: { region: { enabled: false } } });
+        expect(violations.map(({ id }) => id)).toEqual([]);
+        await click('Archive…');
+        await until(() => text().includes('You can’t restore it later'), 'the question');
+        await click('Archive');
+        await until(() => !!button('Remove…'), 'what is left to do');
+        expect(posted('POST /api/metrics/net/archive')).toEqual([{ baseRevision: 6, id: 'm-1' }]);
+        await click('Remove…');
+        await until(() => text().includes('They’ll say that the metric is gone.'), 'what it does to dashboards');
+        expect(posted('POST /api/metrics/net/remove')).toEqual([]);
+        await click('Remove for good');
+        await until(() => router.state.location.pathname === '/dashboards/metrics', 'the list');
+        expect(posted('POST /api/metrics/net/remove')).toEqual([{ baseRevision: 7, id: 'm-1' }]);
+    });
+
+    it('is removed only as the metric that is shown', async () => {
+        server['GET /api/metrics/net'] = () => answers({ ...old, ownerUserId: 'u-bob', canTakeOver: true });
+        server['POST /api/metrics/net/remove'] = () => {
+            // Removed by someone else meanwhile, and the name is another metric's.
+            server['GET /api/metrics/net'] = () => answers({ ...old, id: 'm-2', revision: 9 });
+            return refuse(409, 'metrics.conflict');
+        };
+        await show('/metrics/net', 'This metric has no data any more');
+        // An admin isn't told what it was called. Taking it over would lead nowhere yet.
+        expect(host.querySelector('h1')!.textContent).toBe('net');
+        expect(button('Take over')).toBeUndefined();
+        await click('Remove…');
+        await click('Remove for good');
+        await until(() => !!host.querySelector('[role="alert"]'), 'that it wasn’t');
+        expect(document.querySelector('[data-slot="metric-remove"]')).toBeNull();
+        await click('Remove…');
+        await click('Remove for good');
+        expect(posted('POST /api/metrics/net/remove')).toEqual([
+            { baseRevision: 7, id: 'm-1' },
+            { baseRevision: 9, id: 'm-2' },
+        ]);
+    });
+
+    it('is removed at once when it was never published', async () => {
+        server['GET /api/metrics/net'] = () =>
+            answers({ status: 'draft', id: undefined, version: 1, canArchive: true, canRemove: true });
+        await show('/metrics/net', 'It was never published.');
+        expect(button('Archive…')).toBeUndefined();
+        expect(button('Remove…')).toBeDefined();
+        expect(text()).not.toContain('Dashboards you can’t see');
+    });
 });
