@@ -206,6 +206,7 @@ it('takes the current version of a ratio’s parts, and sends a replaced part to
     const ratio = { ...rate, numerator: { metric: 'refunds' }, denominator: { metric: 'gross_sales' } };
     const saved = await f.define(ratio);
     expect(saved).toMatchObject({ version: 1, unit: 'percent', status: 'draft' });
+    expect(saved).not.toHaveProperty('datedBy');
     // What a ratio leaves out is what its parts do.
     expect(saved.parts).toEqual({
         'refunds v1': { shown: null, leavesOut: ['Test orders'] },
