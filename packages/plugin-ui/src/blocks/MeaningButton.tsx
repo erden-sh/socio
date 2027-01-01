@@ -73,7 +73,12 @@ export function MeaningButton({
                             {said.basis && <KindOfMoney basis={said.basis} />}
                             {said.recounted && (
                                 <p>
-                                    <Recounted {...said.recounted} of={said} askNewer={askNewer} askWho={askWho} />
+                                    <Recounted
+                                        {...said.recounted}
+                                        of={said}
+                                        askNewer={askNewer}
+                                        askWho={said.recounted.stays ? undefined : askWho}
+                                    />
                                 </p>
                             )}
                             {said.owner && (

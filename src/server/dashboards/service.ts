@@ -303,7 +303,7 @@ function notesOf(
         const info = names[name];
         return name === metric || (!!info && 'parts' in info && !!info.parts?.some((part) => part.metric === metric));
     };
-    const meaningOf = ({ metric, standing, recounted }: UsedMetric): FigureMeaning => {
+    const meaningOf = ({ metric, standing, recounted, archived }: UsedMetric): FigureMeaning => {
         const owner = personName(standing.ownerUserId);
         const by = recounted?.changedBy ? personName(recounted.changedBy) : undefined;
         return {
@@ -317,6 +317,8 @@ function notesOf(
                           ...(by ? { by } : {}),
                           // The same to everyone, with metrics or without: nothing of how it is worked out.
                           ...(recounted.changes ? { changes: withoutParts(recounted.changes) } : {}),
+                          // As `newerOf`: nothing may move to one that is archived.
+                          ...(archived ? { stays: true as const } : {}),
                       },
                   }
                 : {}),

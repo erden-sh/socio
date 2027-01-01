@@ -363,6 +363,11 @@ it('says whom to ask, with words for the change or without', async () => {
         expect(box()[0]![2]).toBe(said);
         await act(async () => buttons()[0]!.click());
     }
+    // Where nobody can change it, nobody is asked to.
+    const recounted = { at, by: 'Ada', stays: true as const };
+    render({ meanings: { tiles: { net: { ...NET, recounted } } }, askWho: 'Bob' });
+    await act(async () => buttons()[0]!.click());
+    expect(box()[0]![2]).not.toContain('Bob');
 });
 
 it('is reached, opened, read and closed without a mouse', async () => {

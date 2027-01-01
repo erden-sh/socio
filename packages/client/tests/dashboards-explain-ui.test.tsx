@@ -404,6 +404,13 @@ describe('whom to ask to switch a dashboard to a newer version', () => {
         }
     });
 
+    it('is said of a version that came out since the page was opened', async () => {
+        delete server.dashboard.dashboard.notes;
+        await page('u-bob');
+        await open();
+        await until(() => panel()!.textContent!.includes('ask Ada, who owns the dashboard.'), 'whom to ask');
+    });
+
     it('is no question to who may switch it', async () => {
         server.dashboard.dashboard.metrics!.names.net = { ...info('Net sales'), newer: { version: 2 } } as never;
         await page('u-bob');

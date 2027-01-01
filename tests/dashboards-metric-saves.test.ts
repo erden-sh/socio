@@ -2260,6 +2260,22 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
         expect(await said()).toEqual([named, named, named]);
     });
 
+    it('says that nobody can change to it once the metric is archived, to who has no metrics too', async () => {
+        const { f, next } = await versions();
+        await published(f, flow(f.sales));
+        const saved = await create(f, sales());
+        goLive(f, saved);
+        await next(2, { exclude: undefined });
+        f.flag.on = false;
+        const note = async () =>
+            (await shown(f, (await f.dashboards.read('bob', saved.dashboard.id)).answer, 'bob')).notes!.meanings!.sales!
+                .gross_sales!.recounted;
+        expect(await note()).not.toHaveProperty('stays');
+        const { revision } = (await f.repo.get('gross_sales'))!;
+        await f.service.archive('alice', 'gross_sales', { baseRevision: revision });
+        expect(await note()).toMatchObject({ at: 200, stays: true });
+    });
+
     it('doesn’t say that all rows were counted where a measure counted only verified ones', async () => {
         const { f, next, told } = await versions();
         const region = (value: string) => ({ field: 'region', op: 'is', value });

@@ -44,6 +44,7 @@ import { api } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
 import { AboutMetric } from './AboutMetric';
+import { useAskWho } from './ask-who';
 import { useReaderWords } from './block-error';
 import { explainAt, isRowGone, isTooLongAgo, type ExplainedOn, type FigureAsked } from './explain-asked';
 import { ExplainQuery } from './ExplainQuery';
@@ -67,8 +68,8 @@ export interface ExplainPanelProps {
     /** The version the page's figures are of, a metric's own as `aloneVersion` has it; undefined when they couldn't be read. */
     version: number | undefined;
     params: ParamValues;
-    /** Whom to ask that the dashboard be changed, for who can't change it; absent for one without a name. */
-    askWho?: string | undefined;
+    /** Whose the dashboard is: whom to ask that it be changed. */
+    owner?: string;
     /** The page is waiting for its own figures: what to ask about isn't settled yet. */
     waiting: boolean;
     /** The figure the page shows, in the row with this key if there is one, or undefined when it shows none to compare with. */
@@ -295,7 +296,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
     );
     const newer = known && 'newer' in known ? known.newer : undefined;
     // Who may switch it reads that they can; who may not, whom to ask. Nobody can switch to one that is archived.
-    const askWho = known && 'archived' in known ? undefined : props.askWho;
+    const askWho = useAskWho(recounted && !newer && !(known && 'archived' in known) ? props.owner : undefined);
     const stays = newer
         ? 'dashboards:newer.yours'
         : askWho
