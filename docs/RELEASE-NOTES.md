@@ -29,7 +29,7 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
-### Summary
+## v0.81.4 (2027-01-01)
 
 Going to another address while a page is still opening no longer brings you back to the old one, and an open dashboard drops figures of data that was taken back. Compared figures say which days they're compared with, and a month so far can be compared fairly with the month before.
 
