@@ -578,7 +578,7 @@ const INNER_FIELD_HELP: Record<string, string> = {
     verified: 'Which rows count as verified.',
     remember: 'Where the reader’s choice is kept: for the person on any device (the default), or in the link only.',
     widths: 'Relative widths, one per block; equal without it.',
-    query: 'The figures to read: a query on one of the sources, or { "block": … } to share another block’s.',
+    query: 'The figures to read: a query on one of the sources, or { "block": … } to share another block’s. To compare a period that isn’t over, add "compare": "previous": it takes as many days of the one before, where "windows": ["previous_month"] takes the whole month.',
     unverifiedWhen: 'Checks that, when not passing, mark the block’s figures unverified.',
     better: 'Which direction of change is good. Without it, up.',
     x: 'The column along the x axis. Without it, the query’s time column.',
