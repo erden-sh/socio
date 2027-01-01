@@ -9,6 +9,7 @@ import {
 import { tableRowKey } from '@socio/shared/dashboards/blocks';
 import { readDashboardDefinition } from '@socio/shared/dashboards/definition';
 import { usesMetrics, withoutEmptyMetrics } from '@socio/shared/dashboards/metric-refs';
+import { unsavedDateless } from '@socio/shared/dashboards/range-lines';
 import type { ParamValues } from '@socio/shared/dashboards/resolve';
 import type { SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 
@@ -199,6 +200,7 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
                 def={def}
                 {...(shown ? { run: shown } : {})}
                 {...(failure ? { failed: failure } : {})}
+                {...(byServer ? { dateless: unsavedDateless(current.definition, def) } : {})}
                 loadDetail={loadDetail}
                 open={open}
                 onOpen={(block, keys) => setOpen((current) => ({ ...current, [block]: keys }))}

@@ -79,3 +79,46 @@ it('says so under its figure and under a text that quotes it, and more where the
     // Nothing to say it of.
     expect(lines('previous_month', ['open'], { status: 'no_access', source: 'open_orders' })).toEqual([]);
 });
+
+it('calls no dates a block’s own on a dashboard without a range, whether or not a level is beside it', () => {
+    const month = { ...count, time: { field: 'placed_on' }, window: 'this_month' };
+    const tiles = (query: object) => ({
+        ...{ type: 'tiles', title: 'Orders', query, tiles: [{ label: 'Orders', measure: 'orders' }] },
+    });
+    const without = readDashboardDefinition({
+        ...{ schema: 1, title: 'Acme', sources: source },
+        layout: { rows: [{ blocks: ['open', 'month', 'words'] }] },
+        blocks: {
+            open: tiles(count),
+            month: tiles(month),
+            words: { type: 'text', title: 'Words', markdown: '{{tile.month.orders}} this month.' },
+        },
+    })!;
+    const answer = { status: 'ok', result };
+    const host = document.createElement('div');
+    root = createRoot(host);
+    act(() =>
+        root!.render(
+            <DashboardBlocks
+                def={without}
+                run={
+                    {
+                        ...{
+                            schema: 1,
+                            version: 1,
+                            params: {},
+                            timeZone: 'UTC',
+                            at: Date.parse('2026-12-10T12:00:00Z'),
+                        },
+                        ...{ blocks: { open: answer, month: answer }, checks: [] },
+                    } as never
+                }
+                dateless={['open']}
+                open={{}}
+                onOpen={() => undefined}
+                loadDetail={() => Promise.reject(new Error('No rows open here.'))}
+            />,
+        ),
+    );
+    expect([...host.querySelectorAll('[data-slot="block-dates"]')].map((one) => one.textContent)).toEqual(['Now']);
+});
