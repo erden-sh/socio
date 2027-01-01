@@ -36,7 +36,7 @@ function load({
 } = {}) {
     const listeners = new Map<string, (event: unknown) => void>();
     const reload = vi.fn();
-    const page = {} as { __socioStarted: () => void };
+    const page = {} as { __socioStarted: () => void; __socioTyped: () => boolean };
     const run = new Function(
         'document',
         'window',
@@ -91,6 +91,7 @@ function load({
         hear: (type: string, event: unknown) => listeners.get(type)!(event),
         type: () => listeners.get('input')!({}),
         start: () => page.__socioStarted(),
+        typed: () => page.__socioTyped(),
         settle: () => vi.advanceTimersByTimeAsync(0),
     };
 }
@@ -167,7 +168,9 @@ it.each<[string, Parameters<typeof load>[0], ((page: ReturnType<typeof load>) =>
 
 it('warns that the button clears what was typed, only once something was', async () => {
     const page = load();
+    expect(page.typed()).toBe(false);
     page.type();
+    expect(page.typed()).toBe(true);
     page.lose();
     expect(notice()!.textContent).toBe('Socio couldn’t finish loading.Trying again clears what you typed.Try again');
     page.start();
