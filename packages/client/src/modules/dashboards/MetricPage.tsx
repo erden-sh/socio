@@ -295,7 +295,7 @@ function Whole({
                     }
                 />
             )}
-            <MetricUsesList uses={uses} version={metric.version} />
+            <MetricUsesList uses={uses} version={metric.version} versions={versions} />
             <MetricVersions metric={metric.metric} versions={versions} answer={metric} onRefused={onRefused} />
             {/* One never published is discarded instead. */}
             {metric.canArchive && !unpublished && (

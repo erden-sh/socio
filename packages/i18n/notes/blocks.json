@@ -228,5 +228,6 @@
     "recount.earlier.dates.other": "On a metric's own page, a sentence of its own after what a dashboard still counts the earlier way: “that” is that way, and the dates are those of the figure on the page. {{value}} is the figure the earlier way.",
     "recount.earlier.now.same": "As the same under recount.earlier.dates, for a figure that has no dates. Where both ways give exactly the same figure.",
     "recount.earlier.now.almost": "As the same under recount.earlier.dates, for a figure that has no dates. Where both figures read the same once rounded, but aren't quite.",
-    "recount.earlier.now.other": "As the same under recount.earlier.dates, for a figure that has no dates. {{value}} is the figure the earlier way."
+    "recount.earlier.now.other": "As the same under recount.earlier.dates, for a figure that has no dates. {{value}} is the figure the earlier way.",
+    "meaning.recounted-ask": "Instead of meaning.recounted-stays, for someone who can't change the dashboard: {{name}} is the person who owns it."
 }

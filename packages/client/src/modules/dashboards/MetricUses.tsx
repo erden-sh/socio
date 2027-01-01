@@ -4,7 +4,12 @@ import { Link } from 'react-router';
 import { Trans, useTranslation } from '@socio/i18n/react';
 import { useAskedFigure, useEarlierFigure, useRecountWords } from '@socio/plugin-ui/blocks';
 import { formatDayOf } from '@socio/shared/dashboards/blocks';
-import type { MetricDashboardsResponse, MetricDashboardUse, MetricFigure } from '@socio/shared/metrics/api';
+import type {
+    MetricDashboardsResponse,
+    MetricDashboardUse,
+    MetricFigure,
+    MetricResponse,
+} from '@socio/shared/metrics/api';
 import { canonicalJson } from '@socio/shared/metrics/definition';
 
 import { api } from '../../lib/api';
@@ -121,7 +126,15 @@ export function CountedEarlier({ uses, figure }: { uses: MetricUses; figure: Met
 }
 
 /** "Dashboards that use it", by title: each with where it is, and which version it shows where that isn't `version`. */
-export function MetricUsesList({ uses, version }: { uses: MetricUses; version: number }) {
+export function MetricUsesList({
+    uses,
+    version,
+    versions = [],
+}: {
+    uses: MetricUses;
+    version: number;
+    versions?: MetricResponse['versions'];
+}) {
     const { t } = useTranslation(['dashboards.metrics', 'dashboards']);
     const { spaces } = useShell().workspace;
     const [all, setAll] = useState(false);
@@ -157,10 +170,13 @@ export function MetricUsesList({ uses, version }: { uses: MetricUses; version: n
                                     <span className="text-muted-foreground">
                                         {one.countedUntil === undefined
                                             ? t('dashboards.metrics:uses.version', { version: one.version })
-                                            : t('dashboards.metrics:uses.version-before', {
-                                                  version: one.version,
-                                                  day: formatDayOf(one.countedUntil),
-                                              })}
+                                            : // Of one that came out that same day, "before" that day there was none.
+                                              outBefore(versions, one.version, one.countedUntil)
+                                              ? t('dashboards.metrics:uses.version-before', {
+                                                    version: one.version,
+                                                    day: formatDayOf(one.countedUntil),
+                                                })
+                                              : t('dashboards.metrics:uses.version-other', { version: one.version })}
                                     </span>
                                 )}
                             </Link>
@@ -175,6 +191,12 @@ export function MetricUsesList({ uses, version }: { uses: MetricUses; version: n
             )}
         </section>
     );
+}
+
+/** Whether a version was out before the day, by the reader's clock, on which another way to count came out. */
+function outBefore(versions: MetricResponse['versions'], version: number, until: number): boolean {
+    const at = versions.find((one) => one.version === version)?.publishedAt;
+    return !!at && new Date(at).setHours(0, 0, 0, 0) < new Date(until).setHours(0, 0, 0, 0);
 }
 
 function UsesFailed({ retry }: Pick<MetricUses, 'retry'>) {

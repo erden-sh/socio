@@ -48,6 +48,7 @@ import { useShell } from '../../shell/shell-context';
 import { WorkspacePage } from '../../views/WorkspacePage';
 
 import { AddBlock } from './AddBlock';
+import { useAskWho } from './ask-who';
 import { DashboardBlocks } from './DashboardBlocks';
 import { DashboardMenu } from './DashboardMenu';
 import { DateRange } from './DateRange';
@@ -144,6 +145,12 @@ export function DashboardPage({ id }: { id: string }) {
     const person = useShell().workspace.user.id;
     return <OpenDashboard key={`${person} ${id}`} id={id} />;
 }
+
+/** Whether a figure of it is counted in a newer way elsewhere. */
+const isRecounted = (dashboard: DashboardResponse['dashboard']) =>
+    Object.values(dashboard.notes?.meanings ?? {}).some((figures) =>
+        Object.values(figures).some(({ recounted }) => recounted),
+    );
 
 function OpenDashboard({ id }: { id: string }) {
     const { t } = useTranslation(['dashboards']);
@@ -317,6 +324,7 @@ function OpenDashboard({ id }: { id: string }) {
     };
 
     const def = useMemo(() => (loaded ? readDashboardDefinition(loaded.dashboard.definition) : undefined), [loaded]);
+    const askWho = useAskWho(loaded && isRecounted(loaded.dashboard) ? loaded.dashboard.ownerUserId : undefined);
     // The header's last crumb: the title on the page, nothing while it loads.
     useCrumbTitle(id, def?.title ?? loaded?.dashboard.title ?? '');
     // The link's values (in the shared link format), then this visit's choices;
@@ -965,6 +973,7 @@ function OpenDashboard({ id }: { id: string }) {
                 dateless={datelessBlocks(def, dashboard)}
                 canEdit={dashboard.canEdit}
                 {...(dashboard.notes?.meanings ? { meanings: dashboard.notes.meanings } : {})}
+                askWho={askWho}
                 {...(run
                     ? {
                           askNewer: (asked, signal) =>
@@ -1000,6 +1009,7 @@ function OpenDashboard({ id }: { id: string }) {
                     info={dashboard.metrics}
                     version={run?.version}
                     params={run?.params ?? params}
+                    owner={dashboard.ownerUserId}
                     waiting={!run && !runError}
                     shown={(block, metric, row) => {
                         const answer = run?.blocks[block];

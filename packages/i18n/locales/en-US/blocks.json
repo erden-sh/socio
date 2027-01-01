@@ -38,7 +38,8 @@
         "recounted-how-unnamed": "On {{day}}, a new way to count this was published: it {{changes}}.",
         "recounted-stays": "This dashboard keeps counting it the way it did before, until one of its editors changes that.",
         "recounted-new": "On {{day}}, {{name}} published a new way to count this.",
-        "recounted-new-unnamed": "On {{day}}, a new way to count this was published."
+        "recounted-new-unnamed": "On {{day}}, a new way to count this was published.",
+        "recounted-ask": "This dashboard keeps counting it the way it did before. If that should change, ask {{name}}, who owns the dashboard."
     },
     "explain": {
         "title": "How it’s worked out",

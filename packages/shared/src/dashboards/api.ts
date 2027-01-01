@@ -334,9 +334,9 @@ export interface FigureMeaning {
     /**
      * The dashboard counts it as before: when another way to count it came out, and who published that, where the
      * workspace still knows them. Only to who reads the data of that version. No version is named. `changes`: what
-     * it counts otherwise, without what says how it is worked out.
+     * it counts otherwise, without what says how it is worked out. `stays`: nobody can change the dashboard to it.
      */
-    recounted?: { at: number; by?: string; changes?: CountChanges };
+    recounted?: { at: number; by?: string; changes?: CountChanges; stays?: true };
 }
 
 /**

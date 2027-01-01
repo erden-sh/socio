@@ -43,7 +43,8 @@
         "error": "Couldn’t load them.",
         "still": "<board>{{title}}</board> {{changes}}.",
         "still-others_one": "<board>{{title}}</board> {{changes}}, as does {{count, number}} more dashboard.",
-        "still-others_other": "<board>{{title}}</board> {{changes}}, as do {{count, number}} more dashboards."
+        "still-others_other": "<board>{{title}}</board> {{changes}}, as do {{count, number}} more dashboards.",
+        "version-other": "Shows version {{version, number}}, which counts it differently"
     },
     "draft": {
         "first": "This metric is a draft",

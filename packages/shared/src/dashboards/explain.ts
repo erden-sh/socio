@@ -61,6 +61,10 @@ export type ExplainedWords = Omit<ExplainedMetric, 'unit'> &
             /** When the way it counts came out, with it or with a version before it (`NewerFigure.since`). */
             changedAt?: number;
             changes?: CountChanges;
+            /** This person may switch the dashboard to it, as of this answer. */
+            canSwitch?: true;
+            /** Nobody can: the metric is archived. */
+            stays?: true;
         };
     };
 

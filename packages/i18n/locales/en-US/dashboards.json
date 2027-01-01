@@ -236,7 +236,10 @@
         "what": "Version {{newer, number}} {{changes}}.",
         "parts_one": "{{ratio}} uses {{names, list}}, which has a newer definition.",
         "parts_other": "{{ratio}} uses {{names, list}}, which have newer definitions.",
-        "compare": "Compare"
+        "compare": "Compare",
+        "yours": "This dashboard shows version {{version, number}}. You can switch it to version {{newer, number}}, which came out on {{day}}.",
+        "stays-asked": "This dashboard shows version {{version, number}}. It stays that way until it’s switched to version {{newer, number}}, which came out on {{day}}.",
+        "ask": "If that should change, ask {{name}}, who owns the dashboard."
     },
     "unrecorded": {
         "one": {

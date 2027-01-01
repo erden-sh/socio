@@ -36,10 +36,13 @@ export function MeaningButton({
     label,
     meanings,
     askNewer,
+    askWho,
 }: {
     label: string;
     meanings: readonly SaidMeaning[];
     askNewer?: AskNewer | undefined;
+    /** Whom to ask that the dashboard be changed, by name. */
+    askWho?: string | undefined;
 }) {
     const { t } = useTranslation(['blocks']);
     const text = useId();
@@ -73,7 +76,12 @@ export function MeaningButton({
                             {said.basis && <KindOfMoney basis={said.basis} />}
                             {said.recounted && (
                                 <p>
-                                    <Recounted {...said.recounted} of={said} askNewer={askNewer} />
+                                    <Recounted
+                                        {...said.recounted}
+                                        of={said}
+                                        askNewer={askNewer}
+                                        askWho={said.recounted.stays ? undefined : askWho}
+                                    />
                                 </p>
                             )}
                             {said.owner && (
@@ -96,7 +104,12 @@ function Recounted({
     changes,
     of,
     askNewer,
-}: NonNullable<FigureMeaning['recounted']> & { of: SaidMeaning; askNewer: AskNewer | undefined }) {
+    askWho,
+}: NonNullable<FigureMeaning['recounted']> & {
+    of: SaidMeaning;
+    askNewer: AskNewer | undefined;
+    askWho: string | undefined;
+}) {
     const { t } = useTranslation(['blocks']);
     // Drawn only while the box is open: nothing is asked for before.
     const newer = useAskedFigure(askNewer && JSON.stringify([of.metric, at, askNewer.beside]), (signal) =>
@@ -105,7 +118,7 @@ function Recounted({
     const comes = useNewerFigure()(newer, at, of.shown);
     const what = useRecountWords()(changes, 'now');
     const day = formatDayOf(at);
-    if (what === undefined && comes === undefined) {
+    if (what === undefined && comes === undefined && askWho === undefined) {
         return by ? t('blocks:meaning.recounted', { day, name: by }) : t('blocks:meaning.recounted-unnamed', { day });
     }
     const start =
@@ -116,5 +129,11 @@ function Recounted({
             : by
               ? t('blocks:meaning.recounted-how', { day, name: by, changes: what })
               : t('blocks:meaning.recounted-how-unnamed', { day, changes: what });
-    return [start, ...(comes ? [comes] : []), t('blocks:meaning.recounted-stays')].join(' ');
+    return [
+        start,
+        ...(comes ? [comes] : []),
+        askWho === undefined
+            ? t('blocks:meaning.recounted-stays')
+            : t('blocks:meaning.recounted-ask', { name: askWho }),
+    ].join(' ');
 }

@@ -44,6 +44,7 @@ import { api } from '../../lib/api';
 import { usePeopleNames } from '../dataspace/views/people';
 
 import { AboutMetric } from './AboutMetric';
+import { useAskWho } from './ask-who';
 import { useReaderWords } from './block-error';
 import { explainAt, isRowGone, isTooLongAgo, type ExplainedOn, type FigureAsked } from './explain-asked';
 import { ExplainQuery } from './ExplainQuery';
@@ -67,6 +68,8 @@ export interface ExplainPanelProps {
     /** The version the page's figures are of, a metric's own as `aloneVersion` has it; undefined when they couldn't be read. */
     version: number | undefined;
     params: ParamValues;
+    /** Whose the dashboard is: whom to ask that it be changed. */
+    owner?: string;
     /** The page is waiting for its own figures: what to ask about isn't settled yet. */
     waiting: boolean;
     /** The figure the page shows, in the row with this key if there is one, or undefined when it shows none to compare with. */
@@ -159,7 +162,7 @@ type Answer = { at: number | undefined } & (
 );
 
 function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: ExplainAsked; open: boolean }) {
-    const { t } = useTranslation(['dashboards']);
+    const { t } = useTranslation(['dashboards', 'blocks']);
     const errorText = useErrorText(['dashboards', 'dataspace']);
     const readerWords = useReaderWords();
     const [chosen, setMetric] = useState(asked.metric ?? asked.metrics[0]!);
@@ -292,6 +295,17 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
         result?.status === 'ok' ? result.value : undefined,
     );
     const newer = known && 'newer' in known ? known.newer : undefined;
+    // Who may switch it reads that they can; who may not, whom to ask; nobody where nobody can. By this very answer:
+    // the page may have been read before the version came out, or the right or the metric went.
+    const canSwitch = recounted ? !!recounted.canSwitch : !!newer;
+    const askWho = useAskWho(recounted && !canSwitch && !recounted.stays ? props.owner : undefined);
+    const stays = canSwitch
+        ? 'dashboards:newer.yours'
+        : askWho
+          ? 'dashboards:newer.stays-asked'
+          : what === undefined
+            ? 'dashboards:newer.stays'
+            : 'dashboards:newer.stays-until';
     const unit = words?.unit ?? { unit: 'number' as const };
     const basis = unit.unit === 'money' ? unit.basis : undefined;
     return (
@@ -406,19 +420,27 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 <p className={recounted ? undefined : 'explain-quiet'}>
                     {recounted
                         ? [
-                              t(what === undefined ? 'dashboards:newer.stays' : 'dashboards:newer.stays-until', {
+                              t(stays, {
                                   version: response!.metric!.version,
                                   newer: recounted.version,
                                   day: formatDayOf(recounted.publishedAt),
                               }),
-                              ...(what === undefined
+                              ...(what === undefined && stays === 'dashboards:newer.stays'
                                   ? []
-                                  : [t('dashboards:newer.what', { newer: recounted.version, changes: what })]),
+                                  : [
+                                        t('dashboards:newer.what', {
+                                            newer: recounted.version,
+                                            changes: what ?? t('blocks:recount.now.other'),
+                                        }),
+                                    ]),
                               ...(comes ? [comes] : []),
+                              ...(stays === 'dashboards:newer.stays-asked'
+                                  ? [t('dashboards:newer.ask', { name: askWho! })]
+                                  : []),
                           ].join(' ')
                         : t('dashboards:newer.since', { version: newer!.version })}
                     {/* Only who may change the dashboard is told of one to change to. */}
-                    {newer && (
+                    {canSwitch && (
                         <>
                             {' '}
                             <CompareLink dashboardId={on.dashboardId} />

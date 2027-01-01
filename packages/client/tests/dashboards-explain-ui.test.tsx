@@ -178,10 +178,9 @@ beforeEach(() => {
                       ? {
                             schema: 1,
                             users: Object.fromEntries(
-                                Object.entries({ 'u-bob': 'Bob', 'u-ada': 'Ada' }).map(([id, name]) => [
-                                    id,
-                                    { name, avatar: null, active: true },
-                                ]),
+                                Object.entries({ 'u-bob': 'Bob', 'u-ada': 'Ada', 'u-left': 'Eve' }).map(
+                                    ([id, name]) => [id, { name, avatar: null, active: id !== 'u-left' }],
+                                ),
                             ),
                         }
                       : path === '/api/dashboards/db1'
@@ -329,9 +328,10 @@ it('tells who may move the dashboard of newer versions in one line, and in the p
 it('says which version the dashboard shows and that it stays, once a newer one counts otherwise', async () => {
     const { explain } = server;
     const publishedAt = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    let may = {};
     server.explain = (metric) => {
         const answer = explain(metric) as DashboardExplainResponse;
-        return { ...answer, metric: { ...answer.metric!, recounted: { version: 2, publishedAt } } };
+        return { ...answer, metric: { ...answer.metric!, recounted: { version: 2, publishedAt, ...may } } };
     };
     const said =
         'This dashboard shows version 1. It stays that way until one of its editors switches to version 2, ' +
@@ -342,11 +342,143 @@ it('says which version the dashboard shows and that it stays, once a newer one c
     // Whoever can't change the dashboard has nothing to compare.
     expect(panel()!.querySelector('a[href="/dashboards/db1/compare"]')).toBeNull();
     act(() => root.render(null));
+    may = { canSwitch: true };
     server.dashboard.dashboard.metrics!.names.net = { ...info('Net sales'), newer: { version: 2 } } as never;
     await page();
     await open();
-    await until(() => panel()!.textContent!.includes(`${said} Compare`), 'the way to the comparison');
+    const yours =
+        'This dashboard shows version 1. You can switch it to version 2, which came out on December 31. ' +
+        'Version 2 counts differently. Compare';
+    await until(() => panel()!.textContent!.includes(yours), 'that they can, and the way there');
     expect(panel()!.textContent).not.toContain('has been published since');
+});
+
+describe('whom to ask to switch a dashboard to a newer version', () => {
+    const publishedAt = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    const changes = { changes: [{ what: 'leaves_out', how: 'added', names: ['Gift cards'] }] };
+    const meanings = { total: { net: { meaning: 'Payments.', recounted: { at: publishedAt, by: 'Ada', changes } } } };
+    const before = 'This dashboard shows version 1. It stays that way until ';
+    const editors = 'one of its editors switches to version 2, which came out on December 31.';
+    /** What the server says of switching when it is asked. */
+    let may: { canSwitch?: true; stays?: true };
+    beforeEach(() => {
+        may = {};
+        const { explain } = server;
+        server.dashboard.dashboard.notes = { meanings } as never;
+        server.explain = (metric) => {
+            const answer = explain(metric) as DashboardExplainResponse;
+            return {
+                ...answer,
+                metric: { ...answer.metric!, recounted: { version: 2, publishedAt, changes, ...may } },
+            } as never;
+        };
+    });
+
+    it('is its owner, by name, for who can’t do it', async () => {
+        await page('u-bob');
+        await open();
+        const said =
+            `${before}it’s switched to version 2, which came out on December 31. Version 2 also leaves out ` +
+            '“Gift cards”. If that should change, ask Ada, who owns the dashboard.';
+        await until(() => panel()!.textContent!.includes(said), 'whom to ask');
+        expect(panel()!.textContent).not.toMatch(/editors|Compare/);
+    });
+
+    it('is nobody for its owner, where the owner has left, or where nobody can switch to it', async () => {
+        const { dashboard: shown } = server.dashboard;
+        const cases: Array<[string, () => void]> = [
+            ['u-ada', () => undefined],
+            ['u-bob', () => (shown.ownerUserId = 'u-left')],
+            ['u-bob', () => (shown.ownerUserId = 'u-unknown')],
+            [
+                'u-bob',
+                () => {
+                    shown.ownerUserId = 'u-ada';
+                    may = { stays: true };
+                },
+            ],
+        ];
+        for (const [who, given] of cases) {
+            given();
+            await page(who);
+            await open();
+            await until(() => panel()!.textContent!.includes(`${before}${editors}`), 'the sentence as it was');
+            await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+            expect(panel()!.textContent).not.toContain('ask');
+            act(() => root.render(null));
+        }
+    });
+
+    it('is said of a version that came out since the page was opened', async () => {
+        delete server.dashboard.dashboard.notes;
+        await page('u-bob');
+        await open();
+        await until(() => panel()!.textContent!.includes('ask Ada, who owns the dashboard.'), 'whom to ask');
+        expect(panel()!.textContent).not.toContain('You can switch it');
+    });
+
+    describe('while the dashboard stays open', () => {
+        const yours = 'You can switch it to version 2';
+        /** Someone who may switch it opens the panel, closes it, and opens it again once something has changed. */
+        const openedAgain = async (then: () => void) => {
+            server.dashboard.dashboard.canEdit = true;
+            server.dashboard.dashboard.metrics!.names.net = { ...info('Net sales'), newer: { version: 2 } } as never;
+            may = { canSwitch: true };
+            await page('u-bob');
+            await open();
+            await until(() => panel()!.textContent!.includes(yours), 'that they can');
+            await escape();
+            await until(() => !panel(), 'the panel to close');
+            then();
+            await open();
+        };
+
+        it('tells nobody to switch once the metric is archived', async () => {
+            await openedAgain(() => (may = { stays: true }));
+            await until(() => panel()!.textContent!.includes(`${before}${editors}`), 'the sentence as it was');
+            expect(panel()!.textContent).not.toMatch(/You can switch|ask Ada|Compare/);
+        });
+
+        it('names whom to ask once the right to edit is gone', async () => {
+            await openedAgain(() => (may = {}));
+            await until(() => panel()!.textContent!.includes('ask Ada, who owns the dashboard.'), 'whom to ask');
+            expect(panel()!.textContent).not.toMatch(/You can switch|Compare/);
+        });
+
+        it('says that they can of a version the page was not told of', async () => {
+            delete server.dashboard.dashboard.notes;
+            may = { canSwitch: true };
+            await page('u-bob');
+            await open();
+            await until(() => panel()!.textContent!.includes(yours), 'that they can');
+            expect(panel()!.querySelector('a[href="/dashboards/db1/compare"]')).not.toBeNull();
+        });
+    });
+
+    it('is no question to who may switch it', async () => {
+        may = { canSwitch: true };
+        await page('u-bob');
+        await open();
+        const said =
+            'This dashboard shows version 1. You can switch it to version 2, which came out on December 31. ' +
+            'Version 2 also leaves out “Gift cards”. Compare';
+        await until(() => panel()!.textContent!.includes(said), 'that they can');
+        expect(panel()!.querySelector('a[href="/dashboards/db1/compare"]')).not.toBeNull();
+        expect(panel()!.textContent).not.toContain('ask Ada');
+    });
+
+    it('is said behind the “i” too, to who isn’t shown how it is worked out', async () => {
+        server.dashboard = dashboard(false);
+        server.dashboard.dashboard.notes = { meanings } as never;
+        await page('u-bob');
+        const button = () => host.querySelector<HTMLButtonElement>('.block-explain[aria-label^="What it means"]');
+        await until(() => !!button(), 'the button');
+        await act(async () => button()!.click());
+        const said =
+            'This dashboard keeps counting it the way it did before. ' +
+            'If that should change, ask Ada, who owns the dashboard.';
+        await until(() => document.body.textContent!.includes(said), 'whom to ask');
+    });
 });
 
 describe('what the newer version comes to', () => {
