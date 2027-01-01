@@ -123,19 +123,32 @@ it('shows a button’s name when the keyboard reaches it, and not when what it o
             (selector: string) => selector === ':focus-visible' || matches(selector),
         );
     }
-    await act(async () => next!.focus());
-    await act(async () => button!.focus());
+    const press = (key: string) =>
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    const tabTo = (one: HTMLElement) =>
+        act(async () => {
+            press('Tab');
+            one.focus();
+        });
+    // From a place that takes no focus itself, after a click there.
+    await act(async () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    expect(document.activeElement).toBe(document.body);
+    await tabTo(button!);
     expect(tip()).toBe('What it means');
-    await act(async () => button!.click());
+    await act(async () => {
+        press('Enter');
+        button!.click();
+    });
     expect(box()).toHaveLength(1);
     expect(tip()).toBeUndefined();
-    await act(async () => {
-        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    });
+    await act(async () => press('Tab'));
+    await act(async () => press('Escape'));
     expect(box()).toEqual([]);
     await focusIsBackOn(button!);
     expect(tip()).toBeUndefined();
-    await act(async () => next!.focus());
+    await tabTo(next!);
+    expect(tip()).toBe('What it means');
+    await tabTo(button!);
     expect(tip()).toBe('What it means');
 });
 
