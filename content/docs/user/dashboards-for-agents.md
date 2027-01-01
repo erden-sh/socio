@@ -37,18 +37,10 @@ A dataset `ds_example` has an `orders` table: `id`, `region` (text), `status` (t
                 "source": "orders",
                 "time": { "field": "paid_on" },
                 "window": "this_month",
-                "windows": ["previous_month"],
+                "compare": "previous",
                 "measures": [{ "name": "net", "op": "sum", "field": "net" }]
             },
-            "tiles": [
-                {
-                    "measure": "net",
-                    "label": "Net sales",
-                    "comparison": "net:previous_month",
-                    "comparisonLabel": "vs last month",
-                    "highlight": true
-                }
-            ]
+            "tiles": [{ "measure": "net", "label": "Net sales", "comparison": "net:previous", "highlight": true }]
         },
         "per_month": {
             "type": "bar",
@@ -81,8 +73,8 @@ A dataset `ds_example` has an `orders` table: `id`, `region` (text), `status` (t
 }
 ```
 
-- The tile's `window` is the period shown; `windows` adds the column `net:previous_month`, which `comparison` names.
-- `range` is the dashboard's date range: start with one over dated data, in exactly this shape. Blocks with `{ "$param": "range" }` follow it; one with a comparison keeps its own dates. Adding one later: `/docs/data-for-agents/examples/date-range`.
+- The tile's `window` is the period shown; `compare` adds `net:previous`, which `comparison` names.
+- `range` is the dashboard's date range: start with one over dated data, in exactly this shape. Blocks with `{ "$param": "range" }` follow it; one with `windows` keeps its own dates. Adding one later: `/docs/data-for-agents/examples/date-range`.
 - The bar chart's x axis is the query's time bucket: `time` has a `bucket`, and the block's `bucket` is the same.
 - The table's `label.column` is the `groupBy` field and each `columns[].column` a measure, sorted `desc` for a top list.
 
@@ -120,6 +112,7 @@ JSON, never SQL. In `preview_query`, `source` is `{ "dataset": "<id>", "table": 
 - `measures`: `{ name, op, field? }`, `op` one of `count`, `count_distinct`, `sum`, `avg`, `min`, `max` (`count` without `field` counts rows); or `{ name, expr: { div: ["a", "b"] } }` (`add`, `sub`, `mul`, `div`) over other measures.
 - `groupBy`: up to 3 `{ field }`. `time`: `{ field, bucket? }`, `bucket` one of `day`, `week`, `month`, `quarter`, `year`.
 - `window` needs `time`: `this_month`, `previous_month`, `ytd`, `previous_year`, `trailing_12_months` or `{ "last_n": { "count": 30, "unit": "day" } }`. `windows`: up to 4 more, each adding `<measure>:<window>` columns.
+- `compare` (`previous` or `previous_year`; not in `preview_query`) adds `<measure>:<compare>`: as many days of the earlier period. Use it for `this_month` and `ytd`; `windows` takes whole months. Keep existing comparisons.
 - `filter`: `{ field, op, value }`, or `{ "all": [...] }` or `{ "any": [...] }`. Text: `is`, `is_not`, `contains`, `is_empty`; numbers: `eq`, `lt`, `gt`, `between`; dates: `before`, `after`, `between`, `within` (`{ "period": "this_year" }`); selects: `is_any_of` (a list).
 - `sort`: `[{ field, dir }]`, `dir` `asc` or `desc`. `totals: true` adds a total row.
 
@@ -130,7 +123,7 @@ JSON, never SQL. In `preview_query`, `source` is `{ "dataset": "<id>", "table": 
 - A `measures[0]` problem, "received string": a measure is an object, `{ "name": "n", "op": "count" }`.
 - `limit` not recognized: there is none; sort a measure `desc`.
 - A chart with no time column: give its query `time` with a `bucket`.
-- A tile or series names a column the query doesn't answer: use a measure name, or `<measure>:<window>`.
+- A tile or series names a column the query doesn't answer: use a measure name, `<measure>:<window>` or `<measure>:<compare>`.
 - A field or operator refused: take names and kinds from `describe_source`.
 - `not_found` for a dataset: use the id from `list_data_sources`, not its name.
 

@@ -31,7 +31,7 @@ import {
     FORMAT_HELP,
     FORMAT_HELP_COMPACT,
 } from '@socio/shared/dashboards/agent-docs';
-import { checkDashboardDefinition } from '@socio/shared/dashboards/definition';
+import { checkDashboardDefinition, dashboardDefinitionJsonSchema } from '@socio/shared/dashboards/definition';
 import { compactMarkdownTables } from '@socio/shared/text/markdown-tables';
 
 import { agentMcpServer, instructionsFor } from '../src/server/agents/mcp-tools.js';
@@ -217,6 +217,41 @@ it('validates and runs every JSON example of the short reference', async () => {
         const answer = await f.call('preview_query', { spec });
         expect(answer).not.toMatchObject({ ok: false });
         expect(answer.rows.length).toBeGreaterThan(0);
+    }
+});
+
+it('compares a period that isn’t over with as many days of the one before, in every guide and in the editor', () => {
+    for (const guide of [SHORT, DATA_SHORT, LONG]) {
+        const examples = [...guide.matchAll(/```json\n([\s\S]*?)\n```/g)].map(([, json]) => json!);
+        const running = examples.filter((json) => /"window": "(this_month|ytd)"/.test(json));
+        expect(running).not.toEqual([]);
+        for (const json of running) {
+            expect(json).toContain('"compare": "previous"');
+            expect(json).not.toContain('"windows"');
+        }
+        expect(guide).toMatch(/Use it for `this_month` and `ytd`|compares a period that isn't over, use `compare`/);
+    }
+    expect(JSON.stringify(dashboardDefinitionJsonSchema())).toContain('add \\"compare\\": \\"previous\\"');
+});
+
+it('names a comparison’s column by what it compares with, as every guide says', async () => {
+    const f = await fixture(true);
+    const example = JSON.stringify(jsonBlocks(f.dataset).find((block) => block.schema === 1));
+    const written = (compare: string, column: string) =>
+        JSON.parse(
+            example.replace('"compare":"previous"', `"compare":"${compare}"`).replace('"net:previous"', `"${column}"`),
+        );
+    for (const [compare, column, ok] of [
+        ['previous', 'net:previous', true],
+        ['previous_year', 'net:previous_year', true],
+        ['previous_year', 'net:previous', false],
+    ] as const) {
+        const answer = await f.call('validate_dashboard', { definition: written(compare, column) });
+        expect([compare, column, answer.ok]).toEqual([compare, column, ok]);
+    }
+    for (const guide of [SHORT, DATA_SHORT, LONG]) {
+        expect(guide).toContain('`<measure>:<compare>`');
+        expect(guide).not.toMatch(/`previous_year`[^.\n]*adds `<measure>:previous`:/);
     }
 });
 
