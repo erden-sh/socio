@@ -137,6 +137,39 @@ describe('its lines', () => {
         expect(said({ definition: without })).toBeNull();
     });
 
+    it('go by when the figures were read that a text quotes, not by the text’s own run', () => {
+        const earlier = NOW - 24 * 3_600_000;
+        const stock = { ...kpis, query: { ...kpis.query, window: undefined } };
+        const text = (markdown: string) => ({ type: 'text', title: 'Summary', markdown });
+        const more = {
+            one: text('{{ tile.kpis.net }}'),
+            both: text('{{ tile.kpis.net }} and {{ tile.other.net }}'),
+            note: { ...text('{{ tile.kpis.net }}'), type: 'notes' },
+            warning: { type: 'callout', title: 'Look', tone: 'warning', lead: 'Look', markdown: '{{ tile.kpis.net }}' },
+        };
+        const def = {
+            ...definition,
+            layout: { rows: Object.keys(more).map((name) => ({ blocks: [name] })) },
+            blocks: { ...definition.blocks, kpis: stock, other: stock, ...more },
+        } as unknown as ReadDefinition;
+        const said = (times: Partial<ShownRun>) => {
+            const blocks = { ...run.blocks, other: run.blocks.kpis! };
+            const shown = { ...run, at: NOW, blocks, ...times } as ShownRun;
+            const input = { definition: def, run: shown, failed: null, open: {}, details: {}, now: NOW };
+            const views = dashboardBlocks({ ...input, notes: { dateless: ['kpis', 'other'] } });
+            return Object.fromEntries(views.map(({ name, dates }) => [name, dates && en(dates)]));
+        };
+        const all = (line: string, both = line) => ({ one: line, both, note: line, warning: line });
+        const old = 'As of Dec 28, 2026';
+        const mixed = 'Figures with their own dates';
+        expect(said({})).toEqual(all('Now'));
+        // A refresh that couldn't read them kept yesterday's.
+        expect(said({ kept: { blocks: { kpis: earlier, other: earlier }, checks: {} } })).toEqual(all(old));
+        expect(said({ kept: { blocks: { kpis: earlier }, checks: {} } })).toEqual(all(old, mixed));
+        // Yesterday's run, of which one block was read again.
+        expect(said({ at: earlier, again: { kpis: NOW } })).toEqual(all('Now', mixed));
+    });
+
     it('say inside a level’s tile that it is as of now, or once under several', () => {
         const tiled = (count: number, run: ShownRun) => {
             const block = { ...kpis, tiles: kpis.tiles.slice(0, count), query: { ...kpis.query, window: undefined } };

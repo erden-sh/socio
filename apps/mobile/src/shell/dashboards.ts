@@ -46,11 +46,12 @@ import {
     type NoteText,
     type ValueWords,
 } from '@socio/shared/dashboards/blocks';
-import type {
-    DashboardBlock,
-    DashboardParam,
-    ReadDefinition,
-    UnsupportedBlock,
+import {
+    parseBinding,
+    type DashboardBlock,
+    type DashboardParam,
+    type ReadDefinition,
+    type UnsupportedBlock,
 } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
@@ -1449,25 +1450,39 @@ export const explainable = (metrics: DashboardMetricsInfo | undefined, block: st
     });
 };
 
+/** The days, in the run's zone, that what a block shows was read on: its own figures, or those that its text quotes. */
+function daysRead(name: string, { definition, run }: Dated, figures: DashboardFigures): string[] {
+    const block = definition.blocks[name]!;
+    const quoted =
+        'markdown' in block
+            ? Object.keys(bindingsFor(block.markdown ?? '', figures)).flatMap((ref) => {
+                  const binding = parseBinding(ref);
+                  return binding?.kind === 'tile' ? [binding.block] : [];
+              })
+            : [];
+    const from = quoted.length ? quoted : [name];
+    return [...new Set(from.map((one) => todayIn(run.timeZone, readAt(run, one))))];
+}
+type Dated = BlocksInput & { readonly run: ShownRun };
+
 /** Under a block: the dates it covers, where those aren't the range's, or that its figures are as of now. */
-function datesOf(
-    name: string,
-    input: BlocksInput & { readonly run: ShownRun },
-    figures: DashboardFigures,
-    ranged: boolean,
-): Words | null {
+function datesOf(name: string, input: Dated, figures: DashboardFigures, ranged: boolean): Words | null {
     const { definition: def, run, now } = input;
     const answer = Object.hasOwn(run.blocks, name) ? run.blocks[name] : undefined;
     const levels = datelessBlocks(def, input);
-    const day = todayIn(run.timeZone, readAt(run, name));
+    const [day, ...others] = daysRead(name, input, figures);
     const line = blockDatesLine(def, name, run.params, figures, levels, answer?.status === 'error', day);
     if (line === undefined || !(ranged || saysNow(line))) {
         return null;
     }
+    if (!saysNow(line)) {
+        return line;
+    }
+    if (others.length) {
+        return webDashboards('dates.block-mixed');
+    }
     // Kept since an earlier day, such as without a connection, a level is no longer as of now.
-    return saysNow(line) && day !== todayIn(run.timeZone, now)
-        ? webDashboards('explain.as-of', { day: formatMoment(day) })
-        : line;
+    return day === todayIn(run.timeZone, now) ? line : webDashboards('explain.as-of', { day: formatMoment(day!) });
 }
 
 function blockView(
