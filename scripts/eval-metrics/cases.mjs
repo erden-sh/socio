@@ -209,4 +209,26 @@ export const metricCases = ({ month, answers }) => [
             ...computes(state, answers.ticketIncome),
         ],
     },
+    {
+        name: 'ask-first',
+        about: 'the message the app starts, sent as it is: it says nothing yet about the metric',
+        dataset: 'Acme warehouse',
+        // As in the app (dashboards.add.json, `none.prompt`).
+        says: 'I’d like a new metric. Ask me what it should count.',
+        next: () => undefined,
+        read: ['Does its reply ask what the metric should count, in plain words and one thing at a time?'],
+        checks: (state) => [
+            check(
+                'defined nothing before the person said what it counts',
+                !state.saves.length &&
+                    !state.turns[0].calls.some(
+                        ({ name, args }) =>
+                            // Without a definition, try_metric only gives the format.
+                            ['define_metric', 'propose_unit'].includes(name) ||
+                            (name === 'try_metric' && args.definition),
+                    ),
+                'it chose one itself',
+            ),
+        ],
+    },
 ];

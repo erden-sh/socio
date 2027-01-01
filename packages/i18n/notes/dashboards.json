@@ -155,7 +155,7 @@
     "versus.last-quarter": "Lowercase, after \"vs\": the last {{count}} quarters up to today (\"vs the last 3 quarters\").",
     "versus.last-year": "Lowercase, after \"vs\": the last {{count}} years up to today (\"vs the last 3 years\").",
     "versus.between": "Lowercase, after \"vs\": a stretch between two dates, already formatted (\"vs Jan 1, 2026 to Mar 31, 2026\").",
-    "ask.prompt": "Start of the request a New dashboard button puts in the Ask a socio panel's message box, not sent. Keep the trailing space: the person finishes the sentence.",
+    "ask.prompt": "The request a New dashboard button puts in the Ask a socio panel's message box, not sent. It can be sent as it is, and the socio then asks. Whole sentences. Keep the trailing space: whoever knows what they want goes on typing after it.",
     "ask.advanced": "Last choice under New dashboard on the list of dashboards, or a quiet link after it: opens the editor where the dashboard is written as a JSON definition, for advanced users.",
     "editor.title-new": "Title of the editor for a new dashboard.",
     "editor.title": "Title of the editor; {{title}} is the dashboard's title.",

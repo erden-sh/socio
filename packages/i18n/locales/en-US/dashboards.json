@@ -194,7 +194,7 @@
         "between": "{{from}} to {{to}}"
     },
     "ask": {
-        "prompt": "Build me a dashboard: ",
+        "prompt": "I’d like a new dashboard. Ask me what it should show. ",
         "advanced": "Advanced: write the definition"
     },
     "editor": {

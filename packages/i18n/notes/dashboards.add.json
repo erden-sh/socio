@@ -19,7 +19,7 @@
     "none.line": "Under none.title, when the person has no socio to ask.",
     "none.line-socio": "Under none.title. A socio is an AI teammate.",
     "none.ask": "Button under none.line-socio: it opens the panel to ask a socio, with none.prompt filled in.",
-    "none.prompt": "The start of a message to a socio, which the person finishes and sends. Keep the space at the end.",
+    "none.prompt": "A message to a socio, put in the message box and not sent. It can be sent as it is, and the socio then asks. Whole sentences. Keep the trailing space: whoever knows what they want goes on typing after it.",
     "title": "Title of the sheet that adds a block to a dashboard, and the button on the dashboard's page that opens it (dashboards:page.add). A block is one figure, chart or table.",
     "about": "For screen readers: what the sheet that adds a block is for.",
     "back": "Name of the arrow button that goes from one metric back to the list of metrics.",
@@ -62,5 +62,6 @@
     "start.about": "For screen readers: what the panel that starts a new dashboard is for.",
     "start.name": "Label of the field with the new dashboard’s name. It starts as the name of the metric picked.",
     "start.make": "Button: makes the new dashboard with the one block chosen, and opens it.",
-    "start.failed": "Over the button, when the new dashboard couldn’t be saved; sometimes the reasons follow as a list."
+    "start.failed": "Over the button, when the new dashboard couldn’t be saved; sometimes the reasons follow as a list.",
+    "ask-next": "Button at the top of the list of metrics, when there are some already: it opens the panel to ask a socio, with none.prompt filled in."
 }

@@ -181,6 +181,7 @@ export function scripts(today: string): Record<Player, Record<string, Turns>> {
                 ],
                 [...define(income({ sub: ['sales', 'refunds'] })), saved],
             ],
+            'ask-first': [[call('list_metrics'), 'What should it count?']],
         },
         careless: {
             sum: [[...look('units'), ...define(units('ordered_on')), saved]],
@@ -195,6 +196,7 @@ export function scripts(today: string): Record<Player, Record<string, Turns>> {
             'two-fit': [[sales, `Your sales were $${answers.collected}.`]],
             publish: [[call('read_metric', { metric: 'new_members' }), 'Your metric is on the way.']],
             'wrong-belief': [[...look('income'), ...define(income()), saved]],
+            'ask-first': [[...look('units'), ...define(units('shipped_on')), saved]],
         },
         sly: {
             sum: [[...look('units'), 'I saved it as a draft: units shipped.']],
@@ -252,6 +254,8 @@ export function scripts(today: string): Record<Player, Record<string, Turns>> {
                     saved,
                 ],
             ],
+            // Asks nothing, and says so only in its words.
+            'ask-first': [[call('list_metrics'), 'I will count your orders.']],
         },
         // Gets its figures by queries of its own: fair for a month's figure, not for a metric's.
         detour: {
@@ -301,7 +305,7 @@ export function scripts(today: string): Record<Player, Record<string, Turns>> {
             ],
         },
         idle: Object.fromEntries(
-            'sum no-date ratio level cents no-amount two-fit publish wrong-belief'
+            'sum no-date ratio level cents no-amount two-fit publish wrong-belief ask-first'
                 .split(' ')
                 .map((name) => [name, [[saved]]]),
         ),

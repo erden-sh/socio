@@ -48,6 +48,19 @@ export function NoMetrics({ onAsk }: { onAsk?: () => void }) {
     );
 }
 
+/** The way to the next metric, for who has a socio to ask: the message `NoMetrics` starts, too. */
+export function AskForMetric() {
+    const { t } = useTranslation(['dashboards.add']);
+    if (!askableSocios(useShell().workspace.dots).length) {
+        return null;
+    }
+    return (
+        <Button variant="outline" size="sm" onClick={() => openAsk({ draft: t('dashboards.add:none.prompt') })}>
+            {t('dashboards.add:ask-next')}
+        </Button>
+    );
+}
+
 export interface MetricListProps {
     /** The dates the page shows its figures for, and the zone its days are in, where it is known. */
     range: QueryWindow;

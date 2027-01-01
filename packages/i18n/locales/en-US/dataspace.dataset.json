@@ -9,7 +9,7 @@
         "description": "It was deleted, or it isn’t yours. <back>Back to Data</back>"
     },
     "new-dashboard": "New dashboard",
-    "dashboard-prompt": "Build me a dashboard of {{dataset}}: ",
+    "dashboard-prompt": "I’d like a new dashboard of {{dataset}}. Ask me what it should show. ",
     "export-sqlite": "Export SQLite",
     "exporting": {
         "waiting": "Waiting for other exports…",

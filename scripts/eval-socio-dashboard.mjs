@@ -9,7 +9,7 @@
 //
 //   node scripts/eval-socio-dashboard.mjs <site-url> --socio <socio-id> --dataset <dataset-id>
 //
-// With --metrics it asks for metrics instead: nine cases over made-up data, each
+// With --metrics it asks for metrics instead: ten cases over made-up data, each
 // scored by what the saved definition computes and by whether the socio asked when
 // it had to (scripts/eval-metrics). It saves drafts and approves cards, so only a
 // throwaway server on this machine that has the data (tests/helpers/metric-eval-seed.ts).
