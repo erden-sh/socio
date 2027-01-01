@@ -457,6 +457,9 @@ it('counts a metric only over data the plugin reaches too, and fills it in for t
             blocks: { shared_total: { tiles: [{ label: 'The shared_total' }] } },
         });
         expect(JSON.stringify(body)).not.toContain('The own_total');
+        // Nor whose anything is: a page has nobody to name.
+        expect(body).not.toHaveProperty('notes');
+        expect(JSON.stringify(body)).not.toContain('ownerUserId');
     };
     await asked();
     await f.platform.flags.setRule('tenant', 'metrics', { enabled: false, roles: [], people: ['bob'] }, 'admin');

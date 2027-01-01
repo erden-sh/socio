@@ -19,6 +19,7 @@ import type {
     MetricListResponse,
     MetricResponse,
 } from '@socio/shared/metrics/api';
+import { SERVICE_SCOPES } from '@socio/shared/service-accounts';
 
 import { json, makeWorld } from './helpers/dv-e2e.js';
 import {
@@ -439,4 +440,53 @@ it('compares a dashboard’s metric with its newer version, only with metrics on
     await json(w.bob(at, 'POST', { metric: 'gross_sales' }), 404);
     const off = await world({ metrics: false, dashboards: true });
     expect(await code(off.alice(at, 'POST', { metric: 'gross_sales' }), 404)).toBe('flags.unavailable');
+});
+
+it('says whose a dashboard is to no one but signed-in people who see it', async () => {
+    const w = await world();
+    await w.publish(flow(w.id));
+    const added = addMetricBlock(empty(), await choicesOf(w, 'gross_sales'), 'figure', words, { timeZone: 'UTC' });
+    const { dashboard } = await json<DashboardResponse>(
+        w.alice('/dashboards', 'POST', { definition: added.ok && added.definition }),
+        201,
+    );
+    const as =
+        (headers: Record<string, string>) =>
+        async (path: string, body?: unknown): Promise<[number, string]> => {
+            const response = await w.app.request(`/api${path}`, {
+                method: body ? 'POST' : 'GET',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                ...(body ? { body: JSON.stringify(body) } : {}),
+            });
+            return [response.status, await response.text()];
+        };
+    const computer = await w.platform.data.tokens.forCommand('alice', w.dot.id, 60_000, 'person');
+    const account = await json<{ id: string }>(
+        w.alice('/service-accounts', 'POST', { name: 'Reports', role: 'admin', description: 'Reads the board' }),
+        201,
+    );
+    const key = await json<{ token: string }>(
+        w.alice(`/service-accounts/${account.id}/keys`, 'POST', { name: 'All', scopes: [...SERVICE_SCOPES], days: 30 }),
+        201,
+    );
+    const callers: Array<[ReturnType<typeof as>, number]> = [
+        [as({}), 401],
+        [as({ Authorization: `Bearer ${computer.token}` }), 401],
+        [as({ Authorization: `Bearer ${key.token}` }), 403],
+    ];
+    for (const [ask, refused] of callers) {
+        for (const answer of [
+            await ask(`/dashboards/${dashboard.id}`),
+            await ask('/dashboards'),
+            await ask(`/dashboards/${dashboard.id}/run`, {}),
+            await ask('/people/lookup', { schema: 1, ids: ['alice'] }),
+        ]) {
+            expect(answer[0]).toBe(refused);
+            expect(answer[1]).not.toMatch(/alice|Gross sales/i);
+        }
+    }
+    // A member who doesn't see it, and then one who does.
+    expect(await (await w.bob(`/dashboards/${dashboard.id}`)).text()).not.toMatch(/alice/i);
+    w.db.prepare("UPDATE dashboards SET status = 'published', spaceId = ? WHERE id = ?").run(w.spaceId, dashboard.id);
+    expect((await json<DashboardResponse>(w.bob(`/dashboards/${dashboard.id}`))).dashboard.ownerUserId).toBe('alice');
 });
