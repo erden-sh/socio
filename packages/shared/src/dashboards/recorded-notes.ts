@@ -536,12 +536,16 @@ export function tilePartial({ columns, window }: Pick<SpecResult, 'columns' | 'w
     return !!(column?.partial ?? window?.partial) && !(label !== undefined && isRolling(label));
 }
 
+/** The measure that a comparison's column is of (`net:previous`); any other column's name as it is. */
+const comparedOf = (name: string) => name.split(':', 1)[0]!;
+
 type DatedFigures = Pick<SpecResult, 'columns' | 'window' | 'windows'> & { today?: string };
 
 /**
  * The days up to today that a tile's figure is of, and whether more are to come (`tilePartial`). Nothing for a
  * period that is over, unless that is to be said too (`over`), or without its dates; nor for just the days that the
- * page says over it (`above`). With `over`, nothing of a figure of one day (`ofDay`) either.
+ * page says over it (`above`). With `over`, nothing of a figure of one day either: one whose
+ * measure is (`ofDay`), since a comparison says so of a period's ratio to a level too.
  */
 export function tileSoFar(
     { columns, window, windows, today }: DatedFigures,
@@ -555,7 +559,8 @@ export function tileSoFar(
         return undefined;
     }
     const partial = column?.partial ?? own.partial;
-    if (over && column?.ofDay) {
+    const figure = columns.find(({ name }) => name === comparedOf(measure)) ?? column;
+    if (over && figure?.ofDay) {
         return undefined;
     }
     const from = own.from.slice(0, 10);
@@ -572,12 +577,13 @@ export function tileSoFar(
 
 /**
  * The days that all of a block's figures in `columns` are of, in a tile's words. Nothing where they are of several;
- * those its own are compared with don't count beside them.
+ * those that a figure among them is compared with don't count.
  */
 export function blockDays(result: DatedFigures, columns: readonly string[]): RecordedText | undefined {
-    const compared = (name: string) => !!result.window && !!result.columns.find((one) => one.name === name)?.window;
-    const own = columns.filter((name) => !compared(name));
-    const [first, ...others] = (own.length ? own : columns).map((name) => tileSoFar(result, name, undefined, true));
+    const beside = (name: string) => comparedOf(name) !== name && columns.includes(comparedOf(name));
+    const [first, ...others] = columns
+        .filter((name) => !beside(name))
+        .map((name) => tileSoFar(result, name, undefined, true));
     return first && others.every((one) => one?.key === first.key && one.values.days === first.values.days)
         ? first
         : undefined;

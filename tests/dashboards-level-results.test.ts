@@ -15,6 +15,7 @@ import {
 } from '@socio/shared/dashboards/level-results';
 import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-expand';
 import { mergeMetricResults, type ReadResult } from '@socio/shared/dashboards/metric-merge';
+import { blockDays } from '@socio/shared/dashboards/recorded-notes';
 import type { SpecCell, SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import type { SampleGroup } from '@socio/shared/metrics/samples';
 
@@ -521,4 +522,27 @@ it('says of a level, and of what divides by one, that the earlier figure is of o
             ['share:previous', true],
         ],
     ]);
+});
+
+it('says the days of a period’s ratio to a level, now and earlier, and none of the level', () => {
+    const of = (range: { from: string; to: string }) => [
+        levelResult(asked(range.from, range.to), { whole: NIGHTS }),
+        answer('paid', [], 5, { window: { label: 'own', ...range, partial: false } }),
+    ];
+    const range = { from: '2026-10-02', to: '2026-10-31' };
+    const earlier = { range, steps: new Map(), results: of(range) };
+    const now = of({ from: '2026-11-01', to: '2026-11-30' });
+    const merged = mergeMetricResults(plan({ compare: 'previous' }), now, earlier as never);
+    const days = (...columns: string[]) => blockDays(merged, columns)?.values.days;
+    const [november, october] = [days('paid'), days('paid:previous')];
+    expect([november, october].map((one) => String(one).replaceAll(/\s/g, ' '))).toEqual([
+        'November 1 – 30',
+        'October 2 – 31',
+    ]);
+    expect([days('share'), days('share:previous'), days('share', 'share:previous')]).toEqual([
+        november,
+        october,
+        november,
+    ]);
+    expect([days('open'), days('open:previous'), days('paid', 'share:previous')]).toEqual(Array(3).fill(undefined));
 });

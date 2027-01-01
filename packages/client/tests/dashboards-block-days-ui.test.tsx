@@ -168,6 +168,16 @@ describe('by the figures that a block shows', () => {
         compared: text('{{tile.now.orders:previous_month}} before'),
         beside: table(region, 'region', 'orders', 'orders:previous_month'),
         comparedOnly: table(region, 'region', 'orders:previous_month'),
+        // This month's costs beside last month's orders.
+        unrelated: table(region, 'region', 'costs', 'orders:previous_month'),
+        // Fewer days than its period has.
+        narrowed: {
+            ...table(region, 'region', 'orders', 'orders:previous_month'),
+            query: {
+                ...query('this_month', region),
+                filter: { field: 'ordered_on', op: 'on_or_after', value: '2026-12-05' },
+            },
+        },
         // A level beside a count, in one answer.
         count: text('{{tile.earlier.orders}} orders'),
         level: text('{{tile.earlier.open}} open'),
@@ -195,7 +205,7 @@ describe('by the figures that a block shows', () => {
             return { label: windowLabel(window), ...range, partial: TODAY <= range.to };
         };
         const answer = (window: QueryWindow, by?: string) => {
-            const figures = { orders: 84, 'orders:previous_month': 80, open: 7 };
+            const figures = { orders: 84, 'orders:previous_month': 80, costs: 9, open: 7 };
             const measure = { kind: 'number', role: 'measure' };
             return {
                 status: 'ok',
@@ -206,6 +216,7 @@ describe('by the figures that a block shows', () => {
                             : []),
                         { ...measure, name: 'orders' },
                         { ...measure, name: 'orders:previous_month', window: 'previous_month' },
+                        { ...measure, name: 'costs' },
                         { ...measure, name: 'open', ofDay: true },
                     ],
                     rows: by ? [{ values: { [by]: by === 'region' ? 'North' : '2026-12-01', ...figures } }] : [],
@@ -221,6 +232,7 @@ describe('by the figures that a block shows', () => {
         const blocks = {
             ...{ now: answer('this_month'), same: answer('this_month'), earlier: answer('previous_month') },
             ...{ beside: answer('this_month', 'region'), comparedOnly: answer('this_month', 'region') },
+            ...{ unrelated: answer('this_month', 'region'), narrowed: answer('this_month', 'region') },
             ...{ months: answer('this_month', 'ordered_on'), line: answer('this_month', 'ordered_on') },
             signups: answer('this_month', 'signed_up_on'),
         };
@@ -252,6 +264,7 @@ describe('by the figures that a block shows', () => {
         expect(under()).toEqual({
             ...{ now: undefined, same: undefined, earlier: undefined },
             ...{ one: now, several: undefined, compared: before, beside: now, comparedOnly: before },
+            ...{ unrelated: undefined, narrowed: undefined },
             ...{ count: before, level: undefined, months: undefined, line: undefined, signups: now },
         });
     });

@@ -27,7 +27,7 @@ import {
 } from '@socio/shared/dashboards/evaluate';
 import { isNotNow, keptNote, keptTime, readAt, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
 import { missingLines, type LackingParts, type MissingLine } from '@socio/shared/dashboards/missing-lines';
-import { blockDates, checksOtherDates, filled } from '@socio/shared/dashboards/range';
+import { blockDates, checksOtherDates, filled, narrowed } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, saysNow, tooManyLine } from '@socio/shared/dashboards/range-lines';
 import { blockDays, comparedDays, type RecordedText } from '@socio/shared/dashboards/recorded-notes';
 import type { NewerFigure } from '@socio/shared/dashboards/recount';
@@ -377,6 +377,7 @@ function OneBlock({
         props.run && !props.failed && !props.dates && !dates
             ? daysUnder(props.def, name, params, result, figures)
             : undefined;
+    const tileDays = !props.dates && !!(result?.window ?? result?.windows);
     /** A level's tiles say in themselves that they are as of now; its other blocks say it under them. */
     const asOf =
         dates && result && block.type === 'tiles' && props.dateless?.includes(name) ? saidRange(dates) : undefined;
@@ -488,7 +489,7 @@ function OneBlock({
                         : {}),
                     ...(unverified ? { unverified: true } : {}),
                     ...(above ? { above } : {}),
-                    ...(props.dates || asOf ? {} : { days: true }),
+                    ...(tileDays && !asOf && !narrowed(props.def, name, tile.measure, params) ? { days: true } : {}),
                     ...(asOf ? { asOf } : {}),
                     ...(state ? { state } : {}),
                     ...corner(tile.label, [{ column: tile.measure, label: tile.label }], tile.comparison),
@@ -675,7 +676,7 @@ function isPeriods(def: ReadDefinition, name: string, params: ParamValues, colum
 
 /**
  * The days to say under a block on a page that says none above it. Not under tiles, which say them in themselves, nor
- * where the rows or the axis are the dates that the period is of.
+ * where the rows or the axis are the dates that the period is of, nor of figures that leave out some of its days.
  */
 function daysUnder(
     def: ReadDefinition,
@@ -685,11 +686,15 @@ function daysUnder(
     figures: DashboardFigures,
 ): RecordedText | undefined {
     const block = def.blocks[name]!;
+    const daysOf = (from: string, answer: Parameters<typeof blockDays>[0], columns: readonly string[]) => {
+        const days = blockDays(answer, columns);
+        return days && !columns.some((column) => narrowed(def, from, column, params)) ? days : undefined;
+    };
     if ('markdown' in block) {
         const quoted = Object.keys(bindingsFor(block.markdown ?? '', figures)).map((ref) => {
             const binding = parseBinding(ref);
             const of = binding?.kind === 'tile' ? figures.results[binding.block] : undefined;
-            return of && binding?.kind === 'tile' ? blockDays(of, [binding.column]) : undefined;
+            return of && binding?.kind === 'tile' ? daysOf(binding.block, of, [binding.column]) : undefined;
         });
         const [first, ...others] = quoted;
         return others.every((one) => JSON.stringify(one) === JSON.stringify(first)) ? first : undefined;
@@ -702,7 +707,8 @@ function daysUnder(
     const shown = result.columns.find((one) => one.name === by);
     return shown && isPeriods(def, name, params, shown)
         ? undefined
-        : blockDays(
+        : daysOf(
+              name,
               result,
               [...columns].map(({ column }) => column),
           );
