@@ -11,7 +11,12 @@ import {
     tableRowKey,
     tileCell,
 } from '@socio/shared/dashboards/blocks';
-import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from '@socio/shared/dashboards/definition';
+import {
+    type DashboardBlock,
+    parseBinding,
+    type ReadDefinition,
+    type UnsupportedBlock,
+} from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
     blockShown,
@@ -24,7 +29,7 @@ import { isNotNow, keptNote, keptTime, readAt, type KeptNote, type ShownRun } fr
 import { missingLines, type LackingParts, type MissingLine } from '@socio/shared/dashboards/missing-lines';
 import { blockDates, checksOtherDates, filled } from '@socio/shared/dashboards/range';
 import { blockDatesLine, checkDatesLine, saysNow, tooManyLine } from '@socio/shared/dashboards/range-lines';
-import { comparedDays } from '@socio/shared/dashboards/recorded-notes';
+import { blockDays, comparedDays, type RecordedText } from '@socio/shared/dashboards/recorded-notes';
 import type { NewerFigure } from '@socio/shared/dashboards/recount';
 import { type ClosedRange, todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
@@ -37,7 +42,7 @@ import { DataTable } from './DataTable';
 import { ExplainButton, type ExplainRow } from './ExplainButton';
 import { type AskNewer, MeaningButton, type SaidMeaning } from './MeaningButton';
 import { useRangeWords } from './range-words';
-import { MissingRows, RecordedZone } from './Recorded';
+import { MissingRows, RecordedZone, useNoteWords } from './Recorded';
 import { Callout, Notes, TextBlock } from './Text';
 import { Tiles, type TileProps } from './Tiles';
 import './dashboard.css';
@@ -73,14 +78,15 @@ export interface DashboardBlocksProps {
     blockErrorText?: BlockErrorText;
     /** More about it, on a line of its own, for who can change the query. */
     blockErrorHint?: BlockErrorText;
-    /** The page has the dashboard's date range: a block with other dates says which, and one that follows it for which dates it is checked. */
+    /**
+     * The page has the dashboard's date range: a block with other dates says which, and one that follows it for which
+     * dates it is checked. Without it, each block says the days of its figures, unless they are plain from it.
+     */
     dates?: boolean;
     /** The days it says there: a tile that follows the range and has just those doesn't say them again. */
     rangeDays?: ClosedRange;
     /** The blocks that show how much there is now, whatever the dates (`datelessBlocks`): each says so. */
     dateless?: readonly string[];
-    /** No block says its dates but those: a plugin's page, which has no date range of its own. */
-    onlyNow?: boolean;
     /** What the figures mean (`DashboardNotes.meanings`): without `explain`, each block that shows some has a small button that says it. */
     meanings?: DashboardNotes['meanings'];
     /** Asks what a block's figure comes to the way its metric is counted now, once someone reads there that it is another. */
@@ -320,6 +326,7 @@ function OneBlock({
 }): ReactNode {
     const versusOf = useVersusWords();
     const saidRange = useRangeWords();
+    const saidNote = useNoteWords('recorded');
     const { t } = useTranslation(['dashboards']);
     const id = `block-${name}`;
     const answer: BlockAnswer | undefined = props.run?.blocks[name];
@@ -364,7 +371,8 @@ function OneBlock({
                   todayIn(props.run.timeZone, props.run.at),
               )
             : undefined;
-    const dates = said && (!props.onlyNow || saysNow(said)) ? said : undefined;
+    const dates = said && (props.dates || saysNow(said)) ? said : undefined;
+    const days = props.run && !props.failed && !props.dates && !dates ? daysUnder(block, result, figures) : undefined;
     /** A level's tiles say in themselves that they are as of now; its other blocks say it under them. */
     const asOf =
         dates && result && block.type === 'tiles' && props.dateless?.includes(name) ? saidRange(dates) : undefined;
@@ -376,6 +384,11 @@ function OneBlock({
             {dates && !asOf && (
                 <p className="block-note" data-slot="block-dates">
                     {saidRange(dates)}
+                </p>
+            )}
+            {days && (
+                <p className="block-note" data-slot="block-dates">
+                    {saidNote(days)}
                 </p>
             )}
             {note && <KeptLine {...note} />}
@@ -471,6 +484,7 @@ function OneBlock({
                         : {}),
                     ...(unverified ? { unverified: true } : {}),
                     ...(above ? { above } : {}),
+                    ...(props.dates || asOf ? {} : { days: true }),
                     ...(asOf ? { asOf } : {}),
                     ...(state ? { state } : {}),
                     ...corner(tile.label, [{ column: tile.measure, label: tile.label }], tile.comparison),
@@ -646,6 +660,38 @@ function OneBlock({
                 </div>
             );
     }
+}
+
+/**
+ * The days to say under a block on a page that says none above it. Not under tiles, which say them in themselves, nor
+ * where the rows or the axis are dates.
+ */
+function daysUnder(
+    block: ReadDefinition['blocks'][string],
+    result: SpecResult | undefined,
+    figures: DashboardFigures,
+): RecordedText | undefined {
+    if ('markdown' in block) {
+        const quoted = Object.keys(bindingsFor(block.markdown ?? '', figures)).map((ref) => {
+            const binding = parseBinding(ref);
+            const of = binding?.kind === 'tile' ? figures.results[binding.block] : undefined;
+            return of && binding?.kind === 'tile' ? blockDays(of, [binding.column]) : undefined;
+        });
+        const [first, ...others] = quoted;
+        return others.every((one) => JSON.stringify(one) === JSON.stringify(first)) ? first : undefined;
+    }
+    const isTime = (name: string) => result?.columns.some((one) => one.name === name && one.role === 'time');
+    if (!result || (block.type !== 'table' && block.type !== 'bar' && block.type !== 'line')) {
+        return undefined;
+    }
+    const [by, columns] =
+        block.type === 'table' ? [block.label.column, block.columns] : [xOf(result, block.x), block.series];
+    return isTime(by)
+        ? undefined
+        : blockDays(
+              result,
+              [...columns].map(({ column }) => column),
+          );
 }
 
 /**

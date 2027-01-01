@@ -200,7 +200,7 @@ export function Dashboard({ definition, params, run, blockErrorText }: Dashboard
                 def={def}
                 {...(shown ? { run: shown } : {})}
                 {...(failure ? { failed: failure } : {})}
-                {...(byServer ? { dateless: unsavedDateless(current.definition, def), onlyNow: true } : {})}
+                {...(byServer ? { dateless: unsavedDateless(current.definition, def) } : {})}
                 loadDetail={loadDetail}
                 open={open}
                 onOpen={(block, keys) => setOpen((current) => ({ ...current, [block]: keys }))}

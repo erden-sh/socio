@@ -536,26 +536,49 @@ export function tilePartial({ columns, window }: Pick<SpecResult, 'columns' | 'w
     return !!(column?.partial ?? window?.partial) && !(label !== undefined && isRolling(label));
 }
 
+type DatedFigures = Pick<SpecResult, 'columns' | 'window' | 'windows' | 'sampled'> & { today?: string };
+
 /**
  * The days up to today that a tile's figure is of, and whether more are to come (`tilePartial`). Nothing for a
- * period that is over, or without its dates; nor for just the days that the page says over it (`above`).
+ * period that is over, unless that is to be said too (`over`), or without its dates; nor for just the days that the
+ * page says over it (`above`). A level is of one day of its period, so one that is over says nothing of that.
  */
 export function tileSoFar(
-    { columns, window, windows, today }: Pick<SpecResult, 'columns' | 'window' | 'windows'> & { today?: string },
+    { columns, window, windows, today, sampled }: DatedFigures,
     measure: string,
     above?: ClosedRange,
+    over = false,
 ): RecordedText | undefined {
     const column = columns.find(({ name }) => name === measure);
     const own = [window, ...(windows ?? [])].find((one) => one && (!column?.window || one.label === column.window));
-    if (!own || today === undefined || !(column?.partial ?? own.partial)) {
+    if (!own || today === undefined) {
         return undefined;
     }
-    const to = own.to.slice(0, 10) > today ? today : own.to.slice(0, 10);
+    const partial = column?.partial ?? own.partial;
     const from = own.from.slice(0, 10);
+    const last = own.to.slice(0, 10);
+    if (!partial && (!over || sampled || (from <= today && today <= last))) {
+        return undefined;
+    }
+    const to = partial && last > today ? today : last;
     if (above?.from === from && above.to === to) {
         return undefined;
     }
-    return text(isRolling(own.label) ? 'dates' : 'so-far', { days: daysBetween({ from, to }, today).days });
+    return text(!partial || isRolling(own.label) ? 'dates' : 'so-far', { days: daysBetween({ from, to }, today).days });
+}
+
+/**
+ * The days that all of a block's figures in `columns` are of, in a tile's words. Nothing where they are of several;
+ * those its own dates are compared with don't count.
+ */
+export function blockDays(result: DatedFigures, columns: readonly string[]): RecordedText | undefined {
+    const compared = (name: string) => !!result.window && !!result.columns.find((one) => one.name === name)?.window;
+    const [first, ...others] = columns
+        .filter((name) => !compared(name))
+        .map((name) => tileSoFar(result, name, undefined, true));
+    return first && others.every((one) => one?.key === first.key && one.values.days === first.values.days)
+        ? first
+        : undefined;
 }
 
 type Dated = Pick<SpecResult, 'columns' | 'window' | 'windows'>;

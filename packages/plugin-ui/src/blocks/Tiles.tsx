@@ -47,6 +47,8 @@ export interface TileProps {
     partialLine?: string;
     /** The days the page says over it: a figure of just those doesn't say them again. */
     above?: ClosedRange;
+    /** Says the days of a period that is over, too: nothing else on the page does. */
+    days?: boolean;
     /** Which moment the figure is of, when it isn't its dates' ("Now"). */
     asOf?: string;
     /** Instead of the figure: loading, an error, no access, or nothing in the period. */
@@ -84,7 +86,7 @@ export function StatTile(props: TileProps) {
         !state && result?.today !== undefined
             ? tileRecorded({ ...result, today: result.today }, measure, props.comparison)
             : {};
-    const soFar = !state && result ? tileSoFar(result, measure, props.above) : undefined;
+    const soFar = !state && result ? tileSoFar(result, measure, props.above, props.days) : undefined;
     const marks: ReactNode[] = [];
     if (!state && partial) {
         marks.push(
