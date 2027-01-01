@@ -406,6 +406,23 @@ it('keeps a dashboard’s metric versions for who may change it, only with metri
     expect(await code(off.alice(at, 'PUT', { keep: {} }), 404)).toBe('flags.unavailable');
 });
 
+it('answers what a figure comes to the newer way with metrics on or off, to who sees the dashboard', async () => {
+    const w = await world();
+    await w.publish(flow(w.id));
+    const added = addMetricBlock(empty(), await choicesOf(w, 'gross_sales'), 'figure', words, { timeZone: 'UTC' });
+    const definition = added.ok && added.definition;
+    const { dashboard } = await json<DashboardResponse>(w.alice('/dashboards', 'POST', { definition }), 201);
+    const at = `/dashboards/${dashboard.id}/newer/figure`;
+    const asked = { block: 'total', metric: 'gross_sales' };
+    expect(await json(w.alice(at, 'POST', asked))).toEqual({ schema: 1 });
+    for (const body of [{}, { metric: 'gross_sales' }, { ...asked, version: 2 }, { ...asked, at: -1 }]) {
+        expect(await code(w.alice(at, 'POST', body), 400)).toBe('dashboards.bad_request');
+    }
+    await json(w.bob(at, 'POST', asked), 404);
+    const off = await world({ metrics: false, dashboards: true });
+    expect(await code(off.alice(at, 'POST', asked), 404)).toBe('dashboards.not_found');
+});
+
 it('compares a dashboard’s metric with its newer version, only with metrics on', async () => {
     const w = await world();
     await w.publish(flow(w.id));

@@ -474,3 +474,108 @@ it('lists what a definition counts differently, and nothing of what it only word
         },
     ]);
 });
+
+// `POST /dashboards/:id/newer/figure`: the one figure beside the words for what a newer version counts otherwise.
+const newer = async (f: Awaited<ReturnType<typeof world>>, id: string, more: Json = {}, who = 'alice') =>
+    (await f.dashboards.newerFigure(who, id, { block: 'total', metric: 'gross_sales', ...more } as never)).figure;
+const USD = { unit: 'money', currency: 'USD', minorUnits: true };
+const pair = (from: number, to: number) => ({
+    from: { value: from, unit: expect.objectContaining(USD) },
+    to: { value: to, unit: expect.objectContaining(USD) },
+    since: expect.any(Number),
+});
+
+it('tells who sees a figure what it comes to the newer way, for the dates and rows its block shows', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const { id } = await f.save(
+        {
+            total: tiles({ metric: 'gross_sales', window: { $param: 'dates' } }),
+            north: tiles({
+                ...{ metric: 'gross_sales', window: { $param: 'dates' } },
+                filter: { field: 'region', op: 'is', value: 'north' },
+            }),
+        },
+        ['gross_sales'],
+        { parameters: [{ name: 'dates', label: 'Dates', kind: 'date_range', default: NOVEMBER.between }] },
+    );
+    // Nothing newer yet, and nothing read for it.
+    const runs = vi.spyOn(DashboardRuns.prototype, 'run');
+    expect(await newer(f, id)).toBeUndefined();
+    expect(runs).not.toHaveBeenCalled();
+    await f.next(flowMetric(f.sales, 'gross_sales', { exclude: [TESTS, SOUTH] }));
+    // An editor, and someone who only reads it.
+    f.editors.delete('bob');
+    for (const who of ['alice', 'bob']) {
+        expect(await newer(f, id, {}, who)).toEqual(pair(1_400, 1_000));
+        expect(await newer(f, id, { block: 'north' }, who)).toEqual(pair(1_000, 1_000));
+        expect(await newer(f, id, { params: { dates: ['2025-11-01', '2025-12-31'] } }, who)).toEqual(
+            pair(1_470, 1_000),
+        );
+    }
+    // It says which way it is of, as the words beside it do: one published in between is told apart.
+    const told = async () =>
+        (await f.service.used('bob', [{ metric: 'gross_sales', version: 1 }], 'dashboard'))[0]!.recounted!.changedAt;
+    const [figure, since] = [await newer(f, id), await told()];
+    expect(figure!.since).toBe(since);
+    // The south's sales are all it had in December: no figure is no amount to say.
+    expect(await newer(f, id, { params: { dates: DECEMBER.between } })).toBeUndefined();
+    for (const other of [{ block: 'none' }, { metric: 'refunds' }]) {
+        expect(await newer(f, id, other)).toBeUndefined();
+    }
+    await f.service.save('alice', 'gross_sales', {
+        ...{ version: 2, baseRevision: (await f.repo.get('gross_sales'))!.revision },
+        definition: flowMetric(f.sales, 'gross_sales', { exclude: [SOUTH] }),
+    });
+    await publishMetric(f, 'gross_sales', 3, (await f.repo.get('gross_sales'))!.revision);
+    f.db.prepare('UPDATE metric_versions SET publishedAt = publishedAt + 5 WHERE version = 3').run();
+    expect((await newer(f, id))!.since).toBe(await told());
+    expect(await told()).not.toBe(since);
+});
+
+it('says no figure to who doesn’t read both versions’ data, nor over data that changed meanwhile', async () => {
+    const f = await world();
+    await published(f, flowMetric(f.sales));
+    const { id } = await f.save({ total: tiles({ metric: 'gross_sales', window: NOVEMBER }) });
+    await f.next(flowMetric(f.ledger));
+    const runs = vi.spyOn(DashboardRuns.prototype, 'run');
+    expect(await newer(f, id, {}, 'bob')).toBeUndefined();
+    await published(f, flowMetric(f.ledger, 'net_sales', { exclude: undefined }));
+    const net = await f.save({ total: tiles({ metric: 'net_sales', window: NOVEMBER }, 'net_sales') }, ['net_sales']);
+    await f.next(flowMetric(f.sales, 'net_sales', { exclude: [SOUTH] }));
+    expect(await newer(f, net.id, { metric: 'net_sales' }, 'bob')).toBeUndefined();
+    expect(runs).not.toHaveBeenCalled();
+    const own = await f.save({ total: tiles({ metric: 'gross_sales', window: NOVEMBER }) });
+    await f.service.save('alice', 'gross_sales', {
+        ...{ version: 2, baseRevision: (await f.repo.get('gross_sales'))!.revision },
+        definition: flowMetric(f.sales, 'gross_sales', { exclude: [TESTS, SOUTH] }),
+    });
+    await publishMetric(f, 'gross_sales', 3, (await f.repo.get('gross_sales'))!.revision);
+    expect(await newer(f, own.id, {}, 'bob')).toEqual(pair(1_400, 1_000));
+    let n = 0;
+    f.changes.version = () => String(++n);
+    expect(await newer(f, own.id, {}, 'bob')).toBeUndefined();
+    f.changes.version = undefined;
+    // Its data was taken away while it was read.
+    f.afterRuns(() => f.share(f.sales, false));
+    expect(await newer(f, own.id, {}, 'bob')).toBeUndefined();
+});
+
+it('says what a level comes to now, and none for a level over dates', async () => {
+    const f = await world();
+    const { time: _, exclude: _e, ...rest } = flowMetric(f.sales, 'open_orders', { kind: 'balance' });
+    const level = { ...rest, measures: [{ name: 'open', op: 'sum', field: 'amount_cents' }], value: 'open' };
+    await published(f, level);
+    const total = tiles({ metric: 'open_orders' }, 'open_orders');
+    const { id } = await f.save({ total }, ['open_orders']);
+    await f.next({ ...level, exclude: [SOUTH] });
+    expect(await newer(f, id, { metric: 'open_orders' })).toEqual({
+        ...pair(1_720, 1_250),
+        level: true,
+    });
+    const dated = { total: tiles({ metric: 'open_orders', window: NOVEMBER }, 'open_orders') };
+    f.db
+        .prepare("UPDATE dashboards SET definition = json_set(definition, '$.blocks', json(?)) WHERE id = ?")
+        .run(JSON.stringify(dated), id);
+    expect(await newer(f, id, { metric: 'open_orders' })).toBeUndefined();
+});

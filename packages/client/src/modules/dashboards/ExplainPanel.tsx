@@ -2,7 +2,14 @@ import { LockKeyhole } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 import { useTranslation } from '@socio/i18n/react';
-import { BlockState, KindOfMoney, type ExplainAsked, useRecountWords } from '@socio/plugin-ui/blocks';
+import {
+    BlockState,
+    KindOfMoney,
+    type ExplainAsked,
+    useAskedFigure,
+    useNewerFigure,
+    useRecountWords,
+} from '@socio/plugin-ui/blocks';
 import {
     DASHBOARD_DATED_LEVELS,
     type DashboardMetricInfo,
@@ -42,6 +49,7 @@ import { explainAt, isRowGone, isTooLongAgo, type ExplainedOn, type FigureAsked 
 import { ExplainQuery } from './ExplainQuery';
 import { RecordedFigure, RecordedPart, useExplainWords } from './ExplainRecorded';
 import { ExplainRows } from './ExplainRows';
+import { askNewerFigure } from './newer-figure';
 import { NewerPartsLine } from './NewerPartsLine';
 import { CompareLink } from './NewerVersions';
 import './explain.css';
@@ -268,6 +276,21 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
     };
     const recounted = response?.metric?.recounted;
     const what = useRecountWords()(recounted?.changes, 'now');
+    const whole = 'dashboardId' in on && row === undefined && !detail && result?.status === 'ok';
+    const newerFigure = useAskedFigure(
+        open && whole && recounted ? JSON.stringify([settings, at, response!.version, recounted.changedAt]) : undefined,
+        (signal) =>
+            askNewerFigure(
+                (on as { dashboardId: string }).dashboardId,
+                { block, metric, params: props.params, ...(at === undefined ? {} : { at }) },
+                signal,
+            ),
+    );
+    const comes = useNewerFigure()(
+        newerFigure,
+        recounted?.changedAt,
+        result?.status === 'ok' ? result.value : undefined,
+    );
     const newer = known && 'newer' in known ? known.newer : undefined;
     const unit = words?.unit ?? { unit: 'number' as const };
     const basis = unit.unit === 'money' ? unit.basis : undefined;
@@ -391,6 +414,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                               ...(what === undefined
                                   ? []
                                   : [t('dashboards:newer.what', { newer: recounted.version, changes: what })]),
+                              ...(comes ? [comes] : []),
                           ].join(' ')
                         : t('dashboards:newer.since', { version: newer!.version })}
                     {/* Only who may change the dashboard is told of one to change to. */}

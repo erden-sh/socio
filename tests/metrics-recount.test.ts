@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 
 import type { VersionChange } from '@socio/shared/dashboards/newer-version';
-import { countChanges, withoutParts } from '@socio/shared/dashboards/recount';
+import { countChanges, figureStep, withoutParts } from '@socio/shared/dashboards/recount';
 
 // What a sentence beside a figure says a newer version counts otherwise.
 
@@ -91,4 +91,63 @@ it('names a ratio’s part that counts otherwise, and not to who has no metrics'
     const swapped: VersionChange = { what: 'part', place: 0, from: part('refunds', 1), to: part('sales', 1) };
     expect(countChanges([swapped], () => undefined)).toEqual({ changes: [other] });
     expect(withoutParts({ changes: [{ what: 'table' }], more: 1 })).toEqual({ changes: [{ what: 'table' }], more: 1 });
+});
+
+it.each<[string, unknown, number, unknown, number, unknown]>([
+    [
+        'dollars, without cents from a thousand on',
+        money('USD'),
+        355_813.6,
+        money('USD'),
+        339_217.4,
+        { is: 'less', value: '$339,217', difference: '$16,597' },
+    ],
+    [
+        'cents',
+        money('USD', { minorUnits: true }),
+        35_581_360,
+        money('USD', { minorUnits: true }),
+        33_921_740,
+        { is: 'less', value: '$339,217', difference: '$16,597' },
+    ],
+    ['small amounts', money('USD'), 10.5, money('USD'), 12.75, { is: 'more', value: '$12.75', difference: '$2.25' }],
+    ['half a cent, up', money('USD'), 1.005, money('USD'), 1.01, { is: 'almost' }],
+    ['from half a cent', money('USD'), 0, money('USD'), 1.005, { is: 'more', value: '$1.01', difference: '$1.01' }],
+    [
+        'cents left between them',
+        ...([money('USD'), 999.25, money('USD'), 2_100] as const),
+        { is: 'more', value: '$2,100', difference: '$1,100.75' },
+    ],
+    [
+        'below nothing and above',
+        ...([money('USD'), -999.25, money('USD'), 500.5] as const),
+        { is: 'more', value: '$500.50', difference: '$1,499.75' },
+    ],
+    [
+        'a percentage, half a tenth up',
+        { unit: 'percent' },
+        0.0105,
+        { unit: 'percent' },
+        0.0045,
+        { is: 'less', value: '0.5%', points: 0.6 },
+    ],
+    ['a count', count, 105, count, 98, { is: 'less', value: '98', difference: '7' }],
+    [
+        'a percentage, in points',
+        { unit: 'percent' },
+        0.0512,
+        { unit: 'percent' },
+        0.0544,
+        { is: 'more', value: '5.4%', points: 0.3 },
+    ],
+    ['the same', money('USD'), 5, money('USD'), 5, { is: 'same' }],
+    ['the same but for how it was added', money('USD'), 0.1 + 0.2, money('USD'), 0.3, { is: 'same' }],
+    ['the same once rounded', money('USD'), 5_000.1, money('USD'), 5_000.3, { is: 'almost' }],
+    ['another currency', money('USD'), 5, money('EUR'), 4, { is: 'other', value: '€4' }],
+])('compares figures as they are shown: %s', (_, was, from, is, to, step) => {
+    expect(figureStep({ value: from, unit: was as never }, { value: to, unit: is as never })).toEqual(step);
+});
+
+it('subtracts no figure that is too long to be shown whole', () => {
+    expect(figureStep({ value: 2e15, unit: count }, { value: 3e15, unit: count })).toMatchObject({ is: 'other' });
 });

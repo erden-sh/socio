@@ -1,5 +1,13 @@
 import { useTranslation } from '@socio/i18n/react';
-import type { CountChange, CountChanges } from '@socio/shared/dashboards/recount';
+import { sameFigure } from '@socio/shared/dashboards/explain-words';
+import {
+    type CountChange,
+    type CountChanges,
+    figureStep,
+    type FigureStep,
+    type NewerFigure,
+} from '@socio/shared/dashboards/recount';
+import type { SpecCell } from '@socio/shared/dataset-query/result';
 import { currencyName, listFormat } from '@socio/shared/locale';
 
 /**
@@ -44,5 +52,50 @@ export function useRecountWords(): (told: CountChanges | undefined, of: 'now' | 
             ...parts,
             ...(told.more ? [t(`blocks:recount.${of}.more`, { count: told.more })] : []),
         ]);
+    };
+}
+
+/**
+ * What a figure comes to the newer way, as a sentence of its own beside what
+ * is shown ("For these dates it comes to $900, which is $100 less."), and
+ * nothing where the page shows another figure than the one it was worked out
+ * beside, or its words are for another way than the one `since` then.
+ * `useEarlierFigure`: what it comes to the earlier way, beside the newer one.
+ */
+export function useNewerFigure(): (
+    figure: NewerFigure | undefined,
+    since: number | undefined,
+    shown?: SpecCell,
+) => string | undefined {
+    const { t } = useTranslation(['blocks']);
+    return (figure, since, shown) => {
+        if (
+            !figure ||
+            figure.since !== since ||
+            (shown !== undefined && !sameFigure(shown, figure.from.value, figure.from.unit))
+        ) {
+            return undefined;
+        }
+        const step = figureStep(figure.from, figure.to);
+        const over = figure.level ? 'now' : 'dates';
+        if (step.is === 'less' || step.is === 'more') {
+            return t(`blocks:recount.figure.${over}.${step.is}`, {
+                value: step.value,
+                difference: step.difference ?? t('blocks:recount.figure.points', { count: step.points! }),
+            });
+        }
+        return t(`blocks:recount.figure.${over}.${step.is}`, { value: 'value' in step ? step.value : '' });
+    };
+}
+
+export function useEarlierFigure(): (figure: Omit<NewerFigure, 'since'>) => string {
+    const { t } = useTranslation(['blocks']);
+    return (figure) => {
+        // The other way around: the page shows the newer one.
+        const step: FigureStep = figureStep(figure.to, figure.from);
+        const said = step.is === 'same' || step.is === 'almost' ? step.is : 'other';
+        return t(`blocks:recount.earlier.${figure.level ? 'now' : 'dates'}.${said}`, {
+            value: 'value' in step ? step.value : '',
+        });
     };
 }

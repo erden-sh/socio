@@ -36,7 +36,9 @@
         "recounted-unnamed": "On {{day}}, a new way to count this was published. This dashboard keeps counting it the way it did before, until one of its editors changes that.",
         "recounted-how": "On {{day}}, {{name}} published a new way to count this: it {{changes}}.",
         "recounted-how-unnamed": "On {{day}}, a new way to count this was published: it {{changes}}.",
-        "recounted-stays": "This dashboard keeps counting it the way it did before, until one of its editors changes that."
+        "recounted-stays": "This dashboard keeps counting it the way it did before, until one of its editors changes that.",
+        "recounted-new": "On {{day}}, {{name}} published a new way to count this.",
+        "recounted-new-unnamed": "On {{day}}, a new way to count this was published."
     },
     "explain": {
         "title": "How it’s worked out",
@@ -296,6 +298,36 @@
             "other": "still counts it the earlier way",
             "more_one": "differs in {{count, number}} more way",
             "more_other": "differs in {{count, number}} more ways"
+        },
+        "figure": {
+            "dates": {
+                "less": "For these dates it comes to {{value}}, which is {{difference}} less.",
+                "more": "For these dates it comes to {{value}}, which is {{difference}} more.",
+                "same": "For these dates it comes to the same.",
+                "almost": "For these dates it comes to almost the same.",
+                "other": "For these dates it comes to {{value}}."
+            },
+            "now": {
+                "less": "Right now it comes to {{value}}, which is {{difference}} less.",
+                "more": "Right now it comes to {{value}}, which is {{difference}} more.",
+                "same": "Right now it comes to the same.",
+                "almost": "Right now it comes to almost the same.",
+                "other": "Right now it comes to {{value}}."
+            },
+            "points_one": "{{count, number(maximumFractionDigits: 1)}} point",
+            "points_other": "{{count, number(maximumFractionDigits: 1)}} points"
+        },
+        "earlier": {
+            "dates": {
+                "same": "For these dates that comes to the same.",
+                "almost": "For these dates that comes to almost the same.",
+                "other": "For these dates that comes to {{value}}."
+            },
+            "now": {
+                "same": "Right now that comes to the same.",
+                "almost": "Right now that comes to almost the same.",
+                "other": "Right now that comes to {{value}}."
+            }
         }
     }
 }
