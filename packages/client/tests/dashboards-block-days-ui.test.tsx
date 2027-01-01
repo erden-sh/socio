@@ -26,7 +26,7 @@ function days(window: QueryWindow | undefined, { level, dates }: { level?: boole
         source: 'orders',
         measures,
         ...(window ? { time: { field: 'ordered_on' }, window } : {}),
-        ...(by === 'region' ? { groupBy: ['region'] } : {}),
+        ...(by === 'region' ? { groupBy: [{ field: 'region' }] } : {}),
         ...(by === 'month' ? { time: { field: 'ordered_on', bucket: 'month' } } : {}),
     });
     const series = [{ column: 'orders', label: 'Orders' }];
