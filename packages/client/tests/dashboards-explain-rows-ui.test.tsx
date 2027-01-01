@@ -194,6 +194,29 @@ it('claims no sum when the rows don’t give the figure, or aren’t all of them
     expect(says()).toBe('The first 2 rows.');
 });
 
+it('says how many of the rows are on the page, not how many were read', async () => {
+    const many = Array.from({ length: 120 }, (_, i) => row({ customer: `Customer ${i}` }, {}));
+    answer = () => listed(many, { truncated: true, total: { rows: 12_400, counted: 12_400 } });
+    await show();
+    expect([cells().length, says()]).toEqual([50, 'The first 50 of 12,400 rows.']);
+    const more = () => act(async () => host.querySelector<HTMLButtonElement>('.explain-more')!.click());
+    await more();
+    expect([cells().length, says()]).toEqual([100, 'The first 100 of 12,400 rows.']);
+    await more();
+    expect([cells().length, says()]).toEqual([120, 'The first 120 of 12,400 rows.']);
+    // Sorted by a date, the same; and of those with an amount while no other is on the page.
+    const level = { truncated: true, oldestFirst: true, dates: [{ ...field('ordered_on', 'date'), label: 'Ordered' }] };
+    const some = many.map((one, i) => ({ ...one, counted: i < 70, brings: { charges: i < 70 ? '1' : null } }));
+    answer = () => listed(some, { ...level, total: { rows: 600, counted: 600 } });
+    await show();
+    expect(says()).toBe('The 50 oldest of 600 rows, by Ordered.');
+    answer = () => listed(some, { ...level, total: { rows: 600, counted: 70 } });
+    await show();
+    expect(says()).toBe('The 50 oldest of 70 rows with an amount, by Ordered.');
+    await more();
+    expect(says()).toBe('The first 100 of 600 rows. 530 rows have no amount.');
+});
+
 it('names a row by its person or its file, as the table does', async () => {
     const rows = [row({ customer: 'f1' }, { charges: '1' })];
     answer = () => listed(rows, { title: field('customer', 'file'), files: { f1: { name: 'invoice.pdf' } } });

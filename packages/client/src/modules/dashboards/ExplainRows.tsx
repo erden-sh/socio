@@ -149,14 +149,16 @@ function List({
     const end = by && without > 0 && t('dashboards:explain.rows.at-end', { count: without });
     const count = rows.length;
     const lacks = without > 0 && t('dashboards:explain.rows.without', { count: without });
+    /** How many are on the page: "Show more" brings the others. */
+    const listed = Math.min(shown, count);
     const cut = () =>
         !total
-            ? [t('dashboards:explain.rows.first', { count })]
+            ? [t('dashboards:explain.rows.first', { count: listed })]
             : by && !without
-              ? [t('dashboards:explain.rows.oldest-of', { count, total: total.rows, by })]
-              : by && count <= total.counted
-                ? [t('dashboards:explain.rows.oldest-of-amounts', { count, total: total.counted, by })]
-                : [t('dashboards:explain.rows.first-of', { count, total: total.rows }), lacks];
+              ? [t('dashboards:explain.rows.oldest-of', { count: listed, total: total.rows, by })]
+              : by && listed <= total.counted
+                ? [t('dashboards:explain.rows.oldest-of-amounts', { count: listed, total: total.counted, by })]
+                : [t('dashboards:explain.rows.first-of', { count: listed, total: total.rows }), lacks];
     const oldest = by && t('dashboards:explain.rows.oldest-first', { by });
     const whole = () =>
         lacking

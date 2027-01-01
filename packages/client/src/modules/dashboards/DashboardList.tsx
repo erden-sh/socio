@@ -1,4 +1,14 @@
-import { ChartNoAxesColumn, Database, LayoutDashboard, LayoutGrid, List, Plus, Search, Sparkles } from 'lucide-react';
+import {
+    Braces,
+    ChartNoAxesColumn,
+    Database,
+    LayoutDashboard,
+    LayoutGrid,
+    List,
+    Plus,
+    Search,
+    Sparkles,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -30,6 +40,7 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
@@ -229,11 +240,6 @@ export function DashboardList() {
             description={t('dashboards:list.subtitle')}
             actions={
                 <>
-                    <Button asChild variant="ghost" className="text-muted-foreground">
-                        <Link to="/dashboards/new?advanced" data-part="dashboard-advanced">
-                            {t('dashboards:ask.advanced')}
-                        </Link>
-                    </Button>
                     {metrics ? (
                         <DropdownMenu>
                             <DropdownMenuTrigger asChild>
@@ -251,12 +257,25 @@ export function DashboardList() {
                                 >
                                     <ChartNoAxesColumn /> {t('dashboards:list.from-metric')}
                                 </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem asChild className="max-[700px]:min-h-11">
+                                    <Link to="/dashboards/new?advanced" data-part="dashboard-advanced">
+                                        <Braces /> {t('dashboards:ask.advanced')}
+                                    </Link>
+                                </DropdownMenuItem>
                             </DropdownMenuContent>
                         </DropdownMenu>
                     ) : (
-                        <Button onClick={newDashboard} data-part="dashboard-new">
-                            <Plus /> {t('dashboards:list.new')}
-                        </Button>
+                        <>
+                            <Button onClick={newDashboard} data-part="dashboard-new">
+                                <Plus /> {t('dashboards:list.new')}
+                            </Button>
+                            <Button asChild variant="ghost" className="text-muted-foreground">
+                                <Link to="/dashboards/new?advanced" data-part="dashboard-advanced">
+                                    {t('dashboards:ask.advanced')}
+                                </Link>
+                            </Button>
+                        </>
                     )}
                 </>
             }

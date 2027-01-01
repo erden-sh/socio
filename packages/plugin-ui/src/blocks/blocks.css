@@ -45,7 +45,7 @@
     outline-offset: 2px;
 }
 
-/* "How it's worked out": quiet until the card is pointed at or the keyboard reaches it. */
+/* "How it's worked out" and "What it means": always there, and quiet. */
 .block-actions {
     display: flex;
     gap: 8px;
@@ -64,17 +64,11 @@
     background: none;
     border-radius: calc(var(--radius) - 4px);
     color: var(--muted-foreground);
-    opacity: 0;
     cursor: pointer;
-    transition: opacity 120ms;
 }
 .block-explain svg {
     width: 16px;
     height: 16px;
-}
-.data-block:hover .block-explain,
-.block-explain:focus-visible {
-    opacity: 1;
 }
 /* Not on touch, where a tap would leave it looking pressed. */
 @media (hover: hover) {
@@ -84,9 +78,6 @@
     }
 }
 @media (hover: none), (pointer: coarse) {
-    .block-explain {
-        opacity: 1;
-    }
     /* The target is 44 px; what shows stays small. */
     .block-explain::after {
         position: absolute;
@@ -436,9 +427,9 @@
     width: 24px;
     padding: 0 6px 0 0;
 }
-/* Each row's own, not all of them while the pointer is on the card. */
+/* Only that of the row pointed at, or the one the keyboard is at. */
 @media (hover: hover) {
-    .data-block:hover tr:not(:hover) .row-explain .block-explain:not(:focus-visible) {
+    tr:not(:hover) > .row-explain .block-explain:not(:focus-visible) {
         opacity: 0;
     }
 }

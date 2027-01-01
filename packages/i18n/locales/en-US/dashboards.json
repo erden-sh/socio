@@ -6,7 +6,7 @@
         "about": "About {{label}}"
     },
     "list": {
-        "subtitle": "Tiles, charts, tables and checks over your datasets.",
+        "subtitle": "Key figures, charts, tables and checks from your datasets.",
         "new": "New dashboard",
         "from-metric": "Start from a metric",
         "personal": "Personal",
@@ -515,7 +515,7 @@
         "missing_one": "{{label}}: {{count, number}} row has no amount, so it isn’t counted there.",
         "missing_other": "{{label}}: {{count, number}} rows have no amount, so they aren’t counted there.",
         "unchecked": "Some rows may have no amount. They weren’t counted.",
-        "owner": "Defined by",
+        "owner": "Owned by",
         "no-data": "The data behind this figure is no longer available, or you don’t have access to it, so the figure and its formula aren’t shown.",
         "no-data-owner": "The data behind this figure is no longer available, or you don’t have access to it, so the figure and its formula aren’t shown. {{name}} defined it.",
         "since": "This dashboard has used version {{version, number}} since {{day}}.",
@@ -534,6 +534,7 @@
         "left-out-value_one": "{{label}} ({{count, number}} row, {{value}})",
         "left-out-value_other": "{{label}} ({{count, number}} rows, {{value}})",
         "left-out-unknown": "{{label}} (not counted)",
+        "experts": "For experts",
         "definition": "Definition",
         "definition-of": "Definition of {{label}}",
         "show-all": "Show all",

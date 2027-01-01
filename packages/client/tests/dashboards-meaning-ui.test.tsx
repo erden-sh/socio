@@ -113,12 +113,52 @@ const box = () =>
 const focusIsBackOn = (button: HTMLButtonElement) =>
     act(() => vi.waitFor(() => expect(document.activeElement).toBe(button)));
 
+it('shows a button’s name when the keyboard reaches it, and not when what it opened is closed', async () => {
+    render();
+    const tip = () => document.querySelector('[data-slot="tooltip-content"]')?.firstChild?.textContent;
+    const [button, next] = buttons();
+    // jsdom has no answer of its own: a browser says yes with the keyboard, after Escape too.
+    for (const one of [button!, next!]) {
+        const matches = one.matches.bind(one);
+        vi.spyOn(one, 'matches').mockImplementation(
+            (selector: string) => selector === ':focus-visible' || matches(selector),
+        );
+    }
+    const press = (key: string) =>
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    const tabTo = (one: HTMLElement) =>
+        act(async () => {
+            press('Tab');
+            one.focus();
+        });
+    // From a place that takes no focus itself, after a click there.
+    await act(async () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    expect(document.activeElement).toBe(document.body);
+    await tabTo(button!);
+    expect(tip()).toBe('What it means');
+    await act(async () => {
+        press('Enter');
+        button!.click();
+    });
+    expect(box()).toHaveLength(1);
+    expect(tip()).toBeUndefined();
+    await act(async () => press('Tab'));
+    await act(async () => press('Escape'));
+    expect(box()).toEqual([]);
+    await focusIsBackOn(button!);
+    expect(tip()).toBeUndefined();
+    await tabTo(next!);
+    expect(tip()).toBe('What it means');
+    await tabTo(button!);
+    expect(tip()).toBe('What it means');
+});
+
 it('has a button on each card whose figures it can say something of, and says it in a box', async () => {
     render();
     // Not on the refunds, of which nothing is known, nor on a count that has a metric's name.
     expect(names()).toEqual(['What it means: Net sales', 'What it means: Sales by region']);
     await act(async () => buttons()[0]!.click());
-    expect(box()).toEqual([['Net sales', 'Payments received minus refunds.', 'Defined by Ada']]);
+    expect(box()).toEqual([['Net sales', 'Payments received minus refunds.', 'Owned by Ada']]);
     expect(document.querySelector('[role="dialog"]')!.getAttribute('aria-label')).toBe('What it means: Net sales');
     await act(async () => buttons()[0]!.click());
     expect(box()).toEqual([]);
@@ -126,7 +166,7 @@ it('has a button on each card whose figures it can say something of, and says it
     // Each as the chart calls it, and nobody named where the workspace doesn't know them.
     await act(async () => buttons()[1]!.click());
     expect(box()).toEqual([
-        ['Net', 'Payments received minus refunds.', 'Defined by Ada'],
+        ['Net', 'Payments received minus refunds.', 'Owned by Ada'],
         ['Back', 'Money given back.'],
     ]);
 });
@@ -141,7 +181,7 @@ it('says what kind of money it is in plain words, under what it means', async ()
     ] as const) {
         render({ meanings: { tiles: { net: { ...NET, basis } } } });
         await act(async () => buttons()[0]!.click());
-        expect(box()).toEqual([['Net sales', 'Payments received minus refunds.', said, 'Defined by Ada']]);
+        expect(box()).toEqual([['Net sales', 'Payments received minus refunds.', said, 'Owned by Ada']]);
         await act(async () => buttons()[0]!.click());
         await focusIsBackOn(buttons()[0]!);
     }
@@ -161,7 +201,7 @@ it('says why the figure may be another elsewhere, by day and by name, and no mor
     expect(box()).toEqual([
         [
             ...['Net sales', 'Payments received minus refunds.'],
-            ...[`On December 31, Ada published a new way to count this. ${stays}`, 'Defined by Ada'],
+            ...[`On December 31, Ada published a new way to count this. ${stays}`, 'Owned by Ada'],
         ],
     ]);
     await act(async () => buttons()[0]!.click());
@@ -169,7 +209,7 @@ it('says why the figure may be another elsewhere, by day and by name, and no mor
     // Only the figure it is true of; the year when it isn't this one.
     await act(async () => buttons()[1]!.click());
     expect(box()).toEqual([
-        ['Net', 'Payments received minus refunds.', 'Defined by Ada'],
+        ['Net', 'Payments received minus refunds.', 'Owned by Ada'],
         ['Back', 'Money given back.', `On January 5, 2020, a new way to count this was published. ${stays}`],
     ]);
 });
@@ -362,7 +402,7 @@ it('is reached, opened, read and closed without a mouse', async () => {
     expect(dialog.contains(document.activeElement)).toBe(true);
     expect(dialog.getAttribute('aria-label')).toBe('What it means: Net sales');
     expect(document.getElementById(dialog.getAttribute('aria-describedby')!)!.textContent).toBe(
-        'Net salesPayments received minus refunds.Defined by Ada',
+        'Net salesPayments received minus refunds.Owned by Ada',
     );
     expect((await axe.run(document.body, { rules: { region: { enabled: false } } })).violations).toEqual([]);
     await act(async () => {

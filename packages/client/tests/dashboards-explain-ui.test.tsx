@@ -265,7 +265,7 @@ it('has a button on each card over a metric, and none without metrics', async ()
 it('opens to the figure and what it means, and gives the focus back', async () => {
     await page();
     await open();
-    await until(() => panel()!.textContent!.includes('Defined byBob'), 'the owner');
+    await until(() => panel()!.textContent!.includes('Owned byBob'), 'the owner');
     expect(explains()[0]!.body).toEqual({ block: 'total', metric: 'net', at: 1, params: { region: 'north' } });
     // Dates are written with thin spaces.
     const text = panel()!.textContent!.replaceAll(/\s/g, ' ');
@@ -287,7 +287,7 @@ it('opens to the figure and what it means, and gives the focus back', async () =
 it('says since when the dashboard uses this version, only where it used another before', async () => {
     await page();
     await open();
-    await until(() => panel()!.textContent!.includes('Defined byBob'), 'the owner');
+    await until(() => panel()!.textContent!.includes('Owned byBob'), 'the owner');
     expect(panel()!.textContent).not.toContain('has used version');
     await escape();
     await until(() => !panel(), 'the panel closed');
@@ -911,7 +911,7 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
         // Said once, where the rows would be, and they aren't asked for.
         const why = panel()!.querySelector('.explain-empty') ? NO_FIGURE : NO_ROWS;
         expect(panel()!.textContent!.split(why)).toHaveLength(2);
-        expect(panel()!.querySelector('[role="tabpanel"]')!.textContent).toBe(why);
+        expect(panel()!.querySelector('.explain-listed p')!.textContent).toBe(why);
         expect(lists()).toEqual([]);
         await escape();
         await until(() => !panel(), 'the panel closed');
@@ -981,9 +981,9 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
     expect(part.querySelector('table')).toBeNull();
     expect(panel()!.querySelector('section[aria-label="Net sales"] table')).not.toBeNull();
     // Of the two, only the rows of the one worked out are asked for.
-    await until(() => panel()!.querySelector('[role="tabpanel"]')!.textContent!.includes('No rows.'), 'its rows');
+    await until(() => panel()!.querySelector('.explain-listed')!.textContent!.includes('No rows.'), 'its rows');
     expect(lists().map(({ body }) => body.read)).toEqual([0]);
-    expect([...panel()!.querySelectorAll('[role="tabpanel"] section')].map((one) => one.textContent)).toEqual([
+    expect([...panel()!.querySelectorAll('.explain-listed section')].map((one) => one.textContent)).toEqual([
         'Rows of Net salesNo rows.',
         `Rows of Open orders${NO_ROWS}`,
     ]);
@@ -1001,7 +1001,7 @@ it('says when a level’s past figure was recorded, and that it can’t be worke
     expect(panel()!.querySelector('section[aria-label="Open orders"] p')!.textContent).toBe(
         'Not recorded: reading it took too long.',
     );
-    expect([...panel()!.querySelectorAll('[role="tabpanel"] section')].at(-1)!.textContent).toBe(
+    expect([...panel()!.querySelectorAll('.explain-listed section')].at(-1)!.textContent).toBe(
         `Rows of Open orders${NO_FIGURE}`,
     );
     await escape();
@@ -1022,7 +1022,7 @@ it('says that the rows weren’t kept when only their own answer says it was rec
     server.rows = () => rowsOf({ status: 'recorded' });
     await page();
     await open();
-    const rows = () => panel()?.querySelector('[role="tabpanel"]')?.textContent;
+    const rows = () => panel()?.querySelector('.explain-listed p')?.textContent;
     const said = 'The rows behind this figure weren’t kept, so it can’t be worked out again.';
     await until(() => rows() === said, 'why there are none');
 });
@@ -1088,8 +1088,17 @@ it('stops the refresh of a block when the page is left', async () => {
     root = createRoot(host);
 });
 
+/** What only an expert reads: folded until its line is pressed. */
+const experts = () => panel()!.querySelector<HTMLDetailsElement>('details.explain-experts')!;
+const unfold = async () => {
+    expect(experts().open).toBe(false);
+    await act(async () => experts().querySelector('summary')!.click());
+    expect(experts().open).toBe(true);
+};
 const tab = (name: string) =>
     act(async () => {
+        // Nobody can press what is folded.
+        expect(experts().open).toBe(true);
         const at = [...panel()!.querySelectorAll('[role="tab"]')].find((one) => one.textContent === name)!;
         at.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
     });
@@ -1165,8 +1174,16 @@ it('starts a definition with its first lines, and shows all of it when asked', a
     await page();
     await open();
     await until(() => !!panel()!.querySelector('[role="tab"]'), 'the tabs');
-    expect(panel()!.querySelector('.explain-code')).toBeNull();
-    await tab('Definition');
+    // The rows are for everyone. What only an expert reads is folded, under them.
+    expect(experts().querySelector('summary')!.textContent).toBe('For experts');
+    expect([...experts().querySelectorAll('[role="tab"]')].map((one) => one.textContent)).toEqual([
+        'Definition',
+        'Query',
+    ]);
+    const listed = panel()!.querySelector('.explain-listed')!;
+    expect(listed.nextElementSibling).toBe(experts());
+    expect(listed.querySelector('h3')!.textContent).toBe('Rows');
+    await unfold();
     const more = () => panel()!.querySelector<HTMLButtonElement>('.explain-more')!;
     const code = () => panel()!.querySelector('.explain-code')!.textContent!;
     expect([more().textContent, more().ariaExpanded]).toEqual(['Show all', 'false']);
@@ -1203,12 +1220,10 @@ it('shows a ratio as what it divides, each part once, and an empty figure withou
     ]);
     const notes = [...panel()!.querySelectorAll('.explain-lacking p')].map((note) => note.textContent);
     expect(notes).toEqual(['Sales: 1 row has no amount, so it isn’t counted there.']);
-    const heads = () => [...panel()!.querySelectorAll('h3')].map((head) => head.textContent);
-    expect(heads()).toEqual(['Refunds', 'Sales', 'Rows of Refunds', 'Rows of Sales']);
+    const heads = [...panel()!.querySelectorAll('h3')].map((head) => head.textContent);
     expect(lists().map(({ body }) => body.read)).toEqual([0, 1]);
-    await tab('Definition');
-    expect(heads()).toEqual([
-        ...['Refunds', 'Sales'],
+    expect(heads).toEqual([
+        ...['Refunds', 'Sales', 'Rows of Refunds', 'Rows of Sales'],
         ...['Refund rate', 'Refunds', 'Sales'].map((label) => `Definition of ${label}`),
     ]);
     await escape();
@@ -1231,13 +1246,14 @@ it('gets a ratio’s two queries once their tab opens, and takes them away with 
     await open();
     await until(() => lists().length === 2, 'the rows');
     expect(queries()).toEqual([]);
+    await unfold();
     await tab('Query');
     await until(() => panel()!.querySelectorAll('pre').length === 2, 'both queries');
     expect(queries()).toEqual([0, 1]);
     const sections = [...panel()!.querySelectorAll('[role="tabpanel"] section')];
     expect(sections.map((one) => one.querySelector('h3')!.textContent)).toEqual(['Query of Refunds', 'Query of Sales']);
     expect(sections.map((one) => one.querySelector('pre')!.textContent)).toEqual([`${sql(0)}\n`, `${sql(1)}\n`]);
-    await tab('Rows');
+    await tab('Definition');
 
     const refused = { status: 'no_access' as const, source: 'payments' };
     server.query = () => refused;
@@ -1262,7 +1278,7 @@ it('puts what a ratio’s part lacks under that part’s own arithmetic, with wh
         explained(figure({ reads: [net!, fees], missing, definition: { ...definition, kind: 'ratio' } as never }));
     await page();
     await open();
-    await until(() => panel()!.textContent!.includes('Defined byAda'), 'the part’s owner');
+    await until(() => panel()!.textContent!.includes('Owned byAda'), 'the part’s owner');
     const notes = (within: Element) =>
         [...within.querySelectorAll('.explain-lacking p')].map((note) => note.textContent);
     const [netPart, feesPart] = panel()!.querySelectorAll('section');
@@ -1270,8 +1286,8 @@ it('puts what a ratio’s part lacks under that part’s own arithmetic, with wh
     expect(notes(feesPart!)).toEqual([]);
     expect(notes(panel()!)).toEqual(['Fees: 2 rows have no amount, so they aren’t counted there.', ...notes(netPart!)]);
     // The first part is by whoever defined the ratio, who is named once.
-    expect(netPart!.textContent).not.toContain('Defined by');
-    expect(panel()!.textContent!.split('Defined byBob')).toHaveLength(2);
+    expect(netPart!.textContent).not.toContain('Owned by');
+    expect(panel()!.textContent!.split('Owned byBob')).toHaveLength(2);
 });
 
 it('keeps the note and the row count of a ratio’s part that is one sum and a formula with that formula', async () => {
@@ -1624,7 +1640,7 @@ it('says to reload a page that was loaded too long ago, until its figures are re
     server.rows = refused;
     await open();
     await until(() => reload() === RELOAD, 'the refusal of its rows');
-    expect(panel()!.querySelector('[role="tabpanel"]')).toBeNull();
+    expect(panel()!.querySelector('.explain-listed, [role="tabpanel"]')).toBeNull();
     await escape();
     await until(() => !panel(), 'the panel closed again');
     server.rows = () => rowsOf(noRows);
@@ -1632,6 +1648,7 @@ it('says to reload a page that was loaded too long ago, until its figures are re
     await open();
     await until(() => !!panel()!.querySelector('[role="tab"]'), 'its tabs');
     expect(reload()).toBeUndefined();
+    await unfold();
     await tab('Query');
     await until(() => reload() === RELOAD, 'the refusal of its query');
 });
@@ -1655,9 +1672,9 @@ it('explains one row of a level’s past by its own record, or says why it has n
         server.explain = () => explained(figure({ value, ...none, ...more, reads }));
         await page();
         await openRow(0);
-        await until(() => !!panel()!.querySelector('[role="tabpanel"]'), 'the figure');
+        await until(() => !!panel()!.querySelector('.explain-listed'), 'the figure');
         const words = [...panel()!.querySelectorAll('.explain [aria-live] p')].map((p) => p.textContent);
-        const rows = panel()!.querySelector('[role="tabpanel"] section:last-child')!.textContent;
+        const rows = panel()!.querySelector('.explain-listed section:last-child > :last-child')!.textContent;
         const part = panel()!.querySelector('section[aria-label="Open orders"] p')?.textContent;
         expect(words.join()).not.toMatch(/This (?:is now|has changed)/);
         await escape();
@@ -1688,7 +1705,7 @@ it('explains one row of a level’s past by its own record, or says why it has n
     const NOTHING = 'No figure: nothing says how much there was.';
     expect(await said(null, night, 'no_level')).toMatchObject({ words: [NOTHING, DAYS, RECORDED], rows: NO_FIGURE });
     const inRatio = await said(null, night, 'no_level', true);
-    expect([inRatio.part, inRatio.rows]).toEqual([NOTHING, `Rows of Open orders${NO_FIGURE}`]);
+    expect([inRatio.part, inRatio.rows]).toEqual([NOTHING, NO_FIGURE]);
     // Only a ratio's other part, worked out as always, has rows to ask for.
     expect(lists().every(({ body }) => body.read === 0)).toBe(true);
 });

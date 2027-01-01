@@ -8,6 +8,7 @@ import type { NewerFigure } from '@socio/shared/dashboards/recount';
 import type { SpecCell } from '@socio/shared/dataset-query/result';
 
 import { KindOfMoney } from './KindOfMoney';
+import { Named } from './Named';
 import { useNewerFigure, useRecountWords } from './recount-words';
 import { useAskedFigure } from './use-asked-figure';
 
@@ -45,11 +46,13 @@ export function MeaningButton({
     const name = t('blocks:meaning.name', { label });
     return (
         <Popover>
-            <PopoverTrigger asChild>
-                <button type="button" className="block-explain" aria-label={name} title={t('blocks:meaning.title')}>
-                    <Info aria-hidden="true" />
-                </button>
-            </PopoverTrigger>
+            <Named name={t('blocks:meaning.title')}>
+                <PopoverTrigger asChild>
+                    <button type="button" className="block-explain" aria-label={name}>
+                        <Info aria-hidden="true" />
+                    </button>
+                </PopoverTrigger>
+            </Named>
             <PopoverContent
                 align="end"
                 collisionPadding={16}

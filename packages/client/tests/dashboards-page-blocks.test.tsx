@@ -291,7 +291,8 @@ it('puts a button that asks how a figure is worked out on each card over a metri
     const buttons = () => [...view.querySelectorAll<HTMLButtonElement>('.block-explain:not(.row-explain *)')];
     const names = () => buttons().map((button) => button.getAttribute('aria-label'));
     expect(names()).toEqual(['How it’s worked out: Net sales', 'How it’s worked out: By region']);
-    expect(buttons()[0]!.title).toBe('How it’s worked out');
+    // Its name shows to the pointer and the keyboard, not the browser's own late one.
+    expect(buttons()[0]!.title).toBe('');
     buttons().forEach((button) => button.click());
     // A comparison's column is its metric's.
     expect(asked.map(({ block, metrics }) => [block, metrics])).toEqual([

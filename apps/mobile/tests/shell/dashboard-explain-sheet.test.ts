@@ -219,12 +219,12 @@ const WORKED_OUT = [
     ...['Net sales · Collected', '$1,251', DAYS, 'What Net sales means.'],
     ...['Payments (126 rows)', '$1,500.50', 'Refunds (12 rows)', '-$250.00', 'Net sales', '$1,250.50'],
     ...['Data', 'Acme shop, table payments', 'Dated by', 'paid_on'],
-    ...['Left out', 'Test orders (3 rows, $42.00)', 'Defined by', 'Ada'],
+    ...['Left out', 'Test orders (3 rows, $42.00)', 'Owned by', 'Ada'],
 ];
 const NO_ACCESS = [
     ...['Net sales'],
     'The data behind this figure is no longer available, or you don’t have access to it, so the figure and its formula aren’t shown. Ada defined it.',
-    ...['What Net sales means.', 'Defined by', 'Ada', 'Version', '2'],
+    ...['What Net sales means.', 'Owned by', 'Ada', 'Version', '2'],
 ];
 
 it('opens from a tile, which is a button that says what a tap does, and asks only then', async () => {
@@ -344,7 +344,7 @@ it('shows what the phone has while it waits, and offline says that the rest take
     // Back online, Try again brings the calculation, and the name that couldn't be read either.
     people = { ada: 'Ada' };
     await tryAgain();
-    expect(read()).toEqual(['Open orders', 'Net sales', ...kept, 'Working it out…', 'Defined by', 'Ada']);
+    expect(read()).toEqual(['Open orders', 'Net sales', ...kept, 'Working it out…', 'Owned by', 'Ada']);
     expect([asked, refreshes]).toEqual([['kpis.open', 'kpis.open'], 0]);
     // Another metric of the block: its own question, in place of this one.
     await tap('dashboard-explain-choice-net');
@@ -362,7 +362,7 @@ it('reads the dashboard again first where it has no figures to ask about', async
     const { run } = state;
     state = { ...state, run: null, error: new DashboardSourceError('offline', 'no answer') };
     await update();
-    expect(read()).toEqual(['Net sales · Collected', 'What Net sales means.', ...OFFLINE, 'Defined by', 'Ada']);
+    expect(read()).toEqual(['Net sales · Collected', 'What Net sales means.', ...OFFLINE, 'Owned by', 'Ada']);
     await tryAgain();
     expect([refreshes, asked.length]).toEqual([1, 1]);
     state = { ...state, reading: true };

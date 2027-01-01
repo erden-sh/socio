@@ -225,6 +225,10 @@ it('gives the focus back to what opened it', async () => {
             (one) => one.textContent!.trim() === 'Start from a metric',
         );
     await until(item, 'the menu');
+    // For people who write one themselves: last in here, and no button of its own beside it.
+    const advanced = [...document.querySelectorAll('[data-part="dashboard-advanced"]')];
+    expect(advanced.map((one) => one.getAttribute('href'))).toEqual(['/dashboards/new?advanced']);
+    expect([...document.querySelectorAll('[role="menuitem"]')].at(-1)).toBe(advanced[0]);
     act(() => item()!.click());
     await until(() => sheet()?.contains(document.activeElement), 'the panel');
     act(() => button('Close')!.click());
