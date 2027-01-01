@@ -111,9 +111,9 @@ function Swatch(props: { slot: number | 'comparison' | 'rest'; name: string; typ
     );
 }
 
-/** "Dec 2026, partial": a month that isn't over looks like a drop, so its name says it, as a table's row does. */
-const columnTitle = ({ title, partial }: ChartColumn): Said =>
-    partial ? dashboards('table.partial-row', { label: title }) : title;
+/** "Dec 2026, partial": a month that isn't over looks like a drop, so its name says it, as a table's row does. Not where its days do (`cut`). */
+const columnTitle = ({ title, partial, cut }: ChartColumn): Said =>
+    partial && !cut ? dashboards('table.partial-row', { label: title }) : title;
 
 interface LegendProps {
     chart: ChartView;
@@ -135,6 +135,11 @@ function LegendTitle({ column }: { column: ChartColumn | undefined | null }) {
                     {say(columnTitle(column))}
                 </Text>
             )}
+            {column?.cut ? (
+                <Text variant="footnote" tone="muted" style={TABULAR}>
+                    {say(column.cut)}
+                </Text>
+            ) : null}
             {column?.unverified ? (
                 <Text variant="footnote" tone="muted">
                     {say(dashboards('block.unverified'))}
@@ -265,7 +270,11 @@ function useSpoken() {
     const say = useSay();
     return (column: ChartColumn) =>
         [
-            [say(columnTitle(column)), ...(column.unverified ? [say(dashboards('block.unverified'))] : [])].join(', '),
+            [
+                say(columnTitle(column)),
+                ...(column.cut ? [say(column.cut)] : []),
+                ...(column.unverified ? [say(dashboards('block.unverified'))] : []),
+            ].join(', '),
             ...column.figures.map(
                 ({ label, value, day }) => `${say(label)} ${value}${day === undefined ? '' : ` (${say(day)})`}`,
             ),
@@ -541,7 +550,7 @@ export function DashboardChart(props: {
                 <View className="items-start">
                     <Button
                         variant="secondary"
-                        icon="calculator"
+                        icon="info"
                         label={say(webBlocks('explain.title'))}
                         disabled={!picked?.asks}
                         onPress={() => picked?.asks && explain(picked.asks)}

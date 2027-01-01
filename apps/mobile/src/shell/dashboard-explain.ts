@@ -1,6 +1,13 @@
 import type { DashboardMetricInfo, DashboardMetricsInfo } from '@socio/shared/dashboards/api';
 import { DASHBOARD_ROUTE_CODES, DASHBOARD_RUN_CODES } from '@socio/shared/dashboards/api';
-import { columnOf, formatDays, formatExact, formatFigure, formatMoment } from '@socio/shared/dashboards/blocks';
+import {
+    columnOf,
+    formatDays,
+    formatExact,
+    formatFigure,
+    formatMoment,
+    tileCell,
+} from '@socio/shared/dashboards/blocks';
 import type { ExplainedFigure, ExplainedRead, ExplainedWords } from '@socio/shared/dashboards/explain';
 import { figureLines, type FigureLine, unitColumn } from '@socio/shared/dashboards/explain-lines';
 import {
@@ -15,9 +22,9 @@ import {
     recordedZoneTexts,
     sameFigure,
 } from '@socio/shared/dashboards/explain-words';
-import { tileRecorded } from '@socio/shared/dashboards/recorded-notes';
+import { comparedDays, tileRecorded } from '@socio/shared/dashboards/recorded-notes';
 import { isRolling, todayIn } from '@socio/shared/dataset-query/dates';
-import type { SpecCell } from '@socio/shared/dataset-query/result';
+import type { SpecCell, SpecResult } from '@socio/shared/dataset-query/result';
 
 import { dashboards, dataspaceViews, type Line, webDashboards, type Words } from '../i18n/words';
 import { type DashboardExplained, type DashboardReadState, isTooLongAgo, shownOf } from '../sync/dashboard-reader';
@@ -36,6 +43,8 @@ export interface ExplainAsked {
     readonly block: string;
     readonly metric: string;
     readonly row?: ExplainRow;
+    /** The column that the figure tapped is compared with. */
+    readonly comparison?: string;
 }
 
 export interface ExplainLine {
@@ -117,8 +126,28 @@ function figureText(cell: SpecCell | undefined, column: Parameters<typeof format
     return value === null ? null : typeof cell === 'string' ? formatExact(cell, column) : formatFigure(value, column);
 }
 
+/**
+ * The days that the figure of a tile is compared with, and the figure they had; not of a row, whose own days may be
+ * fewer, nor of another metric chosen since.
+ */
+function comparedLine(
+    result: SpecResult,
+    { metric, row, comparison }: Pick<ExplainAsked, 'metric' | 'row' | 'comparison'>,
+): Words[] {
+    if (row !== undefined || comparison === undefined || comparison.split(':')[0] !== metric) {
+        return [];
+    }
+    const range = comparedDays(result, metric, comparison)?.range;
+    if (!range) {
+        return [];
+    }
+    const days = formatDays(range.from, range.to);
+    const figure = figureText(tileCell(result, comparison), columnOf(result, comparison));
+    return [figure === null ? explain('compared-none', { days }) : explain('compared', { days, figure })];
+}
+
 /** The figure the dashboard shows, before the server says more. */
-function shownFigure(state: DashboardReadState, { block, metric, row }: ExplainAsked, now: number) {
+function shownFigure(state: DashboardReadState, { block, metric, row, comparison }: ExplainAsked, now: number) {
     const answer = state.run && Object.hasOwn(state.run.blocks, block) ? state.run.blocks[block] : undefined;
     if (answer?.status !== 'ok') {
         return undefined;
@@ -131,6 +160,7 @@ function shownFigure(state: DashboardReadState, { block, metric, row }: ExplainA
     const value = figureOf(cell);
     const { on, none } = tileRecorded(result, metric, undefined);
     const { window } = result;
+    const against = comparedLine(result, { metric, row, comparison });
     // Still going on when it was read, which may be days ago, and over by now.
     const soFar =
         !!window?.partial &&
@@ -140,7 +170,12 @@ function shownFigure(state: DashboardReadState, { block, metric, row }: ExplainA
         cell,
         value: figureText(cell, columnOf(result, metric)),
         none: value !== null ? null : none ? recordedWords(none) : dashboards('tile.empty'),
-        under: [...(window ? [daysLine(window, soFar)] : []), ...(on && value !== null ? [recordedWords(on)] : [])],
+        against,
+        under: [
+            ...(window ? [daysLine(window, soFar)] : []),
+            ...against,
+            ...(on && value !== null ? [recordedWords(on)] : []),
+        ],
     };
 }
 
@@ -396,6 +431,7 @@ export function explainView(
             ...(range ? [daysLine(range, isSoFar(result, now))] : []),
             // Beside a period too: a ratio may divide what a period had by what there is on a day.
             ...(asOf ? [explain('as-of', { day: formatMoment(asOf) })] : []),
+            ...(changed ? [] : (shown?.against ?? [])),
             ...(why ? [why] : []),
             ...recordedTexts(result),
             ...recordedZoneTexts(result),

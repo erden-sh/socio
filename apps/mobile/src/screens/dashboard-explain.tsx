@@ -66,7 +66,8 @@ export function useExplainSheet(reader: DashboardReader | null, state: Dashboard
             : null,
         close,
     );
-    return (block: string, metric: string, row?: ExplainRow) => setAsked({ block, metric, ...(row ? { row } : {}) });
+    return (block: string, metric: string, row?: ExplainRow, comparison?: string) =>
+        setAsked({ block, metric, ...(row ? { row } : {}), ...(comparison === undefined ? {} : { comparison }) });
 }
 
 function useExplained(reader: DashboardReader, state: DashboardReadState, { block, metric, row }: ExplainAsked) {

@@ -18,7 +18,6 @@ import Bot from 'lucide-react-native/icons/bot';
 import Brain from 'lucide-react-native/icons/brain';
 import Bug from 'lucide-react-native/icons/bug';
 import Building2 from 'lucide-react-native/icons/building-2';
-import CalculatorIcon from 'lucide-react-native/icons/calculator';
 import Calendar from 'lucide-react-native/icons/calendar';
 import CalendarClock from 'lucide-react-native/icons/calendar-clock';
 import Camera from 'lucide-react-native/icons/camera';
@@ -185,7 +184,6 @@ export const GLYPHS: Readonly<Record<SymbolName, LucideIcon>> = {
     brain: Brain,
     bug: Bug,
     'building-2': Building2,
-    calculator: CalculatorIcon,
     'calendar-clock': CalendarClock,
     camera: Camera,
     'chart-column': ChartColumn,
