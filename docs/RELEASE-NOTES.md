@@ -29,19 +29,39 @@ How this file is kept (scripts/release.mjs and the app's build read it):
 
 ## Unreleased
 
+## v0.81.4 (2027-01-01)
+
+Going to another address while a page is still opening no longer brings you back to the old one, and an open dashboard drops figures of data that was taken back. Compared figures say which days they're compared with, and a month so far can be compared fairly with the month before.
+
+- Going to another address while a page opens no longer brings you back, in Safari and Firefox on a slow connection
+- An open dashboard drops figures of data that was taken back
+- A compared figure says with which days, and a month so far is compared with as many days of the month before
+- A Space's page shows its dashboards and datasets
+
 ### Changed
 
 - **Dashboards: a tile says which days it is compared with.** "↑ 8.7% vs Jul 5 – Oct 2" instead of "vs previous" or "vs previous month", so it shows when a month so far stands beside a whole one. Words that a dashboard's author wrote stay, and no figure changes. Where metrics are on, "How it's worked out" names those days too, with their figure.
 
 - **A dashboard over a table can be saved with "compare".** `"compare": "previous"` in a block's query puts each figure beside the one before: for a month so far, as many days of the month before; for the last 90 days, the 90 days before those. `"previous_year"` takes the same dates a year earlier. Until now such a block could only be previewed. Dashboards that name their comparison windows stay as they are.
 
+- **New dashboard starts with a message you can send as it is:** "I'd like a new dashboard. Ask me what it should show." Your socio then asks. It used to start a sentence that you had to finish. If you know what you want, go on typing after it.
+
+- **A socio compares a month so far with as many days of the month before.** Asked for "this month against last month," it used to put the first ten days beside a whole month, which looks like a drop. The whole month is still there for whoever asks for it. No existing dashboard changes.
+
+- **The list of dashboards puts New dashboard first,** before "Advanced: write the definition," and says in plain words what a dashboard holds.
+
 ### Fixed
 
 - **A Space's page shows its dashboards and datasets,** each as a link, beside its pages. Before, a Space that held only a dashboard and a dataset said "No pages yet" and nothing else. Everyone sees only what they may open.
 
+- **Going to another address while a page is opening no longer brings you back to the old one.** In Safari and Firefox, that often happened on a slow connection.
+
+- **An open dashboard drops figures of data that was taken back.** Within about half a minute, or at once when someone returns to the tab, those figures leave the page, and so do an open explanation and opened rows. Before, only taking back the whole dashboard did that.
+
 ### Upgrading
 
 - Once someone has saved a dashboard with "compare" over a table, don't go back further than v0.81.0. That release opens and runs such a dashboard, but refuses to save or publish it until "compare" is taken out. No migration, and no settings to add or change.
+- Metrics and Erden projects are still in development: leave `metrics` and `erden-projects` off.
 
 ## v0.81.3 (2026-12-31)
 
