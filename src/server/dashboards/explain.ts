@@ -480,17 +480,8 @@ export async function explainFigure(
                 ) {
                     return true;
                 }
-                const {
-                    groupBy: _,
-                    time,
-                    ...query
-                } = wholes[place]!.read.query as MetricRead['query'] & {
-                    time?: unknown;
-                };
-                const answer = await ask(
-                    { ...read, query: { ...query, time, measures, window: later }, figure: {} } as MetricRead,
-                    place,
-                );
+                const { query } = wholes[place]!.read;
+                const answer = await ask({ ...read, query: { ...query, measures, window: later }, figure: {} }, place);
                 return answer.status !== 'ok' || countIn(wholeRow(answer.result), 'later') !== 0;
             }),
         );

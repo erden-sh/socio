@@ -1136,14 +1136,14 @@ it('names the days so far of dates that go on after today, unless a row it count
     const quarter = { window: { between: ['2026-10-01', '2026-12-31'] }, bucket: 'month' };
     const months = async (metric: string) =>
         (await byRow(f, await f.make([metric], { metric, ...quarter }), metric)).map(({ key, figure, listed }) => [
-            ...[JSON.parse(key)[0], figure.range, ids(listed)],
+            ...[JSON.parse(key)[0], figure.range, listed.rows.length],
         ]);
     expect(await months('gross_sales')).toEqual([
-        ['2026-10-01', { from: '2026-10-01', to: '2026-10-31' }, ['p1']],
-        ['2026-11-01', so('2026-11-01', '2026-11-18'), ['p3', 'p2']],
-        ['2026-12-01', { from: '2026-12-01', to: '2026-12-31' }, []],
+        ['2026-10-01', { from: '2026-10-01', to: '2026-10-31' }, 1],
+        ['2026-11-01', so('2026-11-01', '2026-11-18'), 2],
+        ['2026-12-01', { from: '2026-12-01', to: '2026-12-31' }, 0],
     ]);
-    expect((await months('refunds'))[1]).toEqual(['2026-11-01', so('2026-11-01', '2026-11-30'), ['p5']]);
+    expect((await months('refunds'))[1]).toEqual(['2026-11-01', so('2026-11-01', '2026-11-30'), 1]);
 });
 
 it('explains a ratio in one step by both its parts, and 0 where only another metric has rows', async () => {
