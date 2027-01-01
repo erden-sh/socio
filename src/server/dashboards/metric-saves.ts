@@ -84,11 +84,11 @@ export const notLost = (names: readonly string[] = []): SpecProblem[] =>
 /** The versions a stored definition names, each with the id it was saved over: '' for one without, which no version has. */
 export function savedMetrics(d: Pick<StoredDashboard, 'definition' | 'metrics'>): SavedMetric[] {
     const named = (d.definition as Partial<MetricDashboard> | null)?.metrics ?? {};
-    return Object.entries(named).map(([metric, { version }]) => ({
-        metric,
-        version,
-        versionId: d.metrics?.find((m) => m.metric === metric && m.version === version)?.versionId ?? '',
-    }));
+    return Object.entries(named).map(([metric, { version }]) => {
+        const { versionId = '', lostLabel } =
+            d.metrics?.find((m) => m.metric === metric && m.version === version) ?? {};
+        return { metric, version, versionId, ...(lostLabel ? { lostLabel } : {}) };
+    });
 }
 
 /**

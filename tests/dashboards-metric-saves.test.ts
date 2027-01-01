@@ -86,6 +86,7 @@ async function fixture(rows: Json[] = []) {
         workspaceTimeZone: () => 'UTC',
     });
     f.draftDashboards.of = (...asked) => service.draftsOver(...asked);
+    f.draftDashboards.keepLabels = (lost) => service.keepMetricLabels(lost);
     /** What the server keeps beside a dashboard. */
     const ids = () => f.db.prepare('SELECT metric, version, versionId FROM dashboard_metrics ORDER BY metric').all();
     return { ...f, dashboards: service, store, flag, editors, asAdmin, ids, meanwhile };
@@ -2472,11 +2473,12 @@ it('still draws the rest when a metric is gone, and says which one', async () =>
     await make(f, flow(f.sales));
     const saved = await create(f, { ...sales(), sources: { gross_sales: { dataset: f.sales, table: 'payments' } } });
     await f.service.discard('alice', 'gross_sales', { version: 1, baseRevision: 1 });
-    await make(f, flow(f.sales, 'gross_sales', { meaning: 'Something else.' }));
-    const read = await shown(f, saved);
+    await make(f, flow(f.sales, 'gross_sales', { label: 'Other sales', meaning: 'Something else.' }));
+    const read = await shown(f, (await f.dashboards.read('alice', saved.dashboard.id)).answer);
     expect(read.metrics!.names).toEqual({ gross_sales: { version: 1, gone: true } });
     expect(read.definition).toMatchObject({
-        blocks: { sales: { title: 'Sales', tiles: [{ measure: 'gross_sales' }] } },
+        // Its own label, not the one of what has the name since.
+        blocks: { sales: { title: 'Sales', tiles: [{ measure: 'gross_sales', label: 'Gross sales' }] } },
     });
     // A source that has the lost metric's name isn't read in its place.
     expect((await f.dashboards.run('alice', saved.dashboard.id, {})).blocks.sales).toMatchObject({

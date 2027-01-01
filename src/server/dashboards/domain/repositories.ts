@@ -1,5 +1,7 @@
 import type { DashboardEvent, DashboardState, DashboardStatus, DashboardVersion } from '@socio/shared/dashboards/api';
 
+import type { LostMetric } from '../../metrics/contract.js';
+
 /** A stored `via` as the API names it (shared with the views' `createdVia`). */
 export { viaOf } from '@socio/shared/dataspace/write-via';
 
@@ -8,6 +10,8 @@ export interface SavedMetric {
     metric: string;
     version: number;
     versionId: string;
+    /** What it was called, once that version is gone. */
+    lostLabel?: string | null;
 }
 
 /** A dashboard as stored: its definition is checked before every write, and read leniently. */
@@ -134,6 +138,8 @@ export interface DashboardRepository {
     together<T>(work: () => Promise<T>): Promise<T>;
     /** Drops a metric from everyone's. */
     forgetKept(metric: string): Promise<void>;
+    /** What versions that are going were called, for the dashboards saved over them. */
+    keepLabels(lost: readonly LostMetric[]): Promise<void>;
     /** Adds `versions` to those, and takes out the ones that are null. */
     keepFrom(id: string, userId: string, versions: Readonly<Record<string, number | null>>, at: number): Promise<void>;
 }

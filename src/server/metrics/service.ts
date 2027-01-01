@@ -244,6 +244,8 @@ export interface MetricsPorts {
     dashboardsUsing?: MetricDashboardsShape['using'];
     /** What dashboards keep of a metric by its name, dropped with it (`MetricDashboardsShape.forget`). */
     forgetOnDashboards?: MetricDashboardsShape['forget'];
+    /** Tells the dashboards that use a metric what it was called, as it goes. */
+    keepLabelsOnDashboards?: MetricDashboardsShape['keepLabels'];
     /** Erden's check before drafts go live, for whom it is `on`. */
     erden?: Pick<ErdenChecksShape, 'metrics'> & { on: (userId: string) => boolean };
     now?: () => number;
@@ -2957,6 +2959,7 @@ export class Metrics implements MetricUsesShape {
             return metric;
         };
         await this.checkedTwice(check, async ({ ownerUserId }) => {
+            await this.keepLabels(name);
             if (!(await this.ports.repo.remove(name, baseRevision, userId))) {
                 throw await this.conflict(reader, name);
             }
@@ -3081,6 +3084,7 @@ export class Metrics implements MetricUsesShape {
         const { gone, id } = await this.checkedTwice(
             () => this.toDiscard(writer, name, body),
             async (id) => {
+                await this.keepLabels(name, body.version);
                 const what = await this.ports.repo.discard(name, body.version, body.baseRevision);
                 if (!what) {
                     throw await this.conflict(reader, name);
@@ -3103,6 +3107,16 @@ export class Metrics implements MetricUsesShape {
             ),
             dashboards,
         };
+    }
+
+    /** Leaves dashboards what a metric, or one version of it, was called: it is about to go. In the same unit of work, so only with it. */
+    private async keepLabels(name: string, only?: number) {
+        const { versions = [] } = (await this.ports.repo.get(name)) ?? {};
+        const lost = versions.flatMap(({ id, version, definition }) => {
+            const { label } = definition as { label?: unknown };
+            return id && typeof label === 'string' && (only ?? version) === version ? [{ versionId: id, label }] : [];
+        });
+        await this.ports.keepLabelsOnDashboards?.(lost);
     }
 
     /** The person's other drafts that use the draft `id`, and their dashboards that do, themselves or through one of those. */

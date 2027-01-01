@@ -99,7 +99,11 @@ export async function metricsWorld(
     /** The versions a dashboard Bob can open uses (slice 9's port). */
     const onBobsDashboard: MetricPin[] = [];
     /** What finds the draft dashboards that use a metric, once a test has dashboards. */
-    const draftDashboards: { of?: MetricDashboardsShape['drafts']; forget?: MetricDashboardsShape['forget'] } = {};
+    const draftDashboards: {
+        of?: MetricDashboardsShape['drafts'];
+        forget?: MetricDashboardsShape['forget'];
+        keepLabels?: MetricDashboardsShape['keepLabels'];
+    } = {};
     const repo = new SqliteMetrics(sqliteData(workspace.db));
     const live = Context.get(edge.services, DataSpecs);
     /** Who has left the workspace, and who is an admin of it. */
@@ -129,6 +133,7 @@ export async function metricsWorld(
         },
         draftDashboards: async (...asked) => (await draftDashboards.of?.(...asked)) ?? [],
         forgetOnDashboards: async (metric) => draftDashboards.forget?.(metric),
+        keepLabelsOnDashboards: async (lost) => draftDashboards.keepLabels?.(lost),
         onDashboard: async (reader, pin) =>
             reader.userId === 'bob' &&
             onBobsDashboard.some((p) => p.metric === pin.metric && p.version === pin.version),

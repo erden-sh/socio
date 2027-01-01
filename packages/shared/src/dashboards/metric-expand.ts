@@ -214,11 +214,12 @@ function shownQuery({ window, filter }: MetricQueryForm, plan: MetricPlan | Metr
 /**
  * `def` with its metrics filled in. `metrics` has each name's metric at the
  * version to show, which needn't be the one `def` pins: another version
- * expands to the same blocks, dates and filters.
+ * expands to the same blocks, dates and filters. `lost`: what those that are gone were called.
  */
 export function expandMetricDashboard(
     def: MetricDashboard,
     metrics: ReadonlyMap<string, DashboardMetric>,
+    lost: ReadonlyMap<string, string> = new Map(),
 ): ExpandedDashboard {
     const sources = { ...def.sources };
     const nameSource = sourceNames(sources);
@@ -243,7 +244,11 @@ export function expandMetricDashboard(
         ) => {
             const metric = own.has(of) ? metrics.get(of)?.definition : undefined;
             const better = shown.better ?? metric?.better ?? (metric && shown.comparison ? 'none' : undefined);
-            return { ...shown, label: shown.label ?? metric?.label ?? of, ...(better ? { better } : {}) };
+            return {
+                ...shown,
+                label: shown.label ?? metric?.label ?? (own.has(of) ? lost.get(of) : undefined) ?? of,
+                ...(better ? { better } : {}),
+            };
         };
         const plan = plans.get(name);
         const shown = {

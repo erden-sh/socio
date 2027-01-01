@@ -188,6 +188,12 @@ export interface MetricPinsShape {
 
 export class MetricPins extends Context.Service<MetricPins, MetricPinsShape>()('socio/metrics/MetricPins') {}
 
+/** A version that is going for good (`MetricStanding.versionId`), and what it was called. */
+export interface LostMetric {
+    versionId: string;
+    label: string;
+}
+
 /** Which dashboards use a metric's version: a port as `MetricPins` is, for the same reason. */
 export interface MetricDashboardsShape {
     /** Whether the reader can open a published dashboard that uses it (`MetricStanding.versionId`). */
@@ -201,6 +207,8 @@ export interface MetricDashboardsShape {
     ): Promise<Array<Omit<MetricDashboardUse, 'version'> & { versionId: string }>>;
     /** Drops what is kept by a metric's name, as it is removed: another may take the name. Part of the caller's unit of work. */
     forget(metric: string): Promise<void>;
+    /** Keeps what versions were called, as they go for good: their dashboards say it from then on. Part of the caller's unit of work. */
+    keepLabels(lost: readonly LostMetric[]): Promise<void>;
 }
 
 export class MetricDashboards extends Context.Service<MetricDashboards, MetricDashboardsShape>()(

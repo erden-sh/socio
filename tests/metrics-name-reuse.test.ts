@@ -56,6 +56,9 @@ const board = (version = 1, blocks: Record<string, unknown> = { sales: block }) 
     blocks,
 });
 
+/** What each calls their gross sales, from the second version on: her first is "Gross sales". */
+const labels: Record<string, string> = { alice: 'Sales before refunds', bob: 'Bob’s sales' };
+
 /**
  * Alice's gross sales in three versions, on her published dashboard and in her ratio, both over the first, and
  * she keeps to that on both. Then its data is deleted, it is removed, and Bob makes three versions of his own.
@@ -79,13 +82,14 @@ async function world(removed = true, blocks?: Record<string, unknown>) {
         workspaceTimeZone: () => 'UTC',
     });
     f.draftDashboards.forget = (metric) => dashboards.forgetMetric(metric);
+    f.draftDashboards.keepLabels = (lost) => dashboards.keepMetricLabels(lost);
     f.onBobsDashboard.length = 0;
     const versions = async (who: string, dataset: string) => {
         for (const [i, exclude] of [
             [],
             [{ label: 'North', when: { field: 'region', op: 'is', value: 'north' } }],
         ].entries()) {
-            const definition = flow(dataset, 'gross_sales', { exclude });
+            const definition = flow(dataset, 'gross_sales', { exclude, label: labels[who] });
             const { revision } = (await metrics.read(who, 'gross_sales')).metric;
             const saved = await metrics.save(who, 'gross_sales', {
                 version: i + 1,
@@ -130,7 +134,7 @@ async function world(removed = true, blocks?: Record<string, unknown>) {
         f.db.prepare("INSERT INTO metric_lost_access VALUES (?, 'alice', '2026-11-30')").run(versionId);
     }
     await remove();
-    await metrics.create('bob', { definition: flow(f.ledger) });
+    await metrics.create('bob', { definition: flow(f.ledger, 'gross_sales', { label: labels.bob }) });
     await metrics.publish('bob', 'gross_sales', { version: 1, baseRevision: 1 });
     await versions('bob', f.ledger);
     return { ...f, dashboards, id, old, asShown, remove };
@@ -216,6 +220,58 @@ it.each(['removed', 'taken back'])('tells a reader the same when it is %s while 
     const { blocks } = await f.dashboards.run('bob', f.id, {});
     expect(f.specs.run).toHaveBeenCalled();
     expect(blocks).toEqual({ sales: { status: 'no_access', source: 'gross_sales' } });
+});
+
+/** What each figure of the dashboard is called, as its page draws it. */
+const wordsOf = async (f: Awaited<ReturnType<typeof world>>, who: string) => {
+    const { blocks } = (await f.asShown(who)).definition as { blocks: Record<string, Record<string, unknown>> };
+    return Object.fromEntries(
+        Object.entries(blocks).map(([name, { tiles, columns, series }]) => [
+            name,
+            ((tiles ?? columns ?? series) as Array<{ label?: string }>).map(({ label }) => label),
+        ]),
+    );
+};
+const chart = {
+    type: 'line',
+    title: 'By day',
+    query: { metric: 'gross_sales', window: 'this_month', bucket: 'day' },
+    xLabel: 'Day',
+    series: [{ column: 'gross_sales' }],
+};
+const own = { ...block, tiles: [{ measure: 'gross_sales', label: 'Our sales' }] };
+
+it('calls the figures of a removed metric what it was called, for everyone, and never what has its name now', async () => {
+    readers.add('bob');
+    withoutMetrics.add('bob');
+    const blocks = { sales: block, regions, chart, own };
+    const words = { sales: ['Gross sales'], regions: ['Gross sales'], chart: ['Gross sales'], own: ['Our sales'] };
+    const before = await world(false, blocks);
+    expect([await wordsOf(before, 'alice'), await wordsOf(before, 'bob')]).toEqual([words, words]);
+    // Of the version it uses: the ones since say "Sales before refunds". Bob's own metric has the name by now.
+    const f = await world(true, blocks);
+    expect([await wordsOf(f, 'alice'), await wordsOf(f, 'bob')]).toEqual([words, words]);
+    expect(JSON.stringify((await f.dashboards.read('bob', f.id)).answer)).not.toContain('versionId');
+    // Until someone chooses that one.
+    const { version } = (await f.dashboards.read('alice', f.id)).answer.dashboard;
+    await f.dashboards.update('alice', f.id, {
+        baseVersion: version,
+        definition: board(1, blocks),
+        repick: ['gross_sales'],
+    });
+    expect((await wordsOf(f, 'alice')).sales).toEqual(['Bob’s sales']);
+});
+
+it('calls them the last thing they were called: also where only the words changed since', async () => {
+    const f = await world(false, { sales: block });
+    f.db
+        .prepare(
+            "UPDATE metric_revisions SET definition = json_set(definition, '$.label', 'Takings') WHERE version = 1",
+        )
+        .run();
+    expect(await wordsOf(f, 'alice')).toEqual({ sales: ['Takings'] });
+    await f.remove();
+    expect(await wordsOf(f, 'alice')).toEqual({ sales: ['Takings'] });
 });
 
 it('tells who can change the dashboard that the metric is gone', async () => {
