@@ -542,9 +542,10 @@ name: factory-screens
 - extendedWaitUntil:
     visible: 'What should it do\?'
     timeout: 15000
-# The one profile there is is chosen already; Start waits for the folder and the text.
+# The one profile there is is chosen already; Start waits for the project and the text. The broker lists
+# projects (socio-plugins#321), so the sheet picks a project, not a folder (socio-228).
 - assertVisible: 'Profile, Ada'
-- assertVisible: 'Folder, Choose'
+- assertVisible: 'Project, Choose'
 - assertVisible: 'Kind, Auto'
 - waitForAnimationToEnd
 - takeScreenshot: 05d-new-session
@@ -564,7 +565,8 @@ name: factory-screens
     notVisible: 'What should it do\?'
     timeout: 10000
 - waitForAnimationToEnd
-# Start for real: the folder from its picker, then Start hands over to the new task's chat (N4).
+# Start for real: the project from its picker (the backlog's projects; one without a repo says so and can't
+# start), then Start says it is starting, and hands over to the new task's chat once it shows (N4).
 - tapOn: 'New session'
 - extendedWaitUntil:
     visible: 'What should it do\?'
@@ -573,20 +575,36 @@ name: factory-screens
     id: 'new-session-goal'
 - inputText: 'Rebuild the docs index'
 - tapOn:
-    id: 'new-session-folder'
+    id: 'new-session-project'
 - extendedWaitUntil:
-    visible: '/home/ada/code/web'
+    visible: 'Erden · No repo yet'
     timeout: 10000
-- takeScreenshot: 05f-new-session-folder
-- tapOn: '/home/ada/code/web'
-- assertVisible: 'Folder, /home/ada/code/web'
+- takeScreenshot: 05f-new-session-project
+- tapOn: 'Erden · No repo yet'
+- extendedWaitUntil:
+    visible: 'No repo yet: .*'
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: 05f-new-session-no-repo
+- tapOn:
+    id: 'new-session-project'
+- extendedWaitUntil:
+    visible: 'Erden · No repo yet'
+    timeout: 10000
+- tapOn: 'Factory'
+- assertVisible: 'Project, Factory'
 - waitForAnimationToEnd
 - takeScreenshot: 05g-new-session-ready
 - tapOn:
     id: 'new-session-start'
+# The fixture answers as the plugin does past its wait (202, pending) and lists the task 6 s later.
+- extendedWaitUntil:
+    visible: 'Making a fresh worktree.*'
+    timeout: 10000
+- takeScreenshot: 05g-new-session-starting
 - extendedWaitUntil:
     notVisible: 'What should it do\?'
-    timeout: 15000
+    timeout: 30000
 - extendedWaitUntil:
     visible: 'Rebuild the docs index'
     timeout: 15000

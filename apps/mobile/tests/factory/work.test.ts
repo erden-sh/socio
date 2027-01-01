@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { orderTasks, startProblem, stateLine, usageLine, whoLine } from '../../src/factory/work-view';
 import type { BrokerConnection } from '../../src/net/factory/waiting';
-import { cancelTask, loadWork, readWork, startTask } from '../../src/net/factory/work';
+import { cancelTask, loadWork, readWork, StartPendingError, startTask } from '../../src/net/factory/work';
 
 const task = {
     id: 't-1',
@@ -56,6 +56,30 @@ describe('the work list', () => {
         expect(() => readWork({ ...work, profiles: 'none' })).toThrow(TypeError);
     });
 
+    it("reads the broker's projects by id, and none from an older broker (socio-228)", () => {
+        // An older broker has no `projects`: null, so the sheet keeps its folders.
+        expect(readWork(work).projects).toBeNull();
+        expect(readWork({ ...work, projects: 'none' }).projects).toBeNull();
+        expect(readWork({ ...work, projects: [] }).projects).toEqual([]);
+        // Through the plugin each machine lists its own: one per id, with a repo when any machine has it.
+        expect(
+            readWork({
+                ...work,
+                projects: [
+                    { id: 'socio', repo: false, machine: 'rog' },
+                    { id: 'socio', repo: true, machine: 'beastie' },
+                    { id: 'lab', repo: false },
+                    { id: '' },
+                    { repo: true },
+                    'factory',
+                ],
+            }).projects,
+        ).toEqual([
+            { id: 'socio', repo: true },
+            { id: 'lab', repo: false },
+        ]);
+    });
+
     it('says state, who and usage in plain words', () => {
         const [read] = readWork(work).tasks;
         expect(stateLine(read!)).toBe('parked: five hour limit');
@@ -93,6 +117,16 @@ describe('starting and stopping', () => {
             ['/api/start', JSON.stringify({ profile: 'Main', cwd: '/work/app', goal: 'Fix it', kind: 'code' })],
             ['/api/cancel', JSON.stringify({ task: 't-1' })],
         ]);
+    });
+
+    it('posts a project instead of a folder, and hears a 202 as a start still under way', async () => {
+        const { conn, calls } = connection(() => new Response(JSON.stringify({ task: 't-9', state: 'queued' })));
+        await expect(startTask(conn, { profile: 'Main', project: 'factory', goal: 'Fix it' })).resolves.toBe('t-9');
+        expect(calls[0]?.body).toBe(JSON.stringify({ profile: 'Main', project: 'factory', goal: 'Fix it' }));
+        const slow = connection(() => new Response(JSON.stringify({ pending: 'call-1' }), { status: 202 }));
+        await expect(
+            startTask(slow.conn, { profile: 'Main', project: 'factory', goal: 'Fix it' }),
+        ).rejects.toBeInstanceOf(StartPendingError);
     });
 
     it('loads from /api/work', async () => {

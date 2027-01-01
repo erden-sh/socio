@@ -2,7 +2,8 @@ import { type BrokerConnection, call } from './waiting';
 
 // The factory app's Work client: tasks and sessions across the accounts the phone may show, starting
 // a task and stopping one (`GET /api/work`, `POST /api/start`, `POST /api/cancel`, BROKER.md). Node-only,
-// like waiting.ts. The broker refuses a start outside a folder the profile has already used.
+// like waiting.ts. A start names a folder the profile has already used (`cwd`), or a project (`project`, a backlog
+// stream id): the broker then makes a new worktree of that project's repo (socio-plugins#321, socio-228).
 
 export interface WorkTask {
     readonly id: string;
@@ -36,9 +37,21 @@ export interface WorkProfile {
     readonly cwds: readonly string[];
 }
 
+/** A backlog stream the broker maps to a repo (`projects` in `GET /api/work`): ids only, never a path. */
+export interface WorkProject {
+    readonly id: string;
+    /** Whether a task can be started for it here: false for a repo the broker can't use. */
+    readonly repo: boolean;
+}
+
 export interface WorkList {
     readonly tasks: readonly WorkTask[];
     readonly profiles: readonly WorkProfile[];
+    /**
+     * The projects a start may name, or null from a broker older than socio-plugins#321, which starts only in a
+     * folder. A stream that isn't listed has no repo yet.
+     */
+    readonly projects?: readonly WorkProject[] | null;
     readonly kinds: readonly string[];
     readonly now: number;
 }
@@ -100,6 +113,23 @@ function readProfile(raw: unknown): WorkProfile {
     return { label: str(raw.label, 'profile label'), cwds: list(raw.cwds, 'folders').map((cwd) => str(cwd, 'folder')) };
 }
 
+/**
+ * The broker's projects, one per id: through the plugin each machine lists its own, so a project any machine can
+ * start counts as one with a repo. An entry this app can't read is left out.
+ */
+function readProjects(value: unknown): readonly WorkProject[] | null {
+    if (!Array.isArray(value)) {
+        return null;
+    }
+    const byId = new Map<string, boolean>();
+    for (const raw of value) {
+        if (isRecord(raw) && typeof raw.id === 'string' && raw.id !== '') {
+            byId.set(raw.id, byId.get(raw.id) === true || raw.repo === true);
+        }
+    }
+    return [...byId].map(([id, repo]) => ({ id, repo }));
+}
+
 export function readWork(raw: unknown): WorkList {
     if (!isRecord(raw)) {
         throw new TypeError("The broker's work list isn't an object.");
@@ -107,6 +137,7 @@ export function readWork(raw: unknown): WorkList {
     return {
         tasks: list(raw.tasks, 'tasks').map(readTask),
         profiles: list(raw.profiles, 'profiles').map(readProfile),
+        projects: readProjects(raw.projects),
         kinds: list(raw.kinds, 'kinds').map((kind) => str(kind, 'kind')),
         now: num(raw.now, 'clock'),
     };
@@ -116,21 +147,35 @@ export async function loadWork(connection: BrokerConnection, signal?: AbortSigna
     return readWork(await call(connection, 'GET', '/api/work', undefined, signal));
 }
 
-export interface StartRequest {
+/** Where a start goes: a folder the profile has used, or a project's new worktree (exactly one, BROKER.md). */
+export type StartRequest = {
     readonly profile: string;
-    readonly cwd: string;
     readonly goal: string;
     readonly kind?: string;
+} & ({ readonly cwd: string; readonly project?: never } | { readonly project: string; readonly cwd?: never });
+
+/**
+ * The start was sent and is still under way: the plugin answered 202 `{ pending }` past its wait (a new worktree can
+ * take a while). The task shows in the work list once the broker has added it; nothing failed.
+ */
+export class StartPendingError extends Error {
+    constructor() {
+        super('Factory is still starting it.');
+        this.name = 'StartPendingError';
+    }
 }
 
 /** Starts a task; the broker places it on the account with room and answers its id. */
 export async function startTask(connection: BrokerConnection, request: StartRequest): Promise<string> {
     const answer = await call(connection, 'POST', '/api/start', {
         profile: request.profile,
-        cwd: request.cwd,
+        ...(request.project === undefined ? { cwd: request.cwd } : { project: request.project }),
         goal: request.goal,
         ...(request.kind === undefined ? {} : { kind: request.kind }),
     });
+    if (isRecord(answer) && answer.task === undefined && answer.pending !== undefined) {
+        throw new StartPendingError();
+    }
     return str(isRecord(answer) ? answer.task : undefined, 'new task id');
 }
 
