@@ -41,6 +41,8 @@ describe('the Sessions list (S1)', () => {
         expect(rows.map((row) => `${row.rank} ${row.title}`)).toEqual([
             '0 Ship the sign-in screen',
             '0 factory-app',
+            // Waiting on Claude Code's own prompt on the computer (socio-231).
+            '0 release-notes',
             '0 Move images to arm64',
             '0 Retire the old registry',
             '0 registry-cleanup',

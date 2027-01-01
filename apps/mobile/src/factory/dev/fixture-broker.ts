@@ -223,6 +223,22 @@ export function fixtureAnswers(now: number) {
                 chat: false,
                 text: 'Delete the 2019 tags too? Nothing has pulled them since March.',
                 more: false,
+                ask: REGISTRY_ASK,
+            },
+            // Claude Code's own prompt open on the computer: the broker lists it at once, with what it asks (socio-231).
+            {
+                type: 'session',
+                session: 's-5',
+                state: 'needs-you',
+                rev: now - 9 * MIN,
+                at: now - 9 * MIN,
+                goal: 'release-notes',
+                account: 'Claude main',
+                label: 'Ada · Docs',
+                chat: false,
+                text: 'The notes are ready. One question before I upload.',
+                more: false,
+                ask: RELEASE_ASK,
             },
             // A session that finished its turn and went idle: the broker lists it, the app leaves it out
             // of Needs you (inbox-view.ts sessionsNeedingYou).
@@ -238,6 +254,8 @@ export function fixtureAnswers(now: number) {
                 chat: false,
                 text: 'The index rebuilds in 40 s now. Want me to open a PR?',
                 more: false,
+                // An idle session asks nothing: the broker says null.
+                ask: null,
             },
         ],
     };
@@ -304,7 +322,11 @@ export function fixtureAnswers(now: number) {
                 'needs-you',
                 now - 6 * MIN,
                 'Merge #245 now, or wait for the TestFlight build?',
-                { harness: 'claude', project: { id: '3f2a9c01b7de', name: 'socio', letter: 'S' } },
+                {
+                    harness: 'claude',
+                    project: { id: '3f2a9c01b7de', name: 'socio', letter: 'S' },
+                    ask: FACTORY_APP_ASK,
+                },
             ),
             session(
                 's-2',
@@ -324,7 +346,17 @@ export function fixtureAnswers(now: number) {
                 'needs-you',
                 now - 25 * MIN,
                 'Delete the 2019 tags too?',
-                { harness: 'codex', project: { id: 'c07d5e9a1f32', name: 'erden', letter: 'E' } },
+                { harness: 'codex', project: { id: 'c07d5e9a1f32', name: 'erden', letter: 'E' }, ask: REGISTRY_ASK },
+            ),
+            session(
+                's-5',
+                'release-notes',
+                'Ada · Docs',
+                'Claude main',
+                'needs-you',
+                now - 9 * MIN,
+                'The notes are ready. One question before I upload.',
+                { harness: 'claude', project: { id: '3f2a9c01b7de', name: 'socio', letter: 'S' }, ask: RELEASE_ASK },
             ),
             session(
                 's-4',
@@ -535,6 +567,7 @@ export function fixtureAnswers(now: number) {
         's-2': 'Running the gate on the arm runner: 4 of 6 steps done.',
         's-3': 'Delete the 2019 tags too? Nothing has pulled them since March.',
         's-4': 'The index rebuilds in 40 s now. Want me to open a PR?',
+        's-5': 'The notes are ready. One question before I upload.',
     };
     const transcripts: Record<string, unknown> = {
         's-1': transcriptOf(sessions.sessions[0]!, now, [
@@ -610,13 +643,25 @@ export function fixtureAnswers(now: number) {
             ['user', 'Clean up the old registry tags.', 30],
             ['assistant', sessionTexts['s-3']!, 25],
         ]),
-        's-4': transcriptOf(sessions.sessions[3]!, now, [
-            ['user', 'Why does the docs index take so long to rebuild?', 140],
-            ['image', 'user', 'huge', 140],
-            ['image', 'user', 'unread', 140],
-            bash('Time the rebuild', 'time pnpm docs:index', 'indexed 1,204 pages\nreal 3m12s', 135, 192),
-            ['assistant', sessionTexts['s-4']!, 120],
-        ]),
+        's-4': transcriptOf(
+            sessions.sessions.find((each) => each.id === 's-4')!,
+            now,
+            [
+                ['user', 'Why does the docs index take so long to rebuild?', 140],
+                ['image', 'user', 'huge', 140],
+                ['image', 'user', 'unread', 140],
+                bash('Time the rebuild', 'time pnpm docs:index', 'indexed 1,204 pages\nreal 3m12s', 135, 192),
+                ['assistant', sessionTexts['s-4']!, 120],
+            ],
+        ),
+        's-5': transcriptOf(
+            sessions.sessions.find((each) => each.id === 's-5')!,
+            now,
+            [
+                ['user', 'Write the release notes for build 6073 and upload it.', 15],
+                ['assistant', sessionTexts['s-5']!, 9],
+            ],
+        ),
     };
     // The factory's backlog as the Factory plugin answers it (`GET /api/app/backlog`, socio-plugins#296; backlog.ts):
     // the board's projects and their items (P1, P2, P4), each with only the fields the plugin sends.
@@ -900,6 +945,33 @@ function account(
 }
 
 /** One interactive session as the push sends it; `extra` holds its harness and project badge when it has them. */
+/** What s-1 and s-3 ask while the ask hook waits (their approvals 42 and 43), as the broker says it (socio-plugins session-ask.ts). */
+const FACTORY_APP_ASK = {
+    kind: 'permission',
+    text: 'Allow Bash: Push 2 commits to main',
+    header: 'Bash',
+    where: 'phone',
+    approval: 42,
+    remote: true,
+};
+const REGISTRY_ASK = {
+    kind: 'question',
+    text: 'Delete the 2019 tags too?',
+    header: 'Old tags',
+    where: 'phone',
+    approval: 43,
+    remote: false,
+};
+/** s-5's: the ask hook stopped waiting, so Claude Code's own prompt is open on the computer (socio-231). */
+const RELEASE_ASK = {
+    kind: 'question',
+    text: 'Ship build 6073 to TestFlight now, or wait for the signing fix?',
+    header: 'Ship',
+    where: 'computer',
+    approval: null,
+    remote: true,
+};
+
 function session(
     id: string,
     name: string,
@@ -908,7 +980,12 @@ function session(
     state: string,
     since: number,
     text: string,
-    extra: { readonly harness?: string; readonly project?: { id: string; name: string; letter: string } } = {},
+    extra: {
+        readonly harness?: string;
+        readonly project?: { id: string; name: string; letter: string };
+        /** What a needs-you session asks and where (socio-231). */
+        readonly ask?: Record<string, unknown>;
+    } = {},
 ) {
     return {
         id,
@@ -983,7 +1060,13 @@ export function fixtureRead(answers: ReturnType<typeof fixtureAnswers>, url: URL
         }
         case '/api/session': {
             const found = answers.sessionTexts[query.get('id') ?? ''];
-            return found === undefined ? json(NOT_FOUND, 404) : json({ text: found });
+            // With what it asks, as the broker's sessionDetail says it (socio-231): the push never carries it.
+            const listed = (answers.sessions.sessions as readonly { id: string; state: string; ask?: unknown }[]).find(
+                (each) => each.id === query.get('id'),
+            );
+            return found === undefined
+                ? json(NOT_FOUND, 404)
+                : json({ text: found, state: listed?.state ?? null, ask: listed?.ask ?? null });
         }
         case '/api/session/image': {
             const id = query.get('id') ?? '';

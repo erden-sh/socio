@@ -118,7 +118,7 @@ vi.mock('../../src/factory/phone-ui', () => ({
         h('card', { onPress, testID }, children),
 }));
 
-const { NeedsYouCard, SessionAskCard, UnansweredCard } = await import('../../src/factory/inbox-screen');
+const { NeedsYouCard, SessionAskCard, SessionCard, UnansweredCard } = await import('../../src/factory/inbox-screen');
 const { SessionAskSheet } = await import('../../src/factory/session-ask-sheet');
 const { ApprovalSheet } = await import('../../src/factory/inbox-sheets');
 const { ApprovalPanel } = await import('../../src/factory/approval-panel');
@@ -771,5 +771,42 @@ describe('a profile with no name the owner set (factory-393)', () => {
         expect(everything(views[0]!.tree)).toContain(approval.account ?? '');
         expect(subtitle(views[2]!.tree)).toContain(approval.account ?? '');
         expect(subtitle(views[3]!.tree)).toContain(unnamed.sessionApprovals[0]!.account ?? '');
+    });
+});
+
+describe('a session whose prompt only the computer can answer (socio-231)', () => {
+    const texts = (node: ReactTestRenderer['root']) =>
+        node
+            .findAllByType('text' as never)
+            .flatMap((text) => [text.props.children].flat())
+            .filter((child): child is string => typeof child === 'string');
+    const onComputer = list.sessions.find((item) => item.session === 's-5')!;
+    const onPhone = list.sessions.find((item) => item.session === 's-3')!;
+
+    it('says so on its Inbox card, with the question and no way to answer it here', async () => {
+        const view = await mount(
+            h(SessionCard, { item: onComputer, project: null, now: NOW, connection: broker, done: vi.fn() }),
+        );
+        const card = view.byTestID('inbox-session-s-5-elsewhere');
+        expect(texts(card)).toEqual([
+            'Answer on the computer',
+            'Question',
+            'Ship build 6073 to TestFlight now, or wait for the signing fix?',
+            "Claude Code asks this in release-notes on the computer it runs on. This app can't answer it: answer it there, or in the Claude app.",
+        ]);
+        expect(card.findAll((node) => (node.type as unknown) === 'button')).toEqual([]);
+        // A question the hook still holds is answered on its ask card, never sent to the computer.
+        const held = await mount(
+            h(SessionCard, { item: onPhone, project: null, now: NOW, connection: broker, done: vi.fn() }),
+        );
+        expect(texts(held.tree.root)).not.toContain('Answer on the computer');
+    });
+
+    it("says so on Android's Waiting page too", async () => {
+        const view = await mount(h(WaitingScreen, {}));
+        expect(texts(view.byTestID('waiting-session-s-5-elsewhere'))[0]).toBe('Answer on the computer');
+        expect(texts(view.tree.root.findByProps({ testID: 'waiting-session-s-3' }))).not.toContain(
+            'Answer on the computer',
+        );
     });
 });

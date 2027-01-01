@@ -1,6 +1,8 @@
 import type { FetchFunction } from '../fetch-function';
 import { readJson } from '../read-body';
 
+import { readAsk, type SessionAsk } from './session-ask';
+
 // The factory app's "Waiting on you" client (the Factory variant only; nothing in Socio's
 // build imports it). The broker's HTTP API (socio-plugins factory/broker/docs/BROKER.md, "The phone
 // app"): `GET /api/waiting` lists what waits on the person across every session and account, and
@@ -129,6 +131,10 @@ export interface WaitingSession {
     readonly text: string;
     readonly more: boolean;
     readonly at: number;
+    /** What it asks and where it can be answered (sessions.ts `SessionAsk`), or null when the broker doesn't say. */
+    readonly ask?: SessionAsk | null;
+    /** The machine it runs on, when the Factory plugin joins several machines' lists; absent from a broker reached directly. */
+    readonly machine?: string;
 }
 
 /** One question of an interactive session's AskUserQuestion request, with the choices it offers. */
@@ -373,6 +379,8 @@ function readSessionItem(raw: Json): WaitingSession {
         text: typeof raw.text === 'string' ? raw.text : '',
         more: raw.more === true,
         at: num(raw.at, 'time'),
+        ...(raw.ask === undefined ? {} : { ask: readAsk(raw.ask) }),
+        ...(typeof raw.machine === 'string' && raw.machine !== '' ? { machine: raw.machine } : {}),
     };
 }
 

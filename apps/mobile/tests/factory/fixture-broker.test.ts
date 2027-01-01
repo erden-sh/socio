@@ -58,6 +58,8 @@ describe('the fixtures', () => {
             'needs-you',
             'working',
             'needs-you',
+            // s-5: Claude Code's own prompt is open on the computer (socio-231).
+            'needs-you',
             'idle',
         ]);
         const machines = readMachines(answers.live);
@@ -124,7 +126,7 @@ describe('the fixture broker', () => {
     it("answers the app's own loads, and a route it lacks with 404", async () => {
         const broker = createFixtureBroker(() => NOW);
         expect((await loadWaiting(broker)).items).toHaveLength(7);
-        expect((await loadSessions(broker)).sessions).toHaveLength(4);
+        expect((await loadSessions(broker)).sessions).toHaveLength(5);
         expect(await loadSessionText(broker, { id: 's-1' })).toContain('TestFlight build');
         const missing = await broker.fetch('https://factory.example/api/nothing', {});
         expect(missing.status).toBe(404);

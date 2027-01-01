@@ -1,4 +1,7 @@
+import { readAsk, type SessionAsk } from './session-ask';
 import { type BrokerConnection, call } from './waiting';
+
+export { readAsk, type SessionAsk } from './session-ask';
 
 // The factory app's Sessions client: the owner's interactive Claude Code sessions (tmux and Remote
 // Control), not broker tasks (`GET /api/sessions`, `GET /api/session?id=`, BROKER.md "The phone app").
@@ -40,6 +43,11 @@ export interface FactorySession {
      * from a broker reached directly, whose sessions all run on its own machine (factory-393).
      */
     readonly machine?: string;
+    /**
+     * What it waits on you for, while it does (socio-plugins session-ask.ts, socio-231): null when it asks nothing or the
+     * broker is older and doesn't say.
+     */
+    readonly ask?: SessionAsk | null;
 }
 
 /** A session's project badge (socio-plugins project-root.ts `projectBadge`): never a path. */
@@ -125,6 +133,7 @@ function readSession(raw: unknown): FactorySession {
         reply: raw.reply === true,
         undelivered: readUndelivered(raw.undelivered),
         ...(typeof raw.machine === 'string' && raw.machine !== '' ? { machine: raw.machine } : {}),
+        ...(raw.ask === undefined ? {} : { ask: readAsk(raw.ask) }),
     };
 }
 

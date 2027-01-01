@@ -111,7 +111,7 @@ export const BROKER_WAITING_ITEMS = {
         more: false,
         at: 1,
     },
-    // broker.ts:3463
+    // broker.ts waiting(), with `ask` since socio-231
     session: {
         type: 'session',
         session: 's-1',
@@ -124,6 +124,15 @@ export const BROKER_WAITING_ITEMS = {
         chat: false,
         text: 'Merge now?',
         more: false,
+        // What it asks and where it can be answered (socio-plugins session-ask.ts, socio-231).
+        ask: {
+            kind: 'question',
+            text: 'Merge now?',
+            header: 'Merge',
+            where: 'computer',
+            approval: null,
+            remote: false,
+        },
     },
     // broker.ts waiting() (socio-plugins fdd9b1d5, line 3470), an account's sign-in (factory-316).
     signin: {

@@ -22,6 +22,7 @@ import {
 import type { BrokerConnection } from '../net/factory/waiting';
 import { Banner, keyboardScroll, Screen, Text, usePullToRefresh } from '../ui';
 
+import { AnswerElsewhere } from './answer-elsewhere';
 import type { FactoryStack } from './chat-screen';
 import { useConnection } from './connection';
 import { FailureBanners } from './failure-banners';
@@ -29,6 +30,7 @@ import { FactoryButton, TapTitle, WorkingLine } from './phone-ui';
 import { dismissUndelivered } from './reply-memory';
 import { asksFor, SessionAskPanel } from './session-ask-panel';
 import { SessionReply } from './session-reply';
+import { answersOnComputer, REPLY_WAITS_FOR_PROMPT } from './session-wait-view';
 import { sessionRows } from './sessions-view';
 import { TranscriptRowView } from './transcript-parts';
 import {
@@ -172,6 +174,8 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
     };
     const refreshControl = usePullToRefresh(refreshAll);
     useSessionBar(id, session, row?.state ?? null);
+    // Claude Code's own prompt is open on the computer (socio-231): no ask card can answer it, so the page says where to.
+    const elsewhere = session !== null && asks.length === 0 && answersOnComputer(session);
 
     const insets = useSafeAreaInsets();
     const barInset = useBarInset();
@@ -264,9 +268,12 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 onScroll={(event) => follow.scroll(isAtEnd(event.nativeEvent))}
                 ListHeaderComponent={header}
                 ListFooterComponent={
-                    asks.length === 0 && (session?.undelivered.length ?? 0) === 0 ? null : (
+                    asks.length === 0 && !elsewhere && (session?.undelivered.length ?? 0) === 0 ? null : (
                         <View className="gap-3">
                             {undelivered}
+                            {elsewhere && session !== null ? (
+                                <AnswerElsewhere session={session} testID="live-session-answer-elsewhere" />
+                            ) : null}
                             {asks.map((item) => (
                                 <SessionAskPanel
                                     key={item.id}
@@ -319,6 +326,11 @@ function ConnectedSession({ connection, id }: { readonly connection: BrokerConne
                 {working || session?.reply === true ? (
                     <View className="gap-3 px-4 pt-2" style={{ paddingBottom: insets.bottom + 8 }}>
                         {working ? <Working since={since} /> : null}
+                        {elsewhere && session?.reply === true ? (
+                            <Text variant="footnote" tone="muted" testID="live-session-reply-waits">
+                                {REPLY_WAITS_FOR_PROMPT}
+                            </Text>
+                        ) : null}
                         {session?.reply === true ? (
                             <SessionReply
                                 connection={connection}

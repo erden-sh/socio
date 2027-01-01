@@ -49,8 +49,20 @@ const pick = (from: Obj, fields: readonly string[]) =>
     Object.fromEntries(fields.filter((field) => Object.hasOwn(from, field)).map((field) => [field, from[field]]));
 
 /** A machine whose approvals' whole requests hold what its waiting list shows (questions, a form's schema). */
-function machine(): Answers {
+function machine({ withPromptOnComputer = false } = {}): Answers {
     const answers = fixtureAnswers(NOW);
+    // The read-limit and sharing tests count the four sessions the fixture had before socio-231's s-5 (a session whose
+    // prompt is open on the computer); only the test of what a session asks lists it.
+    if (!withPromptOnComputer) {
+        const list = answers.sessions as Obj;
+        // Their reads count once per state: a question this phone can answer is read on every view read, so they ask
+        // nothing.
+        list.sessions = (list.sessions as Obj[])
+            .filter((each) => each.id !== 's-5')
+            .map((each) => (each.ask === undefined ? each : { ...each, ask: null }));
+        const waiting = answers.waiting as Obj;
+        waiting.items = (waiting.items as Obj[]).filter((each) => each.session !== 's-5' || each.type !== 'session');
+    }
     const approvals = answers.approvals as Record<number, Obj>;
     approvals[43]!.input = JSON.stringify({
         questions: [
@@ -731,7 +743,9 @@ describe('every view through the plugin, as the broker’s', () => {
         expect(work.tasks.length).toBe(answers.work.tasks.length);
         expect(work.kinds).toEqual(answers.work.kinds);
         const sessions = await loadSessions(connection);
-        expect(sessions.sessions.map((each) => each.id)).toEqual(answers.sessions.sessions.map((each) => each.id));
+        expect(sessions.sessions.map((each) => each.id)).toEqual(
+            answers.sessions.sessions.map((each) => each.id).filter((id) => id !== 's-5'),
+        );
         expect(sessions.sessions[0]!.text).toBe(clip(answers.sessionTexts['s-1']!, 300).text);
         const accounts = await loadAccounts(connection);
         expect(accounts.accounts.length).toBe(answers.accounts.accounts.length);
@@ -1579,3 +1593,97 @@ function barrier() {
     });
     return { wait, open };
 }
+
+describe('what a waiting session asks, through the plugin (socio-231)', () => {
+    it('reads it back with the session’s detail, since the push carries labels only', async () => {
+        const { connection, state } = fakePlugin();
+        state.machines = { beastie: machine({ withPromptOnComputer: true }) };
+        const answers = fixtureAnswers(NOW);
+        const sessions = await loadSessions(connection);
+        const asked = sessions.sessions.find((each) => each.id === 's-5')!;
+        expect(asked.ask).toEqual({
+            kind: 'question',
+            text: 'Ship build 6073 to TestFlight now, or wait for the signing fix?',
+            header: 'Ship',
+            where: 'computer',
+            approval: null,
+            remote: true,
+        });
+        expect(asked.machine).toBe('beastie');
+        // An idle session asks nothing.
+        expect(sessions.sessions.find((each) => each.id === 's-4')!.ask).toBeNull();
+        // The waiting list's session item has it too.
+        const list = await loadWaiting(connection);
+        const item = list.sessions.find((each) => each.session === 's-3')!;
+        expect(item.ask?.text).toBe(
+            (answers.sessions.sessions as { id: string; ask?: { text: string } }[]).find((each) => each.id === 's-3')!
+                .ask!.text,
+        );
+        // And the waiting list's computer-only session, which the Inbox shows as Answer on the computer.
+        expect(list.sessions.find((each) => each.session === 's-5')!.ask).toMatchObject({ where: 'computer' });
+    });
+
+    // Sol r2 on #541: read again on a slow machine, the last reply shows meanwhile, and only a change rereads.
+    it('shows what it last read while a slow machine reads it again, in both views, and rereads only on a change', async () => {
+        const answers = machine({ withPromptOnComputer: true });
+        const { connection, state, calls } = fakePlugin({ beastie: answers }, undefined, 20);
+        const heard = vi.fn();
+        const stop = connection.changes!(heard);
+        await vi.waitFor(() => expect(calls('changes').length).toBeGreaterThan(0));
+        const first = barrier();
+        state.holdOps.session = first.wait;
+        await loadSessions(connection);
+        first.open();
+        await vi.waitFor(() => expect(heard).toHaveBeenCalledTimes(1));
+        // Every read of a detail is slow from now on.
+        const slow = barrier();
+        state.holdOps.session = slow.wait;
+        const text = clip(fixtureAnswers(NOW).sessionTexts['s-3']!, 300).text;
+        const sessions = await loadSessions(connection);
+        expect(sessions.sessions.find((each) => each.id === 's-3')).toMatchObject({ text, ask: { where: 'phone' } });
+        const waiting = await loadWaiting(connection);
+        expect(waiting.sessions.find((each) => each.session === 's-3')).toMatchObject({ ask: { where: 'phone' } });
+        // The same answer comes in late: no reread.
+        slow.open();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        expect(heard).toHaveBeenCalledTimes(1);
+        // A changed one, late too, rereads every view, which then shows it.
+        const later = barrier();
+        state.holdOps.session = later.wait;
+        const listed = (answers.sessions.sessions as Obj[]).find((each) => each.id === 's-3')!;
+        listed.ask = { ...(listed.ask as Obj), where: 'computer', approval: null };
+        await loadSessions(connection);
+        later.open();
+        await vi.waitFor(() => expect(heard).toHaveBeenCalledTimes(2));
+        stop();
+        expect((await loadSessions(connection)).sessions.find((each) => each.id === 's-3')!.ask).toMatchObject({
+            where: 'computer',
+        });
+    });
+
+    it('reads it again when the hook gives up, though the session’s state and time stay the same', async () => {
+        const { connection, state, calls } = fakePlugin();
+        const heard = vi.fn();
+        const stop = connection.changes!(heard);
+        await vi.waitFor(() => expect(calls('changes').length).toBeGreaterThan(0));
+        const answers = machine({ withPromptOnComputer: true });
+        state.machines = { beastie: answers };
+        const before = await loadWaiting(connection);
+        expect(before.sessions.find((each) => each.session === 's-3')!.ask).toMatchObject({ where: 'phone' });
+        expect((await loadSessions(connection)).sessions.find((each) => each.id === 's-3')!.ask).toMatchObject({
+            where: 'phone',
+        });
+        // The hook's 90 s are up: Claude Code's own dialog holds the question, and the broker says so.
+        const listed = (answers.sessions.sessions as Obj[]).find((each) => each.id === 's-3')!;
+        listed.ask = { ...(listed.ask as Obj), where: 'computer', approval: null };
+        // The next view read shows what it last read, reads it again, and a change reads every view again.
+        await loadWaiting(connection);
+        await vi.waitFor(() => expect(heard).toHaveBeenCalled());
+        stop();
+        const after = await loadWaiting(connection);
+        expect(after.sessions.find((each) => each.session === 's-3')!.ask).toMatchObject({ where: 'computer' });
+        expect((await loadSessions(connection)).sessions.find((each) => each.id === 's-3')!.ask).toMatchObject({
+            where: 'computer',
+        });
+    });
+});
