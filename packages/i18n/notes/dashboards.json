@@ -535,5 +535,8 @@
     "review.nightly": "There, under a metric that counts how much there is, such as open orders, and that goes live with the dashboard.",
     "review.share": "There, beside the button “Share to a Space…”, for a draft that is in no Space.",
     "newer.stays-until": "newer.stays, when newer.what follows and says what the newer version does.",
-    "newer.what": "After newer.stays-until: {{changes}} is one or more of recount.now in blocks.json, as a list (\"also leaves out “Test orders”\")."
+    "newer.what": "After newer.stays-until: {{changes}} is one or more of recount.now in blocks.json, as a list (\"also leaves out “Test orders”\").",
+    "newer.yours": "newer.stays-until for someone who may switch the dashboard to the newer version: newer.what follows, and then the link newer.compare, where they do it.",
+    "newer.stays-asked": "newer.stays-until for someone who can't switch the dashboard: newer.what follows, and newer.ask last.",
+    "newer.ask": "Last, after newer.stays-asked and newer.what: {{name}} is the person who owns the dashboard. \"That\" is which version it shows."
 }

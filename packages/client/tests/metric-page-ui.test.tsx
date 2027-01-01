@@ -214,12 +214,26 @@ it('says which dashboards count it as before, where the figures differ', async (
             { ...use, id: 'd3', version: 3 },
         ],
     });
+    const rows = () => [...host.querySelectorAll('[data-slot="metric-uses"] li')].map((row) => row.textContent);
+    /** With version 1, out at some moment. */
+    const out = (publishedAt: number) => {
+        const answer = whole(mine);
+        const first = { version: 1, status: 'published', savedAt: 1, savedBy: 'u-ada', publishedAt };
+        server['GET /api/metrics/net'] = () => ({ ...answer, versions: [...answer.versions, first] });
+    };
+    const day = (date: number, hour: number) => new Date(new Date().getFullYear(), 11, date, hour).getTime();
+    out(day(30, 23));
     await show('/metrics/net', 'Shop');
-    expect([...host.querySelectorAll('[data-slot="metric-uses"] li')].map((row) => row.textContent)).toEqual([
+    expect(rows()).toEqual([
         'ShopSales teamShows version 1, counted the way it was before December 31',
         'ShopSales teamShows version 2',
         'ShopSales team',
     ]);
+    act(() => root.render(null));
+    // Both on one day: before that day there was no such way.
+    out(day(31, 1));
+    await show('/metrics/net', 'Shop');
+    expect(rows()[0]).toBe('ShopSales teamShows version 1, which counts it differently');
 });
 
 describe('when a dashboard still counts it the earlier way', () => {
@@ -307,14 +321,14 @@ describe('when a dashboard still counts it the earlier way', () => {
 
     it('says nothing beside another version than the one it was told of', async () => {
         lists({ ...use, id: 'd1', title: 'Shop', changes: gifts, newest: 4 });
-        await show('/metrics/net', 'counted the way it was before');
+        await show('/metrics/net', 'which counts it differently');
         expect(line()).toBeNull();
         expect(asked()).toHaveLength(1);
     });
 
     it('says nothing where none does, or the server doesn’t say what', async () => {
         lists({ ...use, id: 'd1', title: 'Shop' });
-        await show('/metrics/net', 'counted the way it was before');
+        await show('/metrics/net', 'which counts it differently');
         expect(line()).toBeNull();
     });
 });

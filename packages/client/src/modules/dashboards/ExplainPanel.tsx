@@ -67,6 +67,8 @@ export interface ExplainPanelProps {
     /** The version the page's figures are of, a metric's own as `aloneVersion` has it; undefined when they couldn't be read. */
     version: number | undefined;
     params: ParamValues;
+    /** Whom to ask that the dashboard be changed, for who can't change it; absent for one without a name. */
+    askWho?: string | undefined;
     /** The page is waiting for its own figures: what to ask about isn't settled yet. */
     waiting: boolean;
     /** The figure the page shows, in the row with this key if there is one, or undefined when it shows none to compare with. */
@@ -159,7 +161,7 @@ type Answer = { at: number | undefined } & (
 );
 
 function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: ExplainAsked; open: boolean }) {
-    const { t } = useTranslation(['dashboards']);
+    const { t } = useTranslation(['dashboards', 'blocks']);
     const errorText = useErrorText(['dashboards', 'dataspace']);
     const readerWords = useReaderWords();
     const [chosen, setMetric] = useState(asked.metric ?? asked.metrics[0]!);
@@ -292,6 +294,15 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
         result?.status === 'ok' ? result.value : undefined,
     );
     const newer = known && 'newer' in known ? known.newer : undefined;
+    // Who may switch it reads that they can; who may not, whom to ask. Nobody can switch to one that is archived.
+    const askWho = known && 'archived' in known ? undefined : props.askWho;
+    const stays = newer
+        ? 'dashboards:newer.yours'
+        : askWho
+          ? 'dashboards:newer.stays-asked'
+          : what === undefined
+            ? 'dashboards:newer.stays'
+            : 'dashboards:newer.stays-until';
     const unit = words?.unit ?? { unit: 'number' as const };
     const basis = unit.unit === 'money' ? unit.basis : undefined;
     return (
@@ -406,15 +417,23 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                 <p className={recounted ? undefined : 'explain-quiet'}>
                     {recounted
                         ? [
-                              t(what === undefined ? 'dashboards:newer.stays' : 'dashboards:newer.stays-until', {
+                              t(stays, {
                                   version: response!.metric!.version,
                                   newer: recounted.version,
                                   day: formatDayOf(recounted.publishedAt),
                               }),
-                              ...(what === undefined
+                              ...(what === undefined && stays === 'dashboards:newer.stays'
                                   ? []
-                                  : [t('dashboards:newer.what', { newer: recounted.version, changes: what })]),
+                                  : [
+                                        t('dashboards:newer.what', {
+                                            newer: recounted.version,
+                                            changes: what ?? t('blocks:recount.now.other'),
+                                        }),
+                                    ]),
                               ...(comes ? [comes] : []),
+                              ...(stays === 'dashboards:newer.stays-asked'
+                                  ? [t('dashboards:newer.ask', { name: askWho! })]
+                                  : []),
                           ].join(' ')
                         : t('dashboards:newer.since', { version: newer!.version })}
                     {/* Only who may change the dashboard is told of one to change to. */}

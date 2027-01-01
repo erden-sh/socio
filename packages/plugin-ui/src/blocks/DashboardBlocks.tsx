@@ -81,6 +81,8 @@ export interface DashboardBlocksProps {
     dateless?: readonly string[];
     /** What the figures mean (`DashboardNotes.meanings`): without `explain`, each block that shows some has a small button that says it. */
     meanings?: DashboardNotes['meanings'];
+    /** Whom to ask that the dashboard count a figure the way its metric does now; absent for who can do it, or without a name. */
+    askWho?: string | undefined;
     /** Asks what a block's figure comes to the way its metric is counted now, once someone reads there that it is another. */
     askNewer?: (asked: { block: string; metric: string }, signal: AbortSignal) => Promise<NewerFigure | undefined>;
     /** How a figure is worked out: with it, each block over metrics has a small button that asks for it. */
@@ -396,7 +398,7 @@ function OneBlock({
                           ask: (metric, signal) => askNewer({ block: name, metric }, signal),
                       }
                     : undefined;
-            return { corner: <MeaningButton label={label} meanings={meanings} askNewer={ask} /> };
+            return { corner: <MeaningButton label={label} meanings={meanings} askNewer={ask} askWho={props.askWho} /> };
         }
         return explain && metrics.length
             ? {

@@ -348,6 +348,23 @@ describe('what the new way comes to', () => {
     });
 });
 
+it('says whom to ask, with words for the change or without', async () => {
+    const at = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    const ask =
+        'This dashboard keeps counting it the way it did before. If that should change, ask Bob, who owns the dashboard.';
+    const start = 'On December 31, Ada published a new way to count this';
+    for (const [changes, said] of [
+        [left('added', 'Gift cards'), `${start}: it also leaves out “Gift cards”. ${ask}`],
+        [undefined, `${start}. ${ask}`],
+    ] as const) {
+        const recounted = { at, by: 'Ada', ...(changes ? { changes } : {}) };
+        render({ meanings: { tiles: { net: { ...NET, recounted } } }, askWho: 'Bob' });
+        await act(async () => buttons()[0]!.click());
+        expect(box()[0]![2]).toBe(said);
+        await act(async () => buttons()[0]!.click());
+    }
+});
+
 it('is reached, opened, read and closed without a mouse', async () => {
     render();
     const [button] = buttons();
