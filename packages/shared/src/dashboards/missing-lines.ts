@@ -8,6 +8,7 @@ import type { SpecResult } from '../dataset-query/result.js';
 import { tileFigure } from './blocks.js';
 import type { DashboardBlock, ReadDefinition, UnsupportedBlock } from './definition.js';
 import {
+    inTable,
     lackingIn,
     lackOf,
     lackText,
@@ -82,7 +83,7 @@ function partsIn(groups: ReadonlyArray<readonly Found[]>, block: string): Lackin
 /** `groups`: each the figures that leave out the same rows. From three on, one line for them all. */
 const linesOf = (groups: Found[][], block: string, named: boolean): MissingLine[] =>
     groups.length > 2
-        ? [{ text: someLackText(), block, parts: partsIn(groups, block) }]
+        ? [{ text: someLackText(inTable(groups.map(lackOf))), block, parts: partsIn(groups, block) }]
         : groups.map((same) => ({ text: lackText(lackOf(same), named), block, parts: partsIn([same], block) }));
 
 /** `blocks`: those the page shows, in its order. */

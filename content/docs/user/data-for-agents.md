@@ -119,12 +119,15 @@ A query spec is JSON, never SQL. Field names must name real columns, and values 
 | `measures` | Up to 20. A base measure `{ name, op, field?, where? }` with `op` one of `count`, `count_distinct`, `sum`, `avg`, `min`, `max` (`field` is optional for `count`: without it rows are counted, with it the rows where the field is not empty); a derived one `{ name, expr }` with `add`, `sub`, `mul`, `div` over measure names and numbers; or a running total `{ name, running: { of, order?, from? } }`. |
 | `time`     | `{ field, bucket? }`: the date the query sums by. `field` may be `{ coalesce: [a, b] }`, the first non-empty of up to 4.                                                                                                                                                                                                                                                                                    |
 | `window`   | The dates shown: `ytd`, `previous_year`, `trailing_12_months`, `this_month`, `previous_month`, `{ last_n: { count, unit } }` or `{ between: [from, to] }`. Needs `time`.                                                                                                                                                                                                                                    |
-| `windows`  | Up to 4 comparison windows. Each adds a column `<measure>:<window>` (for example `net:previous_year`).                                                                                                                                                                                                                                                                                                      |
+| `windows`  | Up to 4 comparison windows, each all of the period it names. Each adds a column `<measure>:<window>` (for example `net:previous_year`).                                                                                                                                                                                                                                                                     |
+| `compare`  | Only in a dashboard's block, not in `preview_query` or a check: `previous` or `previous_year`. Each figure also for the dates before, as `<measure>:previous` or `<measure>:previous_year`; see below. Needs `window`, and goes without `windows`.                                                                                                                                                          |
 | `segments` | Up to 3 computed groupings: ordered `rules` of `{ label, when }`, and an `other` label for the rest.                                                                                                                                                                                                                                                                                                        |
 | `sort`     | Up to 5 `{ field, dir?, empty? }`; `dir` is `asc` or `desc`.                                                                                                                                                                                                                                                                                                                                                |
 | `totals`   | `true` for a total row computed by the database. There is no `limit`: sort a measure `desc` for a top list.                                                                                                                                                                                                                                                                                                 |
 | `timeZone` | An IANA zone. Dashboards use the workspace's unless the definition sets one.                                                                                                                                                                                                                                                                                                                                |
 | `fill`     | Fill empty time buckets (the default for a time bucket).                                                                                                                                                                                                                                                                                                                                                    |
+
+**Comparing with an earlier period.** `compare` takes only as much of the earlier period as has passed of this one. On December 10, `this_month` with `"compare": "previous"` stands beside November 1 to 10, and `ytd` beside January 1 to December 10 of last year. `"previous_year"` takes the same dates a year earlier. `"windows": ["previous_month"]` is always the whole of November, so on December 10 the month looks like a drop. So when someone compares a period that isn't over, use `compare`, and say in one sentence that it is the same number of days; use the whole month only when they ask for it. Leave the comparison of an existing dashboard as it is unless they ask to change it.
 
 **Grouping by the elements of an array.** A `json` field can't be grouped on as a whole, but when it holds arrays (`["sports", "outdoor"]`), `{ "field": "categories", "each": true }` groups by element: each row counts once under each distinct element its array holds, so the groups' counts can add up to more than the rows, while `totals` count each row once. The elements are texts and whole numbers up to 9,007,199,254,740,991 (2^53 − 1) in magnitude, written as digits (`7`, `7.0` and `"7"` are one group). Numbers are read as doubles, so larger numbers, decimals, `true`, `false` and `null` are not grouped; a text such as `"9007199254740993"` is. A row with no element (null, `[]`, only decimals, or a value that isn't an array of plain values, such as an object or nested arrays) is in the empty group, like other empty values. Measures stay per row: `count` is the rows holding the element, `sum` and `avg` are over those rows. It needs an aggregate (measures, a time bucket, or comparison windows), and a spec groups by the elements of one field at most. Filters on the field keep their meaning. `describe_source` shows the field's kind (`json`) but not whether it holds arrays: try it with `preview_query`.
 
@@ -210,7 +213,7 @@ Every block has a `title` (1 to 160), an optional `description`, and an optional
 
 A block with a query (`tiles`, `bar`, `line`, `table`) has `query`: a query spec whose `source` is the **name** of one of the definition's sources, or `{ "block": "<name>" }` to share another block's query, which then runs once. A shared query can't point at a block that itself shares one.
 
-Rules the check enforces: every block is placed in the layout exactly once and every placed name is a block; a row's `widths` (each 1 to 12) has one number per block; a name that refers to a check or block must exist; a tile's `spark` names a block with a query; a chart's `table` names a table block; `gaps` name checks with `severity: "info"`. A chart without `x` reads the answer's time column, so its query needs a time bucket, and its `series` columns must be columns the query answers (a measure name, or `<measure>:<window>`).
+Rules the check enforces: every block is placed in the layout exactly once and every placed name is a block; a row's `widths` (each 1 to 12) has one number per block; a name that refers to a check or block must exist; a tile's `spark` names a block with a query; a chart's `table` names a table block; `gaps` name checks with `severity: "info"`. A chart without `x` reads the answer's time column, so its query needs a time bucket, and its `series` columns must be columns the query answers (a measure name, `<measure>:<window>`, or `<measure>:<compare>`).
 
 **Text bindings.** In `text`, `callout` and `notes` Markdown, `{{ tile.<block>.<column> }}` inserts a figure of a block with a query, and `{{ check.<name>.<figure> }}` a figure of a check: `left`, `right`, `difference`, `tolerance` for a comparison, `rows`, `unmatched` for a count, `share`, `max`, `rows`, `unmatched` for a share, `newest`, `limit` for a `fresh` check.
 
@@ -242,7 +245,7 @@ With another name, with `choices`, or without `"remember": "url"`, it is an ordi
 
 A block follows it with `"window": { "$param": "range" }`, and its query needs `time`. A block without that keeps its own dates, and the page says so under it ("Its own dates: this month"). These keep theirs:
 
-- A comparison. `windows` can't follow, so in a tile with this month against last month, `window` stays fixed too.
+- A comparison by `windows`, which can't follow: a tile with this month against the whole of last month keeps `window` fixed too. One with `compare` can follow, and is then compared with the dates before those chosen.
 - A block about one fixed period, or about how things stand now, such as open orders.
 
 A chart's `bucket` doesn't change with the range, so pick one that fits the default: `day` for 30 days, `month` for 12 months.
@@ -491,15 +494,14 @@ The person asks: "Make me a dashboard over the listing changes: changes per mont
                 "source": "changes",
                 "time": { "field": "changed_on" },
                 "window": "this_month",
-                "windows": ["previous_month"],
+                "compare": "previous",
                 "measures": [{ "name": "changes", "op": "count" }]
             },
             "tiles": [
                 {
                     "measure": "changes",
                     "label": "Listing changes",
-                    "comparison": "changes:previous_month",
-                    "comparisonLabel": "vs last month",
+                    "comparison": "changes:previous",
                     "highlight": true
                 }
             ]
@@ -537,8 +539,8 @@ The person asks: "Make me a dashboard over the listing changes: changes per mont
 
 What each part does:
 
-- The `range` parameter is the dashboard's date range. The chart and the table follow it with `{ "$param": "range" }`; the tile keeps its own dates, because its comparison with last month doesn't move with a range.
-- The tile's `window` is the month shown and `windows` adds the comparison column `changes:previous_month`, which the tile's `comparison` names. A tile's `measure` and a chart's `series[].column` are measure names of the block's query.
+- The `range` parameter is the dashboard's date range. The chart and the table follow it with `{ "$param": "range" }`; the tile keeps its own dates, because it is about this month.
+- The tile's `window` is the month shown and `compare` adds the comparison column `changes:previous`, which the tile's `comparison` names: as many days of last month as have passed of this one. The tile says which days those are, so it needs no `comparisonLabel`. A tile's `measure` and a chart's `series[].column` are measure names of the block's query.
 - The bar chart reads its x axis from the query's time bucket, so it needs `time` with a `bucket` and no `x`.
 - A table groups by `groupBy`; its `label.column` is that grouping and each of its `columns[].column` is a measure. A spec has no `limit`: sort the measure `desc` and the biggest rows come first.
 

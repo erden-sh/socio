@@ -169,3 +169,39 @@ it('says the same rows once, though one of the figures reads their amount twice'
     expect(lines.shared.a![0]!.text.values).toEqual({ count: 3, others: ['Spread', 'Sales'] });
     expect(lines.shared.a![0]!.parts).toEqual({ spread: { 0: ['highest', 'lowest'] } });
 });
+
+it('says which table the rows are in, where that is one', () => {
+    const lack = (rows: number, question: string, table?: string) => ({
+        ...{ metric: 'net', measure: `m${question}`, rows, question },
+        ...(table === undefined ? {} : { table }),
+    });
+    const says = (missing: Record<string, object[]>) =>
+        missingAmounts(
+            { totalsMissing: missing } as never,
+            new Map(Object.keys(missing).map((name) => [name, name])),
+            () => true,
+        ).map(({ key, values }) => [key, values.table]);
+    expect(says({ net: [lack(9, 'a', 'payments')] })).toEqual([['no-amount-in', 'payments']]);
+    // One row may lack both of its amounts.
+    expect(says({ net: [lack(9, 'a', 'payments'), lack(2, 'b', 'payments')] })).toEqual([
+        ['no-amount-some-in', 'payments'],
+    ]);
+    expect(says({ net: [lack(9, 'a', 'payments'), lack(2, 'b', 'refunds')] })).toEqual([['no-amount-some', undefined]]);
+    // A server from before, or rows that weren't kept.
+    expect(says({ net: [lack(9, 'a')] })).toEqual([['no-amount', undefined]]);
+    // One line for three figures names it only when it is the same for all.
+    const three = (last: string) => ({
+        ...{ x: [lack(1, 'a', 'payments')], y: [lack(1, 'b', 'payments')], z: [lack(1, 'c', last)] },
+    });
+    expect(says(three('payments'))).toEqual([['no-amount-some-in', 'payments']]);
+    expect(says(three('refunds'))).toEqual([['no-amount-some', undefined]]);
+});
+
+it('tells the table to who doesn’t have metrics too, and still not what a metric is made of', () => {
+    const lacks = { metric: 'refunds', measure: 'cents', rows: 9, question: 'q', table: 'payments' };
+    const column = { name: 'rate', measure: 'rate', kind: 'percent', role: 'measure' };
+    const answer = { status: 'ok', result: { columns: [column], rows: [], totalsMissing: { rate: [lacks] } } };
+    const told = withoutWorkings(answer as never) as unknown as typeof answer;
+    expect(told.result.totalsMissing.rate[0]!.table).toBe('payments');
+    expect(JSON.stringify(told)).not.toMatch(/refunds|cents/);
+});

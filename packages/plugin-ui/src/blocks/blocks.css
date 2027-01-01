@@ -187,8 +187,20 @@
     cursor: pointer;
 }
 @media (pointer: coarse) {
+    /* The target is 44 px; the sentence it ends keeps its lines close. */
     .block-note button {
-        min-height: 44px;
+        position: relative;
+    }
+    .block-note button::after {
+        position: absolute;
+        inset: 50% 0 auto;
+        height: 44px;
+        content: '';
+        transform: translateY(-50%);
+    }
+    /* Two of them never share a place to tap. */
+    .block-note:has(button) + .block-note:has(button) {
+        margin-top: 30px;
     }
 }
 

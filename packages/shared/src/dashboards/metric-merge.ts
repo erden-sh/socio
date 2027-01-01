@@ -70,6 +70,8 @@ export interface ReadResult extends SpecResult {
     total?: ReadRow;
     /** Of its total, where that was read from its table: by measure, which rows lack an amount (`MissingAmounts.question`). */
     questions?: Readonly<Record<string, string>>;
+    /** Beside them: the table those rows are in. */
+    table?: string;
     /** By step (`''` without steps): what stands for a group it has no row for, where that isn't told by there being none. */
     absent?: ReadonlyMap<string, ReadRow>;
     /** By step, as `absent`: the sample its groups are of, those it doesn't have too. */
@@ -144,14 +146,20 @@ function figuresOf(
     /** A read's figure, its missing amounts with which rows they are. */
     const asked = (i: number, part?: 0 | 1): Figure => {
         const { missing, ...own } = found[i]!;
-        const questions = total ? results[i]!.questions : undefined;
+        const { questions, table } = total ? results[i]! : {};
         return {
             ...own,
             ...(missing
                 ? {
                       missing: missing.map((one) => {
                           const question = questions?.[one.measure];
-                          return question ? { ...one, question, ...(part === undefined ? {} : { part }) } : one;
+                          return question
+                              ? {
+                                    ...{ ...one, question },
+                                    ...(table === undefined ? {} : { table }),
+                                    ...(part === undefined ? {} : { part }),
+                                }
+                              : one;
                       }),
                   }
                 : {}),

@@ -30,11 +30,13 @@ function figuresOf(result: SpecResult): SpecResult {
         Object.fromEntries(
             Object.entries(missing).map(([column, lacks]) => [
                 column,
-                lacks.map(({ metric, measure, rows, question, part }) => ({
+                lacks.map(({ metric, measure, rows, question, table, part }) => ({
                     metric: shown.has(metric) ? metric : other('part', metric),
                     measure: other('amount', JSON.stringify([metric, measure])),
                     rows,
                     ...(question ? { question } : {}),
+                    // Not what a metric is made of, but whose rows these are: a table they may read.
+                    ...(table === undefined ? {} : { table }),
                     // Only where the name doesn't tell a ratio's two apart, as with two versions of one metric:
                     // else one's count would stand for both.
                     ...(part !== undefined && lacks.some((one) => one.metric === metric && one.part !== part)

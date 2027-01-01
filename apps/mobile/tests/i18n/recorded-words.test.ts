@@ -68,6 +68,7 @@ it('has every line in en-XA too, with no raw key, English or gap left', () => {
         'zone',
         'newest',
         'time',
+        'table',
     ];
     const values: Words['values'] = {
         ...Object.fromEntries(names.map((name) => [name, 'Acme'])),
