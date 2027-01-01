@@ -585,6 +585,26 @@ it('gives who can’t read one of the metrics the blocks without it, and says wh
     }
 });
 
+it('names the table of rows without an amount to who may read it, and to nobody else', async () => {
+    // A sale and a refund without an amount.
+    const window = { between: ['2025-05-01', '2025-08-31'] };
+    const id = await f.make({
+        sales: tiles({ metric: 'sales', window }),
+        rate: tiles({ metric: 'refund_rate', window }),
+    });
+    await f.goLive(id);
+    const tables = (of: Awaited<ReturnType<typeof run>>, name: string) => {
+        const answer = of.blocks[name]!;
+        const missing = answer.status === 'ok' ? answer.result.totalsMissing : undefined;
+        return Object.values(missing ?? {}).flatMap((lacks) => lacks.map(({ table }) => table));
+    };
+    const alices = await run(f.alice, id);
+    expect([tables(alices, 'sales'), tables(alices, 'rate')]).toEqual([['payments'], ['refunds', 'payments']]);
+    const bobs = await run(f.bob, id);
+    expect(tables(bobs, 'sales')).toEqual(['payments']);
+    expect(bobs.blocks.rate).toEqual({ status: 'no_access', source: 'refund_rate' });
+});
+
 /** Refunds over sales for a month whose rows are all on its second day, and why it is empty. */
 it.each([
     ['days of every kind', 11, 260 / 2400, undefined],
@@ -1189,8 +1209,11 @@ it.each([
     const by = <T>(of: T | undefined) => of && { [metric]: of };
     const result = resultOf(await run(f.alice, id), 'whole');
     expect(result.totals).toEqual({ [metric]: value });
-    const told = result.totalsMissing?.[metric]?.map(({ question: _, part: _part, ...one }) => one);
+    const told = result.totalsMissing?.[metric]?.map(({ question: _, table: _table, part: _part, ...one }) => one);
     expect([result.totalsEmpty, by(told)]).toEqual([by(why), by(missing)]);
+    // Each with the table those rows are in: a ratio's two may read different ones.
+    const tables = result.totalsMissing?.[metric]?.map((one) => one.table);
+    expect(tables).toEqual(missing?.map((one) => (one.metric === 'refunds' ? 'refunds' : 'payments')));
     expect(result).not.toHaveProperty('amountsUnchecked');
     for (const call of [f.socio, f.agent]) {
         const [block] = (await call('preview_dashboard', { id })).blocks;
