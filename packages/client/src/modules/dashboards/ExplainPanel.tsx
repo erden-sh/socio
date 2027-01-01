@@ -70,6 +70,8 @@ export interface ExplainPanelProps {
     params: ParamValues;
     /** Whose the dashboard is: whom to ask that it be changed. */
     owner?: string;
+    /** Whether the person may change it themselves. */
+    canEdit?: boolean;
     /** The page is waiting for its own figures: what to ask about isn't settled yet. */
     waiting: boolean;
     /** The figure the page shows, in the row with this key if there is one, or undefined when it shows none to compare with. */
@@ -296,8 +298,11 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
     );
     const newer = known && 'newer' in known ? known.newer : undefined;
     // Who may switch it reads that they can; who may not, whom to ask. Nobody can switch to one that is archived.
-    const askWho = useAskWho(recounted && !newer && !(known && 'archived' in known) ? props.owner : undefined);
-    const stays = newer
+    const archived = !!known && 'archived' in known;
+    // The page isn't told of a version that came out since it was read; who may change the dashboard may switch to it.
+    const canSwitch = !!newer || (!!recounted && !!props.canEdit && !archived);
+    const askWho = useAskWho(recounted && !canSwitch && !archived ? props.owner : undefined);
+    const stays = canSwitch
         ? 'dashboards:newer.yours'
         : askWho
           ? 'dashboards:newer.stays-asked'
@@ -438,7 +443,7 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
                           ].join(' ')
                         : t('dashboards:newer.since', { version: newer!.version })}
                     {/* Only who may change the dashboard is told of one to change to. */}
-                    {newer && (
+                    {canSwitch && (
                         <>
                             {' '}
                             <CompareLink dashboardId={on.dashboardId} />

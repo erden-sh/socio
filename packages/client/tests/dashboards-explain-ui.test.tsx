@@ -409,6 +409,25 @@ describe('whom to ask to switch a dashboard to a newer version', () => {
         await page('u-bob');
         await open();
         await until(() => panel()!.textContent!.includes('ask Ada, who owns the dashboard.'), 'whom to ask');
+        expect(panel()!.textContent).not.toContain('You can switch it');
+    });
+
+    it('is nobody for an editor either way: of such a version too, they read that they can', async () => {
+        const { dashboard: shown } = server.dashboard;
+        delete shown.notes;
+        shown.canEdit = true;
+        await page('u-bob');
+        await open();
+        await until(() => panel()!.textContent!.includes('You can switch it to version 2'), 'that they can');
+        expect(panel()!.querySelector('a[href="/dashboards/db1/compare"]')).not.toBeNull();
+        expect(panel()!.textContent).not.toContain('ask Ada');
+        act(() => root.render(null));
+        // To one that is archived nobody can.
+        shown.metrics!.names.net = { ...info('Net sales'), archived: true } as never;
+        await page('u-bob');
+        await open();
+        await until(() => panel()!.textContent!.includes(`${before}${editors}`), 'the sentence as it was');
+        expect(panel()!.textContent).not.toMatch(/You can switch|ask Ada|Compare/);
     });
 
     it('is no question to who may switch it', async () => {

@@ -1010,6 +1010,7 @@ function OpenDashboard({ id }: { id: string }) {
                     version={run?.version}
                     params={run?.params ?? params}
                     owner={dashboard.ownerUserId}
+                    canEdit={dashboard.canEdit}
                     waiting={!run && !runError}
                     shown={(block, metric, row) => {
                         const answer = run?.blocks[block];
