@@ -242,7 +242,7 @@ const withoutQuestions = (missing: MissingFigures): MissingFigures =>
     Object.fromEntries(
         Object.entries(missing).map(([column, lacks]) => [
             column,
-            lacks.map(({ question: _, part: _part, ...one }) => one),
+            lacks.map(({ question: _, table: _table, part: _part, ...one }) => one),
         ]),
     );
 
