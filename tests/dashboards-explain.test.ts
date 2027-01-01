@@ -1146,6 +1146,32 @@ it('names the days so far of dates that go on after today, unless a row it count
     expect((await months('refunds'))[1]).toEqual(['2026-11-01', so('2026-11-01', '2026-11-30'), 1]);
 });
 
+it('leaves out days to come whose rows a count skips, and not those that a sum says have no amount', async () => {
+    fixedDay();
+    const f = await world([
+        row('p1', 'charge', 100, '2026-11-05'),
+        row('p2', 'charge', null, '2026-11-25', { region: null }),
+    ]);
+    const counted = (metric: string, op: 'count' | 'count_distinct', field: string) =>
+        flowMetric(f.sales, metric, {
+            basis: undefined,
+            measures: [{ name: 'n', op, field }] as never,
+            value: 'n',
+            ...(op === 'count_distinct' ? { kind: 'distinct' } : {}),
+        });
+    await published(f, counted('paid', 'count', 'amount_cents'));
+    await published(f, counted('regions_sold', 'count_distinct', 'region'));
+    await published(f, flowMetric(f.sales));
+    const window = { between: ['2026-11-01', '2026-11-30'] };
+    const of = async (metric: string) => {
+        const { value, range, reads } = await f.figure(await f.make([metric], { metric, window }), metric);
+        return [value, range!.to, reads[0]!.missing?.[0]?.rows];
+    };
+    expect(await of('paid')).toEqual([1, '2026-11-18', undefined]);
+    expect(await of('regions_sold')).toEqual([1, '2026-11-18', undefined]);
+    expect(await of('gross_sales')).toEqual([100, '2026-11-30', 1]);
+});
+
 it('explains a ratio in one step by both its parts, and 0 where only another metric has rows', async () => {
     const f = await world();
     await published(f, flowMetric(f.sales));

@@ -472,8 +472,10 @@ export async function explainFigure(
                     return false;
                 }
                 const rows = countedRows(part.definition);
-                const where = rows?.of.where;
-                const measures: BaseMeasure[] = [{ name: 'later', op: 'count', ...(where ? { where } : {}) }];
+                // A count skips rows without its field. A sum's without an amount are still said and listed here.
+                const { field, ...taken } = rows?.of ?? {};
+                const counted = rows?.amounts || field === undefined ? taken : { field, ...taken };
+                const measures: BaseMeasure[] = [{ name: 'later', op: 'count', ...counted }];
                 if (
                     !rows ||
                     !fitsQuery(measures, [read.query.filter as FilterNode | undefined, verifiedOf(def, read)])
