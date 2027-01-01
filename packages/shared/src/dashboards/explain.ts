@@ -128,7 +128,7 @@ export interface ExplainedFigure {
     missing?: MissingAmounts[];
     /** The amounts it may lack couldn't be counted, so that none are named says nothing. */
     amountsUnchecked?: true;
-    /** The days it counts; null when it has none. */
+    /** The days it counts, until today where nothing it counts is dated later; null when it has none. */
     range: MetricRange | null;
     /** With a level in it: the day that is from. */
     asOf?: string;
