@@ -12,6 +12,7 @@ import { daysText } from '../locale.js';
 import type { DashboardResponse } from './api.js';
 import type { ReadDefinition } from './definition.js';
 import { bindingsFor, blockUnverified, type DashboardCheckResult, type DashboardFigures } from './evaluate.js';
+import { metricsOf, type MetricDashboard } from './metric-refs.js';
 import {
     blockDates,
     blockHasWindow,
@@ -117,6 +118,15 @@ export const datelessBlocks = (
     { metrics, notes }: Pick<DashboardResponse['dashboard'], 'metrics' | 'notes'>,
 ): readonly string[] =>
     notes?.dateless ?? Object.keys(metrics?.blocks ?? {}).filter((name) => !blockHasWindow(def, name));
+
+/** The same of a definition nobody saved, from it as it was written and with its metrics filled in (`def`). */
+export const unsavedDateless = (written: unknown, def: ReadDefinition): readonly string[] =>
+    Object.keys(def.blocks).filter(
+        (name) => metricsOf(written as MetricDashboard, name).length > 0 && !blockHasWindow(def, name),
+    );
+
+/** Whether a block's line says that its figures are as they are now. */
+export const saysNow = ({ key }: RangeLine): boolean => key.startsWith('dashboards:dates.now');
 
 /**
  * The line under a block of a dashboard with a date range: the dates it
