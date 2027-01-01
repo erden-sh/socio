@@ -31,6 +31,7 @@ import { blockDates, checksOtherDates, filled } from '@socio/shared/dashboards/r
 import { blockDatesLine, checkDatesLine, saysNow, tooManyLine } from '@socio/shared/dashboards/range-lines';
 import { blockDays, comparedDays, type RecordedText } from '@socio/shared/dashboards/recorded-notes';
 import type { NewerFigure } from '@socio/shared/dashboards/recount';
+import { blockSource, type ParamValues } from '@socio/shared/dashboards/resolve';
 import { type ClosedRange, todayIn } from '@socio/shared/dataset-query/dates';
 import type { SpecColumn, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import { dateTimeFormat } from '@socio/shared/locale';
@@ -372,7 +373,10 @@ function OneBlock({
               )
             : undefined;
     const dates = said && (props.dates || saysNow(said)) ? said : undefined;
-    const days = props.run && !props.failed && !props.dates && !dates ? daysUnder(block, result, figures) : undefined;
+    const days =
+        props.run && !props.failed && !props.dates && !dates
+            ? daysUnder(props.def, name, params, result, figures)
+            : undefined;
     /** A level's tiles say in themselves that they are as of now; its other blocks say it under them. */
     const asOf =
         dates && result && block.type === 'tiles' && props.dateless?.includes(name) ? saidRange(dates) : undefined;
@@ -662,15 +666,25 @@ function OneBlock({
     }
 }
 
+/** Whether `column` holds the dates that a block's period is of: its steps, or a grouping by the same date. */
+function isPeriods(def: ReadDefinition, name: string, params: ParamValues, column: SpecColumn): boolean {
+    const source = blockSource(def as Parameters<typeof blockSource>[0], name);
+    const query = source && (filled(def, source.query, params) as { time?: { field?: unknown } });
+    return column.role === 'time' || (column.role === 'group' && !!column.field && column.field === query?.time?.field);
+}
+
 /**
  * The days to say under a block on a page that says none above it. Not under tiles, which say them in themselves, nor
- * where the rows or the axis are dates.
+ * where the rows or the axis are the dates that the period is of.
  */
 function daysUnder(
-    block: ReadDefinition['blocks'][string],
+    def: ReadDefinition,
+    name: string,
+    params: ParamValues,
     result: SpecResult | undefined,
     figures: DashboardFigures,
 ): RecordedText | undefined {
+    const block = def.blocks[name]!;
     if ('markdown' in block) {
         const quoted = Object.keys(bindingsFor(block.markdown ?? '', figures)).map((ref) => {
             const binding = parseBinding(ref);
@@ -680,13 +694,13 @@ function daysUnder(
         const [first, ...others] = quoted;
         return others.every((one) => JSON.stringify(one) === JSON.stringify(first)) ? first : undefined;
     }
-    const isTime = (name: string) => result?.columns.some((one) => one.name === name && one.role === 'time');
     if (!result || (block.type !== 'table' && block.type !== 'bar' && block.type !== 'line')) {
         return undefined;
     }
     const [by, columns] =
         block.type === 'table' ? [block.label.column, block.columns] : [xOf(result, block.x), block.series];
-    return isTime(by)
+    const shown = result.columns.find((one) => one.name === by);
+    return shown && isPeriods(def, name, params, shown)
         ? undefined
         : blockDays(
               result,

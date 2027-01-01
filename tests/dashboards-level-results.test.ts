@@ -503,13 +503,13 @@ it('marks a balance whose groups add up to its total, and no average, ratio or f
     expect(marked([total], 'total', 'flow')).toBeUndefined();
 });
 
-it('says of a level, and of what divides by one, that the earlier figure is of one day', () => {
+it('says of a level, and of what divides by one, that the earlier figure is of one day, and of a level’s own', () => {
     const results = [levelResult(asked('2026-11-01', '2026-11-30'), { whole: NIGHTS }), answer('paid', [], 5)];
     const earlier = { range: { from: '2026-10-02', to: '2026-10-31' }, steps: new Map(), results };
     const { columns } = mergeMetricResults(plan({ compare: 'previous' }), results, earlier as never);
     expect(columns.map(({ name, ofDay }) => [name, ofDay])).toEqual([
         ...[
-            ['open', undefined],
+            ['open', true],
             ['open:previous', true],
         ],
         ...[

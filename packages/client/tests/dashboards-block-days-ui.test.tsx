@@ -144,65 +144,117 @@ describe('a page without a date range', () => {
     });
 });
 
-it('says nothing under a text that quotes figures of several periods, and the days under one that quotes them of one', () => {
+describe('by the figures that a block shows', () => {
+    const series = (...columns: string[]) => columns.map((column) => ({ column, label: column }));
+    const query = (window: QueryWindow, by?: object) => ({
+        ...{ source: 'orders', measures: [{ name: 'orders', op: 'count' }], time: { field: 'ordered_on' }, window },
+        ...(by ? { groupBy: [by] } : {}),
+    });
     const tiles = (window: QueryWindow) => ({
-        type: 'tiles',
-        title: 'Orders',
-        query: { source: 'orders', measures: [{ name: 'orders', op: 'count' }], time: { field: 'ordered_on' }, window },
+        ...{ type: 'tiles', title: 'Orders', query: query(window) },
         tiles: [{ label: 'Orders', measure: 'orders' }],
     });
     const text = (markdown: string) => ({ type: 'text', title: 'Words', markdown });
-    const def = readDashboardDefinition({
-        schema: 1,
-        title: 'Acme',
-        sources: { orders: { dataset: 'ds', table: 'orders' } },
-        layout: { rows: [{ blocks: ['now', 'same', 'earlier'] }, { blocks: ['one', 'several'] }] },
-        blocks: {
-            ...{ now: tiles('this_month'), same: tiles('this_month'), earlier: tiles('previous_month') },
-            one: text('{{tile.now.orders}} and {{tile.same.orders}}'),
-            several: text('{{tile.now.orders}} after {{tile.earlier.orders}}'),
+    const table = (by: object, label: string, ...columns: string[]) => ({
+        ...{ type: 'table', title: 'Table', query: query('this_month', by) },
+        ...{ label: { column: label, label }, columns: series(...columns) },
+    });
+    const region = { field: 'region' };
+    const month = (field: string) => ({ field, bucket: 'month' });
+    const shown = {
+        ...{ now: tiles('this_month'), same: tiles('this_month'), earlier: tiles('previous_month') },
+        one: text('{{tile.now.orders}} and {{tile.same.orders}}'),
+        several: text('{{tile.now.orders}} after {{tile.earlier.orders}}'),
+        compared: text('{{tile.now.orders:previous_month}} before'),
+        beside: table(region, 'region', 'orders', 'orders:previous_month'),
+        comparedOnly: table(region, 'region', 'orders:previous_month'),
+        // A level beside a count, in one answer.
+        count: text('{{tile.earlier.orders}} orders'),
+        level: text('{{tile.earlier.open}} open'),
+        months: table(month('ordered_on'), 'ordered_on', 'orders'),
+        line: {
+            ...{ type: 'line', title: 'Line', query: query('this_month', month('ordered_on')) },
+            ...{ x: 'ordered_on', xLabel: 'Month', series: series('orders') },
         },
-    })!;
-    const answer = (window: QueryWindow) => {
-        const range = windowRange(window, TODAY);
-        return {
-            status: 'ok',
-            result: {
-                columns: [{ name: 'orders', kind: 'number', role: 'measure' }],
-                rows: [],
-                totals: { orders: 84 },
-                window: { label: windowLabel(window), ...range, partial: TODAY <= range.to },
-                today: TODAY,
-                warnings: [],
-            },
-        };
+        // Dates, and not those of the period.
+        signups: table(month('signed_up_on'), 'signed_up_on', 'orders'),
     };
-    const blocks = { now: answer('this_month'), same: answer('this_month'), earlier: answer('previous_month') };
-    const at = Date.parse(`${TODAY}T12:00:00Z`);
-    const host = document.createElement('div');
-    document.body.append(host);
-    root = createRoot(host);
-    act(() =>
-        root!.render(
-            <DashboardBlocks
-                def={def}
-                run={{ schema: 1, version: 1, params: {}, timeZone: 'UTC', at, blocks, checks: [] } as never}
-                open={{}}
-                onOpen={() => undefined}
-                loadDetail={() => Promise.reject(new Error('No rows open here.'))}
-            />,
-        ),
-    );
-    const under = (name: string) =>
-        [...host.querySelectorAll(`[data-block="${name}"] [data-slot="block-dates"]`)].map((line) =>
-            line.textContent!.replaceAll(/\s/g, ' '),
+
+    /** The line under each block. */
+    function under() {
+        const def = readDashboardDefinition({
+            schema: 1,
+            title: 'Acme',
+            sources: { orders: { dataset: 'ds', table: 'orders' } },
+            layout: { rows: Object.keys(shown).map((name) => ({ blocks: [name] })) },
+            blocks: shown,
+        })!;
+        expect(Object.values(def.blocks).map(({ type }) => type)).not.toContain('unsupported');
+        const dated = (window: QueryWindow) => {
+            const range = windowRange(window, TODAY);
+            return { label: windowLabel(window), ...range, partial: TODAY <= range.to };
+        };
+        const answer = (window: QueryWindow, by?: string) => {
+            const figures = { orders: 84, 'orders:previous_month': 80, open: 7 };
+            const measure = { kind: 'number', role: 'measure' };
+            return {
+                status: 'ok',
+                result: {
+                    columns: [
+                        ...(by
+                            ? [{ name: by, field: by, kind: by === 'region' ? 'text' : 'date', role: 'group' }]
+                            : []),
+                        { ...measure, name: 'orders' },
+                        { ...measure, name: 'orders:previous_month', window: 'previous_month' },
+                        { ...measure, name: 'open', ofDay: true },
+                    ],
+                    rows: by ? [{ values: { [by]: by === 'region' ? 'North' : '2026-12-01', ...figures } }] : [],
+                    totals: figures,
+                    window: dated(window),
+                    windows: [dated('previous_month')],
+                    sampled: true,
+                    today: TODAY,
+                    warnings: [],
+                },
+            };
+        };
+        const blocks = {
+            ...{ now: answer('this_month'), same: answer('this_month'), earlier: answer('previous_month') },
+            ...{ beside: answer('this_month', 'region'), comparedOnly: answer('this_month', 'region') },
+            ...{ months: answer('this_month', 'ordered_on'), line: answer('this_month', 'ordered_on') },
+            signups: answer('this_month', 'signed_up_on'),
+        };
+        const at = Date.parse(`${TODAY}T12:00:00Z`);
+        const host = document.createElement('div');
+        document.body.append(host);
+        root = createRoot(host);
+        act(() =>
+            root!.render(
+                <DashboardBlocks
+                    def={def}
+                    run={{ schema: 1, version: 1, params: {}, timeZone: 'UTC', at, blocks, checks: [] } as never}
+                    open={{}}
+                    onOpen={() => undefined}
+                    loadDetail={() => Promise.reject(new Error('No rows open here.'))}
+                />,
+            ),
         );
-    expect(host.querySelector('[data-block="several"]')!.textContent).toContain('84 after 84');
-    expect([under('one'), under('several')]).toEqual([['December 1 – 10, so far.'], []]);
-    // A tile's days are in its card, not under it.
-    const line = host.querySelector('[data-block="earlier"] .data-tile [data-slot="tile-recorded"]');
-    expect(line!.textContent!.replaceAll(/\s/g, ' ')).toBe('November 1 – 30.');
-    expect(under('earlier')).toEqual([]);
+        const line = (name: string, slot: string) =>
+            host.querySelector(`[data-block="${name}"] ${slot}`)?.textContent?.replaceAll(/\s/g, ' ');
+        expect(host.querySelector('[data-block="several"]')!.textContent).toContain('84 after 84');
+        // A tile's days are in its card, not under it.
+        expect(line('earlier', '.data-tile [data-slot="tile-recorded"]')).toBe('November 1 – 30.');
+        return Object.fromEntries(Object.keys(shown).map((name) => [name, line(name, '[data-slot="block-dates"]')]));
+    }
+
+    it('says their days where those are of one period, and nothing where the rows are its dates', () => {
+        const [now, before] = ['December 1 – 10, so far.', 'November 1 – 30.'];
+        expect(under()).toEqual({
+            ...{ now: undefined, same: undefined, earlier: undefined },
+            ...{ one: now, several: undefined, compared: before, beside: now, comparedOnly: before },
+            ...{ count: before, level: undefined, months: undefined, line: undefined, signups: now },
+        });
+    });
 });
 
 it('keeps “Its own dates” for a page with a range that the block doesn’t follow', () => {
