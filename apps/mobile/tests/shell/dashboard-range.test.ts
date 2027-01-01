@@ -106,23 +106,83 @@ describe('its lines', () => {
         expect(rangeView({ definition: read([]), run, params: {}, asked: null }, NOW)).toBeNull();
     });
 
-    it('say no dates of a level, whether the server says so of the block or only of its metrics', () => {
+    it('say of a level that it is as of now, or of which day once it is kept longer, with a range or without one', () => {
         const level = JSON.parse(JSON.stringify(definition)) as { blocks: Record<string, { query: object }> };
         const { window: _, ...query } = level.blocks.by_region!.query as { window?: unknown };
         level.blocks.by_region!.query = query;
-        const said = (more: object) =>
-            dashboardBlocks({
+        const fresh = { ...run, at: NOW };
+        const kept = { ...run, at: NOW - 24 * 3_600_000 };
+        const last = { ...fresh, params: { ...run.params, range: 'previous_month' as const } };
+        const said = (more: object) => {
+            const line = dashboardBlocks({
                 definition: level as never,
-                run,
+                run: fresh,
                 failed: null,
                 open: {},
                 details: {},
                 now: NOW,
                 ...more,
             }).find(({ name }) => name === 'by_region')!.dates;
-        expect(said({})).not.toBeNull();
-        expect(said({ notes: { dateless: ['by_region'] } })).toBeNull();
-        expect(said({ metrics: { names: {}, blocks: { by_region: ['stock'] } } })).toBeNull();
+            return line && en(line);
+        };
+        expect(said({})).toBe('Its own dates: last year');
+        // Whether the server says so of the block or only of its metrics.
+        const notes = { dateless: ['by_region'] };
+        expect(said({ notes })).toBe('Now');
+        expect(said({ metrics: { names: {}, blocks: { by_region: ['stock'] } } })).toBe('Now');
+        expect(said({ notes, run: last })).toBe('Now, not for the dates above');
+        expect(said({ notes, run: kept })).toBe('As of Dec 28, 2026');
+        const { parameters: _range, ...without } = level as object as { parameters: unknown };
+        expect(said({ notes, definition: without })).toBe('Now');
+        expect(said({ definition: without })).toBeNull();
+    });
+
+    it('go by when the figures were read that a text quotes, not by the text’s own run', () => {
+        const earlier = NOW - 24 * 3_600_000;
+        const stock = { ...kpis, query: { ...kpis.query, window: undefined } };
+        const text = (markdown: string) => ({ type: 'text', title: 'Summary', markdown });
+        const more = {
+            one: text('{{ tile.kpis.net }}'),
+            both: text('{{ tile.kpis.net }} and {{ tile.other.net }}'),
+            note: { ...text('{{ tile.kpis.net }}'), type: 'notes' },
+            warning: { type: 'callout', title: 'Look', tone: 'warning', lead: 'Look', markdown: '{{ tile.kpis.net }}' },
+        };
+        const def = {
+            ...definition,
+            layout: { rows: Object.keys(more).map((name) => ({ blocks: [name] })) },
+            blocks: { ...definition.blocks, kpis: stock, other: stock, ...more },
+        } as unknown as ReadDefinition;
+        const said = (times: Partial<ShownRun>) => {
+            const blocks = { ...run.blocks, other: run.blocks.kpis! };
+            const shown = { ...run, at: NOW, blocks, ...times } as ShownRun;
+            const input = { definition: def, run: shown, failed: null, open: {}, details: {}, now: NOW };
+            const views = dashboardBlocks({ ...input, notes: { dateless: ['kpis', 'other'] } });
+            return Object.fromEntries(views.map(({ name, dates }) => [name, dates && en(dates)]));
+        };
+        const all = (line: string, both = line) => ({ one: line, both, note: line, warning: line });
+        const old = 'As of Dec 28, 2026';
+        const mixed = 'Figures with their own dates';
+        expect(said({})).toEqual(all('Now'));
+        // A refresh that couldn't read them kept yesterday's.
+        expect(said({ kept: { blocks: { kpis: earlier, other: earlier }, checks: {} } })).toEqual(all(old));
+        expect(said({ kept: { blocks: { kpis: earlier }, checks: {} } })).toEqual(all(old, mixed));
+        // Yesterday's run, of which one block was read again.
+        expect(said({ at: earlier, again: { kpis: NOW } })).toEqual(all('Now', mixed));
+    });
+
+    it('say inside a level’s tile that it is as of now, or once under several', () => {
+        const tiled = (count: number, run: ShownRun) => {
+            const block = { ...kpis, tiles: kpis.tiles.slice(0, count), query: { ...kpis.query, window: undefined } };
+            const def = { ...definition, blocks: { ...definition.blocks, kpis: block } } as unknown as ReadDefinition;
+            const input = { definition: def, run, failed: null, open: {}, details: {}, now: NOW };
+            const all = dashboardBlocks({ ...input, notes: { dateless: ['kpis'] } });
+            const view = all.find(({ name }) => name === 'kpis') as Extract<(typeof all)[number], { kind: 'tiles' }>;
+            return [view.dates && en(view.dates), ...view.tiles.map(({ asOf }) => asOf && en(asOf))];
+        };
+        const fresh = { ...run, at: NOW };
+        expect(tiled(1, fresh)).toEqual([null, 'Now']);
+        expect(tiled(2, fresh)).toEqual(['Now', undefined, undefined]);
+        expect(tiled(1, { ...run, at: NOW - 24 * 3_600_000 })).toEqual([null, 'As of Dec 28, 2026']);
     });
 
     it('propose a shorter range where a block that follows it took too long, and name the dates of one that doesn’t', () => {

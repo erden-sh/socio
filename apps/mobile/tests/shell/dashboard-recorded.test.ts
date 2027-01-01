@@ -63,7 +63,7 @@ const OCTOBER = { label: 'previous_period', from: '2026-10-01', to: '2026-10-31'
 const REGION: SpecColumn = { name: 'region', role: 'group', kind: 'text' };
 const MONTH: SpecColumn = { name: 'month', role: 'time', kind: 'date' };
 const OPEN: SpecColumn = { name: 'open', role: 'measure', kind: 'number' };
-const BEFORE: SpecColumn = { ...OPEN, name: 'open:previous', window: 'previous_period' };
+const BEFORE: SpecColumn = { ...OPEN, name: 'open:previous', window: 'previous_period', ofDay: true };
 const RATE: SpecColumn = { ...OPEN, name: 'rate' };
 const answer = (columns: SpecColumn[], rows: SpecRow[], more: Partial<SpecResult> = {}): SpecResult => ({
     ...{ engine: 'sqlite', columns, rows, totals: null, truncated: false, timeZone: 'UTC', today: '2026-12-10' },
@@ -112,13 +112,18 @@ const definition = readDashboardDefinition({
 const WORDS = { none: 'No value', other: 'Other values', total: 'Total' };
 const VALUE_WORDS = { ...WORDS, checked: 'Checked', unchecked: 'Not checked', yes: 'Yes', no: 'No' };
 
-function draw(name: keyof typeof BLOCKS, result: SpecResult, detail?: { row: string; result: SpecResult }) {
+function draw(
+    name: keyof typeof BLOCKS,
+    result: SpecResult,
+    detail?: { row: string; result: SpecResult },
+    def = definition,
+) {
     const run = {
         ...{ schema: 1, version: 1, params: {}, timeZone: 'UTC', checks: [], at: 1 },
         blocks: { [name]: { status: 'ok', result } },
     } as unknown as DashboardRunResponse;
     const view = dashboardBlocks({
-        ...{ definition, run, failed: null, now: 1 },
+        ...{ definition: def, run, failed: null, now: 1 },
         open: detail ? { [name]: [detail.row] } : {},
         details: detail
             ? { [detailKey(name, detail.row)]: { status: 'ready', answer: { status: 'ok', result: detail.result } } }
@@ -141,6 +146,45 @@ function read(...asked: Parameters<typeof draw>) {
     act(() => renderer.unmount());
     return texts.slice(1);
 }
+
+it('says which days a tile’s figure is compared with, and the period’s name where the answer doesn’t', () => {
+    const before = { ...BEFORE, ofDay: undefined } as unknown as SpecColumn;
+    const row = { values: { open: 40, 'open:previous': 32 } };
+    const said = (more: Partial<SpecResult>) => read('tile', answer([OPEN, before], [row], more))[3];
+    expect(said({})!.replaceAll(/\s/g, ' ')).toBe('vs Oct 1 – 31');
+    // On two lines they part after the dash, not within a date.
+    expect(said({})!.match(/ /g)).toHaveLength(1);
+    expect(said({ windows: [] })).toBe('vs previous period');
+});
+
+it('names a week by all its days, and says how many of them count', () => {
+    const rows = [
+        { values: { month: '2026-11-30', open: 7 } },
+        { values: { month: '2026-12-07', open: 4 }, partial: true as const, cut: [{ days: 4, of: 7 }] },
+    ];
+    const weeks = (name: 'line' | 'months') => {
+        const block = definition.blocks[name]!;
+        const week =
+            name === 'line'
+                ? { ...block, bucket: 'week' }
+                : { ...block, label: { column: 'month', label: 'Week', bucket: 'week' } };
+        const blocks = { ...definition.blocks, [name]: week } as unknown as ReadDefinition['blocks'];
+        return draw(name, answer([MONTH, OPEN], rows), undefined, { ...definition, blocks }).view;
+    };
+    const plain = (line: Line | undefined) => line && en(line).replaceAll(/\s/g, ' ');
+    // As Hermes has them, without `formatRange`.
+    const days = ['Nov 30 – Dec 6, 2026', 'Dec 7 – Dec 13, 2026'];
+    const table = weeks('months') as Extract<BlockView, { kind: 'table' }>;
+    const chart = weeks('line') as Extract<BlockView, { kind: 'chart' }>;
+    expect(table.table!.rows.map(({ label }) => plain(label))).toEqual(days);
+    for (const shown of [table.table!.rows, chart.chart!.columns]) {
+        expect(shown.map(({ asks }) => plain(asks!.title))).toEqual(days);
+        expect(shown.map(({ cut }) => plain(cut))).toEqual([undefined, 'Partial, 4 of 7 days']);
+    }
+    expect(chart.chart!.columns.map(({ title }) => plain(title))).toEqual(days);
+    // Under the axis a week stays short.
+    expect(chart.chart!.model.labels).toEqual(['Nov 30', 'Dec 7']);
+});
 
 it('says a tile’s day and that of what it is compared with, or why there is no figure', () => {
     const row = { values: { open: 40, 'open:previous': 32 } };

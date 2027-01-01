@@ -437,12 +437,20 @@ describe('unverified figures, rendered', () => {
             const renderer = render(view);
             layOut(renderer);
             const last = view.chart!.columns.length - 1;
-            const partial = JSON.stringify(dashboards('table.partial-row', { label: 'Dec 2026' }));
+            const days = JSON.stringify(webBlocks('mark.partial-days', { done: 2, count: 31 }));
             tap(renderer, view, last - 1);
-            expect(said(renderer)).not.toContain('table.partial-row');
+            expect(said(renderer)).not.toContain('partial');
             tap(renderer, view, last);
-            expect(said(renderer)).toContain(partial);
-            expect(boxOf(renderer).accessibilityValue.text).toContain(partial);
+            expect(said(renderer)).toContain(`Dec 2026${days}`);
+            expect(boxOf(renderer).accessibilityValue.text).toContain(`Dec 2026, ${days}. `);
+            // From a server that doesn't say the days.
+            const column = { ...view.chart!.columns[last]!, cut: undefined };
+            const columns = [...view.chart!.columns.slice(0, -1), column] as NonNullable<typeof view.chart>['columns'];
+            const older = { ...view, chart: { ...view.chart!, columns } };
+            const without = render(older);
+            layOut(without);
+            tap(without, older, last);
+            expect(said(without)).toContain(JSON.stringify(dashboards('table.partial-row', { label: 'Dec 2026' })));
         });
 
         it('keeps the place with new figures, and lets it go when the columns are other ones', () => {
@@ -720,8 +728,9 @@ describe('a table at a phone’s width (#349)', () => {
         expect(grid.props.style.width).toBeGreaterThan(280);
     });
 
-    it('marks a period that isn’t whole with an asterisk, which a screen reader says as a word', () => {
+    it('says under a period that isn’t whole that it is partial, with its days where they are known', () => {
         const table = views().find((view) => view.name === 'by_region')!;
+        const cut = webBlocks('mark.partial-days', { done: 4, count: 7 });
         const marked =
             table.kind === 'table'
                 ? {
@@ -729,17 +738,27 @@ describe('a table at a phone’s width (#349)', () => {
                       table: {
                           ...table.table!,
                           rows: table.table!.rows.map((row, i) =>
-                              i === 0 ? { ...row, label: 'Dec 2026', partial: true } : row,
+                              i === 0
+                                  ? { ...row, label: 'Dec 2026', partial: true }
+                                  : i === 1
+                                    ? { ...row, label: 'Dec 7 – Dec 13, 2026', partial: true, cut }
+                                    : row,
                           ),
                       },
                   }
                 : table;
         const renderer = laidOut(marked, 323);
-        const [first] = labels(renderer, 'dashboard-row-by_region-');
-        expect(first!.props.children).toBe('Dec 2026*');
-        const said = spokenRows(renderer).filter((row) => row.includes('table.partial-row'));
-        expect(said).toHaveLength(1);
+        const names = labels(renderer, 'dashboard-row-by_region-').map((label) => label.props.children);
+        expect(names.slice(0, 2)).toEqual(['Dec 2026', 'Dec 7 – Dec 13, 2026']);
+        const under = renderer.root.findAll(
+            (node) => String(node.type) === 'Text' && String(node.props.testID).endsWith('-partial'),
+        );
+        expect(under.map((tag) => tag.props.children)).toEqual([dashboards('block.partial'), cut].map(wordsOf));
+        // On as many lines as it takes: its days are never cut.
+        expect(under.map((tag) => tag.props.numberOfLines)).toEqual([undefined, undefined]);
+        const said = spokenRows(renderer).slice(1, 3);
         expect(said[0]!.startsWith(partial('Dec 2026'))).toBe(true);
+        expect(said[1]!.startsWith(`Dec 7 – Dec 13, 2026, ${wordsOf(cut)}, `)).toBe(true);
     });
 
     it('shows a detail row’s name whole too, its tag under it', () => {
@@ -775,12 +794,14 @@ describe('a table at a phone’s width (#349)', () => {
         expect(found).toHaveLength(regions.rows.length);
         // A period that isn't whole is marked and said as in the row above it.
         const names = found.map((label) => String(label.props.children));
-        expect(names.map((name) => name.endsWith('*'))).toEqual(names.map((_, i) => i === 2));
+        const partialTag = wordsOf(dashboards('block.partial'));
+        const marked = found.map((label) => hostParent(label).findAllByProps({ children: partialTag }).length > 0);
+        expect(marked).toEqual(names.map((_, i) => i === 2));
         // The heading's row and the table's own up to the opened one, then the detail's.
         const said = spokenRows(renderer).slice(3, 3 + names.length);
-        expect(
-            said.map((row, i) => row.startsWith(`${i === 2 ? partial(names[i]!.slice(0, -1)) : names[i]!}, `)),
-        ).toEqual(names.map(() => true));
+        expect(said.map((row, i) => row.startsWith(`${i === 2 ? partial(names[i]!) : names[i]!}, `))).toEqual(
+            names.map(() => true),
+        );
         for (const label of found) {
             expect(label.props.numberOfLines).toBeUndefined();
             expect(hostParent(label).props.className).not.toMatch(/flex-row/);
@@ -830,14 +851,24 @@ describe('figures at the reader’s text size', () => {
         const side = tiles(['$293,265', '412'], 'net_sales');
         expect(side.widths).toEqual([undefined, undefined]);
         expect(side.marks.map(({ props }) => [props.name, props.size])).toEqual([
-            ['calculator', 14],
-            ['calculator', 14],
+            ['info', 14],
+            ['info', 14],
         ]);
         phone.fontScale = 3;
         const stacked = tiles(['9', '412'], 'net_sales');
         expect(stacked.widths).toEqual(['100%', '100%']);
         expect(stacked.marks.map(({ props }) => props.size)).toEqual([42, 42]);
         expect(stacked.texts.map(({ props }) => props.numberOfLines)).toEqual([1, 1]);
+    });
+
+    it('says of a level in its tile that it is as of now, to screen readers too', () => {
+        const base = { name: 'kpis', title: 'T', description: null, kept: null, dates: null, explains: [] };
+        const now = webBlocks('explain.title');
+        const one = { ...tile('105', 'open'), asOf: now };
+        const renderer = render({ ...base, kind: 'tiles', state: null, tiles: [one], recorded: [] } as never);
+        expect(hosts(renderer, 'dashboard-tile-kpis-0-as-of')[0]!.props.children).toBe(JSON.stringify(now));
+        const [button] = hosts(renderer, 'dashboard-tile-kpis-0').filter((node) => node.props.accessibilityLabel);
+        expect(button!.props.accessibilityLabel).toContain(`105, ${JSON.stringify(now)}`);
     });
 
     it('keeps tiles side by side while their figures fit, and one below the other once they don’t', () => {
@@ -973,8 +1004,8 @@ describe('figures at the reader’s text size', () => {
         ...{ ...row, values: { ...row.values, region: null } },
         other: true as const,
     });
-    const marks = (renderer: ReactTestRenderer) =>
-        renderer.root.findAll((node) => (node.type as unknown) === 'AppSymbol' && node.props.name === 'calculator');
+    const marks = (renderer: ReactTestRenderer, name = 'info') =>
+        renderer.root.findAll((node) => (node.type as unknown) === 'AppSymbol' && node.props.name === name);
 
     it('opens every row but several values together, which stand last in line with the others', () => {
         const { renderer, rows, id } = explained(true);
@@ -1032,12 +1063,36 @@ describe('figures at the reader’s text size', () => {
         const said = spokenRows(renderer).slice(1, 1 + rows.length);
         expect(said.map((row, i) => row.startsWith(`${rows[i]!.label}, `))).toEqual(rows.map(() => true));
         expect(pressable(1)!.props.accessibilityLabel).toBe(said[1]);
-        expect(marks(renderer).map(({ props }) => props.size)).toEqual(rows.slice(1).map(() => Math.round(14 * scale)));
+        const arrows = marks(renderer, 'chevron-right');
+        expect(arrows.map(({ props }) => props.size)).toEqual(rows.slice(1).map(() => Math.round(14 * scale)));
+        expect(marks(renderer)).toEqual([]);
         asked.mockRestore();
         // Without metrics nothing reacts to a tap.
         const plain = explained(false, []).renderer;
-        expect(marks(plain)).toEqual([]);
+        expect(marks(plain, 'chevron-right')).toEqual([]);
         expect(plain.root.findAll((node) => (node.type as unknown) === 'Pressable')).toEqual([]);
+    });
+
+    it('ends a row that opens how it is worked out with its arrow, or its name where the figures scroll', () => {
+        /** What stands in a row, in order, and how wide its names are. */
+        const drawn = (width: number, explains?: string[]) => {
+            const { renderer, rows, id } = explained(false, explains);
+            layOut(renderer, 'dashboard-table-by_region', width);
+            const row = hosts(renderer, id(0)).find((node) => (node.type as unknown) === 'Pressable') ?? renderer.root;
+            const order = row
+                .findAll((node) => ['Text', 'AppSymbol'].includes(node.type as unknown as string))
+                .map((node) => (node.props.name as string | undefined) ?? (node.props.children as string));
+            const scrolls = hosts(renderer, 'dashboard-table-by_region-scroll').length > 0;
+            return { scrolls, order, name: rows[0]!.label };
+        };
+        const wide = drawn(600);
+        expect(wide.scrolls).toBe(false);
+        expect(wide.order[0]).toBe(wide.name);
+        expect(wide.order.at(-1)).toBe('chevron-right');
+        const narrow = drawn(ROOM);
+        expect(narrow.scrolls).toBe(true);
+        expect(narrow.order.indexOf('chevron-right')).toBeLessThan(narrow.order.length - 1);
+        expect(narrow.order[0]).toBe(narrow.name);
     });
 
     it('shades nothing on a table that shows whole, and lights a pressed row up whole or not at all', () => {

@@ -29,6 +29,7 @@ import {
     NO_WORDS,
     rowLabel,
     rowPartial,
+    shortCut,
     shownOf,
     stepOf,
     tableRowKey,
@@ -45,11 +46,12 @@ import {
     type NoteText,
     type ValueWords,
 } from '@socio/shared/dashboards/blocks';
-import type {
-    DashboardBlock,
-    DashboardParam,
-    ReadDefinition,
-    UnsupportedBlock,
+import {
+    parseBinding,
+    type DashboardBlock,
+    type DashboardParam,
+    type ReadDefinition,
+    type UnsupportedBlock,
 } from '@socio/shared/dashboards/definition';
 import {
     bindingsFor,
@@ -59,7 +61,7 @@ import {
     type DashboardCheckResult,
     type DashboardFigures,
 } from '@socio/shared/dashboards/evaluate';
-import { keptFigures, keptNote, keptTime, type ShownRun } from '@socio/shared/dashboards/kept';
+import { keptFigures, keptNote, keptTime, readAt, type ShownRun } from '@socio/shared/dashboards/kept';
 import { acceptParam, encodeWindow, offeredWindows } from '@socio/shared/dashboards/params';
 import {
     blockDates,
@@ -77,9 +79,11 @@ import {
     rangeFailedLine,
     rangeName,
     rangeStillLine,
+    saysNow,
     tooManyLine,
 } from '@socio/shared/dashboards/range-lines';
 import {
+    comparedDays,
     isNotAddedUp,
     missingAmounts,
     recordedDay,
@@ -95,8 +99,8 @@ import {
     whenNotes,
 } from '@socio/shared/dashboards/recorded-notes';
 import type { ParamValue, ParamValues } from '@socio/shared/dashboards/resolve';
-import type { ClosedRange } from '@socio/shared/dataset-query/dates';
-import type { SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
+import { type ClosedRange, todayIn } from '@socio/shared/dataset-query/dates';
+import type { BucketCut, SpecCell, SpecResult, SpecRow } from '@socio/shared/dataset-query/result';
 import {
     NAMED_WINDOWS,
     type QueryWindow,
@@ -423,7 +427,7 @@ export function labelText(
         return rowLabel(result, row, { column: name }, 'full', words);
     }
     if (bucket !== undefined) {
-        return bucketLabel(value, bucket, 'full');
+        return bucketLabel(value, bucket, 'period');
     }
     if (typeof value === 'string' && column?.kind === 'datetime' && !Number.isNaN(Date.parse(value))) {
         return dateTimeFormat({ timeZone, dateStyle: 'medium', timeStyle: 'short' }).format(Date.parse(value));
@@ -445,6 +449,17 @@ const VERSUS = [
     'this_month',
     'this_quarter',
 ] as const;
+
+/**
+ * What a tile's figure is compared with: its days, "vs Dec 1 – 10, 2025", or its period's name where the answer doesn't
+ * say them. Should they take two lines, they part after the dash, not within a date.
+ */
+function againstLine(result: SpecResult | undefined, measure: string, column: string | undefined): Words | null {
+    const days = result && column !== undefined ? comparedDays(result, measure, column)?.days : undefined;
+    return days === undefined
+        ? versusLine(result, column)
+        : dashboards('tile.versus', { window: days.replaceAll(' ', '\u00A0').replace('\u2009\u2013', '\u202F\u2013') });
+}
 
 /** "vs previous year" for a comparison column (`net:previous_year`), from its window; none for another. */
 export function versusLine(result: Pick<SpecResult, 'columns'> | undefined, column: string | undefined): Words | null {
@@ -514,12 +529,16 @@ export function cellChange(
 export interface TileView {
     /** The metric it shows, when it can say how the figure is worked out. */
     readonly explain: string | null;
+    /** The column its figure is compared with. */
+    readonly comparison?: string;
     readonly label: string;
     readonly value: string;
     /** No figure in the period. */
     readonly empty: boolean;
     /** Why there is none; null when that isn't known. */
     readonly none: Words | null;
+    /** A level alone in its block: that it is as of now, which the block says of several. */
+    readonly asOf?: Words;
     /** The days a partial figure is of; the day it is from, and that of the one it is compared with, where that isn't its period's last. */
     readonly recorded: readonly Words[];
     readonly change: ChangeView | null;
@@ -546,9 +565,11 @@ export interface ExplainRow extends ShownRow {
 
 /** One column's figures, which a tap on it shows. */
 export interface ChartColumn {
-    /** "Nov 2026". */
+    /** "Nov 2026", or a whole week: "Dec 7 – Dec 13, 2026". */
     readonly title: string;
     readonly partial: boolean;
+    /** How much of it counts, where that is known: "Partial, 4 of 7 days". */
+    readonly cut?: Words;
     readonly unverified: boolean;
     /** Several values together, drawn in their gray. */
     readonly other?: true;
@@ -598,6 +619,8 @@ export interface TableRowView {
     readonly key: string;
     readonly label: string;
     readonly partial: boolean;
+    /** As a chart column's. */
+    readonly cut?: Words;
     readonly unverified: boolean;
     /** Several values together: they open to nothing, and their name recedes. */
     readonly other?: true;
@@ -926,7 +949,8 @@ function tilesView(
                 result && tile.comparison
                     ? tileChange(tileCell(result, tile.measure), tileCell(result, tile.comparison), column, tile.better)
                     : null,
-            versus: tile.comparisonLabel ?? versusLine(result, tile.comparison),
+            ...(tile.comparison === undefined ? {} : { comparison: tile.comparison }),
+            versus: tile.comparisonLabel ?? againstLine(result, tile.measure, tile.comparison),
             previous:
                 tile.showPrevious === true && previous !== null
                     ? dashboards('tile.previous', { value: formatFigure(previous, column) })
@@ -943,6 +967,10 @@ function tilesView(
         };
     });
 }
+
+/** How much of a period counts, for what shows it. */
+const cutOf = (cut: BucketCut | undefined): { readonly cut?: Words } =>
+    cut ? { cut: webBlocks('mark.partial-days', { done: cut.days, count: cut.of }) } : {};
 
 /** Each column's figures, as the web's tooltip has them: with several series, what they add up to as well. */
 /** What asks about one of a block's rows, which `label` names. Several values together are no one row. */
@@ -967,7 +995,7 @@ function chartColumns(
     asks: (i: number) => ExplainRow | null,
 ): ChartColumn[] {
     const text = (value: number) => formatFigure(value, model.column);
-    return model.titles.map((title, i) => {
+    return model.periods.map((title, i) => {
         const shown = ({ values, days, uses }: ChartModel['series'][number]) => {
             const value = values[i] ?? null;
             const day = value === null ? undefined : days?.[i];
@@ -980,6 +1008,7 @@ function chartColumns(
         return {
             title,
             partial: model.partial[i] === true,
+            ...cutOf(model.cuts?.[i]),
             unverified: model.unverified[i] === true,
             ...(model.others?.[i] ? { other: true as const } : {}),
             reasons: reasons(i),
@@ -1013,7 +1042,7 @@ export function legendRoom(columns: readonly ChartColumn[]) {
         ...new Map(columns.map((column) => [JSON.stringify(said(column)).replace(/\d/g, '0'), column])).values(),
     ];
     return {
-        titles: each(({ title, partial, unverified }) => [title, partial, unverified]),
+        titles: each(({ title, partial, cut, unverified }) => [title, partial, cut, unverified]),
         figures: each(({ figures, reasons }) => [
             figures.map(({ slot, value, day }) => [slot === 'total', value, day]),
             reasons,
@@ -1125,7 +1154,7 @@ function chartView(block: ChartBlock, result: SpecResult, words: ValueWords): Ch
     const columns = chartColumns(
         model,
         (i) => columnReasons(block, result, model.titles[i]!, i, words),
-        (i) => asksOf(result, result.rows[i]!, model.titles[i]!, x, named),
+        (i) => asksOf(result, result.rows[i]!, model.periods[i]!, x, named),
     );
     return {
         model,
@@ -1245,11 +1274,12 @@ function rowsOf(
     const others = result.columns.filter(({ name, role }) => role !== 'measure' && name !== label.column);
     return result.rows.map((row) => {
         const named = labelText(result, row, label, timeZone, words);
-        const title = [named, ...others.map(({ name }) => rowLabel(result, row, { column: name }, 'full', words))];
+        const title = [named, ...others.map(({ name }) => rowLabel(result, row, { column: name }, 'period', words))];
         return {
             key: tableRowKey(result, row, block.label.column),
             label: named,
             partial: rowPartial(row),
+            ...cutOf(shortCut(row)),
             unverified: row.unverified === true,
             ...(row.other ? { other: true as const } : {}),
             cells: cellsOf(result, row, block.columns, false, words, dated),
@@ -1420,6 +1450,41 @@ export const explainable = (metrics: DashboardMetricsInfo | undefined, block: st
     });
 };
 
+/** The days, in the run's zone, that what a block shows was read on: its own figures, or those that its text quotes. */
+function daysRead(name: string, { definition, run }: Dated, figures: DashboardFigures): string[] {
+    const block = definition.blocks[name]!;
+    const quoted =
+        'markdown' in block
+            ? Object.keys(bindingsFor(block.markdown ?? '', figures)).flatMap((ref) => {
+                  const binding = parseBinding(ref);
+                  return binding?.kind === 'tile' ? [binding.block] : [];
+              })
+            : [];
+    const from = quoted.length ? quoted : [name];
+    return [...new Set(from.map((one) => todayIn(run.timeZone, readAt(run, one))))];
+}
+type Dated = BlocksInput & { readonly run: ShownRun };
+
+/** Under a block: the dates it covers, where those aren't the range's, or that its figures are as of now. */
+function datesOf(name: string, input: Dated, figures: DashboardFigures, ranged: boolean): Words | null {
+    const { definition: def, run, now } = input;
+    const answer = Object.hasOwn(run.blocks, name) ? run.blocks[name] : undefined;
+    const levels = datelessBlocks(def, input);
+    const [day, ...others] = daysRead(name, input, figures);
+    const line = blockDatesLine(def, name, run.params, figures, levels, answer?.status === 'error', day);
+    if (line === undefined || !(ranged || saysNow(line))) {
+        return null;
+    }
+    if (!saysNow(line)) {
+        return line;
+    }
+    if (others.length) {
+        return webDashboards('dates.block-mixed');
+    }
+    // Kept since an earlier day, such as without a connection, a level is no longer as of now.
+    return day === todayIn(run.timeZone, now) ? line : webDashboards('explain.as-of', { day: formatMoment(day!) });
+}
+
 function blockView(
     name: string,
     block: DashboardBlock | UnsupportedBlock,
@@ -1431,7 +1496,7 @@ function blockView(
     const { run } = input;
     const note = keptNote(name, block, run);
     const def = input.definition;
-    // Only a dashboard with a date range has dates to tell apart.
+    // Only a dashboard with a date range has dates to tell apart; a level says that it is one on any.
     const ranged = run !== null && rangeParam(def) !== undefined;
     const answer = run !== null && Object.hasOwn(run.blocks, name) ? run.blocks[name] : undefined;
     const result = answer?.status === 'ok' ? answer.result : undefined;
@@ -1442,17 +1507,7 @@ function blockView(
         kept: note
             ? dashboards(note.of === 'line' ? 'block.line-from' : 'block.from', { time: keptTime(note.at, input.now) })
             : null,
-        dates:
-            (ranged &&
-                blockDatesLine(
-                    def,
-                    name,
-                    run.params,
-                    figures,
-                    datelessBlocks(def, input),
-                    answer?.status === 'error',
-                )) ||
-            null,
+        dates: run === null ? null : datesOf(name, { ...input, run }, figures, ranged),
         explains: explainable(input.metrics, name),
         zones: result ? whenNotes(result).map(recordedWords) : [],
     };
@@ -1461,12 +1516,16 @@ function blockView(
     const state = failed ?? answerState(answer, ran, block.type, inRange);
     const timeZone = run?.timeZone ?? 'UTC';
     switch (block.type) {
-        case 'tiles':
+        case 'tiles': {
+            const tiles = tilesView(block, result, figures, ran, base.explains, inRange ? input.rangeDays : undefined);
+            const [one] = tiles;
+            const asOf = tiles.length === 1 && datelessBlocks(def, input).includes(name) ? base.dates : null;
             return {
                 ...base,
+                ...(asOf && { dates: null }),
                 kind: 'tiles',
                 state,
-                tiles: tilesView(block, result, figures, ran, base.explains, inRange ? input.rangeDays : undefined),
+                tiles: one && asOf ? [{ ...one, asOf }] : tiles,
                 recorded: result
                     ? missingAmounts(
                           result,
@@ -1475,6 +1534,7 @@ function blockView(
                       ).map(recordedWords)
                     : [],
             };
+        }
         case 'bar':
         case 'line': {
             const chart = result && result.rows.length > 0 ? chartView(block, result, words) : null;

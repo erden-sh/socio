@@ -52,10 +52,18 @@ function read(
     answer: DashboardExplained | null,
     known = names as object,
     now = '2026-11-30T12:00:00Z',
+    comparison?: string,
 ) {
     const said = (line: Line) => (typeof line === 'string' ? line : say(t, line));
     const people = known as Record<string, string>;
-    const view = explainView(state, { block: 'kpis', metric }, answer, people, said, Date.parse(now));
+    const view = explainView(
+        state,
+        { block: 'kpis', metric, ...(comparison ? { comparison } : {}) },
+        answer,
+        people,
+        said,
+        Date.parse(now),
+    );
     if (view === null) {
         return null;
     }
@@ -252,6 +260,28 @@ it('offers no metric that only the rows a table opens show', () => {
     const asked = (metric: string) => explainView(state, { block: 'kpis', metric }, null, {}, (line) => say(t, line));
     expect(asked('net')!.choices).toEqual([]);
     expect(asked('open')).toBeNull();
+});
+
+it('says what the figure tapped is compared with, before and after the server answers, unless it changed', () => {
+    const column = { role: 'measure', kind: 'currency', currency: 'USD', minorUnits: true };
+    const of = (previous: number | null) =>
+        shows(net, {
+            columns: [
+                { ...column, name: 'net' },
+                { ...column, name: 'net:previous_year', window: 'previous_year' },
+            ] as never,
+            totals: { net: 125_050, 'net:previous_year': previous },
+            windows: [{ label: 'previous_year', from: '2025-11-01', to: '2025-11-30', partial: false }],
+        });
+    const said = (answer: DashboardExplained | null, previous: number | null = 100_000, by = 'net:previous_year') =>
+        read(of(previous), 'net', answer, names, undefined, by)!.filter((line) => /compare/i.test(line));
+    const line = 'Compared with Nov 1\u2009–\u2009Nov 30, 2025: $1,000';
+    expect(said(null)).toEqual([line]);
+    expect(said(ready(figure([readOf()])))).toEqual([line]);
+    expect(said(null, null)).toEqual(['Nothing to compare with in Nov 1\u2009–\u2009Nov 30, 2025.']);
+    expect(said(ready(figure([readOf()]), true))).toEqual([]);
+    // Another of the block's metrics was chosen since.
+    expect(said(null, 100_000, 'orders:previous_year')).toEqual([]);
 });
 
 it('says when the figure is another by now, and has nothing to say of one that is gone', () => {
