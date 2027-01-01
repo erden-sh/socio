@@ -97,7 +97,8 @@ function show(metrics: string[], result: Partial<SpecResult> | 'no_access', more
         sources: { s: { dataset: 'd1', table: 'orders' } },
         blocks: {
             kpis: {
-                ...{ type: 'tiles', title: 'Figures', query: { source: 's', measures: [{ name: 'n', op: 'count' }] } },
+                ...{ type: 'tiles', title: 'Figures' },
+                query: { source: 's', measures: [{ name: 'n', op: 'count' }], window: 'previous_month' },
                 tiles: metrics.map((measure) => ({ measure, label: measure === 'net' ? 'Net sales' : measure })),
             },
         },

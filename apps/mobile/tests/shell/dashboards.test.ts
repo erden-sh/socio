@@ -664,6 +664,8 @@ describe('changes', () => {
         expect(en(cellChange(0.42, 0.38, percent, 'up')!.text)).toBe('+4 pts');
         expect(en(cellChange(0.38, 0.42, percent, 'down')!.text)).toBe('−4 pts');
         expect(cellChange(0.38, 0.42, percent, 'down')!.tone).toBe('good');
+        // What a metric that says no way is good comes with.
+        expect(tileChange(3, 2, undefined, 'none')).toMatchObject({ direction: 'up', tone: 'flat' });
     });
 
     it('moves anything else as a share of the previous figure, and shows the difference over 0', () => {

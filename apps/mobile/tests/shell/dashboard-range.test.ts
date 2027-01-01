@@ -137,6 +137,21 @@ describe('its lines', () => {
         expect(said({ definition: without })).toBeNull();
     });
 
+    it('say inside a level’s tile that it is as of now, or once under several', () => {
+        const tiled = (count: number, run: ShownRun) => {
+            const block = { ...kpis, tiles: kpis.tiles.slice(0, count), query: { ...kpis.query, window: undefined } };
+            const def = { ...definition, blocks: { ...definition.blocks, kpis: block } } as unknown as ReadDefinition;
+            const input = { definition: def, run, failed: null, open: {}, details: {}, now: NOW };
+            const all = dashboardBlocks({ ...input, notes: { dateless: ['kpis'] } });
+            const view = all.find(({ name }) => name === 'kpis') as Extract<(typeof all)[number], { kind: 'tiles' }>;
+            return [view.dates && en(view.dates), ...view.tiles.map(({ asOf }) => asOf && en(asOf))];
+        };
+        const fresh = { ...run, at: NOW };
+        expect(tiled(1, fresh)).toEqual([null, 'Now']);
+        expect(tiled(2, fresh)).toEqual(['Now', undefined, undefined]);
+        expect(tiled(1, { ...run, at: NOW - 24 * 3_600_000 })).toEqual([null, 'As of Dec 28, 2026']);
+    });
+
     it('propose a shorter range where a block that follows it took too long, and name the dates of one that doesn’t', () => {
         const said = (code: string, def = definition) => {
             const refused = Object.fromEntries(

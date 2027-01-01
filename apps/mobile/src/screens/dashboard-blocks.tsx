@@ -221,6 +221,7 @@ function tileSpoken(tile: TileView, say: (line: Said) => string): string {
                   ...(tile.previous === null ? [] : [tile.previous]),
               ]),
         ...(tile.versus === null ? [] : [tile.versus]),
+        ...(tile.asOf ? [tile.asOf] : []),
         ...tile.recorded,
         ...(tile.partial ? [dashboards('block.partial')] : []),
         ...(tile.unverified ? [dashboards('block.unverified')] : []),
@@ -333,6 +334,11 @@ function Tile(props: {
                     {say(tile.versus)}
                 </Text>
             )}
+            {tile.asOf ? (
+                <Text variant="caption1" tone="muted" testID={`dashboard-tile-${name}-${index}-as-of`}>
+                    {say(tile.asOf)}
+                </Text>
+            ) : null}
             {tile.recorded.map((line, i) => (
                 <Text key={i} variant="caption1" tone="muted" testID={`dashboard-tile-${name}-${index}-recorded-${i}`}>
                     {say(line)}

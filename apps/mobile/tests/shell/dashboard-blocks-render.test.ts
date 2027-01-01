@@ -861,6 +861,16 @@ describe('figures at the reader’s text size', () => {
         expect(stacked.texts.map(({ props }) => props.numberOfLines)).toEqual([1, 1]);
     });
 
+    it('says of a level in its tile that it is as of now, to screen readers too', () => {
+        const base = { name: 'kpis', title: 'T', description: null, kept: null, dates: null, explains: [] };
+        const now = webBlocks('explain.title');
+        const one = { ...tile('105', 'open'), asOf: now };
+        const renderer = render({ ...base, kind: 'tiles', state: null, tiles: [one], recorded: [] } as never);
+        expect(hosts(renderer, 'dashboard-tile-kpis-0-as-of')[0]!.props.children).toBe(JSON.stringify(now));
+        const [button] = hosts(renderer, 'dashboard-tile-kpis-0').filter((node) => node.props.accessibilityLabel);
+        expect(button!.props.accessibilityLabel).toContain(`105, ${JSON.stringify(now)}`);
+    });
+
     it('keeps tiles side by side while their figures fit, and one below the other once they don’t', () => {
         expect(tiles(['$293,265', '412']).widths).toEqual([undefined, undefined]);
         expect(tiles(['$1,234,567,890', '412']).widths).toEqual(['100%', '100%']);

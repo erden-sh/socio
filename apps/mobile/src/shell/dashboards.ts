@@ -536,6 +536,8 @@ export interface TileView {
     readonly empty: boolean;
     /** Why there is none; null when that isn't known. */
     readonly none: Words | null;
+    /** A level alone in its block: that it is as of now, which the block says of several. */
+    readonly asOf?: Words;
     /** The days a partial figure is of; the day it is from, and that of the one it is compared with, where that isn't its period's last. */
     readonly recorded: readonly Words[];
     readonly change: ChangeView | null;
@@ -1499,12 +1501,16 @@ function blockView(
     const state = failed ?? answerState(answer, ran, block.type, inRange);
     const timeZone = run?.timeZone ?? 'UTC';
     switch (block.type) {
-        case 'tiles':
+        case 'tiles': {
+            const tiles = tilesView(block, result, figures, ran, base.explains, inRange ? input.rangeDays : undefined);
+            const [one] = tiles;
+            const asOf = tiles.length === 1 && datelessBlocks(def, input).includes(name) ? base.dates : null;
             return {
                 ...base,
+                ...(asOf && { dates: null }),
                 kind: 'tiles',
                 state,
-                tiles: tilesView(block, result, figures, ran, base.explains, inRange ? input.rangeDays : undefined),
+                tiles: one && asOf ? [{ ...one, asOf }] : tiles,
                 recorded: result
                     ? missingAmounts(
                           result,
@@ -1513,6 +1519,7 @@ function blockView(
                       ).map(recordedWords)
                     : [],
             };
+        }
         case 'bar':
         case 'line': {
             const chart = result && result.rows.length > 0 ? chartView(block, result, words) : null;
