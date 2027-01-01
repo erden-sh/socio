@@ -52,7 +52,8 @@ primitives. It will replace the PWA on phones.
   the build number stays the commit count. Each upload gets an entry at the top of `RELEASE-NOTES.md`,
   `## <version> (build <number>, <YYYY-MM-DD>)` and a short **What to test** list in plain words for a
   non-technical tester (American English, agents are "socios"). The upload sets that entry as the
-  build's "What to Test" in TestFlight.
+  build's "What to Test" in TestFlight, which takes 4,000 characters: aim for 3,500, and
+  `tests/release-notes.test.ts` fails above 3,900. To add an item to a full entry, take one out.
 - **Three variants,** chosen by `APP_VARIANT` (`variant.ts`): `development` (the default), `preview`
   and `production`. Any other value fails the build. Each has its own name, id and URL scheme, so they
   install side by side; the dev client's generated `exp+socio` scheme, the same in all three, is off
