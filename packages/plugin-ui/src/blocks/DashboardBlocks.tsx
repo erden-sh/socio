@@ -23,7 +23,7 @@ import {
 import { isNotNow, keptNote, keptTime, readAt, type KeptNote, type ShownRun } from '@socio/shared/dashboards/kept';
 import { missingLines, type LackingParts, type MissingLine } from '@socio/shared/dashboards/missing-lines';
 import { blockDates, checksOtherDates, filled } from '@socio/shared/dashboards/range';
-import { blockDatesLine, checkDatesLine, tooManyLine } from '@socio/shared/dashboards/range-lines';
+import { blockDatesLine, checkDatesLine, saysNow, tooManyLine } from '@socio/shared/dashboards/range-lines';
 import { comparedDays } from '@socio/shared/dashboards/recorded-notes';
 import type { NewerFigure } from '@socio/shared/dashboards/recount';
 import { type ClosedRange, todayIn } from '@socio/shared/dataset-query/dates';
@@ -79,6 +79,8 @@ export interface DashboardBlocksProps {
     rangeDays?: ClosedRange;
     /** The blocks that show how much there is now, whatever the dates (`datelessBlocks`): each says so. */
     dateless?: readonly string[];
+    /** No block says its dates but those: a plugin's page, which has no date range of its own. */
+    onlyNow?: boolean;
     /** What the figures mean (`DashboardNotes.meanings`): without `explain`, each block that shows some has a small button that says it. */
     meanings?: DashboardNotes['meanings'];
     /** Asks what a block's figure comes to the way its metric is counted now, once someone reads there that it is another. */
@@ -350,7 +352,7 @@ function OneBlock({
               : undefined;
     const note = props.failed ? undefined : keptNote(name, block, props.run);
     const params = props.run?.params ?? {};
-    const dates =
+    const said =
         props.run && !props.failed && (props.dates || props.dateless?.length)
             ? blockDatesLine(
                   props.def,
@@ -362,6 +364,7 @@ function OneBlock({
                   todayIn(props.run.timeZone, props.run.at),
               )
             : undefined;
+    const dates = said && (!props.onlyNow || saysNow(said)) ? said : undefined;
     /** A level's tiles say in themselves that they are as of now; its other blocks say it under them. */
     const asOf =
         dates && result && block.type === 'tiles' && props.dateless?.includes(name) ? saidRange(dates) : undefined;

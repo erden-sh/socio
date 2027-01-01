@@ -125,13 +125,15 @@ export const unsavedDateless = (written: unknown, def: ReadDefinition): readonly
         (name) => metricsOf(written as MetricDashboard, name).length > 0 && !blockHasWindow(def, name),
     );
 
+/** Whether a block's line says that its figures are as they are now. */
+export const saysNow = ({ key }: RangeLine): boolean => key.startsWith('dashboards:dates.now');
+
 /**
  * The line under a block of a dashboard with a date range: the dates it
  * covers, or the figures its text quotes, when they don't follow the range;
  * else for which dates its figures are checked, so a check over other dates
  * never reads as one of these. `levels`: the blocks that show how much there is now (`datelessBlocks`),
- * which say so, with a range or without one, to a client that gives `today` in the run's zone. Without a range,
- * no other dates are a block's own.
+ * which say so, with a range or without one, to a client that gives `today` in the run's zone.
  * `refused`: the block was to be read and couldn't be, so only dates of its own are to say.
  */
 export function blockDatesLine(
@@ -154,15 +156,12 @@ export function blockDatesLine(
         if (dates === 'now') {
             return today === undefined ? undefined : nowLine(def, params, today);
         }
-        if (!dates || !rangeParam(def)) {
-            return undefined;
-        }
-        return dates === 'mixed' ? line('dates.block-mixed') : ownLine(dates);
+        return dates === 'mixed' ? line('dates.block-mixed') : dates && ownLine(dates);
     }
     if (dateless(name)) {
         return figures.results[name] && today !== undefined ? nowLine(def, params, today) : undefined;
     }
-    if (!rangeParam(def) || (!figures.results[name] && !refused)) {
+    if (!figures.results[name] && !refused) {
         return undefined;
     }
     const dates = blockDates(def, name, params);
