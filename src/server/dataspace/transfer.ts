@@ -44,7 +44,6 @@ import {
     transferFileRows,
     type TransferFileRow,
 } from './infra/sqlite/ownership.js';
-import { whileOneFile } from './one-file.js';
 
 /** What the move needs of `DataSpace`. */
 export interface DataTransferHost {
@@ -53,12 +52,18 @@ export interface DataTransferHost {
     store(driver: StorageDriver): Pick<ObjectStore, 'get' | 'put' | 'head' | 'delete'>;
     key(driver: StorageDriver, userId: string, fileId: string): string;
     datasetPath(row: { id: string; ownerUserId: string }): string;
+    /** Has a dataset in one file, off this thread, and keeps it so until let go: before `whileOneFile` (`WalKeeper.single`). */
+    single(path: string, signal: AbortSignal): Promise<() => void>;
+    /** Runs `work` while a dataset is one file that nobody else writes (`DatasetEngine.whileLocked`). */
+    whileOneFile(path: string, work: () => void, waitMs: number): void;
     /** Opens a file's sealed bytes for `from` and seals them for `to`; throws when they can't be opened. */
     reseal(sealed: Uint8Array, from: string, to: string, fileId: string): { bytes: Uint8Array; sealKey: string };
     /** Takes a person's file lock; resolves with its release once held. */
     hold(userId: string): Promise<() => void>;
 }
 
+/** How long all of someone's datasets together may take to be in one file each. */
+const SINGLE_MS = 30_000;
 const DATASET_SUFFIXES = ['', '-journal', '-wal', '-shm'];
 const fingerprint = (row: TransferFileRow) => `${row.id}:${row.storage}:${row.sealKey}:${row.storedSize}`;
 
@@ -147,6 +152,11 @@ export async function prepareDataTransfer(
                 );
             }
         }
+        // One limit for all of them.
+        const soon = AbortSignal.timeout(SINGLE_MS);
+        for (const id of transferDatasetIds(host.db, from)) {
+            releases.push(await host.single(host.datasetPath({ id, ownerUserId: from }), soon));
+        }
     } catch (error) {
         await removeCopies();
         release();
@@ -181,7 +191,7 @@ export async function prepareDataTransfer(
                 // One file that nobody writes, so the link holds the whole
                 // dataset (CB-451 review). A write waiting for the lock lands
                 // in the same inode, which both names share.
-                whileOneFile(
+                host.whileOneFile(
                     source,
                     () => {
                         try {

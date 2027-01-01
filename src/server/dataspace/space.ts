@@ -983,6 +983,7 @@ export class DataSpace implements DataSpaceShape {
         } catch {
             // The connection may be gone already: the counts stay in the rows.
         }
+        this.engine.stop();
         this.runner.close();
         this.exports.close();
         void this.analytics.close();
@@ -1976,10 +1977,13 @@ export class DataSpace implements DataSpaceShape {
                 // A dataset with no file moves its row only (the health check reports it).
                 const move = () => {
                     mkdirSync(dirname(target), { recursive: true });
-                    for (const suffix of ['', '-journal', '-wal', '-shm']) {
-                        if (existsSync(`${source}${suffix}`)) {
-                            renameSync(`${source}${suffix}`, `${target}${suffix}`);
+                    // The dataset is one file now (`whileOneFile`); a `-wal` left at the
+                    // target by an earlier one must not come to belong to it.
+                    if (existsSync(source)) {
+                        for (const suffix of ['-journal', '-wal', '-shm']) {
+                            rmSync(`${target}${suffix}`, { force: true });
                         }
+                        renameSync(source, target);
                     }
                     if (existsSync(partsDir(source))) {
                         renameSync(partsDir(source), partsDir(target));
@@ -1999,6 +2003,11 @@ export class DataSpace implements DataSpaceShape {
                 // Under the file's write lock: no write is in flight while it moves (CB-451).
                 done = existsSync(source) ? this.engine.whileLocked(source, move) : move();
             } catch (error) {
+                if (isDatasetBusy(error) && this.engine.wal.inWal(source)) {
+                    // Another process has to take it out of WAL first (analytics-85); it moves right after.
+                    this.adoptOutOfWal(source);
+                    continue;
+                }
                 console.warn(
                     `Data space: moving plugin dataset ${row.id} to the workspace failed (${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}); trying again at the next run.`,
                 );
@@ -2016,6 +2025,30 @@ export class DataSpace implements DataSpaceShape {
             });
         }
         return { bound, moved };
+    }
+    /** The dataset files `adoptPluginOwnedDatasets` is waiting for. */
+    private readonly adopting = new Set<string>();
+    private adoptOutOfWal(path: string) {
+        if (this.adopting.has(path)) {
+            return;
+        }
+        this.adopting.add(path);
+        void this.engine.wal
+            .single(path)
+            .then((letGo) => {
+                try {
+                    // Still in `adopting`: refused again, it waits for the next run.
+                    this.adoptPluginOwnedDatasets();
+                } finally {
+                    letGo();
+                }
+            })
+            .catch((error: unknown) => {
+                console.warn(
+                    `Data space: a plugin dataset is in use and moves to the workspace at the next run (${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}).`,
+                );
+            })
+            .finally(() => this.adopting.delete(path));
     }
     /**
      * A plugin's declared tables (CB-369), additively: each missing table
@@ -6799,6 +6832,8 @@ export class DataSpace implements DataSpaceShape {
                 store: (driver) => this.store(driver),
                 key: (driver, userId, fileId) => this.key(driver, userId, fileId),
                 datasetPath: (row) => this.datasetPath(row),
+                single: (path, signal) => this.engine.wal.single(path, signal),
+                whileOneFile: (path, work, waitMs) => this.engine.whileLocked(path, work, waitMs),
                 hold: (userId) => this.hold(userId),
                 reseal: (sealed, from, to, fileId) => {
                     const plain = this.box.openBytes(sealed, `${from}/${fileId}`);

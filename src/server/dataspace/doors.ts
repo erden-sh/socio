@@ -133,11 +133,16 @@ export class DatasetDoors {
      * Does `work` (true: done) with no job in the dataset. The door is shut
      * for no longer than the jobs inside may still take and `ALONE_MS`: past
      * that the signal aborts, and nobody waits for `work` any more. It isn't
-     * shut at all for a job inside that may take long.
+     * shut at all for a job inside that may take long. `stop`: it opens at once.
      */
-    async alone(path: string, work: (signal: AbortSignal) => boolean | Promise<boolean>): Promise<AloneResult> {
+    async alone(
+        path: string,
+        work: (signal: AbortSignal) => boolean | Promise<boolean>,
+        stop?: AbortSignal,
+    ): Promise<AloneResult> {
         const door = this.door(path);
-        if (door.shut || door.holds) {
+        if (door.shut || door.holds || stop?.aborted) {
+            this.tidy(path, door);
             return 'inUse';
         }
         const now = performance.now();
@@ -149,14 +154,16 @@ export class DatasetDoors {
         const end = new AbortController();
         const { signal } = end;
         const over = new Promise<false>((resolve) => signal.addEventListener('abort', () => resolve(false)));
-        let timer = setTimeout(() => end.abort(), last - now + ALONE_MS);
+        const cut = () => end.abort();
+        stop?.addEventListener('abort', cut, { once: true });
+        let timer = setTimeout(cut, last - now + ALONE_MS);
         try {
             while (door.inside.size && !signal.aborted) {
                 await Promise.race([new Promise<void>((resolve) => (door.left = resolve)), over]);
             }
             // Those inside ended sooner than they had to: the work still has no longer than its own time.
             clearTimeout(timer);
-            timer = setTimeout(() => end.abort(), Math.min(ALONE_MS, last + ALONE_MS - performance.now()));
+            timer = setTimeout(cut, Math.min(ALONE_MS, last + ALONE_MS - performance.now()));
             while (!signal.aborted) {
                 if (await Promise.race([work(signal), over])) {
                     return 'done';
@@ -166,6 +173,7 @@ export class DatasetDoors {
             return 'inUse';
         } finally {
             clearTimeout(timer);
+            stop?.removeEventListener('abort', cut);
             end.abort();
             door.left = () => {};
             door.shut = false;
