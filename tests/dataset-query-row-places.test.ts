@@ -43,17 +43,13 @@ const COLUMNS = [
 const west = { field: 'region', op: 'is', value: 'West' };
 
 /** `picksFirst`: whether its filtered lists do, few as its rows are. */
-async function world(
-    picksFirst: boolean,
-    cap: number,
-    { rows = ROWS as Array<Record<string, unknown>>, extra = '' } = {},
-) {
+async function world(picksFirst: boolean, cap: number, { extra = '', maxBytes = 1_000_000 } = {}) {
     const f = await specFixture(
         [
             {
                 name: 'payments',
                 columns: [...COLUMNS, ...(extra ? [{ name: extra, type: 'INTEGER' as const }] : [])],
-                rows: extra ? rows.map((row) => ({ ...row, [extra]: 1 })) : rows,
+                rows: extra ? ROWS.map((row) => ({ ...row, [extra]: 1 })) : ROWS,
                 partitionBy: 'day',
                 settings: [
                     { column: 'day', kind: 'date' },
@@ -62,7 +58,7 @@ async function world(
             },
         ],
         { analyticalPerMinute: 100_000, picksFirst },
-        { analyticsQueryMaxRows: cap },
+        { analyticsQueryMaxRows: cap, analyticsQueryMaxBytes: maxBytes },
         { engine: 'duckdb' },
     );
     cleanup.push(f.close);
@@ -122,6 +118,23 @@ describe('a filtered list of an analytical table', () => {
             const spec = { filter: west, sort: [{ field: 'amount', dir: 'desc' }] };
             expect((await named.run(spec)).rows).toEqual((await before.run(spec)).rows);
             expect(named.sql()).not.toContain(ROW_PLACE);
+        }
+    });
+
+    it('is cut at the same row where its bytes are what is too much', async () => {
+        for (const maxBytes of [390, 391, 800, 1201, 2000]) {
+            const [before, picked] = [await world(false, 1000, { maxBytes }), await world(true, 1000, { maxBytes })];
+            for (const spec of [
+                { sort: [{ field: 'name', dir: 'asc' }] },
+                { groupBy: [{ field: 'owner' }] },
+                { groupBy: [{ field: 'owner' }], totals: true },
+            ]) {
+                const [all, some] = [
+                    await before.run({ filter: west, ...spec }),
+                    await picked.run({ filter: west, ...spec }),
+                ];
+                expect([some.rows, some.truncated], `${maxBytes}`).toEqual([all.rows, true]);
+            }
         }
     });
 

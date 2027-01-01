@@ -1169,8 +1169,9 @@ class Compiler {
             kept && first === undefined && narrowed && !page && !keys.length && picksFirst(kept)
                 ? this.d.rowPlace?.(this.input.table.columns)
                 : undefined;
-        // The answer says how many only of a list asked to be short, and beside a total.
-        const counted = (apart && listed !== undefined) || ((apart || !!place) && !!spec.totals);
+        // The answer says how many only of a list asked to be short, and beside a total. One whose rows are picked
+        // first counts them on its way, and keeps the rows as long as before: an answer is cut by its bytes too.
+        const counted = !!place || (apart && (listed !== undefined || !!spec.totals));
         if (keys.length && page?.rowid) {
             order.push('k_r');
         }
@@ -1208,7 +1209,7 @@ class Compiler {
             [
                 `WITH ${head.join(',\n')}`,
                 `q4 AS NOT MATERIALIZED (SELECT * FROM q3 WHERE ${this.inRange(range)})`,
-                `q5 AS MATERIALIZED (SELECT arg_min(k0, ${this.d.sortKey!(order)}, ${this.b.bind(kept!.rows + 1)}) AS c_first${counted ? ', count(*) AS c_n' : ''} FROM q4${joined})\nSELECT ${select.join(', ')} FROM q4${joined}${counted ? ', (SELECT c_n FROM q5) AS n' : ''} WHERE k0 IN (SELECT unnest(c_first) FROM q5) ORDER BY ${by}`,
+                `q5 AS MATERIALIZED (SELECT arg_min(k0, ${this.d.sortKey!(order)}, ${this.b.bind(kept!.rows + 1)}) AS c_first, count(*) AS c_n FROM q4${joined})\nSELECT ${select.join(', ')} FROM q4${joined}, (SELECT c_n FROM q5) AS n WHERE k0 IN (SELECT unnest(c_first) FROM q5) ORDER BY ${by}`,
             ].join(',\n');
         const sql = place
             ? picked()
