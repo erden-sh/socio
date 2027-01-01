@@ -1099,6 +1099,79 @@ it('explains one step or one group of a block: the figure it shows there, over i
     });
 });
 
+it('names the days so far of dates that go on after today, unless a row it counts is dated later', async () => {
+    // November 18, 2026.
+    fixedDay();
+    const stored = [
+        row('p1', 'charge', 100, '2026-10-05'),
+        row('p2', 'charge', 200, '2026-11-05'),
+        row('p3', 'charge', 300, '2026-11-18'),
+        // Neither is counted: a test, and a refund.
+        row('p4', 'charge', 400, '2026-11-20', { is_test: true }),
+        row('p5', 'refund', 50, '2026-11-25'),
+    ];
+    const november = { between: ['2026-11-01', '2026-11-30'] };
+    const so = (from: string, to: string) => ({ from, to, partial: true });
+    const f = await world(stored);
+    await published(f, flowMetric(f.sales));
+    await published(f, refundsMetric(f.sales));
+    await make(f, ratioMetric());
+    await publishMetric(f, 'refund_rate', 1, 1);
+    const of = async (metric: string, window: unknown) =>
+        (await f.figure(await f.make([metric], { metric, window }), metric)).range;
+    expect(await of('gross_sales', november)).toEqual(so('2026-11-01', '2026-11-18'));
+    expect(await of('gross_sales', 'this_month')).toEqual(so('2026-11-01', '2026-11-18'));
+    expect(await of('gross_sales', { last_n: { count: 90, unit: 'day' } })).toMatchObject({ to: '2026-11-18' });
+    // Over, or not begun: as they are.
+    expect(await of('gross_sales', { between: ['2026-10-01', '2026-10-31'] })).toEqual({
+        ...{ from: '2026-10-01', to: '2026-10-31' },
+    });
+    expect(await of('gross_sales', { between: ['2026-12-01', '2026-12-31'] })).toEqual({
+        ...{ from: '2026-12-01', to: '2026-12-31' },
+    });
+    // The refund of November 25 is in its figure, and in the ratio's.
+    expect(await of('refunds', november)).toEqual(so('2026-11-01', '2026-11-30'));
+    expect(await of('refund_rate', november)).toEqual(so('2026-11-01', '2026-11-30'));
+
+    const quarter = { window: { between: ['2026-10-01', '2026-12-31'] }, bucket: 'month' };
+    const months = async (metric: string) =>
+        (await byRow(f, await f.make([metric], { metric, ...quarter }), metric)).map(({ key, figure, listed }) => [
+            ...[JSON.parse(key)[0], figure.range, listed.rows.length],
+        ]);
+    expect(await months('gross_sales')).toEqual([
+        ['2026-10-01', { from: '2026-10-01', to: '2026-10-31' }, 1],
+        ['2026-11-01', so('2026-11-01', '2026-11-18'), 2],
+        ['2026-12-01', { from: '2026-12-01', to: '2026-12-31' }, 0],
+    ]);
+    expect((await months('refunds'))[1]).toEqual(['2026-11-01', so('2026-11-01', '2026-11-30'), 1]);
+});
+
+it('leaves out days to come whose rows a count skips, and not those that a sum says have no amount', async () => {
+    fixedDay();
+    const f = await world([
+        row('p1', 'charge', 100, '2026-11-05'),
+        row('p2', 'charge', null, '2026-11-25', { region: null }),
+    ]);
+    const counted = (metric: string, op: 'count' | 'count_distinct', field: string) =>
+        flowMetric(f.sales, metric, {
+            basis: undefined,
+            measures: [{ name: 'n', op, field }] as never,
+            value: 'n',
+            ...(op === 'count_distinct' ? { kind: 'distinct' } : {}),
+        });
+    await published(f, counted('paid', 'count', 'amount_cents'));
+    await published(f, counted('regions_sold', 'count_distinct', 'region'));
+    await published(f, flowMetric(f.sales));
+    const window = { between: ['2026-11-01', '2026-11-30'] };
+    const of = async (metric: string) => {
+        const { value, range, reads } = await f.figure(await f.make([metric], { metric, window }), metric);
+        return [value, range!.to, reads[0]!.missing?.[0]?.rows];
+    };
+    expect(await of('paid')).toEqual([1, '2026-11-18', undefined]);
+    expect(await of('regions_sold')).toEqual([1, '2026-11-18', undefined]);
+    expect(await of('gross_sales')).toEqual([100, '2026-11-30', 1]);
+});
+
 it('explains a ratio in one step by both its parts, and 0 where only another metric has rows', async () => {
     const f = await world();
     await published(f, flowMetric(f.sales));

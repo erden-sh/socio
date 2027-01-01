@@ -22,7 +22,7 @@ import type { MetricPlan, MetricRead } from '@socio/shared/dashboards/metric-exp
 import { mergeMetricResults, type ReadResult } from '@socio/shared/dashboards/metric-merge';
 import { anyFilter, bothFilters, type MetricQueryForm } from '@socio/shared/dashboards/metric-refs';
 import { resolveBlockQuery, type ParamValues, type ResolveContext } from '@socio/shared/dashboards/resolve';
-import { isRolling, type ClosedRange } from '@socio/shared/dataset-query/dates';
+import { addDays, isRolling, type ClosedRange } from '@socio/shared/dataset-query/dates';
 import type { SpecCell, SpecColumn, SpecResult } from '@socio/shared/dataset-query/result';
 import type { BaseMeasure, BehindAsked, FilterNode } from '@socio/shared/dataset-query/spec';
 import type { FieldDisplay, ViewFile, ViewUser } from '@socio/shared/dataset-views/contract';
@@ -462,6 +462,34 @@ export async function explainFigure(
         return out;
     };
 
+    /** Whether the figure may count rows dated after `today`, in dates that go on until `to`. */
+    const countsLater = async (today: string, to: string): Promise<boolean> => {
+        const later = { between: [addDays(today, 1), to] as [string, string] };
+        const found = await Promise.all(
+            mine.map(async ({ place, part }) => {
+                const read = plan.reads[place]!;
+                if (read.kind === 'balance') {
+                    return false;
+                }
+                const rows = countedRows(part.definition);
+                // A count skips rows without its field. A sum's without an amount are still said and listed here.
+                const { field, ...taken } = rows?.of ?? {};
+                const counted = rows?.amounts || field === undefined ? taken : { field, ...taken };
+                const measures: BaseMeasure[] = [{ name: 'later', op: 'count', ...counted }];
+                if (
+                    !rows ||
+                    !fitsQuery(measures, [read.query.filter as FilterNode | undefined, verifiedOf(def, read)])
+                ) {
+                    return true;
+                }
+                const { query } = wholes[place]!.read;
+                const answer = await ask({ ...read, query: { ...query, measures, window: later }, figure: {} }, place);
+                return answer.status !== 'ok' || countIn(wholeRow(answer.result), 'later') !== 0;
+            }),
+        );
+        return found.includes(true);
+    };
+
     const names = new Map(specs.sources(who).map(({ id, name }) => [id, name]));
     /** The labels of a metric's date fields, as whoever reads the figure finds them on the data. */
     const dateLabels = mine.map(({ part: { definition } }) => {
@@ -540,7 +568,15 @@ export async function explainFigure(
     const { totalsEmpty, totalsMissing } = merged;
     /** One of the block's periods has dates of its own, which end with the period. */
     const ofPeriod = !!merged.window && !!row?.days;
-    const window = ofPeriod ? daysIn(row!.days!, merged.today) : merged.window;
+    const dates = ofPeriod ? daysIn(row!.days!, merged.today) : merged.window;
+    // Chosen dates may end after today. Until then the days so far are all it counts, unless rows are dated ahead;
+    // and a level's past is of a day of its own.
+    const soFar =
+        !!dates?.partial &&
+        merged.today < dates.to.slice(0, 10) &&
+        !mine.some(({ place }) => past.has(place)) &&
+        !(await countsLater(merged.today, dates.to.slice(0, 10)));
+    const window = dates && soFar ? { ...dates, to: merged.today } : dates;
     return {
         status: 'ok',
         value: merged.totals?.[metric] ?? null,
