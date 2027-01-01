@@ -3,7 +3,7 @@ import axe from 'axe-core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { describe, afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { DASHBOARD_ROUTE_CODES, type DashboardResponse, type DashboardRunResponse } from '@socio/shared/dashboards/api';
 import { formatDays } from '@socio/shared/dashboards/blocks';
@@ -134,6 +134,7 @@ let server: {
     run: DashboardRunResponse;
     explain: (metric: string) => unknown;
     refresh?: () => unknown;
+    newer?: () => unknown;
     /** Its rows; none by default. */
     rows?: () => unknown;
     query?: (read: number) => unknown;
@@ -163,25 +164,29 @@ beforeEach(() => {
               })
             : path.endsWith('/explain/rows')
               ? (server.rows?.() ?? rowsOf(noRows, explainedAt))
-              : path.endsWith('/explain/query') && server.query
-                ? ((given) => (given instanceof Response ? given : rowsOf(given, explainedAt)))(server.query(body.read))
-                : path.endsWith('/run')
-                  ? body.blocks
-                      ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
-                      : await server.run
-                  : path.endsWith('/people/lookup')
-                    ? {
-                          schema: 1,
-                          users: Object.fromEntries(
-                              Object.entries({ 'u-bob': 'Bob', 'u-ada': 'Ada' }).map(([id, name]) => [
-                                  id,
-                                  { name, avatar: null, active: true },
-                              ]),
-                          ),
-                      }
-                    : path === '/api/dashboards/db1'
-                      ? server.dashboard
-                      : {};
+              : path.endsWith('/newer/figure')
+                ? await (server.newer?.() ?? { schema: 1 })
+                : path.endsWith('/explain/query') && server.query
+                  ? ((given) => (given instanceof Response ? given : rowsOf(given, explainedAt)))(
+                        server.query(body.read),
+                    )
+                  : path.endsWith('/run')
+                    ? body.blocks
+                        ? ((await server.refresh?.()) ?? run(130_000, body.blocks))
+                        : await server.run
+                    : path.endsWith('/people/lookup')
+                      ? {
+                            schema: 1,
+                            users: Object.fromEntries(
+                                Object.entries({ 'u-bob': 'Bob', 'u-ada': 'Ada' }).map(([id, name]) => [
+                                    id,
+                                    { name, avatar: null, active: true },
+                                ]),
+                            ),
+                        }
+                      : path === '/api/dashboards/db1'
+                        ? server.dashboard
+                        : {};
         return answer instanceof Response ? answer : Response.json(answer);
     });
     host = document.createElement('div');
@@ -342,6 +347,58 @@ it('says which version the dashboard shows and that it stays, once a newer one c
     await open();
     await until(() => panel()!.textContent!.includes(`${said} Compare`), 'the way to the comparison');
     expect(panel()!.textContent).not.toContain('has been published since');
+});
+
+describe('what the newer version comes to', () => {
+    const publishedAt = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    const changes = { changes: [{ what: 'leaves_out', how: 'added', names: ['Gift cards'] }] };
+    const unit = { unit: 'money', currency: 'USD', minorUnits: true };
+    const comes = (from: number, to: number, since = publishedAt) => ({
+        schema: 1,
+        figure: { since, from: { value: from, unit }, to: { value: to, unit } },
+    });
+    const words = 'Version 2 also leaves out “Gift cards”.';
+    const calls = () => asked.filter(({ path }) => path.endsWith('/newer/figure'));
+    beforeEach(() => {
+        const { explain } = server;
+        server.explain = (metric) => {
+            const answer = explain(metric) as DashboardExplainResponse;
+            return {
+                ...answer,
+                metric: { ...answer.metric!, recounted: { version: 2, publishedAt, changedAt: publishedAt, changes } },
+            } as never;
+        };
+    });
+
+    it('is asked for once the panel is open, and joins the words when it is there', async () => {
+        let answer!: (given: unknown) => void;
+        server.newer = () => new Promise((resolve) => (answer = resolve));
+        await page();
+        expect(calls()).toEqual([]);
+        await open();
+        await until(() => panel()!.textContent!.includes(words) && calls().length > 0, 'the words, and what is asked');
+        expect(panel()!.textContent).not.toContain('For these dates');
+        expect(calls()).toHaveLength(1);
+        expect(calls()[0]!.body).toMatchObject({ metric: 'net', params: {} });
+        await act(async () => answer(comes(125_050, 105_050)));
+        await until(
+            () => panel()!.textContent!.includes(`${words} For these dates it comes to $1,051, which is $200 less.`),
+            'the figure',
+        );
+    });
+
+    it('leaves the words alone where it fails, or belongs to another figure than the one shown, or to another way to count', async () => {
+        for (const given of [refusal(500), comes(900_000, 105_050), comes(125_050, 105_050, 1)]) {
+            asked = [];
+            server.newer = () => given;
+            await page();
+            await open();
+            await until(() => panel()!.textContent!.includes(words) && calls().length > 0, 'the words');
+            await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+            expect(panel()!.textContent).not.toContain('For these dates');
+            act(() => root.render(null));
+        }
+    });
 });
 
 it('says what the newer version counts otherwise, where there are words for it', async () => {
@@ -1082,6 +1139,37 @@ it('shows what the figure is made of, where it is from and what it leaves out', 
     expect(violations.map((one) => one.id)).toEqual([]);
 });
 
+it.each([
+    ['its label', { dateLabels: { paid_on: 'Paid' } }, 'Paid', []],
+    [
+        'the labels of several',
+        { datedBy: ['paid_on', 'made_on'], dateLabels: { paid_on: 'Paid', made_on: 'Ordered' } },
+        'Paid, Ordered, the first that has a date',
+        [],
+    ],
+    [
+        'its own name where it has no label',
+        { datedBy: ['paid_on', 'made_on'], dateLabels: { made_on: 'Ordered' } },
+        'paid_on, Ordered, the first that has a date',
+        ['paid_on'],
+    ],
+    [
+        'its own name where it has no label, last',
+        { datedBy: ['paid_on', 'made_on'], dateLabels: { paid_on: 'Paid' } },
+        'Paid, made_on, the first that has a date',
+        ['made_on'],
+    ],
+])('names the date a figure goes by with %s', async (_, more, words, names) => {
+    const whole = figure();
+    server.explain = () => explained({ ...whole, reads: [{ ...whole.reads[0]!, ...more }] });
+    await page();
+    await open();
+    await until(() => panel()!.textContent!.includes('Dated by'), 'the date');
+    const row = [...panel()!.querySelectorAll('dl > div')].find((one) => one.firstChild!.textContent === 'Dated by')!;
+    expect(row.lastChild!.textContent).toBe(words);
+    expect([...row.querySelectorAll('code')].map((one) => one.textContent)).toEqual(names);
+});
+
 it('starts a definition with its first lines, and shows all of it when asked', async () => {
     await page();
     await open();
@@ -1400,6 +1488,20 @@ it('explains one row: named in the title, asked for by its key, and compared wit
     await escape();
     await until(() => !panel(), 'the panel to close');
     await until(() => document.activeElement === button, 'the focus back on the row’s button');
+});
+
+it('says of one row what the newer version counts otherwise, and asks for no figure', async () => {
+    server.run = byRegion(700);
+    const recounted = { version: 2, publishedAt: 1, changes: { changes: [{ what: 'table' }] } };
+    server.explain = () => {
+        const answer = explained(figure({ value: 700 })) as DashboardExplainResponse;
+        return { ...answer, metric: { ...answer.metric!, recounted } } as never;
+    };
+    await page();
+    await openRow(0);
+    await until(() => panel()!.textContent!.includes('Version 2 reads other data.'), 'the words');
+    await until(() => lists().length > 0, 'its rows');
+    expect(asked.filter(({ path }) => path.endsWith('/newer/figure'))).toEqual([]);
 });
 
 it('says when the row’s figure has changed, or the row is gone, and has the block read again', async () => {

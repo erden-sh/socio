@@ -6,7 +6,17 @@
  * formula, a condition or a column's own name is how it is worked out, and
  * isn't in here: such a change says only that it counts otherwise.
  */
+import { z } from 'zod';
+
+import type { MetricUnit } from '../metrics/units.js';
+
+import { drawnAt } from './api.js';
+import { figureShown, formatDifference, formatFigure } from './blocks.js';
+import { dashboardName, type DASHBOARDS_SCHEMA } from './definition.js';
+import { unitColumn } from './explain-lines.js';
+import { sameFigure } from './explain-words.js';
 import type { ComparedPart, VersionChange } from './newer-version.js';
+import { paramValues } from './params.js';
 
 export type CountChange =
     | { what: 'leaves_out'; how: 'added' | 'removed' | 'changed'; names: string[] }
@@ -135,4 +145,66 @@ function grouped(changes: readonly CountChange[]): CountChange[] {
         }
     }
     return out;
+}
+
+/** `POST /dashboards/:id/newer/figure`: of all a block shows of a metric. */
+export const newerFigureBody = z
+    .object({
+        block: dashboardName,
+        metric: dashboardName,
+        at: drawnAt.optional(),
+        /** As the page runs with them. */
+        params: paramValues.optional(),
+    })
+    .strict();
+export type NewerFigureBody = z.infer<typeof newerFigureBody>;
+
+export interface CountedFigure {
+    value: number;
+    unit: MetricUnit;
+}
+/** One figure by the version the dashboard shows and by the newer one, both read of the same data. */
+export interface NewerFigure {
+    from: CountedFigure;
+    to: CountedFigure;
+    /**
+     * When the newer way came out, as what is said about it has it (`changedAt`, or `at` with what a
+     * figure means): beside words for another way this isn't their figure.
+     */
+    since: number;
+    /** As it is now, over no dates. */
+    level?: true;
+}
+export interface NewerFigureResponse {
+    schema: typeof DASHBOARDS_SCHEMA;
+    /** Absent where there is nothing to say: no newer way to count it for this person, no figure, or data that changed meanwhile. */
+    figure?: NewerFigure;
+}
+
+/** What the newer figure is to the one shown, as a sentence says it. */
+export type FigureStep =
+    | { is: 'same' | 'almost' }
+    /** `points`: of a percentage. Neither where the two can't be subtracted. */
+    | { is: 'less' | 'more'; value: string; difference?: string; points?: number }
+    | { is: 'other'; value: string };
+
+/** By the figures as they are shown, so that who subtracts them finds the same. */
+export function figureStep(from: CountedFigure, to: CountedFigure): FigureStep {
+    const [before, after] = [unitColumn(from.unit), unitColumn(to.unit)];
+    const value = formatFigure(to.value, after);
+    const alike =
+        before.kind === after.kind && before.currency === after.currency && !!before.minorUnits === !!after.minorUnits;
+    const [was, is] = [figureShown(from.value, before), figureShown(to.value, after)];
+    if (!alike || !was || !is) {
+        return { is: 'other', value };
+    }
+    if (was.value === is.value) {
+        return { is: sameFigure(from.value, to.value, to.unit) ? 'same' : 'almost' };
+    }
+    const digits = Math.max(was.digits, is.digits);
+    const apart = Number(Math.abs(is.value - was.value).toFixed(digits));
+    const how = is.value < was.value ? 'less' : 'more';
+    return after.kind === 'percent'
+        ? { is: how, value, points: apart }
+        : { is: how, value, difference: formatDifference(apart, after) };
 }

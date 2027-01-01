@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
 import { Trans, useTranslation } from '@socio/i18n/react';
-import { useRecountWords } from '@socio/plugin-ui/blocks';
+import { useAskedFigure, useEarlierFigure, useRecountWords } from '@socio/plugin-ui/blocks';
 import { formatDayOf } from '@socio/shared/dashboards/blocks';
-import type { MetricDashboardsResponse, MetricDashboardUse } from '@socio/shared/metrics/api';
+import type { MetricDashboardsResponse, MetricDashboardUse, MetricFigure } from '@socio/shared/metrics/api';
+import { canonicalJson } from '@socio/shared/metrics/definition';
 
 import { api } from '../../lib/api';
 import { useShell } from '../../shell/shell-context';
+
+import { METRIC_RANGE } from './metric-range';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -56,19 +59,40 @@ export function useMetricUses(metric: string, answer: object | undefined): Metri
 }
 
 /** Why a dashboard shows another figure: the first by title that still counts it the earlier way, and what that is. */
-export function CountedEarlier({ uses }: { uses: MetricUses }) {
+export function CountedEarlier({ uses, figure }: { uses: MetricUses; figure: MetricFigure }) {
     const { t } = useTranslation(['dashboards.metrics']);
     const words = useRecountWords();
-    const earlier = (uses.dashboards ?? []).filter(({ countedUntil }) => countedUntil !== undefined);
+    const { metric: now, value } = figure;
+    // Told of the version the figure is of: beside one published since, they are words for another difference.
+    const earlier = (uses.dashboards ?? []).filter(
+        ({ countedUntil, newest }) => countedUntil !== undefined && newest === now.version,
+    );
     const first = earlier[0];
     const changes = first && words(first.changes, 'still');
+    // Read once the page is there, for its dates: the words don't wait for it, and stand without it.
+    const before = useAskedFigure(
+        changes === undefined || value === null
+            ? undefined
+            : JSON.stringify([now.metric, now.version, first!.version, figure.at]),
+        async (signal) => {
+            const level = now.kind === 'balance';
+            const body = { version: first!.version, ...(level ? {} : { range: METRIC_RANGE }) };
+            const at = `/metrics/${encodeURIComponent(now.metric)}/query`;
+            const was = await api<MetricFigure>(at, 'POST', body, signal);
+            // Over other days, as past midnight or of a level in one of them, it says nothing beside this one.
+            const alike =
+                (was.metric.kind === 'balance') === level && canonicalJson(was.range) === canonicalJson(figure.range);
+            return was.value === null || !alike ? undefined : { value: was.value, unit: was.metric.unit };
+        },
+    );
+    const comes = useEarlierFigure();
     if (!first || changes === undefined) {
         return null;
     }
     const alike = earlier.every(({ version }) => version === first.version);
     const others = alike ? earlier.length - 1 : 0;
     return (
-        <p data-slot="counted-earlier">
+        <p data-slot="counted-earlier" className="mt-2">
             <Trans
                 t={t}
                 i18nKey={others ? 'dashboards.metrics:uses.still-others' : 'dashboards.metrics:uses.still'}
@@ -83,6 +107,15 @@ export function CountedEarlier({ uses }: { uses: MetricUses }) {
                     ),
                 }}
             />
+            {before && value !== null && (
+                <>
+                    {' '}
+                    {comes({
+                        ...{ from: before, to: { value, unit: now.unit } },
+                        ...(now.kind === 'balance' ? { level: true } : {}),
+                    })}
+                </>
+            )}
         </p>
     );
 }

@@ -199,7 +199,7 @@ it('doesn’t say that nothing matches before the other list is there', async ()
     server['GET /api/metrics'] = (query) =>
         query.has('archived') ? { schema: 1, metrics: [] } : new Promise((resolve) => (answer = resolve));
     await show('/dashboards/metrics?archived=', 'No archived metrics.');
-    await click('In use');
+    await click('Active');
     await until(() => sent.some((one) => one.at === 'GET /api/metrics' && !one.query.has('archived')), 'the question');
     expect(text()).not.toMatch(/No metric|No archived/);
     expect(host.querySelector('[aria-busy="true"]')).not.toBeNull();

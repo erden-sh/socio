@@ -224,7 +224,6 @@
     overflow-wrap: anywhere;
 }
 .explain dd code {
-    margin-inline-end: 6px;
     padding: 1px 5px;
     border-radius: 4px;
     background: var(--muted);

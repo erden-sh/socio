@@ -939,15 +939,15 @@ export class Metrics implements MetricUsesShape {
         const stored = metric.versions;
         const versions = new Map(stored.flatMap(({ id, version }) => (id === null ? [] : [[id, version]])));
         const using = (await this.ports.dashboardsUsing?.(access.reader, [...versions.keys()])) ?? [];
-        const until = new Map<number, { countedUntil: number; changes?: CountChanges }>();
+        const until = new Map<number, { countedUntil: number; newest: number; changes?: CountChanges }>();
         for (const number of new Set(using.map(({ versionId }) => versions.get(versionId)!))) {
             const version = stored.find((one) => one.version === number)!;
             // Whoever can't read the one it shows sees no figure there to wonder about.
             const told =
                 (await this.sees(access, metric, version)) && (await this.recounted(access, { metric, version }));
             if (told && told.until !== undefined) {
-                const { changes } = told.recounted!;
-                until.set(number, { countedUntil: told.until, ...(changes ? { changes } : {}) });
+                const { changes, version: newest } = told.recounted!;
+                until.set(number, { countedUntil: told.until, newest, ...(changes ? { changes } : {}) });
             }
         }
         return {

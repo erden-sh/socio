@@ -427,6 +427,8 @@ export interface MetricDashboardUse extends MetricDashboard {
     countedUntil?: number;
     /** With it: what that newest one counts otherwise. */
     changes?: CountChanges;
+    /** With it: which version that is. */
+    newest?: number;
 }
 
 /** `GET /metrics/:name/dashboards`, by title: never that there are others the person can't open. */

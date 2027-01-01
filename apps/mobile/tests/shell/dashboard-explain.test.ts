@@ -110,6 +110,8 @@ const DATA = 'Data: Acme shop, table payments';
 it('adds the figure up, and says where it reads, what it leaves out and who defined it', () => {
     const state = shows(net, { totals: { net: 125_050 } });
     const about = [DATA, 'Dated by: paid_on, made_on; the first that has a date'];
+    const called = readOf({ dateLabels: { paid_on: 'Paid' } });
+    expect(read(state, 'net', ready(figure([called])))).toContain('Dated by: Paid, made_on; the first that has a date');
     const left = 'Left out: Test orders (3 rows, $42.00); Staff (not counted)';
     expect(read(state, 'net', ready(figure([readOf()])))).toEqual([
         ...['Net sales', 'Collected', '$1,251', DAYS, 'What Net sales means.'],
