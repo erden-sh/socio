@@ -8,6 +8,8 @@ declare global {
     interface Window {
         /** Set by start-check.js: the app's own code runs now. */
         __socioStarted?: () => void;
+        /** Set by start-check.js: whether something was typed since the page loaded. */
+        __socioTyped?: () => boolean;
     }
 }
 

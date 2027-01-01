@@ -22,7 +22,7 @@
         "line": "A metric is a number your team defined once, such as net sales.",
         "line-socio": "A metric is a number your team defined once, such as net sales. A socio can make one with you from your data.",
         "ask": "Ask a socio",
-        "prompt": "Help me define a metric: "
+        "prompt": "I’d like a new metric. Ask me what it should count. "
     },
     "title": "Add a block",
     "about": "Pick a metric, then choose how to show it.",
@@ -82,5 +82,6 @@
         "name": "Name of the dashboard",
         "make": "Make dashboard",
         "failed": "The dashboard wasn’t made."
-    }
+    },
+    "ask-next": "Ask a socio for a metric"
 }
