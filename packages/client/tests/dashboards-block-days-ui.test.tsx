@@ -144,6 +144,67 @@ describe('a page without a date range', () => {
     });
 });
 
+it('says nothing under a text that quotes figures of several periods, and the days under one that quotes them of one', () => {
+    const tiles = (window: QueryWindow) => ({
+        type: 'tiles',
+        title: 'Orders',
+        query: { source: 'orders', measures: [{ name: 'orders', op: 'count' }], time: { field: 'ordered_on' }, window },
+        tiles: [{ label: 'Orders', measure: 'orders' }],
+    });
+    const text = (markdown: string) => ({ type: 'text', title: 'Words', markdown });
+    const def = readDashboardDefinition({
+        schema: 1,
+        title: 'Acme',
+        sources: { orders: { dataset: 'ds', table: 'orders' } },
+        layout: { rows: [{ blocks: ['now', 'same', 'earlier'] }, { blocks: ['one', 'several'] }] },
+        blocks: {
+            ...{ now: tiles('this_month'), same: tiles('this_month'), earlier: tiles('previous_month') },
+            one: text('{{tile.now.orders}} and {{tile.same.orders}}'),
+            several: text('{{tile.now.orders}} after {{tile.earlier.orders}}'),
+        },
+    })!;
+    const answer = (window: QueryWindow) => {
+        const range = windowRange(window, TODAY);
+        return {
+            status: 'ok',
+            result: {
+                columns: [{ name: 'orders', kind: 'number', role: 'measure' }],
+                rows: [],
+                totals: { orders: 84 },
+                window: { label: windowLabel(window), ...range, partial: TODAY <= range.to },
+                today: TODAY,
+                warnings: [],
+            },
+        };
+    };
+    const blocks = { now: answer('this_month'), same: answer('this_month'), earlier: answer('previous_month') };
+    const at = Date.parse(`${TODAY}T12:00:00Z`);
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    act(() =>
+        root!.render(
+            <DashboardBlocks
+                def={def}
+                run={{ schema: 1, version: 1, params: {}, timeZone: 'UTC', at, blocks, checks: [] } as never}
+                open={{}}
+                onOpen={() => undefined}
+                loadDetail={() => Promise.reject(new Error('No rows open here.'))}
+            />,
+        ),
+    );
+    const under = (name: string) =>
+        [...host.querySelectorAll(`[data-block="${name}"] [data-slot="block-dates"]`)].map((line) =>
+            line.textContent!.replaceAll(/\s/g, ' '),
+        );
+    expect(host.querySelector('[data-block="several"]')!.textContent).toContain('84 after 84');
+    expect([under('one'), under('several')]).toEqual([['December 1 – 10, so far.'], []]);
+    // A tile's days are in its card, not under it.
+    const line = host.querySelector('[data-block="earlier"] .data-tile [data-slot="tile-recorded"]');
+    expect(line!.textContent!.replaceAll(/\s/g, ' ')).toBe('November 1 – 30.');
+    expect(under('earlier')).toEqual([]);
+});
+
 it('keeps “Its own dates” for a page with a range that the block doesn’t follow', () => {
     const said = days('this_month', { dates: true });
     expect([said.table, said.bars, said.words]).toEqual(Array(3).fill(['Its own dates: this month']));
