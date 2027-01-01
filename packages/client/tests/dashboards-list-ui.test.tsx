@@ -254,7 +254,9 @@ it('explains dashboards and offers ways to start when there are none', async () 
     await act(async () => $('[data-part="dashboard-empty-ask"]')!.click());
     await until(() => asked.mock.calls.length > 0, 'the Ask panel');
     window.removeEventListener('socio:open-ask', asked);
-    expect((asked.mock.calls[0]![0] as CustomEvent).detail).toEqual({ draft: 'Build me a dashboard: ' });
+    expect((asked.mock.calls[0]![0] as CustomEvent).detail).toEqual({
+        draft: 'I’d like a new dashboard. Ask me what it should show. ',
+    });
     expect(router.state.location.pathname).toBe('/dashboards');
 });
 

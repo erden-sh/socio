@@ -99,7 +99,7 @@ Exit status: 0 when a draft was made and every failed call was recovered from (c
 
 ## Metrics eval
 
-`scripts/eval-metrics/local.mjs` asks a model for metrics as a person would, in nine short chats over made-up data, and scores what comes of them. Use it to compare models, and after a change to the metric tools or what socios are told about them. Metrics are behind the `metrics` flag.
+`scripts/eval-metrics/local.mjs` asks a model for metrics as a person would, in ten short chats over made-up data, and scores what comes of them. Use it to compare models, and after a change to the metric tools or what socios are told about them. Metrics are behind the `metrics` flag.
 
 ```sh
 pnpm run build

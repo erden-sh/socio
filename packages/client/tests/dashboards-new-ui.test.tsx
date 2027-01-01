@@ -180,7 +180,9 @@ it('opens the Ask panel beside the list with the request filled in and nothing s
     expect($('[data-part="dashboard-advanced"]')!.getAttribute('href')).toBe('/dashboards/new?advanced');
     await act(async () => $('[data-part="dashboard-new"]')!.click());
     await until(() => !!box()?.value, 'the filled-in box');
-    expect(box()!.value).toBe('Build me a dashboard: ');
+    expect(box()!.value).toBe('I’d like a new dashboard. Ask me what it should show. ');
+    // Whoever knows what they want goes on typing.
+    expect([document.activeElement, box()!.selectionStart]).toEqual([box(), box()!.value.length]);
     expect($('[data-slot="ask-panel"]')).not.toBeNull();
     // The panel's own request; the header's model picker lists the models too.
     expect(requests.filter((request) => request.url.startsWith('/api/ask/')).at(-1)?.url).toBe(
@@ -196,7 +198,7 @@ it('opens it from the empty state too', async () => {
     await until(() => !!$('[data-part="dashboard-empty-ask"]'), 'the empty state');
     await act(async () => $('[data-part="dashboard-empty-ask"]')!.click());
     await until(() => !!box()?.value, 'the filled-in box');
-    expect(box()!.value).toBe('Build me a dashboard: ');
+    expect(box()!.value).toBe('I’d like a new dashboard. Ask me what it should show. ');
     expect(sent()).toEqual([]);
 });
 
@@ -205,7 +207,7 @@ it('opens it from a dataset’s page about that dataset', async () => {
     await until(() => !!$('[data-part="dataset-new-dashboard"]'), 'the dataset page');
     await act(async () => $('[data-part="dataset-new-dashboard"]')!.click());
     await until(() => !!box()?.value, 'the filled-in box');
-    expect(box()!.value).toBe('Build me a dashboard of Orders: ');
+    expect(box()!.value).toBe('I’d like a new dashboard of Orders. Ask me what it should show. ');
     expect(requests.filter((request) => request.url.startsWith('/api/ask/')).at(-1)?.url).toBe(
         '/api/ask/conversation?kind=dataset&id=ds1',
     );
@@ -218,7 +220,7 @@ it('takes the old /dashboards/new address to the list with the panel open', asyn
     await until(() => router.state.location.pathname === '/dashboards', 'the list');
     expect(router.state.historyAction).toBe('REPLACE');
     await until(() => !!box()?.value, 'the filled-in box');
-    expect(box()!.value).toBe('Build me a dashboard: ');
+    expect(box()!.value).toBe('I’d like a new dashboard. Ask me what it should show. ');
     expect(sent()).toEqual([]);
 });
 
@@ -260,7 +262,7 @@ it('opens the panel from the old address once its words arrive late (cold load)'
         expect($('[data-slot="ask-panel"]')).toBeNull();
         await askWordsArrive();
         await until(() => !!box()?.value, 'the filled-in box');
-        expect(box()!.value).toBe('Build me a dashboard: ');
+        expect(box()!.value).toBe('I’d like a new dashboard. Ask me what it should show. ');
         expect(sent()).toEqual([]);
     });
 });
@@ -275,7 +277,7 @@ it('opens the panel from a click made before its words arrive (cold load)', asyn
         expect($('[data-slot="ask-panel"]')).toBeNull();
         await askWordsArrive();
         await until(() => !!box()?.value, 'the filled-in box');
-        expect(box()!.value).toBe('Build me a dashboard of Orders: ');
+        expect(box()!.value).toBe('I’d like a new dashboard of Orders. Ask me what it should show. ');
         expect(requests.filter((request) => request.url.startsWith('/api/ask/')).at(-1)?.url).toBe(
             '/api/ask/conversation?kind=dataset&id=ds1',
         );

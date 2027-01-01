@@ -19,7 +19,7 @@ import { FigureReads, useListedFigure } from './metric-figure';
 import { useMetricPages } from './metric-pages';
 import { METRIC_RANGE } from './metric-range';
 import { MetricsGoneList, useMetricsGone } from './MetricDataGone';
-import { NoMetrics } from './MetricList';
+import { AskForMetric, NoMetrics } from './MetricList';
 import './add-block.css';
 
 import { Badge } from '@/components/ui/badge';
@@ -55,6 +55,8 @@ export function MetricsPage() {
             module={MODULE_IDS.dashboards}
             title={t('dashboards:nav.metrics')}
             description={t('dashboards.metrics:list.subtitle')}
+            // Without any, the page's middle asks.
+            actions={!(none && !archived && !goneCount) && <AskForMetric />}
             measure="reading"
         >
             <DashboardsNav />
