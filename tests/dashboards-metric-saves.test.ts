@@ -2132,7 +2132,9 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
             const { dashboards } = await f.service.dashboards(who, metric);
             const { countedUntil, newest, changes } = dashboards[0]!;
             const listed = countedUntil === undefined ? undefined : { countedUntil, newest, changes };
-            return [notes!.meanings?.sales?.[metric]?.recounted, words!.recounted, listed];
+            // Whether they may switch to it has its own tests, below.
+            const { canSwitch: _, stays: _stays, ...said } = words!.recounted ?? {};
+            return [notes!.meanings?.sales?.[metric]?.recounted, words!.recounted && said, listed];
         };
         return { f, next, told, day };
     }
@@ -2258,6 +2260,40 @@ describe('a dashboard that stays with a version while a newer one counts otherwi
         await call('made_on', 'Ordered');
         const named = { changes: [{ what: 'date', from: 'Paid', to: 'Ordered' }, { what: 'other' }] };
         expect(await said()).toEqual([named, named, named]);
+    });
+
+    describe('whether the person may switch the dashboard to it, each time the panel is opened', () => {
+        const opened = async () => {
+            const { f, next } = await versions();
+            await published(f, flow(f.sales));
+            const saved = await create(f, sales());
+            goLive(f, saved);
+            await next(2, { exclude: undefined });
+            const may = async (who: string) => {
+                const asked = { block: 'sales', metric: 'gross_sales' } as never;
+                const { metric } = await f.dashboards.explain(who, saved.dashboard.id, asked);
+                const { canSwitch, stays } = metric!.recounted!;
+                return { canSwitch, stays };
+            };
+            expect(await may('bob')).toEqual({ canSwitch: true });
+            return { f, may };
+        };
+
+        it('is no longer said once the metric is archived: nobody can', async () => {
+            const { f, may } = await opened();
+            const { revision } = (await f.repo.get('gross_sales'))!;
+            await f.service.archive('alice', 'gross_sales', { baseRevision: revision });
+            for (const who of ['alice', 'bob']) {
+                expect(await may(who)).toEqual({ stays: true });
+            }
+        });
+
+        it('is no longer said once they may not edit it: others still can', async () => {
+            const { f, may } = await opened();
+            f.editors.delete('bob');
+            expect(await may('bob')).toEqual({});
+            expect(await may('alice')).toEqual({ canSwitch: true });
+        });
     });
 
     it('says that nobody can change to it once the metric is archived, to who has no metrics too', async () => {

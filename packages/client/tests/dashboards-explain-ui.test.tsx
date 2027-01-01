@@ -328,9 +328,10 @@ it('tells who may move the dashboard of newer versions in one line, and in the p
 it('says which version the dashboard shows and that it stays, once a newer one counts otherwise', async () => {
     const { explain } = server;
     const publishedAt = new Date(new Date().getFullYear(), 11, 31, 12).getTime();
+    let may = {};
     server.explain = (metric) => {
         const answer = explain(metric) as DashboardExplainResponse;
-        return { ...answer, metric: { ...answer.metric!, recounted: { version: 2, publishedAt } } };
+        return { ...answer, metric: { ...answer.metric!, recounted: { version: 2, publishedAt, ...may } } };
     };
     const said =
         'This dashboard shows version 1. It stays that way until one of its editors switches to version 2, ' +
@@ -341,6 +342,7 @@ it('says which version the dashboard shows and that it stays, once a newer one c
     // Whoever can't change the dashboard has nothing to compare.
     expect(panel()!.querySelector('a[href="/dashboards/db1/compare"]')).toBeNull();
     act(() => root.render(null));
+    may = { canSwitch: true };
     server.dashboard.dashboard.metrics!.names.net = { ...info('Net sales'), newer: { version: 2 } } as never;
     await page();
     await open();
@@ -357,14 +359,17 @@ describe('whom to ask to switch a dashboard to a newer version', () => {
     const meanings = { total: { net: { meaning: 'Payments.', recounted: { at: publishedAt, by: 'Ada', changes } } } };
     const before = 'This dashboard shows version 1. It stays that way until ';
     const editors = 'one of its editors switches to version 2, which came out on December 31.';
+    /** What the server says of switching when it is asked. */
+    let may: { canSwitch?: true; stays?: true };
     beforeEach(() => {
+        may = {};
         const { explain } = server;
         server.dashboard.dashboard.notes = { meanings } as never;
         server.explain = (metric) => {
             const answer = explain(metric) as DashboardExplainResponse;
             return {
                 ...answer,
-                metric: { ...answer.metric!, recounted: { version: 2, publishedAt, changes } },
+                metric: { ...answer.metric!, recounted: { version: 2, publishedAt, changes, ...may } },
             } as never;
         };
     });
@@ -389,7 +394,7 @@ describe('whom to ask to switch a dashboard to a newer version', () => {
                 'u-bob',
                 () => {
                     shown.ownerUserId = 'u-ada';
-                    shown.metrics!.names.net = { ...info('Net sales'), archived: true } as never;
+                    may = { stays: true };
                 },
             ],
         ];
@@ -412,26 +417,46 @@ describe('whom to ask to switch a dashboard to a newer version', () => {
         expect(panel()!.textContent).not.toContain('You can switch it');
     });
 
-    it('is nobody for an editor either way: of such a version too, they read that they can', async () => {
-        const { dashboard: shown } = server.dashboard;
-        delete shown.notes;
-        shown.canEdit = true;
-        await page('u-bob');
-        await open();
-        await until(() => panel()!.textContent!.includes('You can switch it to version 2'), 'that they can');
-        expect(panel()!.querySelector('a[href="/dashboards/db1/compare"]')).not.toBeNull();
-        expect(panel()!.textContent).not.toContain('ask Ada');
-        act(() => root.render(null));
-        // To one that is archived nobody can.
-        shown.metrics!.names.net = { ...info('Net sales'), archived: true } as never;
-        await page('u-bob');
-        await open();
-        await until(() => panel()!.textContent!.includes(`${before}${editors}`), 'the sentence as it was');
-        expect(panel()!.textContent).not.toMatch(/You can switch|ask Ada|Compare/);
+    describe('while the dashboard stays open', () => {
+        const yours = 'You can switch it to version 2';
+        /** Someone who may switch it opens the panel, closes it, and opens it again once something has changed. */
+        const openedAgain = async (then: () => void) => {
+            server.dashboard.dashboard.canEdit = true;
+            server.dashboard.dashboard.metrics!.names.net = { ...info('Net sales'), newer: { version: 2 } } as never;
+            may = { canSwitch: true };
+            await page('u-bob');
+            await open();
+            await until(() => panel()!.textContent!.includes(yours), 'that they can');
+            await escape();
+            await until(() => !panel(), 'the panel to close');
+            then();
+            await open();
+        };
+
+        it('tells nobody to switch once the metric is archived', async () => {
+            await openedAgain(() => (may = { stays: true }));
+            await until(() => panel()!.textContent!.includes(`${before}${editors}`), 'the sentence as it was');
+            expect(panel()!.textContent).not.toMatch(/You can switch|ask Ada|Compare/);
+        });
+
+        it('names whom to ask once the right to edit is gone', async () => {
+            await openedAgain(() => (may = {}));
+            await until(() => panel()!.textContent!.includes('ask Ada, who owns the dashboard.'), 'whom to ask');
+            expect(panel()!.textContent).not.toMatch(/You can switch|Compare/);
+        });
+
+        it('says that they can of a version the page was not told of', async () => {
+            delete server.dashboard.dashboard.notes;
+            may = { canSwitch: true };
+            await page('u-bob');
+            await open();
+            await until(() => panel()!.textContent!.includes(yours), 'that they can');
+            expect(panel()!.querySelector('a[href="/dashboards/db1/compare"]')).not.toBeNull();
+        });
     });
 
     it('is no question to who may switch it', async () => {
-        server.dashboard.dashboard.metrics!.names.net = { ...info('Net sales'), newer: { version: 2 } } as never;
+        may = { canSwitch: true };
         await page('u-bob');
         await open();
         const said =

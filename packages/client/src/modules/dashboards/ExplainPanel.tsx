@@ -70,8 +70,6 @@ export interface ExplainPanelProps {
     params: ParamValues;
     /** Whose the dashboard is: whom to ask that it be changed. */
     owner?: string;
-    /** Whether the person may change it themselves. */
-    canEdit?: boolean;
     /** The page is waiting for its own figures: what to ask about isn't settled yet. */
     waiting: boolean;
     /** The figure the page shows, in the row with this key if there is one, or undefined when it shows none to compare with. */
@@ -297,11 +295,10 @@ function Explained({ asked, open, ...props }: ExplainPanelProps & { asked: Expla
         result?.status === 'ok' ? result.value : undefined,
     );
     const newer = known && 'newer' in known ? known.newer : undefined;
-    // Who may switch it reads that they can; who may not, whom to ask. Nobody can switch to one that is archived.
-    const archived = !!known && 'archived' in known;
-    // The page isn't told of a version that came out since it was read; who may change the dashboard may switch to it.
-    const canSwitch = !!newer || (!!recounted && !!props.canEdit && !archived);
-    const askWho = useAskWho(recounted && !canSwitch && !archived ? props.owner : undefined);
+    // Who may switch it reads that they can; who may not, whom to ask; nobody where nobody can. By this very answer:
+    // the page may have been read before the version came out, or the right or the metric went.
+    const canSwitch = recounted ? !!recounted.canSwitch : !!newer;
+    const askWho = useAskWho(recounted && !canSwitch && !recounted.stays ? props.owner : undefined);
     const stays = canSwitch
         ? 'dashboards:newer.yours'
         : askWho

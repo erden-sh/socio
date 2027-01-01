@@ -2656,7 +2656,11 @@ export class Dashboards {
             );
             return refusedIn(after) ?? (same ? answer : MOVED);
         };
-        const asked = { version: d.version, metric, zone: dashboardTimeZone(d.definition as DashboardDefinition, ctx) };
+        const asked = {
+            ...{ version: d.version, metric, zone: dashboardTimeZone(d.definition as DashboardDefinition, ctx) },
+            /** Asked when it is answered: the right may be gone by then. */
+            mayChange: () => 'id' in d && this.changes(who, d),
+        };
         const refused = (notRun: NotRun) => ({ ...asked, notRun });
         if ('status' in run || !metric) {
             return refused('status' in run ? run : { status: 'error', code: DASHBOARD_RUN_CODES.figureGone });
@@ -2762,6 +2766,12 @@ export class Dashboards {
                                     publishedAt: recounted.publishedAt,
                                     changedAt: recounted.changedAt,
                                     ...(recounted.changes ? { changes: recounted.changes } : {}),
+                                    // As `newerOf`, but now: the page may have been read before either changed.
+                                    ...(metric.archived
+                                        ? { stays: true as const }
+                                        : asked.mayChange()
+                                          ? { canSwitch: true as const }
+                                          : {}),
                                 },
                             }
                           : {}),
