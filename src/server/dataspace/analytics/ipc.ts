@@ -38,6 +38,8 @@ export type WorkerJob =
           params: Array<string | number | boolean | null>;
           /** Binds every number as DOUBLE, as SQLite reads them (query specs, CB-452); otherwise DuckDB infers each one's type. */
           numbersAsDouble?: boolean;
+          /** The statement names its rows' places (`ROW_PLACE`): its tables have them. */
+          rowPlaces?: boolean;
           maxRows: number;
           maxBytes: number;
           joinMaxRows: number;
