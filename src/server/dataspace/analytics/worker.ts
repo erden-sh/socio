@@ -36,9 +36,11 @@ import {
     MAX_APPEND_PARTITIONS,
     OLAP_PARTS,
     OLAP_TABLES,
+    ROW_PLACE,
     STAGING_DIR,
     dateMs,
     duckType,
+    hidesRowPlace,
     partPath,
     partitionOf,
     partsDir,
@@ -894,7 +896,7 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>, canceled: Abort
     const db = new DatabaseSync(job.datasetPath, { readOnly: true, allowExtension: false });
     type Loaded = { name: string; columns: Array<{ name: string; type: string }>; rows: unknown[][] };
     const loaded: Loaded[] = [];
-    const views: Array<{ table: AnalyticalTable; files: string[]; widest: number }> = [];
+    const views: Array<{ table: AnalyticalTable; files: string[]; firsts: number[]; widest: number }> = [];
     try {
         db.enableDefensive(true);
         db.exec('PRAGMA busy_timeout=2000');
@@ -908,9 +910,9 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>, canceled: Abort
                 // In a fixed order: a list of rows cut short has the same ones each time.
                 const parts = db
                     .prepare(
-                        `SELECT id, table_id AS tableId, partition, columns FROM ${OLAP_PARTS} WHERE retired_at IS NULL ORDER BY table_id, partition, rowid`,
+                        `SELECT id, table_id AS tableId, partition, rows, columns FROM ${OLAP_PARTS} WHERE retired_at IS NULL ORDER BY table_id, partition, rowid`,
                     )
-                    .all() as Array<{ id: string; tableId: string; partition: string; columns: number }>;
+                    .all() as Array<{ id: string; tableId: string; partition: string; rows: number; columns: number }>;
                 for (const row of db
                     .prepare(`SELECT name, id, columns, partition_column, grain FROM ${OLAP_TABLES}`)
                     .all()) {
@@ -924,9 +926,11 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>, canceled: Abort
                         continue;
                     }
                     const own = parts.filter((part) => part.tableId === table.id);
+                    let next = 1;
                     views.push({
                         table,
                         files: own.map((part) => partPath(job.datasetPath, part)),
+                        firsts: own.map((part) => (next += Number(part.rows)) - Number(part.rows)),
                         widest: own.reduce((max, part) => Math.max(max, Number(part.columns)), 0),
                     });
                 }
@@ -992,6 +996,12 @@ async function query(job: Extract<WorkerJob, { kind: 'query' }>, canceled: Abort
                     ? `${quote(column.name)}`
                     : `CAST(NULL AS ${duckType(column.type)}) AS ${quote(column.name)}`,
             );
+            if (job.rowPlaces && !hidesRowPlace(view.table.columns)) {
+                const place = view.files.length
+                    ? `CAST([${view.firsts.join(', ')}] AS BIGINT[])[CAST(file_index AS BIGINT) + 1] + file_row_number`
+                    : 'CAST(NULL AS BIGINT)';
+                typed.push(`${place} AS ${quote(ROW_PLACE)}`);
+            }
             const from = view.files.length
                 ? `read_parquet([${view.files.map(literal).join(', ')}], union_by_name=true)`
                 : '(SELECT 1) AS empty WHERE false';

@@ -128,7 +128,7 @@ import type { ApprovalsShape } from '../approvals/contract.js';
 import type { RuntimeOwnershipShape } from '../runtime/contract.js';
 import type { FileMovesShape, LocalMigrationResult, LocalObjectStoreShape, ResealResult } from '../storage/contract.js';
 
-import { partsDir, STAGING_DIR, stagedPath, type AnalyticalTable } from './analytics/declare.js';
+import { partsDir, ROW_PLACE, STAGING_DIR, stagedPath, type AnalyticalTable } from './analytics/declare.js';
 import type { StageAnswer, WorkerJob } from './analytics/ipc.js';
 import type { Turn } from './analytics/line.js';
 import { DatasetAnalytics } from './analytics/process.js';
@@ -6030,7 +6030,7 @@ export class DataSpace implements DataSpaceShape {
                 datasetPath: this.datasetPath(row),
                 sql,
                 params,
-                ...(numbersAsDouble ? { numbersAsDouble } : {}),
+                ...(numbersAsDouble ? { numbersAsDouble, rowPlaces: sql.includes(`"${ROW_PLACE}"`) } : {}),
                 maxRows:
                     own?.maxRows ?? Math.min(maxRows ?? limits.analyticsQueryMaxRows, limits.analyticsQueryMaxRows),
                 maxBytes: own?.maxBytes ?? limits.analyticsQueryMaxBytes,

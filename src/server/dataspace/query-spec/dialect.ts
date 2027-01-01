@@ -26,6 +26,10 @@ export interface Dialect {
     table(quoted: string): string;
     /** A row's key when its table has no primary key. */
     readonly rowKey: string;
+    /** The same, where each row can tell it by itself; not of a table with these columns (undefined). */
+    rowPlace?(columns: ReadonlyArray<{ name: string }>): string | undefined;
+    /** One value that orders rows as these ORDER BY terms do. */
+    sortKey?(terms: readonly string[]): string;
     /** `q0`'s copy of a column an instant is read from, trimmed, when the engine reads instants from text. */
     instantText?(column: string): string;
 

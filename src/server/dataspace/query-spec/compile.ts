@@ -144,8 +144,11 @@ export interface CompileInput {
     first?: FirstGroups;
     /** Only so many rows, for a spec that lists them (`FirstRows`); one with groups and figures doesn't use it. */
     listed?: number;
-    /** The most rows a DuckDB read keeps, and how many the table has: a list of them may ask for no more (`sortsShort`). */
-    kept?: { rows: number; of: number };
+    /**
+     * The most rows a DuckDB read keeps, and how many the table has, in how many files: a list of them may ask for no
+     * more (`sortsShort`, `picksFirst`). `picks`: whether it does the latter, whatever the table's size, for tests.
+     */
+    kept?: { rows: number; of: number; files?: number; picks?: boolean };
     /** The key columns in key order (`PRAGMA table_info`'s `pk`); default: in column order. */
     keys?: readonly string[];
     /** The engine the statement is for: SQLite (the default) or DuckDB. */
@@ -422,6 +425,19 @@ class FieldRefs {
  * before), 2 million 3.1 and 0.6 s, 6 million 10.4 and 1.2 s.
  */
 const sortsShort = (first: number, of: number) => first <= 5_000 || first <= of * 0.007;
+
+/** Of which tables a filtered list `picksFirst`: this many rows or more, in files of this many on average. */
+export const PICKS_FROM = { rows: 300_000, perFile: 10_000 };
+/** DuckDB's own limit for `arg_min`. */
+const MOST_PICKED = 999_999;
+/**
+ * Whether a filtered list first finds which rows it keeps, holding no more of each than its sort value and its place
+ * in the table, and then reads those. It opens each file twice, which in smaller ones takes longer than what it
+ * spares. For 10,001 rows, before and after: 300,000 0.40 and 0.30 s, 3 million 3.4 and 0.8 s, 6 million 7.6 and
+ * 1.5 s; 1 million in files of 1,000 0.74 and 1.0 s (so it stays as before).
+ */
+const picksFirst = ({ rows, of, files = 0, picks }: NonNullable<CompileInput['kept']>) =>
+    files > 0 && rows < MOST_PICKED && (picks ?? (of >= PICKS_FROM.rows && of / files >= PICKS_FROM.perFile));
 
 /** Compiles a checked spec to one statement (SQLite unless the input names a dialect) and the plan to shape its rows. */
 export function compileSpec(input: CompileInput): CompiledSpec {
@@ -973,8 +989,15 @@ class Compiler {
         }
     }
 
-    /** `keyed`: with each row's key. `once`: the fields whose dates every row's figures need (`readOfEveryRow`). */
-    private head(where: string, { keyed = true, once }: { keyed?: boolean; once?: ReadonlySet<string> } = {}) {
+    /**
+     * `keyed`: with each row's key. `place`: that key, where each row tells it by itself (`rowPlace`); its steps are
+     * then read more than once, each time only for what is asked there. `once`: the fields whose dates every row's
+     * figures need (`readOfEveryRow`).
+     */
+    private head(
+        where: string,
+        { keyed = true, place, once }: { keyed?: boolean; place?: string; once?: ReadonlySet<string> } = {},
+    ) {
         const t = this.d.table(identifier(this.input.table.name, 'table'));
         const keys = this.keyColumns();
         const rowid = this.input.page?.rowid;
@@ -982,16 +1005,17 @@ class Compiler {
         const keyCols = keys.length
             ? keys.map((k, i) => `t.${identifier(k, 'column')} AS k${i}`)
             : keyed
-              ? [`${rowid ? `t.${identifier(rowid, 'column')}` : this.d.rowKey} AS k0`]
+              ? [`${rowid ? `t.${identifier(rowid, 'column')}` : (place ?? this.d.rowKey)} AS k0`]
               : [];
         if (keys.length && rowid) {
             keyCols.push(`t.${identifier(rowid, 'column')} AS k_r`);
         }
         const { q0, q1, q2, each } = this.refs.layers((ms) => this.zoneOffset(ms));
         const from = `${t} AS t${this.near ? ` WHERE ${this.near}` : ''}`;
+        const as = place ? 'AS NOT MATERIALIZED' : 'AS';
         const head = [
-            `q0 AS (SELECT ${[...keyCols, ...q0].join(', ')} FROM ${from})`,
-            `q1 AS (SELECT ${['*', ...q1].join(', ')} FROM q0)`,
+            `q0 ${as} (SELECT ${[...keyCols, ...q0].join(', ')} FROM ${from})`,
+            `q1 ${as} (SELECT ${['*', ...q1].join(', ')} FROM q0)`,
         ];
         const elements = this.each
             ? [`qe AS (${this.d.eachElement('q3', this.each.raw, this.each.type, this.each.alias)})`]
@@ -999,8 +1023,8 @@ class Compiler {
         if (!once || !this.d.once) {
             return [
                 ...head,
-                `q2 AS (SELECT ${['*', ...q2].join(', ')} FROM q1 WHERE ${where})`,
-                `q3 AS (SELECT ${['*', ...this.q3].join(', ')} FROM q2)`,
+                `q2 ${as} (SELECT ${['*', ...q2].join(', ')} FROM q1 WHERE ${where})`,
+                `q3 ${as} (SELECT ${['*', ...this.q3].join(', ')} FROM q2)`,
                 ...elements,
             ];
         }
@@ -1141,8 +1165,13 @@ class Compiler {
         // DuckDB counts them by themselves, and sorts only for the first: beside the rows it would hold every
         // column of each of them.
         const apart = first !== undefined && this.d.engine === 'duckdb';
-        // The answer says how many only of a list asked to be short, and beside a total.
-        const counted = apart && (listed !== undefined || !!spec.totals);
+        const place =
+            kept && first === undefined && narrowed && !page && !keys.length && picksFirst(kept)
+                ? this.d.rowPlace?.(this.input.table.columns)
+                : undefined;
+        // The answer says how many only of a list asked to be short, and beside a total. One whose rows are picked
+        // first counts them on its way, and keeps the rows as long as before: an answer is cut by its bytes too.
+        const counted = !!place || (apart && (listed !== undefined || !!spec.totals));
         if (keys.length && page?.rowid) {
             order.push('k_r');
         }
@@ -1151,7 +1180,7 @@ class Compiler {
             ...(page?.keysOnly ? [] : this.shownColumns(shown)),
             ...groups.map((_, i) => `c_g${i}`),
             ...segmentCols.map((_, i) => `c_s${this.segments.findIndex((s) => s.name === segmentCols[i]!.name)}`),
-            ...(page || apart ? [] : ['count(*) OVER () AS c_n']),
+            ...(page || apart || place ? [] : ['count(*) OVER () AS c_n']),
             ...(counted ? ['c_n'] : []),
         ];
         let after = '';
@@ -1173,12 +1202,20 @@ class Compiler {
         if (first !== undefined) {
             limit = ` LIMIT ${this.b.bind(first)}`;
         }
-        const head = this.head(where);
+        const head = this.head(where, { ...(place ? { place } : {}) });
         const by = order.map(this.d.orderTerm).join(', ');
         const joined = this.joins.map((join) => ` ${join}`).join('');
-        const sql = apart
-            ? `WITH ${head.join(',\n')},\nq4 AS NOT MATERIALIZED (SELECT * FROM q3 WHERE ${this.inRange(range)})\nSELECT ${select.join(', ')} FROM q4${joined}${counted ? ', (SELECT count(*) AS c_n FROM q4) AS n' : ''} ORDER BY ${by}${limit}`
-            : `WITH ${head.join(',\n')}\nSELECT ${select.join(', ')} FROM q3${joined} WHERE ${this.inRange(range)}${after} ORDER BY ${by}${limit}`;
+        const picked = () =>
+            [
+                `WITH ${head.join(',\n')}`,
+                `q4 AS NOT MATERIALIZED (SELECT * FROM q3 WHERE ${this.inRange(range)})`,
+                `q5 AS MATERIALIZED (SELECT arg_min(k0, ${this.d.sortKey!(order)}, ${this.b.bind(kept!.rows + 1)}) AS c_first, count(*) AS c_n FROM q4${joined})\nSELECT ${select.join(', ')} FROM q4${joined}, (SELECT c_n FROM q5) AS n WHERE k0 IN (SELECT unnest(c_first) FROM q5) ORDER BY ${by}`,
+            ].join(',\n');
+        const sql = place
+            ? picked()
+            : apart
+              ? `WITH ${head.join(',\n')},\nq4 AS NOT MATERIALIZED (SELECT * FROM q3 WHERE ${this.inRange(range)})\nSELECT ${select.join(', ')} FROM q4${joined}${counted ? ', (SELECT count(*) AS c_n FROM q4) AS n' : ''} ORDER BY ${by}${limit}`
+              : `WITH ${head.join(',\n')}\nSELECT ${select.join(', ')} FROM q3${joined} WHERE ${this.inRange(range)}${after} ORDER BY ${by}${limit}`;
         return {
             sql,
             params: this.b.params,

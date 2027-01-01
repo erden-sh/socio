@@ -143,6 +143,8 @@ export interface SpecRunOptions {
     budget?: QueryBudget;
     /** Each query, run or cached: a later change records them. */
     onQuery?: (timing: SpecQueryTiming) => void;
+    /** Whether a filtered list `picksFirst`, whatever the table's size: for tests. */
+    picksFirst?: boolean;
 }
 
 /** A spec that didn't check: every problem, with its path. */
@@ -502,7 +504,15 @@ export class SpecRunner {
             me: userId,
             people,
             ...(engine === 'duckdb' ? { dialect: DUCKDB } : {}),
-            ...(engine === 'duckdb' && rowCap !== undefined ? { kept: { rows: rowCap, of: table.rowCount } } : {}),
+            // A read with caps of its own may keep more.
+            ...(engine === 'duckdb' && rowCap !== undefined && !caps
+                ? {
+                      kept: {
+                          ...{ rows: rowCap, of: table.rowCount, files: table.analytical?.parts },
+                          ...(this.options.picksFirst === undefined ? {} : { picks: this.options.picksFirst }),
+                      },
+                  }
+                : {}),
         });
         if (compiled.steps) {
             patient?.onStatement?.(ranStatement(engine, compiled.steps, compiled.params));

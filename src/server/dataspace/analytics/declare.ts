@@ -25,6 +25,15 @@ export const OLAP_PARTS = '_olap_parts';
  * append still finds its id once its parts are gone, and adds nothing.
  */
 export const OLAP_FORGOTTEN = '_olap_forgotten';
+/**
+ * A row's place in its table, from 1, as `row_number() OVER ()` counts it, but told from its file and so without
+ * reading the rows before it. Only a compiled spec's statement that names it has it: no column can be called this
+ * (`identifier`), and a person's own SQL doesn't find it.
+ */
+export const ROW_PLACE = '#row';
+/** DuckDB tells a row's file and its place there by these names, unless the table has such a column itself. */
+export const hidesRowPlace = (columns: ReadonlyArray<{ name: string }>) =>
+    columns.some(({ name }) => /^file_(?:index|row_number)$/i.test(name));
 /** Where staged (not yet committed) parts are written, under the parts directory. */
 export const STAGING_DIR = '_staging';
 /** Partitions one append may touch (a backfill writes one file per partition). */

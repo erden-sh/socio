@@ -24,6 +24,8 @@
 import { addDays } from '@socio/shared/dataset-query/dates';
 import type { DateBucket } from '@socio/shared/dataset-query/spec';
 
+import { hidesRowPlace, ROW_PLACE } from '../analytics/declare.js';
+
 import type { Dialect } from './dialect.js';
 
 const NUMERIC = new Set(['INTEGER', 'REAL', 'DECIMAL', 'NUMERIC']);
@@ -173,6 +175,13 @@ export const DUCKDB: Dialect = {
     table: (quoted) => quoted,
     // Analytical tables have no keys: a row's place in the scan.
     rowKey: 'row_number() OVER ()',
+    rowPlace: (columns) => (hidesRowPlace(columns) ? undefined : `t."${ROW_PLACE}"`),
+    sortKey: (terms) =>
+        `create_sort_key(${terms
+            .map((term) =>
+                term.endsWith(' DESC') ? `${term.slice(0, -5)}, 'DESC NULLS LAST'` : `${term}, 'ASC NULLS FIRST'`,
+            )
+            .join(', ')})`,
     // Decimals as numbers, as SQLite answers them, never DuckDB's exact text.
     shown: (c, type) => (type === 'DECIMAL' || type === 'NUMERIC' ? `CAST(${c} AS DOUBLE)` : c),
     exactOf: (c, type) => (type === 'DECIMAL' || type === 'NUMERIC' ? `CAST(${c} AS VARCHAR)` : undefined),
