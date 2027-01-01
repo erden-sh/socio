@@ -324,3 +324,11 @@ export function quotedDates(
     const [first, ...others] = found.values();
     return others.length ? 'mixed' : first === 'range' ? undefined : first;
 }
+
+/** Whether a condition on dates may leave out days of the window that a block's figure in `column` is of. */
+export function narrowed(def: ReadDefinition, block: string, column: string, params: ParamValues): boolean {
+    // A metric's comparison has no dates to name here: it is as narrow as its measure.
+    return [column, column.split(':', 1)[0]!].every(
+        (name) => quotedDates(def, [`tile.${block}.${name}`], params) === 'own',
+    );
+}

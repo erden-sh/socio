@@ -552,9 +552,14 @@ export function mergeMetricResults(
             ...plan.figures.flatMap((of) => {
                 const { metric, unit } = of;
                 const adds = 'read' in of && addsUp(plan.reads[of.read]!);
-                const own = { ...figureColumn(metric, unit), ...(adds ? { adds: true as const } : {}) };
                 const reads = 'read' in of ? [of.read] : [of.numerator, of.denominator];
-                const ofDay = reads.some((read) => plan.reads[read]!.kind === 'balance');
+                const isLevel = (read: number) => plan.reads[read]!.kind === 'balance';
+                const own = {
+                    ...figureColumn(metric, unit),
+                    ...(adds ? { adds: true as const } : {}),
+                    ...(reads.every(isLevel) ? { ofDay: true as const } : {}),
+                };
+                const ofDay = reads.some(isLevel);
                 return compare
                     ? [
                           own,

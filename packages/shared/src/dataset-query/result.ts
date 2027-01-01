@@ -31,7 +31,10 @@ export interface SpecColumn {
     window?: string;
     /** The column's window contains today. */
     partial?: boolean;
-    /** Of a comparison: a level's, or what divides by one, so it is of one day and not of all its window's. */
+    /**
+     * It is of one day and not of all its window's: a level's, or a ratio's of two levels. Of a comparison, also
+     * what has a level on one side alone.
+     */
     ofDay?: true;
     /** A currency measure's ISO 4217 code, and whether it is in minor units (cents). */
     currency?: string;
